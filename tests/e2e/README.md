@@ -19,6 +19,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 | `t_flow2.py` | full-size HEIC, preview decoding, summer time, multi-line caption |
 | `t_rename.py` | custom rename pattern with counter starting at 5 |
 | `t_batch.py` | batch editing: check-box selection, author + "© année + auteur", keyword, time only, shift, time zone, ExifTool read-back |
+| `t_layout.py` | large photo view on a desktop (arrows, Escape, face drawn on the large photo, batch browsing) and the phone layout (tab bar, tap opens the panel, large view); screenshots in `output/` |
 | `t_install.py` | online version: manifest, service worker, install button, offline reload (serve index.html + `web/*` on port 8766) |
 | `t_draw.py` | drawing a face region by hand on a rotated JPEG, naming it, keyword added |
 | `t_faces.py` | face detection, naming → `Personnes/…` keywords, learning and suggestions (needs portraits in `fixtures/faces/`; slow without a GPU) |

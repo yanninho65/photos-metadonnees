@@ -24,6 +24,8 @@ ExifTool-based tool later, without any conversion.
 | Area | What you can do |
 |---|---|
 | Folder | Open a local folder (optionally with sub-folders); thumbnails, sort by name or date, filter by name/title/author/keyword/place. |
+| Large view | **Grande photo** (toolbar), **Agrandir** (panel) or double-click a thumbnail: the selected photo is shown large in place of the thumbnails, the edit panel stays on the right. Arrows / ← → browse the folder (or only the selection when several photos are selected), swipe on a phone; face regions can be drawn on the large photo; **← Vignettes** or Escape goes back. |
+| Phone | Responsive layout below 800 px: thumbnails full width, a tab bar at the bottom switches between **Photos** and **Modifier (n)**; tapping a photo opens its edit panel, the round check box adds it to the selection without leaving the grid. |
 | Selection | Click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on each thumbnail (adds/removes without Ctrl). Every section of the panel works on the whole selection ("Modification groupée"). |
 | Date & time | Set the same date and time on a selection, or only the time (each photo keeps its day), or only the day (each photo keeps its time); shift a selection by days/hours/minutes/seconds. |
 | Time zone | Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. |
@@ -45,7 +47,8 @@ header, or the install icon in the address bar; in Edge also menu ▸ Apps ▸ I
 or save it with the browser menu (Save page as…) and open the file.
 
 1. Open the online page, or download `Photos-metadonnees.html` (from `dist/` after a build).
-2. Open it in **Edge or Chrome** (desktop). Firefox and Safari lack the File System Access API
+2. Open it in **Edge or Chrome** (the layout adapts to a phone; writing files there depends on the
+   browser supporting folder access). Firefox and Safari lack the File System Access API
    needed to write files in place.
 3. Click **Ouvrir un dossier**, allow editing when the browser asks.
 4. Select photos (click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on a thumbnail), edit in
@@ -157,6 +160,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | DOM helpers | `h(tag, attrs, ...kids)`, `$`, `$$`, `toast()` | `h()` builds elements; `on…` attributes become listeners. |
 | Opening a folder | `openFolder`, `loadFolder`, `readAllMeta` | Scans the folder, reads metadata in chunks of 8, fills `state.knownTags` and `state.knownAuthors` (autocomplete). |
 | Thumbnails, Grid | `makeThumb`, `renderGrid`, `fillCard`, `onCardClick`, `syncSelection` | Grid cards and selection (including the `.chk` check box). |
+| Large view, phone layout | `setView('grid' \| 'big')`, `renderViewer()`, `queueViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `setMobileTab()`, `updateTabs()` | `state.view` + `body.big` show `#viewer` instead of `#grid`; `renderPanel()` queues a viewer re-render, so every edit refreshes both. The viewer image is sized in JS to fit `.stage` (ResizeObserver) so the face layer matches it. Phone (`max-width: 800px`, same value in CSS and `mobileMq`): `body.m-edit` shows the panel, otherwise the left side; `#mtabs` switches. |
 | Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti`. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. |
 | Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files. |
@@ -178,6 +182,10 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
 - Batch editing is the default: every `section…` loops over `items`. `common(items, field)` says whether all
   selected photos share a value; if not, the field shows "valeurs différentes" and is only written when
   the user types something.
+- `item.bigUrl` is the promise of the large preview URL (cached), `item.bigSrc` the resolved URL once loaded
+  (used directly by the panel and the large view to avoid flicker); both are reset after saving.
+- Two face layers can be on screen at once (panel preview and large view): `faceLayer(it)` builds one per call,
+  and `selectFace()` updates every `.faces` layer.
 - Small preferences live in `localStorage` through `lsGet` / `lsSet`, keys prefixed `pm.`.
 - ExifTool group names in the JSON (`-G1`): EXIF IFD0 tags come back as `IFD0:…` (e.g. `IFD0:Artist`),
   Exif sub-IFD tags as `ExifIFD:…`; when writing, `EXIF:…` is enough.
@@ -210,7 +218,7 @@ python3 tests/e2e/make_fixtures.py
 npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py

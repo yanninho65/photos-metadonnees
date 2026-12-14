@@ -85,6 +85,7 @@ const DATE_TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS)\]/;
 const state = {
   root: null, items: [], byId: new Map(), selected: new Set(), anchor: null,
   knownTags: new Set(), knownAuthors: new Set(), sort: 'name', filter: '', loading: false, saving: false,
+  view: 'grid', // 'grid' (thumbnails) or 'big' (one large photo in place of the thumbnails)
 };
 let nextId = 1;
 
@@ -630,7 +631,8 @@ function renderGrid() {
   grid.classList.toggle('has-sel', state.selected.size > 0);
   const plan = plannedNames();
   for (const it of visibleItems()) {
-    const card = h('div', { class: 'card', 'data-id': it.id, tabindex: 0, onclick: (e) => onCardClick(e, it) });
+    const card = h('div', { class: 'card', 'data-id': it.id, tabindex: 0, onclick: (e) => onCardClick(e, it),
+      ondblclick: (e) => { if (!e.target.closest('.chk')) setView('big'); } });
     fillCard(card, it, plan);
     grid.append(card); io.observe(card);
   }
@@ -678,6 +680,8 @@ function onCardClick(e, it) {
     state.selected.clear(); state.selected.add(it.id); state.anchor = it.id;
   }
   syncSelection();
+  // On a phone, tapping a photo (not its check box) opens the edit view.
+  if (isMobile() && !toggle && !e.shiftKey) setMobileTab(true);
 }
 
 function selectAll() {
@@ -709,6 +713,7 @@ function renderPanel() {
   if (map) { map.remove(); map = null; mapMarkers = []; tempMarker = null; }
   const keepScroll = panel.scrollTop;
   panel.textContent = '';
+  queueViewer(); updateTabs();
   if (!items.length) {
     panel.append(h('div', { class: 'hint' },
       h('p', {}, 'Sélectionnez une ou plusieurs photos.'),
@@ -723,14 +728,19 @@ function renderPanel() {
   const pv = h('div', { class: 'preview' });
   if (!multi) {
     const it = items[0];
+    const src = it.bigSrc || it.thumbUrl;
     pv.append(h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
-      it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' }) : h('div', { class: 'ph' }, '…'),
+      src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…'),
       faceLayer(it))));
     const info = [it.rel ? it.rel + '/' + it.name : it.name];
     if (it.meta && it.meta.camera) info.push(it.meta.camera);
     if (it.meta && it.meta.width) info.push(`${it.meta.width} × ${it.meta.height}`);
-    pv.append(h('div', { class: 'pinfo' }, info.join(' · ')));
-    loadBigPreview(it, pv);
+    const bigOn = state.view === 'big' && !isMobile();
+    pv.append(h('div', { class: 'pactions' }, h('div', { class: 'pinfo' }, info.join(' · ')),
+      h('button', { class: 'ghost', title: 'Afficher la photo en grand à gauche, à la place des vignettes',
+        onclick: () => { if (isMobile()) { setView('big'); setMobileTab(false); } else setView(bigOn ? 'grid' : 'big'); } },
+        bigOn ? 'Vignettes' : 'Agrandir')));
+    if (!it.bigSrc) loadBigPreview(it, pv);
   } else {
     pv.append(h('div', { class: 'pinfo strong' }, `${items.length} photos sélectionnées`),
       h('div', { class: 'small muted' }, 'Modification groupée : chaque changement ci-dessous s\'applique à toutes les photos sélectionnées. Les champs aux valeurs différentes ne sont remplacés que si vous les modifiez.'));
@@ -770,6 +780,8 @@ async function loadBigPreview(it, pv) {
   const token = ++previewToken;
   try {
     const url = await bigPreviewUrl(it);
+    it.bigSrc = url;
+    if (state.view === 'big') queueViewer();
     if (token !== previewToken) return;
     const wrap = $('.fwrap', pv); if (!wrap) return;
     const old = $('img, .ph', wrap);
@@ -1277,6 +1289,7 @@ function faceLayer(it) {
     faces.push({ name: '', ...clampRect(mapRect(dispToStored, dispOrient(it), d)) });
     faceUi.draw = false; faceUi.sel = faces.length - 1; faceUi.itemId = it.id;
     setFaces(it, faces); afterEdit([it]);
+    if (isMobile()) setMobileTab(true);
     focusFaceInput();
   });
   return layer;
@@ -1284,7 +1297,7 @@ function faceLayer(it) {
 
 function selectFace(it, i) {
   faceUi.itemId = it.id; faceUi.sel = i;
-  $$('.faces .face').forEach((b, j) => b.classList.toggle('sel', j === i));
+  $$('.faces').forEach(l => $$('.face', l).forEach((b, j) => b.classList.toggle('sel', j === i)));
   $$('#panel .facerow').forEach((r, j) => r.classList.toggle('sel', j === i));
   focusFaceInput();
 }
@@ -1606,7 +1619,7 @@ async function saveAll() {
       }
       it.edits = {}; it.rename = null; ok++;
       // The preview URL of a JPEG points at the old file contents: drop it.
-      if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; }
+      if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; it.bigSrc = null; }
     } catch (e) {
       errors.push(`${it.name} : ${e.message}`);
     }
@@ -1630,6 +1643,123 @@ function revertAll() {
 }
 
 // ---------------------------------------------------------------------------
+// Large view and phone layout
+// ---------------------------------------------------------------------------
+const mobileMq = window.matchMedia('(max-width: 800px)');
+function isMobile() { return mobileMq.matches; }
+
+// Phone: one view at a time, "Photos" (grid or large view) or "Modifier" (the panel).
+function setMobileTab(edit) {
+  document.body.classList.toggle('m-edit', !!edit);
+  updateTabs();
+  if (edit && map) setTimeout(() => map && map.invalidateSize(), 0);
+  if (!edit) queueViewer();
+}
+function updateTabs() {
+  const n = state.selected.size, edit = document.body.classList.contains('m-edit');
+  $('#tab-photos').classList.toggle('on', !edit);
+  $('#tab-edit').classList.toggle('on', edit);
+  $('#tab-edit').textContent = n ? `Modifier (${n})` : 'Modifier';
+}
+
+function setView(v) {
+  if (v === 'big' && !state.selected.size) {
+    const first = visibleItems()[0];
+    if (!first) return;
+    state.selected.add(first.id); state.anchor = first.id; syncSelection();
+  }
+  state.view = v;
+  document.body.classList.toggle('big', v === 'big');
+  renderViewer(); renderPanel();
+  if (v === 'grid') {
+    const card = state.anchor != null && $(`.card[data-id="${state.anchor}"]`);
+    if (card) card.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// The photo shown large: the last one clicked if it is selected, else the first selected one.
+function viewerItem() {
+  const items = sel(); if (!items.length) return null;
+  return items.find(i => i.id === state.anchor) || items[0];
+}
+
+let viewerQueued = false;
+function queueViewer() {
+  if (viewerQueued || state.view !== 'big') return;
+  viewerQueued = true;
+  queueMicrotask(() => { viewerQueued = false; renderViewer(); });
+}
+
+function renderViewer() {
+  const v = $('#viewer');
+  if (state.view !== 'big') { v.textContent = ''; return; }
+  const it = viewerItem();
+  // With several photos selected, the arrows browse the selection; otherwise the whole (filtered) folder.
+  const multi = state.selected.size > 1;
+  const list = multi ? visibleItems().filter(x => state.selected.has(x.id)) : visibleItems();
+  const idx = it ? list.findIndex(x => x.id === it.id) : -1;
+  const oldImg = $('.stage .fwrap img', v);
+  v.textContent = '';
+  v.append(h('div', { class: 'vbar' },
+    h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, '← Vignettes'),
+    h('span', { class: 'vname', title: it ? it.name : '' }, it ? it.name : ''),
+    h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : '')));
+  const stage = h('div', { class: 'stage' });
+  v.append(stage);
+  if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); return; }
+  const src = it.bigSrc || it.thumbUrl;
+  let img = null;
+  if (src) {
+    // Re-use the element when the picture is the same, so a re-render does not flicker.
+    img = oldImg && oldImg.getAttribute('src') === src ? oldImg : h('img', { src, alt: '' });
+    img.onload = fitViewer;
+  }
+  stage.append(h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)),
+    h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
+    h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
+  // Swipe left/right on a phone (not while drawing a face).
+  let sx = null, sy = 0;
+  stage.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !faceUi.draw) { sx = e.clientX; sy = e.clientY; } });
+  stage.addEventListener('pointerup', (e) => {
+    if (sx == null) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy; sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) viewerStep(dx < 0 ? 1 : -1);
+  });
+  stage.addEventListener('pointercancel', () => { sx = null; });
+  fitViewer();
+  if (!it.bigSrc) {
+    bigPreviewUrl(it).then(u => { it.bigSrc = u; if (state.view === 'big' && viewerItem() === it) renderViewer(); }).catch(() => {});
+  }
+}
+
+// Size the image (and the face layer over it) to fit the stage, keeping its proportions.
+function fitViewer() {
+  const stage = $('#viewer .stage'), img = $('#viewer .stage .fwrap img');
+  if (!stage || !img || !img.naturalWidth) return;
+  const pad = isMobile() ? 4 : 16;
+  const W = stage.clientWidth - pad * 2, H = stage.clientHeight - pad * 2;
+  if (W <= 0 || H <= 0) return;
+  const s = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+  img.style.width = Math.max(1, Math.floor(img.naturalWidth * s)) + 'px';
+  img.style.height = Math.max(1, Math.floor(img.naturalHeight * s)) + 'px';
+}
+
+function viewerStep(d) {
+  const it = viewerItem(); if (!it) return;
+  if (state.selected.size > 1) {
+    const list = visibleItems().filter(x => state.selected.has(x.id));
+    const i = list.findIndex(x => x.id === it.id) + d;
+    if (list[i]) { state.anchor = list[i].id; renderViewer(); }
+    return;
+  }
+  const list = visibleItems();
+  const i = list.findIndex(x => x.id === it.id) + d;
+  if (!list[i]) return;
+  state.selected.clear(); state.selected.add(list[i].id); state.anchor = list[i].id;
+  syncSelection();
+}
+
+// ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
 function boot() {
@@ -1637,6 +1767,11 @@ function boot() {
   $('#btn-save').onclick = saveAll;
   $('#btn-revert').onclick = revertAll;
   $('#btn-all').onclick = selectAll;
+  $('#btn-big').onclick = () => setView('big');
+  $('#tab-photos').onclick = () => setMobileTab(false);
+  $('#tab-edit').onclick = () => setMobileTab(true);
+  new ResizeObserver(fitViewer).observe($('#viewer'));
+  mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
   $('#sort').onchange = (e) => { state.sort = e.target.value; renderGrid(); };
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   document.addEventListener('keydown', (e) => {
@@ -1644,7 +1779,13 @@ function boot() {
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !typing) { e.preventDefault(); selectAll(); }
-    else if (e.key === 'Escape' && !typing) { state.selected.clear(); syncSelection(); }
+    else if (e.key === 'Escape' && !typing) {
+      if (state.view === 'big') setView('grid');
+      else { state.selected.clear(); syncSelection(); }
+    }
+    else if (state.view === 'big' && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault(); viewerStep(e.key === 'ArrowLeft' ? -1 : 1);
+    }
   });
   window.addEventListener('beforeunload', (e) => { if (dirtyCount()) { e.preventDefault(); e.returnValue = ''; } });
   if (!window.showDirectoryPicker) {
@@ -1680,4 +1821,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };
+window.__photoMeta = { setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };

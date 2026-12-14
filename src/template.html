@@ -120,6 +120,55 @@ details summary { cursor: pointer; }
 .toast.error { background: var(--danger); }
 .toast.ok { background: var(--ok); }
 .toast.out { opacity: 0; }
+
+/* Large photo view (replaces the thumbnails on the left, the panel stays on the right) */
+#viewer { flex: 1; min-height: 0; display: none; flex-direction: column; background: #262624; }
+body.big #viewer { display: flex; }
+body.big #grid, body.big .toolbar { display: none; }
+.vbar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.vcount { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.stage { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y pinch-zoom; }
+.stage .fwrap img { display: block; }
+.stage .ph { color: #bbb; }
+.navbtn { position: absolute; top: 50%; transform: translateY(-50%); z-index: 3; background: rgba(0,0,0,.4); border: none; color: #fff;
+  font-size: 26px; line-height: 1; padding: 12px 14px; border-radius: 8px; }
+.navbtn:disabled { opacity: .15; }
+.navbtn.prv { left: 8px; } .navbtn.nxt { right: 8px; }
+.faces.draw { touch-action: none; }
+.pactions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.pactions .pinfo { word-break: normal; overflow-wrap: anywhere; }
+@media (min-width: 801px) { body.big #panel .preview .pimg { display: none; } }
+
+/* Phone layout: one view at a time (photos or edit panel), switched by the tab bar at the bottom */
+#mtabs { display: none; }
+@media (max-width: 800px) {
+  body { height: 100dvh; }
+  header { padding: 6px 8px; gap: 4px 8px; }
+  header h1 { display: none; }
+  /* Line 1: open / undo / save buttons; line 2: folder, status, options */
+  #btn-install, #btn-revert, #btn-save { order: 1; }
+  header .spacer { order: 2; flex-basis: 100%; height: 0; }
+  #folder-name, #status, header label.opt { order: 3; font-size: 12px; }
+  #folder-name { max-width: 35vw; }
+  #btn-revert { margin-left: auto; }
+  header button, .toolbar button { padding: 5px 9px; font-size: 13px; }
+  .toolbar { padding: 6px 8px; gap: 6px; flex-wrap: wrap; }
+  .toolbar select { font-size: 14px; padding: 4px 5px; }
+  #filter { flex-basis: 100%; }
+  #grid { padding: 8px; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .chk { width: 28px; height: 28px; line-height: 24px; font-size: 15px; }
+  #panel { width: 100%; border-left: none; padding: 8px 12px 24px; }
+  body:not(.m-edit) #panel { display: none; }
+  body.m-edit #left { display: none; }
+  input[type=text], input[type=search], input[type=number], input[type=datetime-local], select, textarea, .fl input, .fl textarea { font-size: 16px; }
+  .preview .pimg img { max-height: 55vh; }
+  #mtabs { display: flex; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  #mtabs button { flex: 1; border: none; border-radius: 0; background: transparent; color: var(--muted); padding: 12px 8px; font-weight: 600; }
+  #mtabs button.on { color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
+  #toasts { left: 8px; right: 8px; bottom: 64px; max-width: none; }
+  .navbtn { padding: 10px 12px; }
+}
 </style>
 </head>
 <body>
@@ -140,13 +189,19 @@ details summary { cursor: pointer; }
   <div id="left">
     <div class="toolbar">
       <button id="btn-all" class="ghost">Tout sélectionner</button>
+      <button id="btn-big" class="ghost" title="Afficher la photo sélectionnée en grand à la place des vignettes (double-clic sur une vignette)">Grande photo</button>
       <select id="sort"><option value="name">Trier par nom</option><option value="date">Trier par date</option></select>
       <input type="search" id="filter" placeholder="Filtrer (nom, titre, mot-clé, lieu)" class="grow">
     </div>
     <div id="grid"></div>
+    <div id="viewer"></div>
   </div>
   <aside id="panel"></aside>
 </main>
+<nav id="mtabs">
+  <button id="tab-photos" class="on">Photos</button>
+  <button id="tab-edit">Modifier</button>
+</nav>
 <div id="toasts"></div>
 <script id="worker-et" type="text/plain">/*WORKER_ET*/</script>
 <script id="worker-heif" type="text/plain">/*WORKER_HEIF*/</script>
