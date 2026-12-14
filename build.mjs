@@ -1,0 +1,60 @@
+// Builds dist/Photos-metadonnees.html: one self-contained file with the app, two Web
+// Workers (ExifTool, HEIC decoder), the Perl/ExifTool WebAssembly runtime, Leaflet and
+// the face-detection models. No network access is needed at run time (except map tiles).
+import { build } from 'esbuild';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const pkgFile = (spec) => fileURLToPath(import.meta.resolve(spec));
+const nm = (rel) => join(dirname(fileURLToPath(import.meta.url)), 'node_modules', rel);
+
+const common = {
+  bundle: true, format: 'iife', platform: 'browser', write: false, minify: true,
+  external: ['node:*'], logLevel: 'warning', target: 'es2022',
+};
+
+const [et, heif, app] = await Promise.all([
+  build({ ...common, entryPoints: ['src/worker-et.js'] }),
+  build({ ...common, entryPoints: ['src/worker-heif.js'], define: { 'process.env.NODE_ENV': '"production"' } }),
+  build({ ...common, entryPoints: ['src/app.js'] }),
+]);
+
+// Text placed inside <script> elements must not close them early.
+const esc = (s) => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+const gz64 = (buf) => gzipSync(buf, { level: 9 }).toString('base64');
+
+const wasm = readFileSync(join(dirname(pkgFile('@6over3/zeroperl-ts')), 'zeroperl.wasm'));
+
+// Face models (SSD MobileNet v1 detector, 68-point landmarks, 128-d recognition)
+const MODELS = ['ssd_mobilenetv1_model', 'face_landmark_68_model', 'face_recognition_model'];
+const modelDir = nm('@vladmandic/face-api/model');
+let modelTags = '';
+for (const m of MODELS) {
+  const manifest = readFileSync(join(modelDir, `${m}-weights_manifest.json`), 'utf8');
+  const bin = readFileSync(join(modelDir, `${m}.bin`));
+  modelTags += `<script type="application/json" id="model-${m}-weights_manifest.json">${esc(manifest)}</script>\n`;
+  modelTags += `<script type="application/octet-stream" id="model-${m}.bin">${gz64(bin)}</script>\n`;
+}
+
+const parts = {
+  '/*LEAFLET_CSS*/': readFileSync(nm('leaflet/dist/leaflet.css'), 'utf8'),
+  '/*LEAFLET_JS*/': esc(readFileSync(nm('leaflet/dist/leaflet.js'), 'utf8')),
+  '/*WORKER_ET*/': esc(et.outputFiles[0].text),
+  '/*WORKER_HEIF*/': esc(heif.outputFiles[0].text),
+  '/*FACE_API*/': esc(readFileSync(nm('@vladmandic/face-api/dist/face-api.js'), 'utf8')),
+  '<!--MODELS-->': modelTags,
+  '/*WASM_PERL*/': gz64(wasm),
+  '/*APP*/': esc(app.outputFiles[0].text),
+};
+
+let html = readFileSync('src/template.html', 'utf8');
+for (const [k, v] of Object.entries(parts)) {
+  const i = html.indexOf(k);
+  if (i < 0) throw new Error(`Placeholder ${k} missing from template`);
+  html = html.slice(0, i) + v + html.slice(i + k.length);
+}
+mkdirSync('dist', { recursive: true });
+writeFileSync('dist/Photos-metadonnees.html', html);
+console.log(`dist/Photos-metadonnees.html  ${(html.length / 1048576).toFixed(1)} MB`);

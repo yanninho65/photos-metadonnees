@@ -1,0 +1,1572 @@
+/* Photo metadata editor: digiKam-compatible fields, written by ExifTool (WebAssembly).
+   Runs entirely in the browser; files are read and saved in place through the
+   File System Access API. */
+'use strict';
+
+// ---------------------------------------------------------------------------
+// Workers
+// ---------------------------------------------------------------------------
+function makeWorker(id) {
+  const src = document.getElementById(id).textContent;
+  return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+}
+
+class WorkerClient {
+  constructor(worker) {
+    this.w = worker; this.seq = 0; this.pending = new Map();
+    worker.onmessage = (ev) => {
+      const { id, ok, result, error } = ev.data;
+      const p = this.pending.get(id); if (!p) return;
+      this.pending.delete(id);
+      ok ? p.resolve(result) : p.reject(new Error(error));
+    };
+    worker.onerror = (ev) => {
+      for (const p of this.pending.values()) p.reject(new Error(ev.message || 'Erreur du module'));
+      this.pending.clear();
+    };
+  }
+  call(msg, transfer = []) {
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.w.postMessage({ ...msg, id }, transfer);
+    });
+  }
+}
+
+let et = null, heif = null, etReady = null;
+
+function b64ToBytes(b64) {
+  const bin = atob(b64.replace(/\s+/g, ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function startEngines() {
+  if (etReady) return etReady;
+  et = new WorkerClient(makeWorker('worker-et'));
+  heif = new WorkerClient(makeWorker('worker-heif'));
+  const gz = b64ToBytes(document.getElementById('wasm-perl').textContent);
+  etReady = et.call({ type: 'init', gz }, [gz.buffer]);
+  return etReady;
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+const EXTS = ['heic', 'heif', 'hif', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'dng'];
+const IPTC_EXTS = ['jpg', 'jpeg', 'tif', 'tiff'];
+const BROWSER_IMG = ['jpg', 'jpeg', 'png', 'webp'];
+const BACKUP_DIR = '_originaux';
+// ISO 3166 alpha-2 -> alpha-3 (IPTC country codes have 3 letters)
+const ISO3 = {"AW":"ABW","AF":"AFG","AO":"AGO","AI":"AIA","AX":"ALA","AL":"ALB","AD":"AND","AE":"ARE","AR":"ARG","AM":"ARM","AS":"ASM","AQ":"ATA","TF":"ATF","AG":"ATG","AU":"AUS","AT":"AUT","AZ":"AZE","BI":"BDI","BE":"BEL","BJ":"BEN","BQ":"BES","BF":"BFA","BD":"BGD","BG":"BGR","BH":"BHR","BS":"BHS","BA":"BIH","BL":"BLM","BY":"BLR","BZ":"BLZ","BM":"BMU","BO":"BOL","BR":"BRA","BB":"BRB","BN":"BRN","BT":"BTN","BV":"BVT","BW":"BWA","CF":"CAF","CA":"CAN","CC":"CCK","CH":"CHE","CL":"CHL","CN":"CHN","CI":"CIV","CM":"CMR","CD":"COD","CG":"COG","CK":"COK","CO":"COL","KM":"COM","CV":"CPV","CR":"CRI","CU":"CUB","CW":"CUW","CX":"CXR","KY":"CYM","CY":"CYP","CZ":"CZE","DE":"DEU","DJ":"DJI","DM":"DMA","DK":"DNK","DO":"DOM","DZ":"DZA","EC":"ECU","EG":"EGY","ER":"ERI","EH":"ESH","ES":"ESP","EE":"EST","ET":"ETH","FI":"FIN","FJ":"FJI","FK":"FLK","FR":"FRA","FO":"FRO","FM":"FSM","GA":"GAB","GB":"GBR","GE":"GEO","GG":"GGY","GH":"GHA","GI":"GIB","GN":"GIN","GP":"GLP","GM":"GMB","GW":"GNB","GQ":"GNQ","GR":"GRC","GD":"GRD","GL":"GRL","GT":"GTM","GF":"GUF","GU":"GUM","GY":"GUY","HK":"HKG","HM":"HMD","HN":"HND","HR":"HRV","HT":"HTI","HU":"HUN","ID":"IDN","IM":"IMN","IN":"IND","IO":"IOT","IE":"IRL","IR":"IRN","IQ":"IRQ","IS":"ISL","IL":"ISR","IT":"ITA","JM":"JAM","JE":"JEY","JO":"JOR","JP":"JPN","KZ":"KAZ","KE":"KEN","KG":"KGZ","KH":"KHM","KI":"KIR","KN":"KNA","KR":"KOR","KW":"KWT","LA":"LAO","LB":"LBN","LR":"LBR","LY":"LBY","LC":"LCA","LI":"LIE","LK":"LKA","LS":"LSO","LT":"LTU","LU":"LUX","LV":"LVA","MO":"MAC","MF":"MAF","MA":"MAR","MC":"MCO","MD":"MDA","MG":"MDG","MV":"MDV","MX":"MEX","MH":"MHL","MK":"MKD","ML":"MLI","MT":"MLT","MM":"MMR","ME":"MNE","MN":"MNG","MP":"MNP","MZ":"MOZ","MR":"MRT","MS":"MSR","MQ":"MTQ","MU":"MUS","MW":"MWI","MY":"MYS","YT":"MYT","NA":"NAM","NC":"NCL","NE":"NER","NF":"NFK","NG":"NGA","NI":"NIC","NU":"NIU","NL":"NLD","NO":"NOR","NP":"NPL","NR":"NRU","NZ":"NZL","OM":"OMN","PK":"PAK","PA":"PAN","PN":"PCN","PE":"PER","PH":"PHL","PW":"PLW","PG":"PNG","PL":"POL","PR":"PRI","KP":"PRK","PT":"PRT","PY":"PRY","PS":"PSE","PF":"PYF","QA":"QAT","RE":"REU","RO":"ROU","RU":"RUS","RW":"RWA","SA":"SAU","SD":"SDN","SN":"SEN","SG":"SGP","GS":"SGS","SH":"SHN","SJ":"SJM","SB":"SLB","SL":"SLE","SV":"SLV","SM":"SMR","SO":"SOM","PM":"SPM","RS":"SRB","SS":"SSD","ST":"STP","SR":"SUR","SK":"SVK","SI":"SVN","SE":"SWE","SZ":"SWZ","SX":"SXM","SC":"SYC","SY":"SYR","TC":"TCA","TD":"TCD","TG":"TGO","TH":"THA","TJ":"TJK","TK":"TKL","TM":"TKM","TL":"TLS","TO":"TON","TT":"TTO","TN":"TUN","TR":"TUR","TV":"TUV","TW":"TWN","TZ":"TZA","UG":"UGA","UA":"UKR","UM":"UMI","UY":"URY","US":"USA","UZ":"UZB","VA":"VAT","VC":"VCT","VE":"VEN","VG":"VGB","VI":"VIR","VN":"VNM","VU":"VUT","WF":"WLF","WS":"WSM","YE":"YEM","ZA":"ZAF","ZM":"ZMB","ZW":"ZWE"};
+const FAVORITE_ZONES = ['Europe/Paris', 'America/New_York', 'America/Martinique', 'America/Guadeloupe',
+  'America/Cayenne', 'America/Port-au-Prince', 'America/Santiago', 'America/Mexico_City', 'America/Bogota',
+  'America/Sao_Paulo', 'Indian/Reunion', 'Pacific/Tahiti', 'Pacific/Noumea', 'Europe/London', 'UTC'];
+const RENAME_PRESETS = [
+  ['[AAAA][MM][JJ]_[hh][mm][ss]', '20261201_102030'],
+  ['[AAAA]-[MM]-[JJ]_[hh]-[mm]-[ss]', '2026-12-01_10-20-30'],
+  ['[AAAA]-[MM]-[JJ]_[nom]', '2026-12-01_IMG_1234'],
+  ['[AAAA]-[MM]-[JJ] Réunion [n]', '2026-12-01 Réunion 1, 2, 3…'],
+  ['[AAAA][MM][JJ]_[hh][mm][ss]_[titre]', '20261201_102030_Titre'],
+];
+const RENAME_TOKENS = [
+  ['[AAAA]', 'Année'], ['[AA]', 'Année (2 chiffres)'], ['[MM]', 'Mois'], ['[JJ]', 'Jour'],
+  ['[hh]', 'Heure'], ['[mm]', 'Minutes'], ['[ss]', 'Secondes'], ['[n]', 'Compteur'],
+  ['[nom]', 'Nom d\'origine'], ['[titre]', 'Titre'],
+];
+const TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS|nom|titre|n)\]/g;
+const DATE_TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS)\]/;
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = {
+  root: null, items: [], byId: new Map(), selected: new Set(), anchor: null,
+  knownTags: new Set(), sort: 'name', filter: '', loading: false, saving: false,
+};
+let nextId = 1;
+
+const FIELDS = ['date', 'offset', 'title', 'desc', 'tags', 'gps', 'place', 'faces'];
+function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
+function isDirty(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
+function dirtyCount() { return state.items.filter(isDirty).length; }
+function sel() { return state.items.filter(i => state.selected.has(i.id)); }
+
+function setEdit(item, field, value) {
+  const orig = item.meta ? item.meta[field] : undefined;
+  if (same(orig, value)) delete item.edits[field]; else item.edits[field] = value;
+}
+function same(a, b) { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); }
+
+// ---------------------------------------------------------------------------
+// Metadata parsing (ExifTool JSON, -G1 -n)
+// ---------------------------------------------------------------------------
+function str(v) { if (v == null) return ''; if (Array.isArray(v)) return v.map(str).join(', '); return String(v).trim(); }
+function arr(v) { if (v == null || v === '') return []; return (Array.isArray(v) ? v : [v]).map(x => String(x).trim()).filter(Boolean); }
+function first(o, keys) { for (const k of keys) { const s = str(o[k]); if (s) return s; } return ''; }
+
+const DATE_RE = /^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?/;
+function parseDateStr(s) {
+  const m = DATE_RE.exec(s || ''); if (!m) return null;
+  if (m[1] === '0000') return null;
+  let off = m[7] || '';
+  if (off === 'Z') off = '+00:00';
+  else if (off && !off.includes(':')) off = off.slice(0, 3) + ':' + off.slice(3);
+  return { date: `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6] || '00'}`, offset: off };
+}
+function normOffset(s) {
+  const m = /^([+-])(\d{1,2}):?(\d{2})$/.exec((s || '').trim());
+  return m ? `${m[1]}${m[2].padStart(2, '0')}:${m[3]}` : '';
+}
+
+function parseMeta(o) {
+  o = o || {};
+  const m = {};
+  // Date: same reading order as digiKam (EXIF first, then XMP, then IPTC)
+  let d = null;
+  for (const k of ['ExifIFD:DateTimeOriginal', 'ExifIFD:CreateDate', 'XMP-exif:DateTimeOriginal',
+    'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate']) {
+    d = parseDateStr(str(o[k])); if (d) break;
+  }
+  if (!d && o['IPTC:DateCreated']) d = parseDateStr(`${str(o['IPTC:DateCreated'])} ${str(o['IPTC:TimeCreated']) || '00:00:00'}`);
+  if (!d) d = parseDateStr(str(o['IFD0:ModifyDate']));
+  let xmpOff = '';
+  for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate']) {
+    const p = parseDateStr(str(o[k])); if (p && p.offset) { xmpOff = p.offset; break; }
+  }
+  m.date = d ? d.date : null;
+  m.offset = normOffset(first(o, ['ExifIFD:OffsetTimeOriginal', 'ExifIFD:OffsetTime', 'ExifIFD:OffsetTimeDigitized']))
+    || (d && d.offset) || xmpOff || '';
+
+  // Keywords
+  let tags = arr(o['XMP-digiKam:TagsList']);
+  if (!tags.length) tags = arr(o['XMP-lr:HierarchicalSubject']).map(t => t.split('|').join('/'));
+  if (!tags.length) tags = arr(o['XMP-dc:Subject']);
+  if (!tags.length) tags = arr(o['IPTC:Keywords']);
+  if (!tags.length) tags = arr(o['XMP-microsoft:LastKeywordXMP']);
+  m.tags = [...new Set(tags)];
+
+  m.title = first(o, ['XMP-dc:Title', 'XMP-acdsee:Caption', 'IPTC:ObjectName', 'IFD0:XPTitle']);
+  m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ExifIFD:UserComment']);
+
+  // GPS
+  let gps = null;
+  const glat = Number(o['GPS:GPSLatitude']), glon = Number(o['GPS:GPSLongitude']);
+  if (o['GPS:GPSLatitude'] != null && o['GPS:GPSLongitude'] != null && isFinite(glat) && isFinite(glon)) {
+    gps = { lat: glat * (/^S/i.test(str(o['GPS:GPSLatitudeRef'])) ? -1 : 1),
+            lon: glon * (/^W/i.test(str(o['GPS:GPSLongitudeRef'])) ? -1 : 1), alt: null };
+    if (o['GPS:GPSAltitude'] != null && isFinite(Number(o['GPS:GPSAltitude'])))
+      gps.alt = Number(o['GPS:GPSAltitude']) * (Number(o['GPS:GPSAltitudeRef']) === 1 ? -1 : 1);
+  } else if (o['XMP-exif:GPSLatitude'] != null && o['XMP-exif:GPSLongitude'] != null) {
+    gps = { lat: Number(o['XMP-exif:GPSLatitude']), lon: Number(o['XMP-exif:GPSLongitude']), alt: null };
+    if (o['XMP-exif:GPSAltitude'] != null) gps.alt = Number(o['XMP-exif:GPSAltitude']);
+    if (!isFinite(gps.lat) || !isFinite(gps.lon)) gps = null;
+  }
+  if (gps) { gps.lat = round6(gps.lat); gps.lon = round6(gps.lon); if (gps.alt != null) gps.alt = Math.round(gps.alt * 10) / 10; }
+  m.gps = gps;
+
+  m.place = {
+    sublocation: first(o, ['XMP-iptcCore:Location', 'IPTC:Sub-location']),
+    city: first(o, ['XMP-photoshop:City', 'IPTC:City']),
+    state: first(o, ['XMP-photoshop:State', 'IPTC:Province-State']),
+    country: first(o, ['XMP-photoshop:Country', 'IPTC:Country-PrimaryLocationName']),
+    countryCode: first(o, ['XMP-iptcCore:CountryCode', 'IPTC:Country-PrimaryLocationCode']),
+  };
+  m.orientation = Number(o['IFD0:Orientation']) || 1;
+  m.camera = [str(o['IFD0:Make']), str(o['IFD0:Model'])].filter(Boolean).join(' ');
+  m.width = Number(o['File:ImageWidth']) || null;
+  m.height = Number(o['File:ImageHeight']) || null;
+  const th = str(o['IFD1:ThumbnailImage']);
+  m.thumb = th.startsWith('base64:') ? th.slice(7) : null;
+  m.faces = parseFaces(o);
+  return m;
+}
+function round6(x) { return Math.round(x * 1e6) / 1e6; }
+
+// Face regions. Kept as top-left normalized rectangles in the stored (unrotated) image,
+// which is how MWG regions are defined.
+function faceObj(name, x, y, w, h, extra = {}) {
+  return { name: String(name || '').trim(), x: round6(x), y: round6(y), w: round6(w), h: round6(h), ...extra };
+}
+function parseFaces(o) {
+  const faces = [];
+  const ri = o['XMP-mwg-rs:RegionInfo'];
+  const list = ri && ri.RegionList ? (Array.isArray(ri.RegionList) ? ri.RegionList : [ri.RegionList]) : [];
+  for (const r of list) {
+    if (!r || (r.Type && r.Type !== 'Face')) continue;
+    const A = r.Area || {};
+    if (A.Unit && A.Unit !== 'normalized') continue;
+    const w = Number(A.W), hh = Number(A.H), x = Number(A.X) - w / 2, y = Number(A.Y) - hh / 2;
+    if ([w, hh, x, y].every(Number.isFinite)) faces.push(faceObj(r.Name, x, y, w, hh));
+  }
+  if (!faces.length) {
+    const mp = o['XMP-MP:RegionInfoMP'];
+    const regs = mp && mp.Regions ? (Array.isArray(mp.Regions) ? mp.Regions : [mp.Regions]) : [];
+    for (const r of regs) {
+      const v = String(r.Rectangle || '').split(',').map(Number);
+      if (v.length === 4 && v.every(Number.isFinite)) faces.push(faceObj(r.PersonDisplayName, ...v));
+    }
+  }
+  return faces;
+}
+
+// ---------------------------------------------------------------------------
+// Writing: the same fields digiKam writes with the agreed settings
+// ---------------------------------------------------------------------------
+function buildArgs(item) {
+  const e = item.edits, a = [];
+  const iptc = IPTC_EXTS.includes(item.ext);
+  const set = (tag, v) => a.push(`-${tag}=${v ?? ''}`);
+
+  if ('date' in e || 'offset' in e) {
+    const dt = cur(item, 'date'), off = cur(item, 'offset') || '';
+    if (dt) {
+      // EXIF (Exif.Photo.DateTimeOriginal / DateTimeDigitized, Exif.Image.DateTime)
+      for (const t of ['EXIF:DateTimeOriginal', 'EXIF:CreateDate', 'EXIF:ModifyDate']) set(t, dt);
+      if (off) for (const t of ['EXIF:OffsetTimeOriginal', 'EXIF:OffsetTimeDigitized', 'EXIF:OffsetTime']) set(t, off);
+      // XMP dates written by digiKam, with the time zone appended
+      for (const t of ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'XMP-photoshop:DateCreated',
+        'XMP-tiff:DateTime', 'XMP-xmp:CreateDate', 'XMP-xmp:ModifyDate', 'XMP-xmp:MetadataDate']) set(t, dt + off);
+      if (iptc) {
+        const [dpart, tpart] = dt.split(' ');
+        set('IPTC:DateCreated', dpart); set('IPTC:TimeCreated', tpart + off);
+        set('IPTC:DigitalCreationDate', dpart); set('IPTC:DigitalCreationTime', tpart + off);
+      }
+    }
+  }
+
+  if ('tags' in e) {
+    const tags = cur(item, 'tags') || [];
+    const lists = {
+      'XMP-digiKam:TagsList': tags,
+      'XMP-lr:HierarchicalSubject': tags.map(t => t.split('/').join('|')),
+      'XMP-dc:Subject': tags,
+    };
+    if (iptc) lists['IPTC:Keywords'] = [...new Set(tags.map(t => t.split('/').pop()))];
+    for (const [tag, vals] of Object.entries(lists)) {
+      if (!vals.length) set(tag, ''); else vals.forEach(v => set(tag, v));
+    }
+  }
+
+  if ('title' in e) {
+    const v = cur(item, 'title') || '';
+    set('XMP-dc:Title', v); set('XMP-acdsee:Caption', v);
+    if (iptc) set('IPTC:ObjectName', v.slice(0, 64));
+  }
+
+  if ('desc' in e) {
+    const v = cur(item, 'desc') || '';
+    set('XMP-dc:Description', v); set('EXIF:ImageDescription', v); set('EXIF:UserComment', v);
+    if (iptc) set('IPTC:Caption-Abstract', v.slice(0, 2000));
+  }
+
+  if ('gps' in e) {
+    const g = cur(item, 'gps');
+    if (!g) {
+      a.push('-GPS:all=');
+      for (const t of ['GPSLatitude', 'GPSLongitude', 'GPSAltitude', 'GPSAltitudeRef', 'GPSMapDatum', 'GPSVersionID'])
+        set('XMP-exif:' + t, '');
+    } else {
+      set('GPS:GPSLatitude', Math.abs(g.lat)); set('GPS:GPSLatitudeRef', g.lat < 0 ? 'S' : 'N');
+      set('GPS:GPSLongitude', Math.abs(g.lon)); set('GPS:GPSLongitudeRef', g.lon < 0 ? 'W' : 'E');
+      set('GPS:GPSMapDatum', 'WGS-84');
+      set('XMP-exif:GPSLatitude', g.lat); set('XMP-exif:GPSLongitude', g.lon);
+      if (g.alt != null && isFinite(g.alt)) {
+        set('GPS:GPSAltitude', Math.abs(g.alt)); a.push(`-GPS:GPSAltitudeRef#=${g.alt < 0 ? 1 : 0}`);
+        set('XMP-exif:GPSAltitude', Math.abs(g.alt)); a.push(`-XMP-exif:GPSAltitudeRef#=${g.alt < 0 ? 1 : 0}`);
+      } else {
+        for (const t of ['GPS:GPSAltitude', 'GPS:GPSAltitudeRef', 'XMP-exif:GPSAltitude', 'XMP-exif:GPSAltitudeRef']) set(t, '');
+      }
+    }
+  }
+
+  if ('place' in e) {
+    const p = cur(item, 'place') || {};
+    set('XMP-iptcCore:Location', p.sublocation); set('XMP-photoshop:City', p.city);
+    set('XMP-photoshop:State', p.state); set('XMP-photoshop:Country', p.country);
+    set('XMP-iptcCore:CountryCode', p.countryCode);
+    if (iptc) {
+      set('IPTC:Sub-location', p.sublocation); set('IPTC:City', p.city); set('IPTC:Province-State', p.state);
+      set('IPTC:Country-PrimaryLocationName', p.country);
+      const cc = (p.countryCode || '').toUpperCase();
+      set('IPTC:Country-PrimaryLocationCode', ISO3[cc] || cc);
+    }
+  }
+
+  if ('faces' in e) {
+    // Same structures as digiKam: MWG regions (centre-based) and Microsoft Photo regions (top-left).
+    const named = (cur(item, 'faces') || []).filter(f => f.name);
+    const num = (v) => String(round6(v));
+    const esc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
+    if (!named.length) { set('XMP-mwg-rs:RegionInfo', ''); set('XMP-MP:RegionInfoMP', ''); }
+    else {
+      const W = item.meta && item.meta.width, H = item.meta && item.meta.height;
+      const dims = W && H ? `AppliedToDimensions={W=${W},H=${H},Unit=pixel},` : '';
+      const mwg = named.map(f => `{Area={X=${num(f.x + f.w / 2)},Y=${num(f.y + f.h / 2)},W=${num(f.w)},H=${num(f.h)},Unit=normalized},Name=${esc(f.name)},Type=Face}`);
+      a.push(`-XMP-mwg-rs:RegionInfo={${dims}RegionList=[${mwg.join(',')}]}`);
+      const mp = named.map(f => `{Rectangle=${esc(`${num(f.x)}, ${num(f.y)}, ${num(f.w)}, ${num(f.h)}`)},PersonDisplayName=${esc(f.name)}}`);
+      a.push(`-XMP-MP:RegionInfoMP={Regions=[${mp.join(',')}]}`);
+    }
+  }
+
+  // IPTC text in UTF-8 (accents), as digiKam does
+  if (iptc && a.some(x => x.startsWith('-IPTC:'))) a.push('-IPTC:CodedCharacterSet=UTF8');
+
+  // ExifTool argfile: one argument per line; C-style escapes for line breaks
+  return a.map(x => (/[\r\n\\]/.test(x) ? '#[CSTR]' + x.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/\r/g, '') : x));
+}
+
+// ---------------------------------------------------------------------------
+// Dates and time zones
+// ---------------------------------------------------------------------------
+function dtParts(s) {
+  const m = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(s || '');
+  return m ? m.slice(1).map(Number) : null;
+}
+function partsToMs(p) { return Date.UTC(p[0], p[1] - 1, p[2], p[3], p[4], p[5]); }
+function msToDt(ms) {
+  const d = new Date(ms), z = (n, l = 2) => String(n).padStart(l, '0');
+  return `${z(d.getUTCFullYear(), 4)}:${z(d.getUTCMonth() + 1)}:${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}`;
+}
+function offsetToMin(off) { const m = /^([+-])(\d{2}):(\d{2})$/.exec(off || ''); return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : null; }
+function minToOffset(min) { const s = min < 0 ? '-' : '+'; min = Math.abs(min); return `${s}${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`; }
+
+const dtfCache = new Map();
+function zoneOffsetAtInstant(zone, ms) {
+  if (zone.startsWith('fixed:')) return offsetToMin(zone.slice(6));
+  let f = dtfCache.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    dtfCache.set(zone, f);
+  }
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  const wall = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
+  return Math.round((wall - Math.floor(ms / 1000) * 1000) / 60000);
+}
+// Offset of `zone` for a local wall-clock time (handles summer/winter time)
+function zoneOffsetForLocal(zone, localMs) {
+  const o1 = zoneOffsetAtInstant(zone, localMs - 0);
+  const o2 = zoneOffsetAtInstant(zone, localMs - o1 * 60000);
+  if (o1 === o2) return o1;
+  const o3 = zoneOffsetAtInstant(zone, localMs - o2 * 60000);
+  return o3;
+}
+
+// ---------------------------------------------------------------------------
+// Renaming
+// ---------------------------------------------------------------------------
+function sanitizeName(s) { return s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, ''); }
+function baseName(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; }
+function extOf(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; }
+
+function renderPattern(pattern, item, counter = item.renameN) {
+  const needsDate = DATE_TOKEN_RE.test(pattern);
+  const p = dtParts(cur(item, 'date'));
+  if (needsDate && !p) return null;
+  const z = (n, l = 2) => String(n).padStart(l, '0');
+  const map = { nom: baseName(item.origName), titre: (cur(item, 'title') || '').slice(0, 60),
+    n: counter == null ? '' : String(counter) };
+  if (p) Object.assign(map, { AAAA: z(p[0], 4), YYYY: z(p[0], 4), AA: z(p[0] % 100), YY: z(p[0] % 100),
+    MM: z(p[1]), JJ: z(p[2]), DD: z(p[2]), hh: z(p[3]), HH: z(p[3]), mm: z(p[4]), ss: z(p[5]), SS: z(p[5]) });
+  const out = sanitizeName(pattern.replace(TOKEN_RE, (_, k) => map[k] ?? ''))
+    .replace(/[_\- ]+$/, '');
+  return out || null;
+}
+
+// Order used for the counter: shooting date, then file name
+function renameOrder(items) {
+  return [...items].sort((a, b) => (cur(a, 'date') || '9999').localeCompare(cur(b, 'date') || '9999')
+    || a.name.localeCompare(b.name, 'fr', { numeric: true }));
+}
+
+// Proposed new names for every item that has a rename pattern, without collisions
+function plannedNames() {
+  const plan = new Map();
+  const byDir = new Map();
+  for (const it of state.items) {
+    const k = it.dirKey; if (!byDir.has(k)) byDir.set(k, []); byDir.get(k).push(it);
+  }
+  for (const items of byDir.values()) {
+    const taken = new Set(items.filter(i => i.rename == null).map(i => i.name.toLowerCase()));
+    const renamed = items.filter(i => i.rename != null)
+      .sort((a, b) => (cur(a, 'date') || '').localeCompare(cur(b, 'date') || '') || a.name.localeCompare(b.name));
+    for (const it of renamed) {
+      const base = renderPattern(it.rename, it);
+      if (!base) { plan.set(it.id, it.name); taken.add(it.name.toLowerCase()); continue; }
+      const ext = extOf(it.name);
+      let cand = `${base}.${ext}`, n = 1;
+      while (taken.has(cand.toLowerCase())) cand = `${base}_${n++}.${ext}`;
+      taken.add(cand.toLowerCase());
+      plan.set(it.id, cand);
+    }
+  }
+  return plan;
+}
+
+// ---------------------------------------------------------------------------
+// DOM helpers
+// ---------------------------------------------------------------------------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
+  return el;
+}
+function toast(msg, kind = '') {
+  const t = h('div', { class: 'toast ' + kind, text: msg });
+  $('#toasts').append(t);
+  setTimeout(() => t.classList.add('out'), kind === 'error' ? 9000 : 4000);
+  setTimeout(() => t.remove(), kind === 'error' ? 9600 : 4600);
+}
+function fmtDate(dt, off) {
+  const p = dtParts(dt); if (!p) return '—';
+  const z = n => String(n).padStart(2, '0');
+  return `${z(p[2])}/${z(p[1])}/${p[0]} ${z(p[3])}:${z(p[4])}:${z(p[5])}${off ? ' ' + off : ''}`;
+}
+
+// ---------------------------------------------------------------------------
+// Opening a folder
+// ---------------------------------------------------------------------------
+async function openFolder() {
+  if (!window.showDirectoryPicker) {
+    toast('Ce navigateur ne permet pas d\'ouvrir un dossier. Utilisez Microsoft Edge ou Google Chrome.', 'error');
+    return;
+  }
+  if (dirtyCount() && !confirm('Des modifications ne sont pas enregistrées. Ouvrir un autre dossier quand même ?')) return;
+  let dir;
+  try { dir = await window.showDirectoryPicker({ mode: 'readwrite', id: 'photos' }); }
+  catch (e) { if (e.name !== 'AbortError') toast('Impossible d\'ouvrir le dossier : ' + e.message, 'error'); return; }
+  await loadFolder(dir);
+}
+
+async function loadFolder(dir) {
+  startEngines();
+  state.root = dir; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear();
+  $('#folder-name').textContent = dir.name;
+  const recursive = $('#opt-recursive').checked;
+  const found = [];
+  async function scan(d, rel) {
+    for await (const [name, handle] of d.entries()) {
+      if (handle.kind === 'directory') {
+        if (recursive && name !== BACKUP_DIR && !name.startsWith('.')) await scan(handle, rel ? `${rel}/${name}` : name);
+      } else {
+        const ext = extOf(name).toLowerCase();
+        if (EXTS.includes(ext)) found.push({ name, ext, handle, dir: d, rel });
+      }
+    }
+  }
+  setStatus('Lecture du dossier…');
+  await scan(dir, '');
+  for (const f of found) {
+    const it = { id: nextId++, name: f.name, origName: f.name, ext: f.ext, fileHandle: f.handle, dirHandle: f.dir,
+      rel: f.rel, dirKey: f.rel || '.', meta: null, edits: {}, rename: null, thumbUrl: null, thumbState: 0 };
+    state.items.push(it); state.byId.set(it.id, it);
+  }
+  renderGrid(); renderPanel(); updateSaveButton();
+  if (!state.items.length) { setStatus('Aucune photo dans ce dossier.'); return; }
+  await readAllMeta(state.items);
+}
+
+function setStatus(s) { $('#status').textContent = s || ''; }
+
+async function readAllMeta(items) {
+  state.loading = true;
+  setStatus('Chargement du moteur ExifTool…');
+  try { await etReady; }
+  catch (e) { toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'); state.loading = false; return; }
+  const CHUNK = 8;
+  for (let i = 0; i < items.length; i += CHUNK) {
+    const chunk = items.slice(i, i + CHUNK);
+    setStatus(`Lecture des métadonnées ${Math.min(i + CHUNK, items.length)} / ${items.length}…`);
+    const files = [];
+    for (const it of chunk) {
+      try { files.push({ key: it.id, ext: it.ext, file: await it.fileHandle.getFile() }); } catch (e) { /* file vanished */ }
+    }
+    let res = [];
+    try { res = await et.call({ type: 'read', files }); }
+    catch (e) { toast('Erreur de lecture : ' + e.message, 'error'); }
+    for (const r of res) {
+      const it = state.byId.get(r.key); if (!it) continue;
+      it.meta = parseMeta(r.meta);
+      it.meta.tags.forEach(t => addKnownTag(t));
+      if (it.thumbUrl && it.thumbState === 1) { /* keep */ }
+      updateCard(it);
+    }
+    if (chunk.some(it => state.selected.has(it.id))) renderPanel();
+  }
+  state.loading = false;
+  setStatus(`${state.items.length} photo${state.items.length > 1 ? 's' : ''}`);
+  if (state.sort === 'date') renderGrid();
+  renderPanel();
+}
+
+function addKnownTag(t) {
+  const parts = t.split('/');
+  for (let i = 1; i <= parts.length; i++) state.knownTags.add(parts.slice(0, i).join('/'));
+}
+
+// ---------------------------------------------------------------------------
+// Thumbnails
+// ---------------------------------------------------------------------------
+const thumbQueue = []; let thumbBusy = 0;
+const io = new IntersectionObserver((entries) => {
+  for (const en of entries) {
+    if (!en.isIntersecting) continue;
+    const it = state.byId.get(Number(en.target.dataset.id));
+    if (it && !it.thumbState) { it.thumbState = 1; thumbQueue.push(it); }
+  }
+  pumpThumbs();
+}, { rootMargin: '400px' });
+
+function pumpThumbs() {
+  while (thumbBusy < 2 && thumbQueue.length) {
+    const it = thumbQueue.shift();
+    thumbBusy++;
+    makeThumb(it).catch(() => { it.thumbState = 3; }).finally(() => { thumbBusy--; updateCard(it); pumpThumbs(); });
+  }
+}
+
+async function waitMeta(it) { while (!it.meta && state.loading) await new Promise(r => setTimeout(r, 200)); }
+
+async function makeThumb(it) {
+  const file = await it.fileHandle.getFile();
+  if (BROWSER_IMG.includes(it.ext)) {
+    const bmp = await createImageBitmap(file, { resizeWidth: 320, resizeQuality: 'medium' });
+    it.thumbUrl = await bitmapToUrl(bmp); it.thumbState = 2; return;
+  }
+  await waitMeta(it);
+  if (it.meta && it.meta.thumb) {
+    try {
+      const blob = new Blob([b64ToBytes(it.meta.thumb)], { type: 'image/jpeg' });
+      const bmp = await createImageBitmap(blob, { imageOrientation: 'none' });
+      it.thumbUrl = await bitmapToUrl(bmp, it.meta.orientation); it.thumbState = 2; return;
+    } catch (e) { /* fall through to full decode */ }
+  }
+  if (['heic', 'heif', 'hif'].includes(it.ext)) {
+    const blob = await heif.call({ file, maxSize: 320 });
+    it.thumbUrl = URL.createObjectURL(blob); it.thumbState = 2; return;
+  }
+  it.thumbState = 3;
+}
+
+async function bitmapToUrl(bmp, orientation = 1) {
+  const rot = orientation === 6 || orientation === 8 || orientation === 5 || orientation === 7;
+  const c = document.createElement('canvas');
+  c.width = rot ? bmp.height : bmp.width; c.height = rot ? bmp.width : bmp.height;
+  const g = c.getContext('2d');
+  switch (orientation) {
+    case 2: g.transform(-1, 0, 0, 1, bmp.width, 0); break;
+    case 3: g.transform(-1, 0, 0, -1, bmp.width, bmp.height); break;
+    case 4: g.transform(1, 0, 0, -1, 0, bmp.height); break;
+    case 5: g.transform(0, 1, 1, 0, 0, 0); break;
+    case 6: g.transform(0, 1, -1, 0, bmp.height, 0); break;
+    case 7: g.transform(0, -1, -1, 0, bmp.height, bmp.width); break;
+    case 8: g.transform(0, -1, 1, 0, 0, bmp.width); break;
+  }
+  g.drawImage(bmp, 0, 0); bmp.close();
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  return URL.createObjectURL(blob);
+}
+
+// ---------------------------------------------------------------------------
+// Grid
+// ---------------------------------------------------------------------------
+function visibleItems() {
+  const f = state.filter.trim().toLowerCase();
+  let list = state.items;
+  if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'tags') || []),
+    ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
+  list = [...list];
+  if (state.sort === 'date') list.sort((a, b) => (cur(a, 'date') || '9999').localeCompare(cur(b, 'date') || '9999') || a.name.localeCompare(b.name));
+  else list.sort((a, b) => (a.rel + '/' + a.name).localeCompare(b.rel + '/' + b.name, 'fr', { numeric: true }));
+  return list;
+}
+
+function renderGrid() {
+  const grid = $('#grid'); grid.textContent = '';
+  io.disconnect();
+  if (!state.items.length) {
+    grid.append(h('div', { class: 'empty' }, state.root ? 'Aucune photo prise en charge dans ce dossier.'
+      : h('div', {}, h('p', { class: 'big' }, 'Ouvrez un dossier de photos pour commencer.'),
+        h('p', {}, 'Les fichiers restent sur votre ordinateur : rien n\'est envoyé sur Internet.'))));
+    return;
+  }
+  const plan = plannedNames();
+  for (const it of visibleItems()) {
+    const card = h('div', { class: 'card', 'data-id': it.id, tabindex: 0, onclick: (e) => onCardClick(e, it) });
+    fillCard(card, it, plan);
+    grid.append(card); io.observe(card);
+  }
+}
+
+function fillCard(card, it, plan = plannedNames()) {
+  card.textContent = '';
+  card.classList.toggle('sel', state.selected.has(it.id));
+  card.classList.toggle('dirty', isDirty(it));
+  const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' })
+    : h('div', { class: 'ph' }, it.thumbState === 3 ? 'Aperçu indisponible' : '…');
+  const newName = it.rename != null ? plan.get(it.id) : null;
+  const tags = cur(it, 'tags') || [];
+  card.append(
+    h('div', { class: 'thumb' }, img, isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
+      cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null),
+    h('div', { class: 'cap' },
+      h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name),
+      newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null,
+      h('div', { class: 'dt' }, it.meta ? fmtDate(cur(it, 'date'), cur(it, 'offset')) : 'lecture…'),
+      cur(it, 'title') ? h('div', { class: 'tt' }, cur(it, 'title')) : null,
+      tags.length ? h('div', { class: 'tg' }, tags.map(t => t.split('/').pop()).join(' · ')) : null));
+}
+
+function updateCard(it) {
+  const card = $(`.card[data-id="${it.id}"]`);
+  if (card) fillCard(card, it);
+}
+function refreshCards(items) { const plan = plannedNames(); for (const it of items) { const c = $(`.card[data-id="${it.id}"]`); if (c) fillCard(c, it, plan); } }
+
+function onCardClick(e, it) {
+  const list = visibleItems();
+  if (e.shiftKey && state.anchor != null) {
+    const a = list.findIndex(x => x.id === state.anchor), b = list.findIndex(x => x.id === it.id);
+    if (!(e.ctrlKey || e.metaKey)) state.selected.clear();
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.selected.add(list[i].id);
+  } else if (e.ctrlKey || e.metaKey) {
+    state.selected.has(it.id) ? state.selected.delete(it.id) : state.selected.add(it.id);
+    state.anchor = it.id;
+  } else {
+    state.selected.clear(); state.selected.add(it.id); state.anchor = it.id;
+  }
+  $$('.card').forEach(c => c.classList.toggle('sel', state.selected.has(Number(c.dataset.id))));
+  renderPanel();
+}
+
+function selectAll() {
+  for (const it of visibleItems()) state.selected.add(it.id);
+  $$('.card').forEach(c => c.classList.toggle('sel', state.selected.has(Number(c.dataset.id))));
+  renderPanel();
+}
+
+// ---------------------------------------------------------------------------
+// Edit panel
+// ---------------------------------------------------------------------------
+function common(items, f) {
+  const vals = items.map(it => JSON.stringify(cur(it, f) ?? null));
+  return vals.every(v => v === vals[0]) ? { same: true, value: cur(items[0], f) } : { same: false };
+}
+
+let previewToken = 0;
+function renderPanel() {
+  const panel = $('#panel');
+  const items = sel();
+  if (map) { map.remove(); map = null; mapMarkers = []; tempMarker = null; }
+  const keepScroll = panel.scrollTop;
+  panel.textContent = '';
+  if (!items.length) {
+    panel.append(h('div', { class: 'hint' },
+      h('p', {}, 'Sélectionnez une ou plusieurs photos.'),
+      h('p', { class: 'small' }, 'Clic : une photo · Ctrl+clic : ajouter · Maj+clic : plage · Ctrl+A : tout.'),
+      h('p', { class: 'small' }, 'Les modifications restent en attente jusqu\'au bouton « Enregistrer ».')));
+    return;
+  }
+  const multi = items.length > 1;
+  const notLoaded = items.some(i => !i.meta);
+
+  // Preview / info
+  const pv = h('div', { class: 'preview' });
+  if (!multi) {
+    const it = items[0];
+    pv.append(h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
+      it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' }) : h('div', { class: 'ph' }, '…'),
+      faceLayer(it))));
+    const info = [it.rel ? it.rel + '/' + it.name : it.name];
+    if (it.meta && it.meta.camera) info.push(it.meta.camera);
+    if (it.meta && it.meta.width) info.push(`${it.meta.width} × ${it.meta.height}`);
+    pv.append(h('div', { class: 'pinfo' }, info.join(' · ')));
+    loadBigPreview(it, pv);
+  } else {
+    pv.append(h('div', { class: 'pinfo strong' }, `${items.length} photos sélectionnées`));
+  }
+  panel.append(pv);
+  if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
+
+  panel.append(multi ? sectionPeopleMulti(items) : sectionPeople(items[0]));
+  panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionTags(items),
+    sectionPlace(items), sectionRename(items));
+  const sameSel = panel.dataset.sel === items.map(i => i.id).join(',');
+  panel.dataset.sel = items.map(i => i.id).join(',');
+
+  if (items.some(isDirty)) {
+    panel.append(h('div', { class: 'row end' },
+      h('button', { class: 'ghost', onclick: () => { for (const it of items) { it.edits = {}; it.rename = null; } afterEdit(items); } },
+        multi ? 'Annuler les modifications de la sélection' : 'Annuler les modifications de cette photo')));
+  }
+  panel.scrollTop = sameSel ? keepScroll : 0;
+}
+
+// Large preview (cached per photo): the browser shows JPEG/PNG/WebP itself, HEIC is decoded by libheif.
+function bigPreviewUrl(it) {
+  if (!it.bigUrl) {
+    it.bigUrl = (async () => {
+      const file = await it.fileHandle.getFile();
+      if (BROWSER_IMG.includes(it.ext)) return URL.createObjectURL(file);
+      if (['heic', 'heif', 'hif'].includes(it.ext)) return URL.createObjectURL(await heif.call({ file, maxSize: 1600 }));
+      throw new Error('Aperçu indisponible');
+    })();
+    it.bigUrl.catch(() => { it.bigUrl = null; });
+  }
+  return it.bigUrl;
+}
+
+async function loadBigPreview(it, pv) {
+  const token = ++previewToken;
+  try {
+    const url = await bigPreviewUrl(it);
+    if (token !== previewToken) return;
+    const wrap = $('.fwrap', pv); if (!wrap) return;
+    const old = $('img, .ph', wrap);
+    const img = h('img', { src: url, alt: '' });
+    if (old) old.replaceWith(img); else wrap.prepend(img);
+  } catch (e) { /* keep the thumbnail */ }
+}
+
+function section(title, ...kids) { return h('section', {}, h('h3', {}, title), ...kids); }
+function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'valeurs différentes'); }
+
+function afterEdit(items) {
+  refreshCards(state.items.filter(i => i.rename != null || items.includes(i)));
+  renderPanel(); updateSaveButton(); if (map) refreshMapMarkers();
+}
+
+// --- Date
+function sectionDate(items) {
+  const c = common(items, 'date');
+  const z = n => String(n).padStart(2, '0');
+  const p = c.same ? dtParts(c.value) : null;
+  const input = h('input', { type: 'datetime-local', step: 1,
+    value: p ? `${p[0]}-${z(p[1])}-${z(p[2])}T${z(p[3])}:${z(p[4])}:${z(p[5])}` : '' });
+  const sign = h('select', {}, h('option', { value: '1' }, '+'), h('option', { value: '-1' }, '−'));
+  const dd = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
+  const hh = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
+  const mm = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
+  const ss = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
+  const applyDate = () => {
+    const v = input.value; if (!v) return toast('Indiquez une date.', 'error');
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(v);
+    const dt = `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6] || '00'}`;
+    for (const it of items) setEdit(it, 'date', dt);
+    afterEdit(items);
+  };
+  const applyShift = () => {
+    const delta = Number(sign.value) * (((+dd.value || 0) * 24 + (+hh.value || 0)) * 3600 + (+mm.value || 0) * 60 + (+ss.value || 0)) * 1000;
+    if (!delta) return;
+    let skipped = 0;
+    for (const it of items) {
+      const pp = dtParts(cur(it, 'date')); if (!pp) { skipped++; continue; }
+      setEdit(it, 'date', msToDt(partsToMs(pp) + delta));
+    }
+    if (skipped) toast(`${skipped} photo(s) sans date n'ont pas été décalées.`);
+    afterEdit(items);
+  };
+  return section('Date et heure de prise de vue',
+    h('div', { class: 'row' }, input, h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
+    h('div', { class: 'row wrap' }, h('span', { class: 'lbl' }, 'Décaler de'), sign, dd, 'j', hh, 'h', mm, 'min', ss, 's',
+      h('button', { onclick: applyShift }, 'Décaler')));
+}
+function multi(items) { return items.length > 1; }
+
+// --- Time zone
+function zoneOptions() {
+  const frag = [];
+  frag.push(h('option', { value: '' }, '— Choisir un fuseau —'));
+  const now = Date.now();
+  const lab = z => `${z.replace(/_/g, ' ')} (UTC${minToOffset(zoneOffsetAtInstant(z, now))} aujourd'hui)`;
+  frag.push(h('optgroup', { label: 'Fréquents' }, FAVORITE_ZONES.map(z => h('option', { value: z }, lab(z)))));
+  const fixed = [];
+  for (let m = -12 * 60; m <= 14 * 60; m += 30) fixed.push(h('option', { value: 'fixed:' + minToOffset(m) }, 'UTC' + minToOffset(m)));
+  for (const m of [345, 525, 765, -570]) fixed.push(h('option', { value: 'fixed:' + minToOffset(m) }, 'UTC' + minToOffset(m)));
+  frag.push(h('optgroup', { label: 'Décalage fixe (sans heure d\'été)' }, fixed));
+  let all = [];
+  try { all = Intl.supportedValuesOf('timeZone'); } catch { all = []; }
+  frag.push(h('optgroup', { label: 'Tous les fuseaux' }, all.filter(z => !FAVORITE_ZONES.includes(z)).map(z => h('option', { value: z }, z.replace(/_/g, ' ')))));
+  return frag;
+}
+let lastZone = '', lastSrcZone = '';
+function setZone(select, z) {
+  if (!z) { select.value = ''; return; }
+  select.value = z;
+  if (select.value !== z) { select.append(h('option', { value: z }, z.replace(/_/g, ' '))); select.value = z; }
+}
+function sectionZone(items) {
+  const c = common(items, 'offset');
+  const curTxt = c.same ? (c.value ? 'UTC' + c.value : 'aucun fuseau enregistré') : 'différents selon les photos';
+  const zone = h('select', { class: 'grow' }, zoneOptions()); setZone(zone, lastZone);
+  const src = h('select', { class: 'grow' }, zoneOptions()); setZone(src, lastSrcZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const keep = h('input', { type: 'radio', name: 'tzmode', value: 'keep', checked: true });
+  const conv = h('input', { type: 'radio', name: 'tzmode', value: 'conv' });
+  const srcRow = h('div', { class: 'row sub hidden' }, h('span', { class: 'lbl' }, 'Si une photo n\'a pas de fuseau, heure d\'origine en'), src);
+  const toggle = () => srcRow.classList.toggle('hidden', !conv.checked);
+  keep.onchange = conv.onchange = toggle;
+  const apply = () => {
+    const z = zone.value; if (!z) return toast('Choisissez un fuseau.', 'error');
+    lastZone = z; lastSrcZone = src.value;
+    let skipped = 0;
+    for (const it of items) {
+      const pp = dtParts(cur(it, 'date')); if (!pp) { skipped++; continue; }
+      const local = partsToMs(pp);
+      if (keep.checked) {
+        setEdit(it, 'offset', minToOffset(zoneOffsetForLocal(z, local)));
+      } else {
+        let fromMin = offsetToMin(cur(it, 'offset'));
+        if (fromMin == null) { if (!src.value) { skipped++; continue; } fromMin = zoneOffsetForLocal(src.value, local); }
+        const instant = local - fromMin * 60000;
+        const toMin = zoneOffsetAtInstant(z, instant);
+        setEdit(it, 'date', msToDt(instant + toMin * 60000));
+        setEdit(it, 'offset', minToOffset(toMin));
+      }
+    }
+    if (skipped) toast(`${skipped} photo(s) sans date ignorée(s) : renseignez d'abord la date.`);
+    afterEdit(items);
+  };
+  const fromGps = async () => {
+    const withGps = items.filter(it => cur(it, 'gps'));
+    if (!withGps.length) return toast('Aucune photo sélectionnée n\'a de coordonnées GPS.', 'error');
+    const g = cur(withGps[0], 'gps');
+    try {
+      const r = await et.call({ type: 'geoReverse', lat: g.lat, lon: g.lon });
+      if (r && r.GeolocationTimeZone) { setZone(zone, r.GeolocationTimeZone); lastZone = zone.value; toast(`Fuseau proposé : ${r.GeolocationTimeZone} (${r.GeolocationCity || ''}). Cliquez sur « Appliquer le fuseau ».`); }
+      else toast('Fuseau introuvable pour ces coordonnées.', 'error');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  return section('Fuseau horaire',
+    h('div', { class: 'small' }, 'Actuel : ', h('b', {}, curTxt)),
+    h('div', { class: 'row' }, zone, h('button', { class: 'ghost', onclick: fromGps, title: 'Proposer le fuseau du lieu GPS' }, 'D\'après le GPS')),
+    h('label', { class: 'radio' }, keep, ' L\'heure affichée est la bonne heure locale : enregistrer seulement le fuseau'),
+    h('label', { class: 'radio' }, conv, ' Garder le même instant et recalculer l\'heure locale dans ce fuseau'),
+    srcRow,
+    h('div', { class: 'row' }, h('button', { onclick: apply }, 'Appliquer le fuseau')),
+    h('div', { class: 'small muted' }, 'Le décalage tient compte de l\'heure d\'été à la date de chaque photo. Il est écrit dans les champs EXIF OffsetTime et dans toutes les dates XMP.'));
+}
+
+// --- Title & caption
+function sectionText(items) {
+  const ct = common(items, 'title'), cd = common(items, 'desc');
+  const title = h('input', { type: 'text', value: ct.same ? (ct.value || '') : '', placeholder: ct.same ? 'Titre' : '(valeurs différentes — taper pour remplacer)' });
+  const desc = h('textarea', { rows: 3, placeholder: cd.same ? 'Légende / description' : '(valeurs différentes — taper pour remplacer)' });
+  desc.value = cd.same ? (cd.value || '') : '';
+  title.addEventListener('change', () => { for (const it of items) setEdit(it, 'title', title.value.trim()); afterEdit(items); });
+  desc.addEventListener('change', () => { for (const it of items) setEdit(it, 'desc', desc.value.trim()); afterEdit(items); });
+  return section('Titre et légende', h('label', { class: 'fl' }, 'Titre', title), h('label', { class: 'fl' }, 'Légende', desc));
+}
+
+// --- Keywords
+function sectionTags(items) {
+  const counts = new Map();
+  for (const it of items) for (const t of (cur(it, 'tags') || [])) counts.set(t, (counts.get(t) || 0) + 1);
+  const chips = h('div', { class: 'chips' });
+  const sorted = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'fr'));
+  for (const [t, n] of sorted) {
+    const partial = n < items.length;
+    chips.append(h('span', { class: 'chip' + (partial ? ' partial' : ''), title: partial ? `Présent sur ${n} photo(s) sur ${items.length} — cliquer pour l'ajouter à toutes` : t,
+      onclick: partial ? () => addTags(items, [t]) : null },
+      t.includes('/') ? h('span', { class: 'par' }, t.slice(0, t.lastIndexOf('/') + 1)) : null, t.split('/').pop(),
+      partial ? h('span', { class: 'cnt' }, ` ${n}/${items.length}`) : null,
+      h('button', { class: 'x', title: 'Retirer', onclick: (e) => { e.stopPropagation(); removeTag(items, t); } }, '×')));
+  }
+  if (!sorted.length) chips.append(h('span', { class: 'muted small' }, 'Aucun mot-clé'));
+  const dl = h('datalist', { id: 'dl-tags' }, [...state.knownTags].sort((a, b) => a.localeCompare(b, 'fr')).map(t => h('option', { value: t })));
+  const input = h('input', { type: 'text', list: 'dl-tags', placeholder: 'Ex. : Lieux/France/Paris (Entrée pour ajouter)', class: 'grow' });
+  const add = () => {
+    const tags = input.value.split(';').map(s => s.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
+    if (!tags.length) return;
+    addTags(items, tags); input.value = '';
+    setTimeout(() => { const i = $('#panel section.tags input'); if (i) i.focus(); }, 0);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  const sec = section('Mots-clés', chips, h('div', { class: 'row' }, input, h('button', { onclick: add }, 'Ajouter')), dl,
+    h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Écrits comme digiKam : TagsList, lr:hierarchicalSubject, dc:subject (chemin complet) et IPTC Keywords (JPEG).'));
+  sec.classList.add('tags');
+  return sec;
+}
+function addTags(items, tags) {
+  for (const it of items) {
+    const list = [...(cur(it, 'tags') || [])];
+    for (const t of tags) if (!list.includes(t)) list.push(t);
+    setEdit(it, 'tags', list);
+  }
+  tags.forEach(addKnownTag);
+  afterEdit(items);
+}
+function removeTag(items, t) {
+  for (const it of items) setEdit(it, 'tags', (cur(it, 'tags') || []).filter(x => x !== t));
+  afterEdit(items);
+}
+
+// --- Location
+let map = null, mapMarkers = [], tempMarker = null;
+function sectionPlace(items) {
+  const cg = common(items, 'gps'), cp = common(items, 'place');
+  const g = cg.same ? cg.value : null;
+  const p = cp.same ? (cp.value || {}) : {};
+  const mk = (ph, v, cls = '') => h('input', { type: 'text', placeholder: ph, value: v ?? '', class: cls });
+  const lat = mk(cg.same ? 'Latitude' : '(différentes)', g ? g.lat : '', 'num');
+  const lon = mk(cg.same ? 'Longitude' : '(différentes)', g ? g.lon : '', 'num');
+  const alt = mk('Altitude (m)', g && g.alt != null ? g.alt : '', 'num');
+  const fields = {
+    sublocation: mk(cp.same ? 'Lieu précis (bâtiment, quartier)' : '(différents)', p.sublocation),
+    city: mk(cp.same ? 'Ville' : '(différentes)', p.city),
+    state: mk(cp.same ? 'Région / État' : '(différentes)', p.state),
+    country: mk(cp.same ? 'Pays' : '(différents)', p.country),
+    countryCode: mk(cp.same ? 'Code pays (FR, US…)' : '(différents)', p.countryCode),
+  };
+  const gpsDirty = () => { lat.dataset.d = '1'; };
+  for (const el of [lat, lon, alt]) el.addEventListener('input', gpsDirty);
+  for (const el of Object.values(fields)) el.addEventListener('input', () => { el.dataset.d = '1'; });
+  lat.addEventListener('paste', (e) => {
+    const t = (e.clipboardData || window.clipboardData).getData('text');
+    const m = /(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)/.exec(t);
+    if (m) { e.preventDefault(); lat.value = m[1].replace(',', '.'); lon.value = m[2].replace(',', '.'); gpsDirty(); moveTemp(); }
+  });
+  const readGps = () => {
+    const la = parseFloat(String(lat.value).replace(',', '.')), lo = parseFloat(String(lon.value).replace(',', '.'));
+    if (!isFinite(la) || !isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) return null;
+    const al = String(alt.value).trim() === '' ? null : parseFloat(String(alt.value).replace(',', '.'));
+    return { lat: round6(la), lon: round6(lo), alt: al != null && isFinite(al) ? al : null };
+  };
+  const moveTemp = () => { const gg = readGps(); if (gg && map) { setTemp(gg.lat, gg.lon); map.setView([gg.lat, gg.lon], Math.max(map.getZoom(), 12), { animate: false }); } };
+  lat.addEventListener('change', moveTemp); lon.addEventListener('change', moveTemp);
+
+  const apply = () => {
+    let changed = false;
+    if (lat.dataset.d) {
+      const gg = readGps();
+      if (!gg) return toast('Coordonnées invalides (latitude −90 à 90, longitude −180 à 180).', 'error');
+      for (const it of items) setEdit(it, 'gps', gg); changed = true;
+    }
+    const dirtyKeys = Object.entries(fields).filter(([, el]) => el.dataset.d).map(([k]) => k);
+    if (dirtyKeys.length) {
+      for (const it of items) {
+        const pl = { sublocation: '', city: '', state: '', country: '', countryCode: '', ...(cur(it, 'place') || {}) };
+        for (const k of dirtyKeys) pl[k] = fields[k].value.trim();
+        setEdit(it, 'place', pl);
+      }
+      changed = true;
+    }
+    if (!changed) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
+    afterEdit(items);
+  };
+  const clearGps = () => { for (const it of items) setEdit(it, 'gps', null); afterEdit(items); };
+  const reverse = async () => {
+    const gg = readGps(); if (!gg) return toast('Indiquez d\'abord des coordonnées.', 'error');
+    try {
+      const r = await et.call({ type: 'geoReverse', lat: gg.lat, lon: gg.lon });
+      if (!r || !r.GeolocationCity) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
+      fillPlace({ city: r.GeolocationCity, state: r.GeolocationRegion, country: r.GeolocationCountry, countryCode: r.GeolocationCountryCode });
+      toast(`Ville la plus proche : ${r.GeolocationCity} (${r.GeolocationDistance} km). Vérifiez puis cliquez sur « Appliquer ».`);
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const fillPlace = (o) => { for (const [k, v] of Object.entries(o)) if (fields[k] && v != null) { fields[k].value = v; fields[k].dataset.d = '1'; } };
+
+  // Offline place search (ExifTool geolocation database, cities > 2000 inhabitants)
+  const q = h('input', { type: 'search', placeholder: 'Rechercher une ville (ex. : Paris ou Paris,FR)', class: 'grow' });
+  const results = h('div', { class: 'results' });
+  const search = async () => {
+    const query = q.value.trim(); if (!query) return;
+    results.textContent = 'Recherche…';
+    try {
+      const list = await et.call({ type: 'geoSearch', query });
+      results.textContent = '';
+      if (!list.length) { results.textContent = 'Aucun résultat.'; return; }
+      for (const r of list) {
+        results.append(h('button', { class: 'res', onclick: () => {
+          lat.value = r.lat; lon.value = r.lon; alt.value = ''; gpsDirty();
+          fillPlace({ city: r.city, state: r.region, country: r.country, countryCode: r.countryCode });
+          lastZone = r.timeZone;
+          results.textContent = '';
+          results.append(h('div', { class: 'small' }, `${r.city} sélectionné. Fuseau du lieu : ${r.timeZone}. Cliquez sur « Appliquer la localisation ».`));
+          moveTemp();
+        } }, h('b', {}, r.city), ` — ${[r.region, r.country].filter(Boolean).join(', ')}`));
+      }
+    } catch (e) { results.textContent = 'Erreur : ' + e.message; }
+  };
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+
+  const mapBox = h('div', { id: 'map' });
+  const sec = section('Localisation',
+    h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
+    mapBox,
+    h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
+      : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
+    h('div', { class: 'grid3' }, lat, lon, alt),
+    h('div', { class: 'grid2' }, fields.sublocation, fields.city, fields.state, fields.country, fields.countryCode),
+    h('div', { class: 'row wrap' }, h('button', { onclick: apply }, 'Appliquer la localisation'),
+      h('button', { class: 'ghost', onclick: reverse }, 'Noms d\'après le GPS'),
+      h('button', { class: 'ghost danger', onclick: clearGps }, 'Supprimer le GPS')));
+  setTimeout(() => initMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); }), 0);
+  return sec;
+}
+
+function initMap(box, items, onPick) {
+  if (!window.L) { box.classList.add('hidden'); return; }
+  if (map) { map.remove(); map = null; }
+  map = L.map(box, { zoomControl: true, attributionControl: true }).setView([20, 0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19,
+    attribution: '© OpenStreetMap' }).addTo(map);
+  map.on('click', (e) => { const la = round6(e.latlng.lat), lo = round6(e.latlng.lng); setTemp(la, lo); onPick(la, lo); });
+  tempMarker = null;
+  refreshMapMarkers(items);
+}
+function setTemp(la, lo) {
+  if (!map) return;
+  if (tempMarker) tempMarker.setLatLng([la, lo]);
+  else tempMarker = L.circleMarker([la, lo], { radius: 9, color: '#c2410c', weight: 3, fillOpacity: 0.3 }).addTo(map);
+}
+function refreshMapMarkers(items = sel()) {
+  if (!map) return;
+  mapMarkers.forEach(m => m.remove()); mapMarkers = [];
+  const pts = [];
+  for (const it of items) { const g = cur(it, 'gps'); if (g) { pts.push([g.lat, g.lon]); mapMarkers.push(L.circleMarker([g.lat, g.lon], { radius: 6, color: '#1d4ed8', weight: 2, fillOpacity: 0.7 }).bindTooltip(it.name).addTo(map)); } }
+  if (pts.length === 1) map.setView(pts[0], 13, { animate: false });
+  else if (pts.length > 1) map.fitBounds(pts, { padding: [20, 20], maxZoom: 14, animate: false });
+}
+
+// --- Rename
+let lastPattern = RENAME_PRESETS[0][0], lastStart = 1;
+function sectionRename(items) {
+  const input = h('input', { type: 'text', value: lastPattern, class: 'grow mono', spellcheck: 'false' });
+  const presets = h('select', {}, h('option', { value: '' }, 'Exemples…'),
+    RENAME_PRESETS.map(([p, ex]) => h('option', { value: p }, ex)));
+  const start = h('input', { type: 'number', min: 0, step: 1, value: lastStart, class: 'n' });
+  const startRow = h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Le compteur [n] commence à'), start,
+    h('span', { class: 'small muted' }, '(+1 par photo, sans zéro devant)'));
+  const preview = h('div', { class: 'small mono prev' });
+  const insert = (tok) => {
+    const st = input.selectionStart ?? input.value.length, en = input.selectionEnd ?? st;
+    input.value = input.value.slice(0, st) + tok + input.value.slice(en);
+    input.focus(); input.setSelectionRange(st + tok.length, st + tok.length); upd();
+  };
+  const tokens = h('div', { class: 'tokens' }, RENAME_TOKENS.map(([t, label]) =>
+    h('button', { class: 'tok', title: t, onclick: () => insert(t) }, label)));
+  const upd = () => {
+    lastPattern = input.value; lastStart = Math.max(0, parseInt(start.value, 10) || 0);
+    startRow.classList.toggle('hidden', !/\[n\]/.test(input.value));
+    const order = renameOrder(items).slice(0, 3);
+    const lines = order.map((it, i) => {
+      const r = renderPattern(input.value, it, lastStart + i);
+      return r ? `${it.name} → ${r}.${extOf(it.name)}` : `${it.name} → (pas de date, non renommée)`;
+    });
+    if (items.length > 3) lines.push('…');
+    preview.textContent = lines.join('\n');
+  };
+  presets.onchange = () => { if (presets.value) { input.value = presets.value; presets.value = ''; upd(); } };
+  input.addEventListener('input', upd); start.addEventListener('input', upd); upd();
+  const pending = items.filter(i => i.rename != null).length;
+  const apply = () => {
+    const pat = input.value;
+    if (!DATE_TOKEN_RE.test(pat) && !/\[n\]/.test(pat) && items.length > 1)
+      return toast('Ajoutez un élément de date ou le compteur [n], sinon toutes les photos auraient le même nom.', 'error');
+    if (!sanitizeName(pat.replace(TOKEN_RE, 'x'))) return toast('Le modèle est vide.', 'error');
+    let noDate = 0, n = lastStart;
+    for (const it of renameOrder(items)) {
+      if (DATE_TOKEN_RE.test(pat) && !dtParts(cur(it, 'date'))) { noDate++; it.rename = null; continue; }
+      it.rename = pat; it.renameN = n++;
+    }
+    if (noDate) toast(`${noDate} photo(s) sans date ne seront pas renommées.`);
+    afterEdit(items);
+  };
+  return section('Renommer',
+    h('div', { class: 'row' }, input), tokens, h('div', { class: 'row' }, presets), startRow, preview,
+    h('div', { class: 'small muted' }, 'Tapez votre propre texte autour des éléments, ou cliquez sur un élément pour l\'insérer. Les noms ne changent qu\'à l\'enregistrement ; l\'extension est conservée. Le compteur suit l\'ordre des dates de prise de vue.'),
+    h('div', { class: 'row wrap' }, h('button', { onclick: apply }, items.length > 1 ? 'Renommer la sélection' : 'Renommer cette photo'),
+      pending ? h('button', { class: 'ghost', onclick: () => { items.forEach(i => { i.rename = null; i.renameN = null; }); afterEdit(items); } }, 'Ne pas renommer') : null),
+    pending ? h('div', { class: 'small' }, `${pending} photo(s) seront renommées à l'enregistrement (aperçu sous chaque vignette).`) : null);
+}
+
+// ---------------------------------------------------------------------------
+// People: face regions, person keywords, detection and recognition
+// ---------------------------------------------------------------------------
+function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
+function peopleRoot() { return lsGet('pm.peopleRoot', 'Personnes') || 'Personnes'; }
+function personTag(name) { return `${peopleRoot()}/${name}`; }
+
+const faceUi = { draw: false, sel: -1, itemId: null };
+
+// Orientation: JPEG/PNG/WebP are shown rotated by the browser according to EXIF Orientation;
+// HEIC is shown as decoded by libheif (its own rotation box), so no EXIF rotation applies.
+function dispOrient(it) { return BROWSER_IMG.includes(it.ext) && it.meta ? (it.meta.orientation || 1) : 1; }
+function storedToDisp(o, x, y) {
+  switch (o) { case 2: return [1 - x, y]; case 3: return [1 - x, 1 - y]; case 4: return [x, 1 - y];
+    case 5: return [y, x]; case 6: return [1 - y, x]; case 7: return [1 - y, 1 - x]; case 8: return [y, 1 - x]; default: return [x, y]; }
+}
+function dispToStored(o, u, v) {
+  switch (o) { case 2: return [1 - u, v]; case 3: return [1 - u, 1 - v]; case 4: return [u, 1 - v];
+    case 5: return [v, u]; case 6: return [v, 1 - u]; case 7: return [1 - v, 1 - u]; case 8: return [1 - v, u]; default: return [u, v]; }
+}
+function mapRect(fn, o, r) {
+  const [x1, y1] = fn(o, r.x, r.y), [x2, y2] = fn(o, r.x + r.w, r.y + r.h);
+  return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+}
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+function clampRect(r) { const x = clamp01(r.x), y = clamp01(r.y); return { x, y, w: clamp01(r.x + r.w) - x, h: clamp01(r.y + r.h) - y }; }
+function iou(a, b) {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y), x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+  const i = Math.max(0, x2 - x) * Math.max(0, y2 - y);
+  return i / (a.w * a.h + b.w * b.h - i || 1);
+}
+
+function knownPeople() {
+  const set = new Set(Object.keys(faceLib()));
+  const root = peopleRoot() + '/';
+  for (const t of state.knownTags) if (t.startsWith(root) && t.length > root.length) set.add(t.slice(root.length));
+  for (const it of state.items) for (const f of (cur(it, 'faces') || [])) if (f.name) set.add(f.name);
+  return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
+}
+
+function setFaces(it, faces) {
+  const before = new Set((cur(it, 'faces') || []).filter(f => f.name).map(f => f.name));
+  const clean = faces.map(f => {
+    const extra = {}; if (f.desc) extra.desc = f.desc; if (f.suggest && !f.name) extra.suggest = f.suggest;
+    return faceObj(f.name, f.x, f.y, f.w, f.h, extra);
+  });
+  const after = new Set(clean.filter(f => f.name).map(f => f.name));
+  setEdit(it, 'faces', clean);
+  // Like digiKam: naming a face assigns the person keyword, removing the last region removes it.
+  let tags = [...(cur(it, 'tags') || [])];
+  for (const n of before) if (!after.has(n)) tags = tags.filter(t => t !== personTag(n));
+  for (const n of after) if (!tags.includes(personTag(n))) { tags.push(personTag(n)); addKnownTag(personTag(n)); }
+  setEdit(it, 'tags', tags);
+}
+
+function faceLayer(it) {
+  const layer = h('div', { class: 'faces' + (faceUi.draw && faceUi.itemId === it.id ? ' draw' : '') });
+  const o = dispOrient(it);
+  (cur(it, 'faces') || []).forEach((f, i) => {
+    const r = mapRect(storedToDisp, o, f);
+    const label = f.name || (f.suggest ? `${f.suggest} ?` : '?');
+    const box = h('div', { class: 'face' + (f.name ? '' : ' unnamed') + (faceUi.itemId === it.id && faceUi.sel === i ? ' sel' : ''),
+      style: `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`,
+      title: label, onclick: (e) => { e.stopPropagation(); selectFace(it, i); } }, h('span', {}, label));
+    layer.append(box);
+  });
+  // Drawing a new region
+  let start = null, tmp = null;
+  layer.addEventListener('pointerdown', (e) => {
+    if (!(faceUi.draw && faceUi.itemId === it.id) || e.button !== 0) return;
+    const rc = layer.getBoundingClientRect();
+    start = [(e.clientX - rc.left) / rc.width, (e.clientY - rc.top) / rc.height];
+    tmp = h('div', { class: 'face drawing' }); layer.append(tmp);
+    layer.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  layer.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const rc = layer.getBoundingClientRect();
+    const u = clamp01((e.clientX - rc.left) / rc.width), v = clamp01((e.clientY - rc.top) / rc.height);
+    Object.assign(tmp.style, { left: Math.min(u, start[0]) * 100 + '%', top: Math.min(v, start[1]) * 100 + '%',
+      width: Math.abs(u - start[0]) * 100 + '%', height: Math.abs(v - start[1]) * 100 + '%' });
+  });
+  layer.addEventListener('pointerup', (e) => {
+    if (!start) return;
+    const rc = layer.getBoundingClientRect();
+    const u = clamp01((e.clientX - rc.left) / rc.width), v = clamp01((e.clientY - rc.top) / rc.height);
+    const d = { x: Math.min(u, start[0]), y: Math.min(v, start[1]), w: Math.abs(u - start[0]), h: Math.abs(v - start[1]) };
+    start = null; tmp.remove();
+    if (d.w < 0.01 || d.h < 0.01) return;
+    const faces = [...(cur(it, 'faces') || [])];
+    faces.push({ name: '', ...clampRect(mapRect(dispToStored, dispOrient(it), d)) });
+    faceUi.draw = false; faceUi.sel = faces.length - 1; faceUi.itemId = it.id;
+    setFaces(it, faces); afterEdit([it]);
+    focusFaceInput();
+  });
+  return layer;
+}
+
+function selectFace(it, i) {
+  faceUi.itemId = it.id; faceUi.sel = i;
+  $$('.faces .face').forEach((b, j) => b.classList.toggle('sel', j === i));
+  $$('#panel .facerow').forEach((r, j) => r.classList.toggle('sel', j === i));
+  focusFaceInput();
+}
+function focusFaceInput() {
+  setTimeout(() => { const inp = $(`#panel .facerow[data-i="${faceUi.sel}"] input`); if (inp) { inp.focus(); inp.select(); } }, 0);
+}
+
+function setFaceName(it, i, name) {
+  const faces = (cur(it, 'faces') || []).map(f => ({ ...f }));
+  if (!faces[i]) return;
+  name = name.trim().replace(/\//g, '-');
+  faces[i].name = name;
+  if (name && faces[i].desc) learnFace(name, faces[i].desc);
+  setFaces(it, faces); afterEdit([it]);
+}
+function removeFace(it, i) {
+  const faces = (cur(it, 'faces') || []).filter((_, j) => j !== i);
+  faceUi.sel = -1; setFaces(it, faces); afterEdit([it]);
+}
+
+function sectionPeople(it) {
+  const faces = cur(it, 'faces') || [];
+  if (faceUi.itemId !== it.id) { faceUi.itemId = it.id; faceUi.sel = -1; faceUi.draw = false; }
+  const dl = h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n })));
+  const rows = h('div', { class: 'facerows' });
+  faces.forEach((f, i) => {
+    const inp = h('input', { type: 'text', list: 'dl-people', value: f.name, placeholder: f.suggest ? `${f.suggest} ? (à confirmer)` : 'Nom de la personne', class: 'grow' });
+    inp.addEventListener('focus', () => selectFace(it, i));
+    inp.addEventListener('change', () => setFaceName(it, i, inp.value));
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+    rows.append(h('div', { class: 'row facerow' + (faceUi.sel === i ? ' sel' : ''), 'data-i': i },
+      h('span', { class: 'fnum' }, String(i + 1)), inp,
+      f.suggest && !f.name ? h('button', { class: 'ghost', title: 'Confirmer la proposition', onclick: () => setFaceName(it, i, f.suggest) }, '✓ ' + f.suggest) : null,
+      h('button', { class: 'ghost danger', title: 'Supprimer ce visage', onclick: () => removeFace(it, i) }, '×')));
+  });
+  const unnamed = faces.filter(f => !f.name).length;
+  const drawBtn = h('button', { class: faceUi.draw ? '' : 'ghost', onclick: () => {
+    faceUi.draw = !faceUi.draw; faceUi.itemId = it.id;
+    $$('.faces').forEach(l => l.classList.toggle('draw', faceUi.draw));
+    drawBtn.className = faceUi.draw ? '' : 'ghost';
+    drawBtn.textContent = faceUi.draw ? 'Tracez le cadre sur la photo…' : 'Ajouter un visage';
+  } }, faceUi.draw ? 'Tracez le cadre sur la photo…' : 'Ajouter un visage');
+  return section('Personnes',
+    faces.length ? rows : h('div', { class: 'small muted' }, 'Aucun visage identifié sur cette photo.'), dl,
+    unnamed ? h('div', { class: 'small multi' }, `${unnamed} visage(s) sans nom : ils ne seront pas enregistrés tant qu'ils n'ont pas de nom.`) : null,
+    h('div', { class: 'row wrap' }, drawBtn,
+      h('button', { class: 'ghost', onclick: () => detectFacesFor([it]) }, 'Détecter les visages'),
+      h('button', { class: 'ghost', onclick: learnFromFolder, title: 'Apprendre les visages déjà nommés (par exemple dans digiKam) pour proposer des noms' }, 'Apprendre du dossier')),
+    peopleSettings());
+}
+
+function sectionPeopleMulti(items) {
+  const names = new Map();
+  for (const it of items) for (const f of (cur(it, 'faces') || [])) if (f.name) names.set(f.name, (names.get(f.name) || 0) + 1);
+  return section('Personnes',
+    names.size ? h('div', { class: 'chips' }, [...names.entries()].sort((a, b) => a[0].localeCompare(b[0], 'fr'))
+      .map(([n, c]) => h('span', { class: 'chip', style: 'padding-right:10px' }, n, h('span', { class: 'cnt' }, ` ${c}`))))
+      : h('div', { class: 'small muted' }, 'Aucune personne identifiée dans la sélection.'),
+    h('div', { class: 'small muted' }, 'Pour nommer les visages, sélectionnez une seule photo.'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'ghost', onclick: () => detectFacesFor(items) }, `Détecter les visages (${items.length} photos)`),
+      h('button', { class: 'ghost', onclick: learnFromFolder }, 'Apprendre du dossier')),
+    peopleSettings());
+}
+
+function peopleSettings() {
+  const root = h('input', { type: 'text', value: peopleRoot(), class: 'n2' });
+  root.addEventListener('change', () => { const v = root.value.trim().replace(/^\/+|\/+$/g, ''); if (v) { lsSet('pm.peopleRoot', v); toast(`Les personnes seront rangées sous « ${v}/… » dans les mots-clés.`); } });
+  const n = Object.keys(faceLib()).length;
+  return h('details', { class: 'small muted' }, h('summary', {}, 'Réglages'),
+    h('div', { class: 'row' }, 'Mot-clé parent des personnes :', root),
+    h('div', {}, `Visages appris dans ce navigateur : ${n} personne(s). `,
+      n ? h('button', { class: 'ghost danger', onclick: () => { if (confirm('Effacer tous les visages appris dans ce navigateur ?')) { lsSet('pm.faceLib', '{}'); libCache = null; renderPanel(); } } }, 'Effacer') : null));
+}
+
+// --- Face library (128-d descriptors per person, stored only in this browser)
+let libCache = null;
+function faceLib() {
+  if (!libCache) { try { libCache = JSON.parse(lsGet('pm.faceLib', '{}')) || {}; } catch { libCache = {}; } }
+  return libCache;
+}
+function learnFace(name, desc) {
+  const lib = faceLib();
+  const list = lib[name] || (lib[name] = []);
+  const d = Array.from(desc, v => Math.round(v * 1e4) / 1e4);
+  if (list.some(x => dist(x, d) < 0.15)) return;
+  list.push(d); if (list.length > 30) list.shift();
+  if (!lsSet('pm.faceLib', JSON.stringify(lib))) toast('Le navigateur refuse d\'enregistrer les visages appris.', 'error');
+}
+function dist(a, b) { let s = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
+function bestMatch(desc) {
+  let best = null;
+  for (const [name, list] of Object.entries(faceLib())) for (const d of list) {
+    const x = dist(d, desc); if (x < 0.55 && (!best || x < best.d)) best = { name, d: x };
+  }
+  return best;
+}
+
+// --- face-api.js (TensorFlow.js), loaded on first use from the page itself
+let faceApiReady = null;
+function hasWebGL() {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
+}
+async function modelFetch(url) {
+  const name = String(url).split('/').pop().split('?')[0];
+  const el = document.getElementById('model-' + name);
+  if (!el) throw new Error('Modèle introuvable : ' + name);
+  if (name.endsWith('.json')) return new Response(el.textContent, { headers: { 'Content-Type': 'application/json' } });
+  const stream = new Blob([b64ToBytes(el.textContent)]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(await new Response(stream).arrayBuffer(), { headers: { 'Content-Type': 'application/octet-stream' } });
+}
+function ensureFaceApi() {
+  if (!faceApiReady) {
+    faceApiReady = (async () => {
+      if (!window.faceapi) {
+        const s = document.createElement('script');
+        s.src = URL.createObjectURL(new Blob([$('#face-api').textContent], { type: 'text/javascript' }));
+        await new Promise((res, rej) => { s.onload = res; s.onerror = () => rej(new Error('module de détection')); document.head.append(s); });
+      }
+      console.debug('faces: module loaded');
+      const fa = window.faceapi;
+      // Model files are embedded in the page: answer their requests without the network.
+      if (!window.__modelFetchPatched) {
+        const orig = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+          const url = typeof input === 'string' ? input : (input && input.url) || '';
+          return /(^|\/)models\/[^/]+$/.test(url) ? modelFetch(url) : orig(input, init);
+        };
+        window.__modelFetchPatched = true;
+      }
+      // monkeyPatch() replaces createCanvasElement/createImageElement with `new Canvas()`, which is
+      // illegal for DOM classes and silently stalls detection: pass DOM factories explicitly.
+      fa.env.monkeyPatch({
+        fetch: (u, i) => window.fetch(u, i),
+        Canvas: HTMLCanvasElement, Image: HTMLImageElement, ImageData,
+        createCanvasElement: () => document.createElement('canvas'),
+        createImageElement: () => document.createElement('img'),
+      });
+      // WebGL (GPU) when the browser offers it, otherwise plain JavaScript. Asking TensorFlow.js
+      // for WebGL where it is missing makes it fall back to its WASM backend, whose files are not
+      // bundled here, so WebGL support is checked first.
+      const forced = lsGet('pm.tfBackend', '');
+      let backend = forced || (hasWebGL() ? 'webgl' : 'cpu');
+      if (!(await fa.tf.setBackend(backend).catch(() => false))) await fa.tf.setBackend(backend = 'cpu');
+      await fa.tf.ready();
+      console.debug('faces: backend', fa.tf.getBackend());
+      await fa.nets.ssdMobilenetv1.loadFromUri('models');
+      await fa.nets.faceLandmark68Net.loadFromUri('models');
+      await fa.nets.faceRecognitionNet.loadFromUri('models');
+      console.debug('faces: models loaded');
+      return fa;
+    })();
+    faceApiReady.catch(() => { faceApiReady = null; });
+  }
+  return faceApiReady;
+}
+
+async function photoCanvas(it, max = Number(lsGet('pm.faceMax', '')) || 1280) {
+  const img = new Image();
+  img.src = await bigPreviewUrl(it);
+  await img.decode();
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+let faceBusy = false;
+async function detectFacesFor(items) {
+  if (faceBusy) return toast('Une analyse est déjà en cours.');
+  faceBusy = true;
+  let found = 0, done = 0;
+  try {
+    setStatus('Chargement de la détection de visages…');
+    const fa = await ensureFaceApi();
+    const opts = new fa.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 60 });
+    for (const it of items) {
+      setStatus(`Détection des visages ${++done} / ${items.length}…`);
+      try {
+        const cv = await photoCanvas(it);
+        const res = await fa.detectAllFaces(cv, opts).withFaceLandmarks().withFaceDescriptors();
+        const faces = (cur(it, 'faces') || []).map(f => ({ ...f }));
+        const o = dispOrient(it);
+        for (const r of res) {
+          const b = r.detection.box;
+          const rect = clampRect(mapRect(dispToStored, o, { x: b.x / cv.width, y: b.y / cv.height, w: b.width / cv.width, h: b.height / cv.height }));
+          const desc = Array.from(r.descriptor, v => Math.round(v * 1e4) / 1e4);
+          const same = faces.findIndex(f => iou(f, rect) > 0.3);
+          if (same >= 0) {
+            if (faces[same].name) learnFace(faces[same].name, desc);
+            else { faces[same].desc = desc; const m = bestMatch(desc); if (m) faces[same].suggest = m.name; }
+            continue;
+          }
+          const m = bestMatch(desc);
+          faces.push({ name: '', ...rect, desc, ...(m ? { suggest: m.name } : {}) });
+          found++;
+        }
+        setFaces(it, faces);
+      } catch (e) { console.warn('detection', it.name, e); }
+    }
+  } catch (e) {
+    toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
+  } finally {
+    faceBusy = false;
+    setStatus(`${state.items.length} photos`);
+    afterEdit(items);
+  }
+  if (done) toast(found ? `${found} nouveau(x) visage(s) trouvé(s). Donnez-leur un nom (ou confirmez les propositions).` : 'Aucun nouveau visage trouvé.');
+}
+
+async function learnFromFolder() {
+  if (faceBusy) return toast('Une analyse est déjà en cours.');
+  const items = state.items.filter(it => (cur(it, 'faces') || []).some(f => f.name));
+  if (!items.length) return toast('Aucune photo du dossier n\'a de visage nommé.');
+  faceBusy = true;
+  let learned = 0, done = 0;
+  try {
+    setStatus('Chargement de la détection de visages…');
+    const fa = await ensureFaceApi();
+    const opts = new fa.SsdMobilenetv1Options({ minConfidence: 0.3 });
+    for (const it of items) {
+      setStatus(`Apprentissage des visages ${++done} / ${items.length}…`);
+      try {
+        const cv = await photoCanvas(it);
+        const o = dispOrient(it);
+        for (const f of (cur(it, 'faces') || []).filter(f => f.name)) {
+          const r = mapRect(storedToDisp, o, f);
+          // Crop around the region with a margin so the detector sees the whole face
+          const mx = r.w * 0.4, my = r.h * 0.4;
+          const sx = Math.max(0, (r.x - mx) * cv.width), sy = Math.max(0, (r.y - my) * cv.height);
+          const sw = Math.min(cv.width - sx, (r.w + 2 * mx) * cv.width), sh = Math.min(cv.height - sy, (r.h + 2 * my) * cv.height);
+          if (sw < 20 || sh < 20) continue;
+          const crop = document.createElement('canvas');
+          const k = Math.max(1, 160 / Math.min(sw, sh));
+          crop.width = Math.round(sw * k); crop.height = Math.round(sh * k);
+          crop.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
+          const d = await fa.detectSingleFace(crop, opts).withFaceLandmarks().withFaceDescriptor();
+          if (d) { learnFace(f.name, d.descriptor); learned++; }
+        }
+      } catch (e) { console.warn('learn', it.name, e); }
+    }
+  } catch (e) {
+    toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
+  } finally { faceBusy = false; setStatus(`${state.items.length} photos`); }
+  toast(`${learned} visage(s) appris sur ${items.length} photo(s). Les prochaines détections proposeront ces noms.`, 'ok');
+  renderPanel();
+}
+
+// ---------------------------------------------------------------------------
+// Saving
+// ---------------------------------------------------------------------------
+function updateSaveButton() {
+  const n = dirtyCount();
+  const b = $('#btn-save');
+  b.disabled = !n || state.saving;
+  b.textContent = n ? `Enregistrer (${n})` : 'Enregistrer';
+  $('#btn-revert').disabled = !n || state.saving;
+}
+
+async function uniqueIn(dir, name, exclude) {
+  const ext = extOf(name), base = baseName(name);
+  let cand = name, n = 1;
+  for (;;) {
+    if (exclude && cand.toLowerCase() === exclude.toLowerCase()) return cand;
+    try { await dir.getFileHandle(cand); } catch (e) { if (e.name === 'NotFoundError') return cand; throw e; }
+    cand = `${base}_${n++}${ext ? '.' + ext : ''}`;
+  }
+}
+
+async function writeFile(handle, data) {
+  const w = await handle.createWritable();
+  try { await w.write(data); await w.close(); }
+  catch (e) { try { await w.abort(); } catch {} throw e; }
+}
+
+async function saveAll() {
+  const items = state.items.filter(isDirty);
+  if (!items.length || state.saving) return;
+  state.saving = true; updateSaveButton();
+  const backup = $('#opt-backup').checked;
+  const plan = plannedNames();
+  let ok = 0; const errors = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}`);
+    try {
+      const file = await it.fileHandle.getFile();
+      const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
+      let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
+      if (target.toLowerCase() === it.name.toLowerCase()) target = it.name;
+      if (!metaArgs.length && target === it.name) { it.rename = null; continue; }
+
+      if (backup) {
+        const bdir = await it.dirHandle.getDirectoryHandle(BACKUP_DIR, { create: true });
+        const bname = await uniqueIn(bdir, it.name);
+        await writeFile(await bdir.getFileHandle(bname, { create: true }), file);
+      }
+
+      let data = null;
+      if (metaArgs.length) {
+        const res = await et.call({ type: 'write', file, ext: it.ext, args: metaArgs });
+        data = res.buf;
+      }
+
+      if (target !== it.name) {
+        target = await uniqueIn(it.dirHandle, target, it.name);
+        if (!data && typeof it.fileHandle.move === 'function') {
+          await it.fileHandle.move(target);
+        } else {
+          const nh = await it.dirHandle.getFileHandle(target, { create: true });
+          await writeFile(nh, data || file);
+          await it.dirHandle.removeEntry(it.name);
+          it.fileHandle = nh;
+        }
+        it.name = target; it.origName = target;
+      } else if (data) {
+        await writeFile(it.fileHandle, data);
+      }
+      it.edits = {}; it.rename = null; ok++;
+      // The preview URL of a JPEG points at the old file contents: drop it.
+      if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; }
+    } catch (e) {
+      errors.push(`${it.name} : ${e.message}`);
+    }
+  }
+  state.saving = false;
+  // Read back what was written, so the display reflects the files on disk.
+  const saved = items.filter(it => !isDirty(it));
+  if (saved.length) await readAllMeta(saved);
+  renderGrid(); renderPanel(); updateSaveButton();
+  if (errors.length) {
+    toast(`${ok} photo(s) enregistrée(s), ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
+    console.warn(errors);
+  } else toast(`${ok} photo(s) enregistrée(s)${backup ? ` (originaux copiés dans « ${BACKUP_DIR} »)` : ''}.`, 'ok');
+  setStatus(`${state.items.length} photos`);
+}
+
+function revertAll() {
+  if (!confirm('Annuler toutes les modifications non enregistrées ?')) return;
+  for (const it of state.items) { it.edits = {}; it.rename = null; }
+  renderGrid(); renderPanel(); updateSaveButton();
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+function boot() {
+  $('#btn-open').onclick = openFolder;
+  $('#btn-save').onclick = saveAll;
+  $('#btn-revert').onclick = revertAll;
+  $('#btn-all').onclick = selectAll;
+  $('#sort').onchange = (e) => { state.sort = e.target.value; renderGrid(); };
+  $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !typing) { e.preventDefault(); selectAll(); }
+    else if (e.key === 'Escape' && !typing) { state.selected.clear(); $$('.card').forEach(c => c.classList.remove('sel')); renderPanel(); }
+  });
+  window.addEventListener('beforeunload', (e) => { if (dirtyCount()) { e.preventDefault(); e.returnValue = ''; } });
+  if (!window.showDirectoryPicker) {
+    $('#compat').textContent = 'Ce navigateur ne peut pas modifier les fichiers d\'un dossier. Ouvrez cette page dans Microsoft Edge ou Google Chrome.';
+    $('#compat').classList.remove('hidden');
+  }
+  renderGrid(); renderPanel(); updateSaveButton();
+  // Start the engines early so the first folder opens faster.
+  setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
+}
+
+// Leaflet is optional (needs Internet for the map tiles)
+window.addEventListener('DOMContentLoaded', boot);
+
+// Exposed for automated tests
+window.__photoMeta = { setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };

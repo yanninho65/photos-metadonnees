@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.cache/
+tests/output/
+tests/fixtures/*.heic
+tests/fixtures/*.jpg

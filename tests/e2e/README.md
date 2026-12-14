@@ -1,0 +1,24 @@
+# End-to-end tests (Playwright, Python)
+
+Development scripts that drive headless Chrome. They expect the built page and the fixtures to be
+served over HTTP on port 8765 (OPFS, the browser's private file system, is used as the "user folder"):
+
+```bash
+pip install playwright pillow pillow-heif numpy
+python tests/e2e/make_fixtures.py
+npm run build
+mkdir -p tests/output
+# serve dist/Photos-metadonnees.html and tests/fixtures/ from the same directory, e.g.:
+cp dist/Photos-metadonnees.html tests/ && (cd tests && python -m http.server 8765) &
+python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
+```
+
+| Script | Checks |
+|---|---|
+| `t_flow.py` | title, keywords, time-zone conversion, offline city search, place names, rename, save, backups |
+| `t_flow2.py` | full-size HEIC, preview decoding, summer time, multi-line caption |
+| `t_rename.py` | custom rename pattern with counter starting at 5 |
+| `t_draw.py` | drawing a face region by hand on a rotated JPEG, naming it, keyword added |
+| `t_faces.py` | face detection, naming → `Personnes/…` keywords, learning and suggestions (needs portraits in `fixtures/faces/`; slow without a GPU) |
+
+Written files are copied to `tests/output/` and can be checked with ExifTool.

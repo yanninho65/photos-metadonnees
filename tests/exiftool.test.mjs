@@ -1,0 +1,69 @@
+// Round-trip test of the ExifTool runner: writes each field group the app writes, for a HEIC
+// and a JPEG, then reads everything back and checks the values.
+// Run: npm test   (fixtures are generated in memory; no files needed)
+import assert from 'node:assert/strict';
+import { init, run } from '../src/etcore.mjs';
+
+// Minimal valid JPEG (1x1). Set HEIC_FIXTURE=path/to/file.heic to also test a HEIC file.
+const JPEG_B64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDz+iiigD//2Q==';
+
+const HEIC_PATH = process.env.HEIC_FIXTURE; // optional: path to a real HEIC to also test
+
+function b64(s) { return new Uint8Array(Buffer.from(s, 'base64')); }
+
+await init();
+
+async function writeRead(name, data, args, readTags) {
+  const r = await run(['-m', ...args, '-o', '/out_' + name, '/' + name], [{ path: '/' + name, data }], ['/out_' + name]);
+  const out = r.outputs['/out_' + name];
+  assert.ok(out && out.byteLength, `no output for ${name}: ${r.stderr}`);
+  const rr = await run(['-json', '-G1', '-n', '-struct', ...readTags, '/check_' + name],
+    [{ path: '/check_' + name, data: new Uint8Array(out) }]);
+  return JSON.parse(rr.stdout)[0];
+}
+
+const esc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
+
+const ARGS = [
+  '-EXIF:DateTimeOriginal=2026:07:14 21:30:00', '-EXIF:OffsetTimeOriginal=+02:00',
+  '-XMP-exif:DateTimeOriginal=2026:07:14 21:30:00+02:00',
+  '-XMP-digiKam:TagsList=Lieux/France/Paris', '-XMP-digiKam:TagsList=Personnes/Jean Dupont',
+  '-XMP-lr:HierarchicalSubject=Lieux|France|Paris', '-XMP-dc:Subject=Lieux/France/Paris',
+  '-XMP-dc:Title=Réunion, été', '-XMP-dc:Description=Ligne 1\nLigne 2',
+  '-GPS:GPSLatitude=48.8535', '-GPS:GPSLatitudeRef=N', '-GPS:GPSLongitude=2.3487', '-GPS:GPSLongitudeRef=E',
+  '-XMP-photoshop:City=Paris',
+  `-XMP-mwg-rs:RegionInfo={AppliedToDimensions={W=1,H=1,Unit=pixel},RegionList=[{Area={X=0.5,Y=0.5,W=0.2,H=0.3,Unit=normalized},Name=${esc('Jean Dupont')},Type=Face}]}`,
+];
+// The app writes multi-line values as #[CSTR] argfile lines; emulate that here.
+const argfile = ARGS.map(a => (/[\n\\]/.test(a) ? '#[CSTR]' + a.replace(/\\/g, '\\\\').replace(/\n/g, '\\n') : a));
+const READ = ['-EXIF:DateTimeOriginal', '-EXIF:OffsetTimeOriginal', '-XMP-exif:DateTimeOriginal', '-XMP-digiKam:TagsList',
+  '-XMP-lr:HierarchicalSubject', '-XMP-dc:Subject', '-XMP-dc:Title', '-XMP-dc:Description', '-GPS:GPSLatitude',
+  '-XMP-photoshop:City', '-XMP-mwg-rs:RegionInfo', '-IPTC:Keywords'];
+
+const files = [['a.jpg', b64(JPEG_B64)]];
+if (HEIC_PATH) files.push(['b.heic', new Uint8Array((await import('node:fs')).readFileSync(HEIC_PATH))]);
+
+for (const [name, data] of files) {
+  const iptc = name.endsWith('.jpg') ? ['-IPTC:Keywords=Paris', '-IPTC:CodedCharacterSet=UTF8'] : [];
+  const m = await writeRead(name, data, [...argfile, ...iptc], READ);
+  assert.equal(m['ExifIFD:DateTimeOriginal'], '2026:07:14 21:30:00');
+  assert.equal(m['ExifIFD:OffsetTimeOriginal'], '+02:00');
+  assert.equal(m['XMP-exif:DateTimeOriginal'], '2026:07:14 21:30:00+02:00');
+  assert.deepEqual(m['XMP-digiKam:TagsList'], ['Lieux/France/Paris', 'Personnes/Jean Dupont']);
+  assert.deepEqual([m['XMP-lr:HierarchicalSubject']].flat(), ['Lieux|France|Paris']);
+  assert.equal(m['XMP-dc:Title'], 'Réunion, été');
+  assert.equal(m['XMP-dc:Description'], 'Ligne 1\nLigne 2');
+  assert.ok(Math.abs(m['GPS:GPSLatitude'] - 48.8535) < 1e-6);
+  assert.equal(m['XMP-photoshop:City'], 'Paris');
+  assert.equal(m['XMP-mwg-rs:RegionInfo'].RegionList[0].Name, 'Jean Dupont');
+  assert.equal(m['XMP-mwg-rs:RegionInfo'].RegionList[0].Area.W, 0.2);
+  if (iptc.length) assert.deepEqual([m['IPTC:Keywords']].flat(), ['Paris']);
+  console.log(`ok  ${name}`);
+}
+
+// Offline geolocation database
+const geo = await run(['-json', '-n', '-api', 'geolocation=38.9,-77.03', '-Geolocation*', '/g.jpg'], [{ path: '/g.jpg', data: b64(JPEG_B64) }]);
+const g = JSON.parse(geo.stdout)[0];
+assert.equal(g.GeolocationCity, 'Washington');
+assert.equal(g.GeolocationTimeZone, 'America/New_York');
+console.log('ok  geolocation');
