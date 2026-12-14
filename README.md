@@ -33,19 +33,23 @@ ExifTool-based tool later, without any conversion.
 | Location | GPS coordinates (map, paste from Google Maps, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
 | People | Draw face regions, name them, automatic face detection, name suggestions learned from faces already named (including faces named in digiKam). Naming a face adds the `Personnes/<Name>` keyword, as digiKam does. |
 | Renaming | Free pattern with your own text and tokens `[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`; counter `[n]` with a chosen start value, step 1, no leading zeros; collision-safe. |
+| App | The online page can be installed as an application (own window, Start menu / desktop icon, works offline): **Installer l'application** button in the header, or the install icon in the Edge/Chrome address bar. |
 | Saving | All edits stay pending (marked on the thumbnails) until **Enregistrer** / Ctrl+S. Originals are copied to `_originaux/` first (can be switched off). |
 
 ## Using it
 
 **Online:** https://yanninho65.github.io/photos-metadonnees/ (published by GitHub Actions on every push
 to `main`). The page is static: photos are read and written on your own computer, nothing is
-uploaded. To use it offline, save it with the browser menu (Save page as…) and open the file.
+uploaded. To use it offline, either install it as an application (**Installer l'application** in the
+header, or the install icon in the address bar; in Edge also menu ▸ Apps ▸ Install this site as an app),
+or save it with the browser menu (Save page as…) and open the file.
 
 1. Open the online page, or download `Photos-metadonnees.html` (from `dist/` after a build).
 2. Open it in **Edge or Chrome** (desktop). Firefox and Safari lack the File System Access API
    needed to write files in place.
 3. Click **Ouvrir un dossier**, allow editing when the browser asks.
-4. Select photos (click, Ctrl+click, Shift+click, Ctrl+A), edit in the right-hand panel.
+4. Select photos (click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on a thumbnail), edit in
+   the right-hand panel; with several photos selected, every change applies to all of them.
 5. Click **Enregistrer** (or Ctrl+S).
 
 The first folder takes a few seconds while ExifTool starts. Face detection loads its models on
@@ -123,6 +127,14 @@ JPEG previews are shown rotated by the browser, so drawn/detected boxes are conv
 stored coordinates; HEIC previews come from libheif with its own rotation applied and are used
 as is.
 
+**Installable app (online version only).** `web/` holds a web app manifest, the icons and a service
+worker; the Pages workflow copies them next to `index.html`. `setupInstall()` adds the manifest link and
+registers the service worker only over http(s), so a copy opened from a file is unaffected. The service
+worker answers same-origin requests network first and falls back to its cache, so a newly published
+version is used as soon as it is online and the last one keeps working offline. The install button
+appears when the browser fires `beforeinstallprompt` (Edge/Chrome, not in private windows, not once
+installed). Icons are drawn by `scripts/make-icons.py`.
+
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
 
@@ -148,9 +160,10 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti`. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. |
 | Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files. |
-| Boot | `boot()`, `window.__photoMeta` | Event wiring; `__photoMeta` exposes internals to the end-to-end tests. |
+| Boot | `boot()`, `setupInstall()`, `window.__photoMeta` | Event wiring; manifest + service worker + install button (online only); `__photoMeta` exposes internals to the end-to-end tests. |
 
-Other files: `src/worker-et.js` holds `READ_TAGS`, the tags read from every file (a tag missing from
+Other files: `web/` holds what only the online version needs (manifest, icons, `sw.js`; bump `CACHE`
+in `sw.js` if the cached file list changes); `src/worker-et.js` holds `READ_TAGS`, the tags read from every file (a tag missing from
 that list never reaches `parseMeta`); `src/template.html` holds the page skeleton and all the CSS.
 
 ### Data model
@@ -198,6 +211,9 @@ npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
 for t in t_flow t_flow2 t_rename t_batch; do python3 tests/e2e/$t.py; done
+# online version (as on GitHub Pages): index.html + web/*
+mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
+(cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py
 ```
 
 OpenStreetMap tiles may be blocked in a sandbox; the tests do not need them. `t_faces.py` also needs
@@ -212,8 +228,11 @@ src/
   worker-et.js       ExifTool worker (read batches, write, geolocation)
   etcore.mjs         minimal ExifTool runner on zeroperl (shared with Node tests)
   worker-heif.js     HEIC preview worker (libheif)
+web/
+  manifest.webmanifest, sw.js, icon-*.png   installable app (copied next to index.html on GitHub Pages)
 scripts/
   extract-exiftool.mjs   extracts the ExifTool script from @uswriting/exiftool into .cache/
+  make-icons.py          draws the icons in web/ (cairocffi)
 tests/
   exiftool.test.mjs  Node test: writes every field group with buildArgs-like arguments and reads them back
   e2e/               Playwright (Python) end-to-end scripts used during development

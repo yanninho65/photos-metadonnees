@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Photos — métadonnées</title>
+<meta name="theme-color" content="#1d4ed8">
 <style>/*LEAFLET_CSS*/</style>
 <script>/*LEAFLET_JS*/</script>
 <style>
@@ -47,6 +48,7 @@ main { flex: 1; display: flex; min-height: 0; }
   background: rgba(0,0,0,.25); color: #fff; font-size: 13px; font-weight: 700; line-height: 18px; text-align: center;
   box-shadow: 0 0 2px rgba(0,0,0,.5); opacity: 0; transition: opacity .12s; }
 .card:hover .chk, .card:focus .chk, .card.sel .chk, #grid.has-sel .chk { opacity: 1; }
+@media (hover: none) { .chk { opacity: 1; } }
 .card.sel .chk { background: var(--accent); border-color: var(--accent); }
 .pin { position: absolute; top: 4px; left: 6px; color: var(--accent); font-size: 15px; text-shadow: 0 0 3px #fff; }
 .cap { padding: 6px 8px 8px; font-size: 12px; }
@@ -129,6 +131,7 @@ details summary { cursor: pointer; }
   <span class="spacer"></span>
   <label class="opt" title="Inclure les photos des sous-dossiers (à cocher avant d'ouvrir le dossier)"><input type="checkbox" id="opt-recursive"> Sous-dossiers</label>
   <label class="opt" title="Avant chaque modification, copier le fichier d'origine dans un sous-dossier _originaux"><input type="checkbox" id="opt-backup" checked> Copie des originaux</label>
+  <button id="btn-install" class="ghost hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)">Installer l'application</button>
   <button id="btn-revert" class="ghost">Annuler tout</button>
   <button id="btn-save" class="save">Enregistrer</button>
 </header>

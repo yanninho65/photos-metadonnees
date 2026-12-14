@@ -1651,9 +1651,29 @@ function boot() {
     $('#compat').textContent = 'Ce navigateur ne peut pas modifier les fichiers d\'un dossier. Ouvrez cette page dans Microsoft Edge ou Google Chrome.';
     $('#compat').classList.remove('hidden');
   }
+  setupInstall();
   renderGrid(); renderPanel(); updateSaveButton();
   // Start the engines early so the first folder opens faster.
   setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
+}
+
+// Online version (GitHub Pages): web app manifest + service worker make the page installable
+// and usable offline. A copy opened from a file (file://) skips this.
+function setupInstall() {
+  if (!/^https?:$/.test(location.protocol)) return;
+  document.head.append(h('link', { rel: 'manifest', href: 'manifest.webmanifest' }),
+    h('link', { rel: 'icon', href: 'icon-192.png', type: 'image/png' }));
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  const btn = $('#btn-install');
+  let deferred = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; btn.classList.remove('hidden'); });
+  window.addEventListener('appinstalled', () => { deferred = null; btn.classList.add('hidden'); toast('Application installée : elle s\'ouvre depuis le menu Démarrer ou le bureau.', 'ok'); });
+  btn.onclick = async () => {
+    if (!deferred) return;
+    deferred.prompt();
+    try { await deferred.userChoice; } catch {}
+    deferred = null; btn.classList.add('hidden');
+  };
 }
 
 // Leaflet is optional (needs Internet for the map tiles)
