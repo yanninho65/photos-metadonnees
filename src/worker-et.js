@@ -40,6 +40,8 @@ export const READ_TAGS = [
   '-XMP-microsoft:LastKeywordXMP',
   '-XMP-dc:Title', '-XMP-acdsee:Caption', '-IPTC:ObjectName', '-EXIF:XPTitle',
   '-XMP-dc:Description', '-EXIF:ImageDescription', '-IPTC:Caption-Abstract', '-EXIF:UserComment',
+  '-XMP-dc:Creator', '-EXIF:Artist', '-IPTC:By-line', '-XMP-tiff:Artist', '-EXIF:XPAuthor',
+  '-XMP-dc:Rights', '-EXIF:Copyright', '-IPTC:CopyrightNotice',
   '-GPS:GPSLatitude', '-GPS:GPSLatitudeRef', '-GPS:GPSLongitude', '-GPS:GPSLongitudeRef',
   '-GPS:GPSAltitude', '-GPS:GPSAltitudeRef',
   '-XMP-exif:GPSLatitude', '-XMP-exif:GPSLongitude', '-XMP-exif:GPSAltitude',

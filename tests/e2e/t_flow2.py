@@ -1,4 +1,4 @@
-import asyncio, base64, json, os, time
+import pathlib, asyncio, base64, json, os, time
 from playwright.async_api import async_playwright
 async def main():
     async with async_playwright() as p:
@@ -6,7 +6,7 @@ async def main():
         # 1) file:// : engines start inside blob workers
         pg = await b.new_page()
         errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
-        await pg.goto('file:///home/claude/out/Photos-metadonnees.html')
+        await pg.goto((pathlib.Path(__file__).resolve().parents[2] / 'dist' / 'Photos-metadonnees.html').as_uri())
         await pg.wait_for_function('window.__photoMeta')
         r = await pg.evaluate("""async () => { await __photoMeta.engines();
             const g = await __photoMeta.et().call({type:'geoReverse', lat: 48.85, lon: 2.35}); return g && g.GeolocationCity; }""")
@@ -31,7 +31,7 @@ async def main():
         print('load s', round(time.time() - t0, 1))
         t0 = time.time()
         await pg.click('.card >> nth=0')
-        await pg.wait_for_function("document.querySelector('.preview .pimg img') && document.querySelector('.preview .pimg').dataset.url", timeout=60000)
+        await pg.wait_for_function("(document.querySelector('.preview .pimg img') || {}).naturalWidth > 320", timeout=60000)
         print('big preview s', round(time.time() - t0, 1))
         await pg.screenshot(path='tests/output/s4.png')
         # keep-local mode with DST: July date in Europe/Paris -> +02:00 ; description with line breaks; clear title
@@ -41,8 +41,8 @@ async def main():
             setEdit(j, 'title', ''); setEdit(j, 'gps', null);
             afterEdit(state.items); }""")
         await pg.click('.card >> nth=0')
-        await pg.select_option('#panel section:nth-of-type(2) select', 'Europe/Paris')
-        await pg.click('#panel section:nth-of-type(2) button:has-text("Appliquer le fuseau")')
+        await pg.select_option('#panel section:has(h3:text-is("Fuseau horaire")) select >> nth=0', 'Europe/Paris')
+        await pg.click('#panel section:has(h3:text-is("Fuseau horaire")) button:has-text("Appliquer le fuseau")')
         off = await pg.evaluate("__photoMeta.state.items.find(i => i.name.endsWith('.heic')).edits.offset")
         print('offset July Paris:', off)
         t0 = time.time()

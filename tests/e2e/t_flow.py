@@ -31,8 +31,8 @@ async def main():
         await pg.screenshot(path='tests/output/s1.png')
         # UI: select all, set title, tags, rename
         await pg.click('#btn-all')
-        await pg.fill('#panel section:nth-of-type(3) input[type=text]', 'Conseil permanent OEA')
-        await pg.press('#panel section:nth-of-type(3) input[type=text]', 'Tab')
+        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Conseil permanent OEA')
+        await pg.press('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Tab')
         await pg.fill('#panel section.tags input', 'Lieux/États-Unis/Washington; Événements/OEA')
         await pg.press('#panel section.tags input', 'Enter')
         # remove the old tag from all
@@ -44,9 +44,9 @@ async def main():
             const it2 = state.items.find(i => i.name === 'IMG_0002.heic'); setEdit(it2, 'date', '2026:12:01 10:20:30'); setEdit(it2, 'offset', '+01:00');
             afterEdit(state.items); }""")
         # convert all to America/New_York keeping instant
-        await pg.select_option('#panel section:nth-of-type(2) select', 'America/New_York')
+        await pg.select_option('#panel section:has(h3:text-is("Fuseau horaire")) select >> nth=0', 'America/New_York')
         await pg.check('#panel input[value=conv]')
-        await pg.click('#panel section:nth-of-type(2) button:has-text("Appliquer le fuseau")')
+        await pg.click('#panel section:has(h3:text-is("Fuseau horaire")) button:has-text("Appliquer le fuseau")')
         # location: offline search
         await pg.fill('#panel input[type=search]', 'Washington, district of columbia')
         await pg.press('#panel input[type=search]', 'Enter')

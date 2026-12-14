@@ -32,19 +32,25 @@ const ARGS = [
   '-XMP-dc:Title=Réunion, été', '-XMP-dc:Description=Ligne 1\nLigne 2',
   '-GPS:GPSLatitude=48.8535', '-GPS:GPSLatitudeRef=N', '-GPS:GPSLongitude=2.3487', '-GPS:GPSLongitudeRef=E',
   '-XMP-photoshop:City=Paris',
+  '-XMP-dc:Creator=Yann Blanché', '-XMP-dc:Creator=Marine', '-EXIF:Artist=Yann Blanché; Marine',
+  '-EXIF:XPAuthor=Yann Blanché; Marine', '-XMP-tiff:Artist=Yann Blanché; Marine',
+  '-XMP-dc:Rights=© 2026 Yann Blanché', '-EXIF:Copyright=© 2026 Yann Blanché',
   `-XMP-mwg-rs:RegionInfo={AppliedToDimensions={W=1,H=1,Unit=pixel},RegionList=[{Area={X=0.5,Y=0.5,W=0.2,H=0.3,Unit=normalized},Name=${esc('Jean Dupont')},Type=Face}]}`,
 ];
 // The app writes multi-line values as #[CSTR] argfile lines; emulate that here.
 const argfile = ARGS.map(a => (/[\n\\]/.test(a) ? '#[CSTR]' + a.replace(/\\/g, '\\\\').replace(/\n/g, '\\n') : a));
 const READ = ['-EXIF:DateTimeOriginal', '-EXIF:OffsetTimeOriginal', '-XMP-exif:DateTimeOriginal', '-XMP-digiKam:TagsList',
   '-XMP-lr:HierarchicalSubject', '-XMP-dc:Subject', '-XMP-dc:Title', '-XMP-dc:Description', '-GPS:GPSLatitude',
-  '-XMP-photoshop:City', '-XMP-mwg-rs:RegionInfo', '-IPTC:Keywords'];
+  '-XMP-photoshop:City', '-XMP-mwg-rs:RegionInfo', '-IPTC:Keywords',
+  '-XMP-dc:Creator', '-EXIF:Artist', '-EXIF:XPAuthor', '-XMP-tiff:Artist', '-XMP-dc:Rights', '-EXIF:Copyright',
+  '-IPTC:By-line', '-IPTC:CopyrightNotice'];
 
 const files = [['a.jpg', b64(JPEG_B64)]];
 if (HEIC_PATH) files.push(['b.heic', new Uint8Array((await import('node:fs')).readFileSync(HEIC_PATH))]);
 
 for (const [name, data] of files) {
-  const iptc = name.endsWith('.jpg') ? ['-IPTC:Keywords=Paris', '-IPTC:CodedCharacterSet=UTF8'] : [];
+  const iptc = name.endsWith('.jpg') ? ['-IPTC:Keywords=Paris', '-IPTC:By-line=Yann Blanché', '-IPTC:By-line=Marine',
+    '-IPTC:CopyrightNotice=© 2026 Yann Blanché', '-IPTC:CodedCharacterSet=UTF8'] : [];
   const m = await writeRead(name, data, [...argfile, ...iptc], READ);
   assert.equal(m['ExifIFD:DateTimeOriginal'], '2026:07:14 21:30:00');
   assert.equal(m['ExifIFD:OffsetTimeOriginal'], '+02:00');
@@ -57,7 +63,17 @@ for (const [name, data] of files) {
   assert.equal(m['XMP-photoshop:City'], 'Paris');
   assert.equal(m['XMP-mwg-rs:RegionInfo'].RegionList[0].Name, 'Jean Dupont');
   assert.equal(m['XMP-mwg-rs:RegionInfo'].RegionList[0].Area.W, 0.2);
-  if (iptc.length) assert.deepEqual([m['IPTC:Keywords']].flat(), ['Paris']);
+  assert.deepEqual(m['XMP-dc:Creator'], ['Yann Blanché', 'Marine']);
+  assert.equal(m['IFD0:Artist'], 'Yann Blanché; Marine');
+  assert.equal(m['IFD0:XPAuthor'], 'Yann Blanché; Marine');
+  assert.equal(m['XMP-tiff:Artist'], 'Yann Blanché; Marine');
+  assert.equal(m['XMP-dc:Rights'], '© 2026 Yann Blanché');
+  assert.equal(m['IFD0:Copyright'], '© 2026 Yann Blanché');
+  if (iptc.length) {
+    assert.deepEqual([m['IPTC:Keywords']].flat(), ['Paris']);
+    assert.deepEqual(m['IPTC:By-line'], ['Yann Blanché', 'Marine']);
+    assert.equal(m['IPTC:CopyrightNotice'], '© 2026 Yann Blanché');
+  }
   console.log(`ok  ${name}`);
 }
 

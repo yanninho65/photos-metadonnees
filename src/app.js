@@ -84,11 +84,11 @@ const DATE_TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS)\]/;
 // ---------------------------------------------------------------------------
 const state = {
   root: null, items: [], byId: new Map(), selected: new Set(), anchor: null,
-  knownTags: new Set(), sort: 'name', filter: '', loading: false, saving: false,
+  knownTags: new Set(), knownAuthors: new Set(), sort: 'name', filter: '', loading: false, saving: false,
 };
 let nextId = 1;
 
-const FIELDS = ['date', 'offset', 'title', 'desc', 'tags', 'gps', 'place', 'faces'];
+const FIELDS = ['date', 'offset', 'title', 'desc', 'author', 'rights', 'tags', 'gps', 'place', 'faces'];
 function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
 function isDirty(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
 function dirtyCount() { return state.items.filter(isDirty).length; }
@@ -150,6 +150,16 @@ function parseMeta(o) {
 
   m.title = first(o, ['XMP-dc:Title', 'XMP-acdsee:Caption', 'IPTC:ObjectName', 'IFD0:XPTitle']);
   m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ExifIFD:UserComment']);
+
+  // Author(s) and copyright (digiKam: dc:creator / Exif Artist / IPTC By-line; dc:rights / Exif Copyright / IPTC CopyrightNotice)
+  const splitNames = (v) => arr(v).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean);
+  let authors = arr(o['XMP-dc:Creator']);
+  if (!authors.length) authors = splitNames(o['IFD0:Artist']);
+  if (!authors.length) authors = arr(o['IPTC:By-line']);
+  if (!authors.length) authors = splitNames(o['XMP-tiff:Artist']);
+  if (!authors.length) authors = splitNames(o['IFD0:XPAuthor']);
+  m.author = [...new Set(authors)];
+  m.rights = first(o, ['XMP-dc:Rights', 'IFD0:Copyright', 'IPTC:CopyrightNotice']);
 
   // GPS
   let gps = null;
@@ -260,6 +270,20 @@ function buildArgs(item) {
     const v = cur(item, 'desc') || '';
     set('XMP-dc:Description', v); set('EXIF:ImageDescription', v); set('EXIF:UserComment', v);
     if (iptc) set('IPTC:Caption-Abstract', v.slice(0, 2000));
+  }
+
+  if ('author' in e) {
+    const names = cur(item, 'author') || [];
+    const joined = names.join('; ');
+    if (!names.length) set('XMP-dc:Creator', ''); else names.forEach(n => set('XMP-dc:Creator', n));
+    set('EXIF:Artist', joined); set('EXIF:XPAuthor', joined); set('XMP-tiff:Artist', joined);
+    if (iptc) { if (!names.length) set('IPTC:By-line', ''); else names.forEach(n => set('IPTC:By-line', n.slice(0, 32))); }
+  }
+
+  if ('rights' in e) {
+    const v = cur(item, 'rights') || '';
+    set('XMP-dc:Rights', v); set('EXIF:Copyright', v);
+    if (iptc) set('IPTC:CopyrightNotice', v.slice(0, 128));
   }
 
   if ('gps' in e) {
@@ -452,7 +476,7 @@ async function openFolder() {
 
 async function loadFolder(dir) {
   startEngines();
-  state.root = dir; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear();
+  state.root = dir; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   $('#folder-name').textContent = dir.name;
   const recursive = $('#opt-recursive').checked;
   const found = [];
@@ -500,6 +524,7 @@ async function readAllMeta(items) {
       const it = state.byId.get(r.key); if (!it) continue;
       it.meta = parseMeta(r.meta);
       it.meta.tags.forEach(t => addKnownTag(t));
+      it.meta.author.forEach(a => state.knownAuthors.add(a));
       if (it.thumbUrl && it.thumbState === 1) { /* keep */ }
       updateCard(it);
     }
@@ -585,7 +610,7 @@ async function bitmapToUrl(bmp, orientation = 1) {
 function visibleItems() {
   const f = state.filter.trim().toLowerCase();
   let list = state.items;
-  if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'tags') || []),
+  if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
   list = [...list];
   if (state.sort === 'date') list.sort((a, b) => (cur(a, 'date') || '9999').localeCompare(cur(b, 'date') || '9999') || a.name.localeCompare(b.name));
@@ -602,6 +627,7 @@ function renderGrid() {
         h('p', {}, 'Les fichiers restent sur votre ordinateur : rien n\'est envoyé sur Internet.'))));
     return;
   }
+  grid.classList.toggle('has-sel', state.selected.size > 0);
   const plan = plannedNames();
   for (const it of visibleItems()) {
     const card = h('div', { class: 'card', 'data-id': it.id, tabindex: 0, onclick: (e) => onCardClick(e, it) });
@@ -619,7 +645,9 @@ function fillCard(card, it, plan = plannedNames()) {
   const newName = it.rename != null ? plan.get(it.id) : null;
   const tags = cur(it, 'tags') || [];
   card.append(
-    h('div', { class: 'thumb' }, img, isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
+    h('div', { class: 'thumb' }, img,
+      h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, state.selected.has(it.id) ? '✓' : ''),
+      isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
       cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null),
     h('div', { class: 'cap' },
       h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name),
@@ -637,23 +665,32 @@ function refreshCards(items) { const plan = plannedNames(); for (const it of ite
 
 function onCardClick(e, it) {
   const list = visibleItems();
+  // The round check box on a thumbnail adds/removes that photo, like Ctrl+click.
+  const toggle = e.ctrlKey || e.metaKey || !!(e.target && e.target.closest && e.target.closest('.chk'));
   if (e.shiftKey && state.anchor != null) {
     const a = list.findIndex(x => x.id === state.anchor), b = list.findIndex(x => x.id === it.id);
     if (!(e.ctrlKey || e.metaKey)) state.selected.clear();
     for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.selected.add(list[i].id);
-  } else if (e.ctrlKey || e.metaKey) {
+  } else if (toggle) {
     state.selected.has(it.id) ? state.selected.delete(it.id) : state.selected.add(it.id);
     state.anchor = it.id;
   } else {
     state.selected.clear(); state.selected.add(it.id); state.anchor = it.id;
   }
-  $$('.card').forEach(c => c.classList.toggle('sel', state.selected.has(Number(c.dataset.id))));
-  renderPanel();
+  syncSelection();
 }
 
 function selectAll() {
   for (const it of visibleItems()) state.selected.add(it.id);
-  $$('.card').forEach(c => c.classList.toggle('sel', state.selected.has(Number(c.dataset.id))));
+  syncSelection();
+}
+function syncSelection() {
+  $('#grid').classList.toggle('has-sel', state.selected.size > 0);
+  $$('.card').forEach(c => {
+    const on = state.selected.has(Number(c.dataset.id));
+    c.classList.toggle('sel', on);
+    const k = $('.chk', c); if (k) k.textContent = on ? '✓' : '';
+  });
   renderPanel();
 }
 
@@ -695,13 +732,14 @@ function renderPanel() {
     pv.append(h('div', { class: 'pinfo' }, info.join(' · ')));
     loadBigPreview(it, pv);
   } else {
-    pv.append(h('div', { class: 'pinfo strong' }, `${items.length} photos sélectionnées`));
+    pv.append(h('div', { class: 'pinfo strong' }, `${items.length} photos sélectionnées`),
+      h('div', { class: 'small muted' }, 'Modification groupée : chaque changement ci-dessous s\'applique à toutes les photos sélectionnées. Les champs aux valeurs différentes ne sont remplacés que si vous les modifiez.'));
   }
   panel.append(pv);
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
   panel.append(multi ? sectionPeopleMulti(items) : sectionPeople(items[0]));
-  panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionTags(items),
+  panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionAuthor(items), sectionTags(items),
     sectionPlace(items), sectionRename(items));
   const sameSel = panel.dataset.sel === items.map(i => i.id).join(',');
   panel.dataset.sel = items.map(i => i.id).join(',');
@@ -760,11 +798,24 @@ function sectionDate(items) {
   const hh = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
   const mm = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
   const ss = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
+  const mode = h('select', { title: 'Ce qui est appliqué aux photos' },
+    h('option', { value: 'all' }, 'Date et heure'),
+    h('option', { value: 'time' }, 'Heure seulement (garder le jour de chaque photo)'),
+    h('option', { value: 'day' }, 'Jour seulement (garder l\'heure de chaque photo)'));
+  mode.value = lastDateMode;
+  mode.onchange = () => { lastDateMode = mode.value; };
   const applyDate = () => {
     const v = input.value; if (!v) return toast('Indiquez une date.', 'error');
     const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(v);
-    const dt = `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6] || '00'}`;
-    for (const it of items) setEdit(it, 'date', dt);
+    const day = `${m[1]}:${m[2]}:${m[3]}`, time = `${m[4]}:${m[5]}:${m[6] || '00'}`;
+    let skipped = 0;
+    for (const it of items) {
+      if (mode.value === 'all') { setEdit(it, 'date', `${day} ${time}`); continue; }
+      const old = cur(it, 'date'); if (!dtParts(old)) { skipped++; continue; }
+      const [od, ot] = old.split(' ');
+      setEdit(it, 'date', mode.value === 'time' ? `${od} ${time}` : `${day} ${ot}`);
+    }
+    if (skipped) toast(`${skipped} photo(s) sans date ignorée(s) : utilisez « Date et heure » pour elles.`);
     afterEdit(items);
   };
   const applyShift = () => {
@@ -780,10 +831,12 @@ function sectionDate(items) {
   };
   return section('Date et heure de prise de vue',
     h('div', { class: 'row' }, input, h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
+    h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Appliquer'), mode),
     h('div', { class: 'row wrap' }, h('span', { class: 'lbl' }, 'Décaler de'), sign, dd, 'j', hh, 'h', mm, 'min', ss, 's',
       h('button', { onclick: applyShift }, 'Décaler')));
 }
 function multi(items) { return items.length > 1; }
+let lastDateMode = 'all';
 
 // --- Time zone
 function zoneOptions() {
@@ -867,6 +920,44 @@ function sectionText(items) {
   title.addEventListener('change', () => { for (const it of items) setEdit(it, 'title', title.value.trim()); afterEdit(items); });
   desc.addEventListener('change', () => { for (const it of items) setEdit(it, 'desc', desc.value.trim()); afterEdit(items); });
   return section('Titre et légende', h('label', { class: 'fl' }, 'Titre', title), h('label', { class: 'fl' }, 'Légende', desc));
+}
+
+// --- Author & copyright
+const splitAuthors = (s) => [...new Set(String(s || '').split(';').map(x => x.trim()).filter(Boolean))];
+function sectionAuthor(items) {
+  const ca = common(items, 'author'), cr = common(items, 'rights');
+  const author = h('input', { type: 'text', list: 'dl-authors', value: ca.same ? (ca.value || []).join('; ') : '',
+    placeholder: ca.same ? 'Ex. : Yann Blanché (plusieurs : séparer par « ; »)' : '(valeurs différentes — taper pour remplacer)' });
+  const rights = h('input', { type: 'text', value: cr.same ? (cr.value || '') : '',
+    placeholder: cr.same ? 'Ex. : © 2026 Yann Blanché' : '(valeurs différentes — taper pour remplacer)' });
+  const known = new Set(state.knownAuthors); const last = lsGet('pm.lastAuthor', ''); if (last) known.add(last);
+  const dl = h('datalist', { id: 'dl-authors' }, [...known].sort((a, b) => a.localeCompare(b, 'fr')).map(a => h('option', { value: a })));
+  const setAuthor = (v) => {
+    const names = splitAuthors(v);
+    for (const it of items) setEdit(it, 'author', names);
+    names.forEach(n => state.knownAuthors.add(n)); if (names.length) lsSet('pm.lastAuthor', names.join('; '));
+    afterEdit(items);
+  };
+  const setRights = (v) => { for (const it of items) setEdit(it, 'rights', v.trim()); afterEdit(items); };
+  author.addEventListener('change', () => setAuthor(author.value));
+  rights.addEventListener('change', () => setRights(rights.value));
+  const yearOf = (it) => (dtParts(cur(it, 'date')) || [new Date().getFullYear()])[0];
+  const autoRights = () => {
+    for (const it of items) {
+      const names = cur(it, 'author') || [];
+      if (names.length) setEdit(it, 'rights', `© ${yearOf(it)} ${names.join(', ')}`);
+    }
+    afterEdit(items);
+  };
+  const anyAuthor = items.some(it => (cur(it, 'author') || []).length), anyRights = items.some(it => cur(it, 'rights'));
+  return section('Auteur et droits',
+    h('label', { class: 'fl' }, 'Auteur', author), dl,
+    h('label', { class: 'fl' }, 'Droits d\'auteur (copyright)', rights),
+    h('div', { class: 'row wrap' },
+      anyAuthor ? h('button', { class: 'ghost', onclick: autoRights, title: 'Pour chaque photo : © année de prise de vue + auteur' }, '© année + auteur') : null,
+      anyAuthor ? h('button', { class: 'ghost danger', onclick: () => setAuthor('') }, 'Effacer l\'auteur') : null,
+      anyRights ? h('button', { class: 'ghost danger', onclick: () => setRights('') }, 'Effacer le copyright') : null),
+    h('div', { class: 'small muted' }, 'Écrits comme digiKam : dc:creator, EXIF Artist (et XPAuthor pour l\'Explorateur Windows), tiff:Artist, IPTC By-line ; dc:rights, EXIF Copyright, IPTC CopyrightNotice (IPTC : JPEG seulement).'));
 }
 
 // --- Keywords
@@ -1553,7 +1644,7 @@ function boot() {
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !typing) { e.preventDefault(); selectAll(); }
-    else if (e.key === 'Escape' && !typing) { state.selected.clear(); $$('.card').forEach(c => c.classList.remove('sel')); renderPanel(); }
+    else if (e.key === 'Escape' && !typing) { state.selected.clear(); syncSelection(); }
   });
   window.addEventListener('beforeunload', (e) => { if (dirtyCount()) { e.preventDefault(); e.returnValue = ''; } });
   if (!window.showDirectoryPicker) {

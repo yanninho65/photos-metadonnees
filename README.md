@@ -1,8 +1,8 @@
 # Photos — métadonnées
 
 A photo metadata editor that is **one HTML file**. Open it in Microsoft Edge or Google Chrome,
-point it at a folder, edit dates, time zones, keywords, titles, captions, locations and the
-people in your photos, then press **Save**: the files are rewritten in place, in the same
+point it at a folder, edit dates, time zones, keywords, titles, captions, authors, copyright, locations
+and the people in your photos — one photo at a time or a whole selection at once — then press **Save**: the files are rewritten in place, in the same
 metadata fields that [digiKam](https://www.digikam.org/) uses.
 
 Nothing is installed and nothing leaves the computer: the page carries its own copy of
@@ -23,10 +23,12 @@ ExifTool-based tool later, without any conversion.
 
 | Area | What you can do |
 |---|---|
-| Folder | Open a local folder (optionally with sub-folders); thumbnails, sort by name or date, filter by name/title/keyword/place. |
-| Date & time | Set the shooting date, or shift a selection by days/hours/minutes/seconds. |
+| Folder | Open a local folder (optionally with sub-folders); thumbnails, sort by name or date, filter by name/title/author/keyword/place. |
+| Selection | Click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on each thumbnail (adds/removes without Ctrl). Every section of the panel works on the whole selection ("Modification groupée"). |
+| Date & time | Set the same date and time on a selection, or only the time (each photo keeps its day), or only the day (each photo keeps its time); shift a selection by days/hours/minutes/seconds. |
 | Time zone | Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. |
 | Title & caption | Single or batch editing; mixed values are shown as such and only overwritten if you type. |
+| Author & copyright | One or several authors (separated by `;`), suggestions from the folder and the last author used; copyright text, or "© année + auteur" filled per photo from its shooting year; clear buttons. |
 | Keywords | Hierarchical keywords (`Lieux/France/Paris`), add/remove on a whole selection, partial keywords shown with their count, autocomplete from the folder. |
 | Location | GPS coordinates (map, paste from Google Maps, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
 | People | Draw face regions, name them, automatic face detection, name suggestions learned from faces already named (including faces named in digiKam). Naming a face adds the `Personnes/<Name>` keyword, as digiKam does. |
@@ -58,6 +60,8 @@ The fields mirror the digiKam set-up this tool was built for (Settings ▸ Metad
 | Keywords | `XMP-digiKam:TagsList` (path, `/`) · `XMP-lr:HierarchicalSubject` (path, `\|`) · `XMP-dc:Subject` (full path, `/`) · `IPTC:Keywords` (leaf only, JPEG/TIFF) |
 | Title | `XMP-dc:Title` · `XMP-acdsee:Caption` · `IPTC:ObjectName` (JPEG/TIFF, 64 chars) |
 | Caption | `XMP-dc:Description` · `EXIF:ImageDescription` · `EXIF:UserComment` · `IPTC:Caption-Abstract` (JPEG/TIFF) |
+| Author | `XMP-dc:Creator` (one entry per author) · `EXIF:Artist`, `EXIF:XPAuthor` (Windows Explorer), `XMP-tiff:Artist` (authors joined with `; `) · `IPTC:By-line` (one per author, 32 chars, JPEG/TIFF) |
+| Copyright | `XMP-dc:Rights` · `EXIF:Copyright` · `IPTC:CopyrightNotice` (128 chars, JPEG/TIFF) |
 | Date | `EXIF:DateTimeOriginal`, `CreateDate`, `ModifyDate` · `XMP-exif:DateTimeOriginal`, `DateTimeDigitized` · `XMP-photoshop:DateCreated` · `XMP-tiff:DateTime` · `XMP-xmp:CreateDate`, `ModifyDate`, `MetadataDate` · `IPTC:DateCreated/TimeCreated`, `DigitalCreationDate/Time` (JPEG/TIFF) |
 | Time zone | `EXIF:OffsetTimeOriginal`, `OffsetTimeDigitized`, `OffsetTime`, and the offset appended to every XMP and IPTC date/time above |
 | GPS | `GPS:GPSLatitude/Ref`, `GPSLongitude/Ref`, `GPSAltitude/Ref`, `GPSMapDatum` · `XMP-exif:GPSLatitude`, `GPSLongitude`, `GPSAltitude/Ref` |
@@ -65,7 +69,7 @@ The fields mirror the digiKam set-up this tool was built for (Settings ▸ Metad
 | People | `XMP-mwg-rs:RegionInfo` (MWG regions, type Face, normalized, plus `AppliedToDimensions`) · `XMP-MP:RegionInfoMP` (Microsoft Photo regions) · keyword `Personnes/<Name>` in all keyword fields |
 
 Reading follows digiKam's order (e.g. keywords from `TagsList`, then `HierarchicalSubject`,
-`dc:Subject`, IPTC). Only the groups you actually changed are rewritten.
+`dc:Subject`, IPTC; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
 
 ## Technical choices
 
@@ -121,6 +125,83 @@ as is.
 
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
+
+## Working on the code
+
+This section is meant to be enough to start a change (by a person or an AI assistant) without
+reading all of `src/app.js` first. Keep it up to date when the structure changes.
+
+### Code map (`src/app.js`, sections in file order)
+
+| Section | Main functions | What it does |
+|---|---|---|
+| Workers | `WorkerClient`, `startEngines()` | Starts the ExifTool and HEIC workers; `et.call({ type: 'read' \| 'write' \| 'geoReverse' \| … })`. |
+| Constants | `EXTS`, `IPTC_EXTS`, `FAVORITE_ZONES`, `RENAME_*` | Supported file types, IPTC-capable types, UI presets. |
+| State | `state`, `FIELDS`, `cur()`, `setEdit()`, `isDirty()`, `sel()` | See "Data model" below. |
+| Metadata parsing | `parseMeta(o)`, `parseFaces(o)` | ExifTool JSON (`-G1 -n -struct`) → `item.meta`. |
+| Writing | `buildArgs(item)` | `item.edits` → ExifTool arguments: one `-Group:Tag=value` per line, one line per list value, empty value clears. Only edited field groups are written. |
+| Dates and time zones | `dtParts`, `partsToMs`, `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` | Dates are `YYYY:MM:DD hh:mm:ss` strings, offsets `±hh:mm`; millisecond values are the wall-clock time treated as UTC. |
+| Renaming | `renderPattern`, `plannedNames` | Tokens → new names, collision-safe. |
+| DOM helpers | `h(tag, attrs, ...kids)`, `$`, `$$`, `toast()` | `h()` builds elements; `on…` attributes become listeners. |
+| Opening a folder | `openFolder`, `loadFolder`, `readAllMeta` | Scans the folder, reads metadata in chunks of 8, fills `state.knownTags` and `state.knownAuthors` (autocomplete). |
+| Thumbnails, Grid | `makeThumb`, `renderGrid`, `fillCard`, `onCardClick`, `syncSelection` | Grid cards and selection (including the `.chk` check box). |
+| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti`. |
+| People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. |
+| Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files. |
+| Boot | `boot()`, `window.__photoMeta` | Event wiring; `__photoMeta` exposes internals to the end-to-end tests. |
+
+Other files: `src/worker-et.js` holds `READ_TAGS`, the tags read from every file (a tag missing from
+that list never reaches `parseMeta`); `src/template.html` holds the page skeleton and all the CSS.
+
+### Data model
+
+- One `item` per file: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`.
+- `item.meta` holds the values read from the file; `item.edits` the pending changes, keyed by the field
+  names in `FIELDS`: `date`, `offset`, `title`, `desc`, `author` (array), `rights`, `tags` (array),
+  `gps`, `place`, `faces`.
+- Read a value with `cur(item, field)` (pending edit if any, else the file's value); change it with
+  `setEdit(item, field, value)` (the edit is dropped when it equals the original); then call
+  `afterEdit(items)` to refresh cards, panel and the Save button.
+- Batch editing is the default: every `section…` loops over `items`. `common(items, field)` says whether all
+  selected photos share a value; if not, the field shows "valeurs différentes" and is only written when
+  the user types something.
+- Small preferences live in `localStorage` through `lsGet` / `lsSet`, keys prefixed `pm.`.
+- ExifTool group names in the JSON (`-G1`): EXIF IFD0 tags come back as `IFD0:…` (e.g. `IFD0:Artist`),
+  Exif sub-IFD tags as `ExifIFD:…`; when writing, `EXIF:…` is enough.
+
+### Adding a metadata field (checklist)
+
+1. `src/worker-et.js`: add the tags to `READ_TAGS`.
+2. `parseMeta()`: set `m.<field>`, reading the tags in digiKam's order.
+3. Add the field name to `FIELDS`.
+4. `buildArgs()`: add `if ('<field>' in e) { … }`; put IPTC tags under `if (iptc)` (JPEG/TIFF only).
+5. Write a `section<Name>(items)` function and add it in `renderPanel()`.
+6. README: "Features" and "What is written where" tables.
+7. Tests: extend `tests/exiftool.test.mjs` (round trip) and add or extend an end-to-end script.
+
+### Conventions
+
+- Interface text in French; code, comments, README and commit messages in English.
+- The page stays one self-contained file: new libraries are bundled by `build.mjs`, never loaded from a CDN.
+- In end-to-end scripts, find panel sections by their title, e.g.
+  `#panel section:has(h3:text-is("Fuseau horaire"))`, never by position (sections are added over time).
+- `datetime-local` inputs with seconds: set them with
+  `page.eval_on_selector(sel, "e => { e.value = '2026-12-01T08:15:00'; }")`; Playwright's `fill` rejects them.
+
+### Development environment from scratch (Linux, e.g. a cloud sandbox)
+
+```bash
+npm install
+pip install playwright pillow pillow-heif numpy    # scripts expect Chrome at /usr/bin/google-chrome
+python3 tests/e2e/make_fixtures.py
+npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
+mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
+(cd tests && python3 -m http.server 8765 &)
+for t in t_flow t_flow2 t_rename t_batch; do python3 tests/e2e/$t.py; done
+```
+
+OpenStreetMap tiles may be blocked in a sandbox; the tests do not need them. `t_faces.py` also needs
+portrait photos in `tests/fixtures/faces/`.
 
 ## Project layout
 
