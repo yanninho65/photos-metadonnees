@@ -37,7 +37,10 @@ ExifTool-based tool later, without any conversion.
 | Renaming | Free pattern with your own text and tokens `[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`; counter `[n]` with a chosen start value, step 1, no leading zeros; collision-safe. |
 | Share from the gallery | On Android, once the online page is installed from Chrome, **Photos méta** appears in the Share menu of the Gallery (or any app sharing images). The shared photos open in the editor; **Enregistrer** writes the edited versions into a folder you choose once (button **Copies dans : …**, remembered); a file of the same name there can be replaced (pick the original folder, e.g. `DCIM/Camera`, to update the originals) or kept alongside (`_1`). Without folder access the edited photos are downloaded. |
 | App | The online page can be installed as an application (own window, Start menu / desktop icon, works offline): **Installer l'application** button in the header, or the install icon in the Edge/Chrome address bar. |
-| Saving | All edits stay pending (marked on the thumbnails) until **Enregistrer** / Ctrl+S. Originals are copied to `_originaux/` first (can be switched off). |
+| Library | **Bibliothèque** (header) keeps, across folders: every keyword met or added, the learned faces, the authors, rename templates and place templates. Keywords are shown as a collapsible tree (▸ / ▾, expand/collapse all, search); every keyword can be renamed (its sub-keywords follow), moved under another one (button or drag and drop), given a sub-keyword, ungrouped (its children move up a level) or deleted; renames and deletions can also be applied to the photos of the open folder (as pending edits). People, authors and templates can be renamed, edited and deleted the same way. |
+| Templates | **Renommer**: *Enregistrer ce modèle* keeps the pattern and the counter start; *Mes modèles* brings it back. **Localisation**: *Enregistrer comme modèle* keeps the place names (and the GPS position if filled); choosing it in *Mes lieux* applies it at once to the selection. |
+| Online backup | The library can be backed up to a Google Sheet of your own through a small Google Apps Script web app (set-up steps and the script, key included, in **Bibliothèque ▸ Sauvegarde en ligne**). Sync is automatic (on change, on start, when coming back to the page); several computers/phones merge their changes. *Copier le lien pour un autre appareil* gives a link that sets up another device. The sheet shows keywords as a tree (one column per level), people, authors and templates. Photos are never sent. |
+| Saving | All edits stay pending (marked on the thumbnails) until **Enregistrer** / Ctrl+S. **Copie des originaux** (off by default) copies the originals to `_originaux/` first. |
 
 ## Using it
 
@@ -158,6 +161,20 @@ to `state.dest`, a folder chosen with `showDirectoryPicker` and kept in IndexedD
 files are downloaded. `ensureDest()` runs first in the click handler because the permission prompt and
 the picker need the user's gesture.
 
+**Library and online backup.** `src/library.js` defines the library: collections `tags`, `faces`,
+`authors`, `renames`, `places`, each a map from a key (keyword path, person, author, template name) to
+`{ t, …data }` or a deletion marker `{ t, del: 1 }`; `t` is the time of the last change. `libMerge()` keeps
+the newest entry per key and unites the face descriptors of a person alive on both sides, so merging is
+order-independent and nothing is lost between devices. The page keeps it in `localStorage` (`pm.lib`).
+The backend is a Google Apps Script web app (`apps-script/Code.gs`, deployed by the user from a Google
+Sheet, "Execute as me", "Anyone"): the build inlines `src/library.js` into it (`export` removed) and puts
+the result in `<script id="apps-script">`, from which the page copies it with its key (`pm.syncKey`,
+random) filled in. The page POSTs `{ key, action: 'sync', lib }` as `text/plain` (no CORS preflight,
+which Apps Script cannot answer); the script merges under a lock, stores the JSON in 40,000-character
+cells of a hidden "Données" sheet, rewrites the readable sheets only when something changed, and
+returns the merged library, which the page merges again. Keywords found while reading a folder are
+added without reviving ones the user deleted; keywords typed or chosen revive them.
+
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
 
@@ -183,11 +200,13 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Large view, phone layout | `setView('grid' \| 'big')`, `renderViewer()`, `queueViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `setMobileTab()`, `updateTabs()` | `state.view` + `body.big` show `#viewer` instead of `#grid`; `renderPanel()` queues a viewer re-render, so every edit refreshes both. The viewer image is sized in JS to fit `.stage` (ResizeObserver) so the face layer matches it. Phone (`max-width: 800px`, same value in CSS and `mobileMq`): `body.m-edit` shows the panel, otherwise the left side; `#mtabs` switches. |
 | Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti`. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. |
+| Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `libTags()` … `libSync()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. Place templates: `applyPlaceTemplate()`. |
 | Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
 | Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files (shared photos: `saveShared()`). |
 | Boot | `boot()`, `setupInstall()`, `window.__photoMeta` | Event wiring; manifest + service worker + install button (online only); `__photoMeta` exposes internals to the end-to-end tests. |
 
-Other files: `web/` holds what only the online version needs (manifest, icons, `sw.js`; bump `CACHE`
+Other files: `src/library.js` holds the library merge rules (shared with the Apps Script);
+`apps-script/Code.gs` the backend; `web/` holds what only the online version needs (manifest, icons, `sw.js`; bump `CACHE`
 in `sw.js` if the cached file list changes); `src/worker-et.js` holds `READ_TAGS`, the tags read from every file (a tag missing from
 that list never reaches `parseMeta`); `src/template.html` holds the page skeleton and all the CSS.
 
@@ -208,7 +227,8 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
   (used directly by the panel and the large view to avoid flicker); both are reset after saving.
 - Two face layers can be on screen at once (panel preview and large view): `faceLayer(it)` builds one per call,
   and `selectFace()` updates every `.faces` layer.
-- Small preferences live in `localStorage` through `lsGet` / `lsSet`, keys prefixed `pm.`.
+- Small preferences live in `localStorage` through `lsGet` / `lsSet`, keys prefixed `pm.`; the library in `pm.lib`
+  (read it with `lib()`, change it only with `libPut` / `libDel`), the backup settings in `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
 - ExifTool group names in the JSON (`-G1`): EXIF IFD0 tags come back as `IFD0:…` (e.g. `IFD0:Artist`),
   Exif sub-IFD tags as `ExifIFD:…`; when writing, `EXIF:…` is enough.
 
@@ -240,7 +260,7 @@ python3 tests/e2e/make_fixtures.py
 npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
 cp -r tests/fixtures /tmp/site/
@@ -259,6 +279,9 @@ src/
   worker-et.js       ExifTool worker (read batches, write, geolocation)
   etcore.mjs         minimal ExifTool runner on zeroperl (shared with Node tests)
   worker-heif.js     HEIC preview worker (libheif)
+  library.js         library merge rules (page + Apps Script)
+apps-script/
+  Code.gs            Google Apps Script backend of the online backup (src/library.js inlined by the build)
 web/
   manifest.webmanifest, sw.js, icon-*.png   installable app and share target (copied next to index.html on GitHub Pages)
 scripts/
@@ -266,6 +289,7 @@ scripts/
   make-icons.py          draws the icons in web/ (cairocffi)
 tests/
   exiftool.test.mjs  Node test: writes every field group with buildArgs-like arguments and reads them back
+  library.test.mjs   Node test: library merge, and the Apps Script run in a sandbox (apps-script-sandbox.mjs)
   e2e/               Playwright (Python) end-to-end scripts used during development
 build.mjs            bundles everything into dist/Photos-metadonnees.html
 ```
@@ -283,12 +307,14 @@ npm run build          # runs scripts/extract-exiftool.mjs, then build.mjs
 ## Tests
 
 ```bash
-npm test               # Node: ExifTool round-trip on generated fixtures
+npm test               # Node: library merge + Apps Script backend, ExifTool round-trip on generated fixtures
 ```
 
 The end-to-end scripts in `tests/e2e/` drive headless Chrome with Playwright (Python). They copy
 fixtures into the browser's Origin Private File System, open it as if it were a user folder,
-edit through the UI, save, and verify the written files with ExifTool. Fixtures are generated by
+edit through the UI, save, and verify the written files with ExifTool. `t_library.py` starts
+`tests/e2e/mock_apps_script.mjs` (the real `Code.gs` in a sandbox, port 8767) and routes
+`script.google.com` to it. Fixtures are generated by
 `tests/e2e/make_fixtures.py` (Pillow + pillow-heif).
 
 ## Known limitations
@@ -299,8 +325,10 @@ edit through the UI, save, and verify the written files with ExifTool. Fixtures 
 - The file's "modified" date in the file explorer becomes the save date; the shooting date is
   what the metadata holds.
 - RAW files are listed only for DNG; other RAW formats are not handled.
-- The face library lives in the browser profile; clearing browser data erases it (the names in
-  the photos are not affected).
+- The library (keywords, faces, authors, templates) lives in the browser profile; clearing browser data
+  erases it unless the online backup is set up (the names in the photos are not affected).
+- The online backup needs a Google account; edit the library in the page, not in the sheet (the
+  sheets are rewritten). Two devices changing the same entry at the same time: the latest change wins.
 - If an IT policy disables the File System Access API in Edge, folders cannot be opened.
 
 ## Third-party components
@@ -313,6 +341,7 @@ edit through the UI, save, and verify the written files with ExifTool. Fixtures 
 | [libheif-js](https://github.com/catdad-experiments/libheif-js) | HEIC decoding | LGPL-3.0 |
 | [Leaflet](https://leafletjs.com/) | map | BSD-2-Clause |
 | [face-api](https://github.com/vladmandic/face-api) (TensorFlow.js inside) | face detection/recognition | MIT (TF.js: Apache-2.0) |
+| [Google Apps Script](https://developers.google.com/apps-script) | online backup (your own Google account, optional) | — |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles | map background (online) | ODbL data |
 
 The built HTML file bundles these components; keep their notices when redistributing it.

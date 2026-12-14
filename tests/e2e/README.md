@@ -20,6 +20,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 | `t_rename.py` | custom rename pattern with counter starting at 5 |
 | `t_batch.py` | batch editing: check-box selection, author + "© année + auteur", keyword, time only, shift, time zone, ExifTool read-back |
 | `t_layout.py` | large photo view on a desktop (arrows, Escape, face drawn on the large photo, batch browsing) and the phone layout (tab bar, tap opens the panel, large view); screenshots in `output/` |
+| `t_library.py` | library and online backup with two browser profiles against `mock_apps_script.mjs` (the real `Code.gs`, port 8767, started by the script): set-up, keywords/authors/templates, readable sheets, configuration link, place and rename templates, tree editor (rename, move, drag and drop, ungroup, collapse), deletion seen by the other device; "Copie des originaux" off by default |
 | `t_install.py` | online version: manifest, service worker, install button, offline reload (serve index.html + `web/*` on port 8766) |
 | `t_share.py` | online version: share target (form POST to `./partage` as Android sends it), shared photos opened, edited, saved to a chosen folder, replace / keep both, folder remembered (needs `fixtures/` next to index.html on port 8766) |
 | `t_draw.py` | drawing a face region by hand on a rotated JPEG, naming it, keyword added |
