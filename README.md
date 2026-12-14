@@ -35,6 +35,7 @@ ExifTool-based tool later, without any conversion.
 | Location | GPS coordinates (map, paste from Google Maps, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
 | People | Draw face regions, name them, automatic face detection, name suggestions learned from faces already named (including faces named in digiKam). Naming a face adds the `Personnes/<Name>` keyword, as digiKam does. |
 | Renaming | Free pattern with your own text and tokens `[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`; counter `[n]` with a chosen start value, step 1, no leading zeros; collision-safe. |
+| Share from the gallery | On Android, once the online page is installed from Chrome, **Photos méta** appears in the Share menu of the Gallery (or any app sharing images). The shared photos open in the editor; **Enregistrer** writes the edited versions into a folder you choose once (button **Copies dans : …**, remembered); a file of the same name there can be replaced (pick the original folder, e.g. `DCIM/Camera`, to update the originals) or kept alongside (`_1`). Without folder access the edited photos are downloaded. |
 | App | The online page can be installed as an application (own window, Start menu / desktop icon, works offline): **Installer l'application** button in the header, or the install icon in the Edge/Chrome address bar. |
 | Saving | All edits stay pending (marked on the thumbnails) until **Enregistrer** / Ctrl+S. Originals are copied to `_originaux/` first (can be switched off). |
 
@@ -54,6 +55,13 @@ or save it with the browser menu (Save page as…) and open the file.
 4. Select photos (click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on a thumbnail), edit in
    the right-hand panel; with several photos selected, every change applies to all of them.
 5. Click **Enregistrer** (or Ctrl+S).
+
+**From the phone's gallery (Android):** open the online page in **Chrome**, menu ⋮ ▸ *Add to home
+screen* ▸ *Install*. **Photos méta** then appears in the Share menu. Select photos in the Gallery,
+Share ▸ Photos méta, edit, **Enregistrer**; the first time, choose the folder that receives the edited
+photos. If the app was installed before this feature, uninstall it and install it again so Android
+picks up the share target. Samsung Gallery can convert HEIC to JPEG and strip the location when
+sharing: check its sharing options if those matter.
 
 The first folder takes a few seconds while ExifTool starts. Face detection loads its models on
 first use (a few more seconds) and is much faster on a computer with a GPU.
@@ -138,6 +146,18 @@ version is used as soon as it is online and the last one keeps working offline. 
 appears when the browser fires `beforeinstallprompt` (Edge/Chrome, not in private windows, not once
 installed). Icons are drawn by `scripts/make-icons.py`.
 
+**Share target (online version only).** `web/manifest.webmanifest` declares a `share_target`
+(POST, multipart, field `photos`, action `./partage`). `web/sw.js` answers that POST: it stores each
+file in the `photos-meta-shared` cache (name and date in `x-name` / `x-modified` headers) and redirects
+(303) to `./?partage`. On boot, `receiveShare()` sees the parameter, `takeSharedFiles()` empties the
+cache and `loadShared()` builds items that hold a `File` (`item.file`) instead of folder handles;
+`state.shared` is then true. `fileOf(item)` returns the file in both cases. `saveAll()` hands shared
+items to `saveShared()`: no backup copy (the originals are not touched), the edited file is written
+to `state.dest`, a folder chosen with `showDirectoryPicker` and kept in IndexedDB (`photos-meta` / `kv`
+/ `dest`) so later shares reuse it after a permission prompt; without the File System Access API the
+files are downloaded. `ensureDest()` runs first in the click handler because the permission prompt and
+the picker need the user's gesture.
+
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
 
@@ -163,7 +183,8 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Large view, phone layout | `setView('grid' \| 'big')`, `renderViewer()`, `queueViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `setMobileTab()`, `updateTabs()` | `state.view` + `body.big` show `#viewer` instead of `#grid`; `renderPanel()` queues a viewer re-render, so every edit refreshes both. The viewer image is sized in JS to fit `.stage` (ResizeObserver) so the face layer matches it. Phone (`max-width: 800px`, same value in CSS and `mobileMq`): `body.m-edit` shows the panel, otherwise the left side; `#mtabs` switches. |
 | Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti`. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. |
-| Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files. |
+| Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
+| Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files (shared photos: `saveShared()`). |
 | Boot | `boot()`, `setupInstall()`, `window.__photoMeta` | Event wiring; manifest + service worker + install button (online only); `__photoMeta` exposes internals to the end-to-end tests. |
 
 Other files: `web/` holds what only the online version needs (manifest, icons, `sw.js`; bump `CACHE`
@@ -172,7 +193,8 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
 
 ### Data model
 
-- One `item` per file: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`.
+- One `item` per file: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`; a shared photo has
+  `file` (a `File`) and no handles. Always read the contents with `fileOf(item)`.
 - `item.meta` holds the values read from the file; `item.edits` the pending changes, keyed by the field
   names in `FIELDS`: `date`, `offset`, `title`, `desc`, `author` (array), `rights`, `tags` (array),
   `gps`, `place`, `faces`.
@@ -221,7 +243,8 @@ mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 for t in t_flow t_flow2 t_rename t_batch t_layout; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
-(cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py
+cp -r tests/fixtures /tmp/site/
+(cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 ```
 
 OpenStreetMap tiles may be blocked in a sandbox; the tests do not need them. `t_faces.py` also needs
@@ -237,7 +260,7 @@ src/
   etcore.mjs         minimal ExifTool runner on zeroperl (shared with Node tests)
   worker-heif.js     HEIC preview worker (libheif)
 web/
-  manifest.webmanifest, sw.js, icon-*.png   installable app (copied next to index.html on GitHub Pages)
+  manifest.webmanifest, sw.js, icon-*.png   installable app and share target (copied next to index.html on GitHub Pages)
 scripts/
   extract-exiftool.mjs   extracts the ExifTool script from @uswriting/exiftool into .cache/
   make-icons.py          draws the icons in web/ (cairocffi)
@@ -270,7 +293,8 @@ edit through the UI, save, and verify the written files with ExifTool. Fixtures 
 
 ## Known limitations
 
-- Edge or Chrome on a desktop only (File System Access API).
+- Editing a folder in place needs the File System Access API (Edge or Chrome on a computer, recent Chrome on Android).
+- Photos shared from the gallery are copies: the edited versions are saved as new files unless you pick the original folder and accept to replace them. The share menu entry needs the app installed from Chrome on Android.
 - IPTC cannot be stored in HEIC files; HEIC gets EXIF + XMP only (digiKam does the same).
 - The file's "modified" date in the file explorer becomes the save date; the shooting date is
   what the metadata holds.

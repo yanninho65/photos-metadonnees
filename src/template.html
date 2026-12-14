@@ -114,6 +114,9 @@ details summary { cursor: pointer; }
 .tokens { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .tok { background: #eef2ff; color: var(--accent); border: 1px solid #c7d2fe; padding: 2px 8px; font-size: 12px; border-radius: 12px; }
 .hidden { display: none !important; }
+#btn-dest { display: none; }
+body.shared #btn-dest { display: inline-block; }
+body.shared header label.opt { display: none; }
 #compat { background: #fef2f2; color: var(--danger); padding: 8px 14px; border-bottom: 1px solid #fecaca; }
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; max-width: 460px; }
 .toast { background: #1f2937; color: #fff; padding: 10px 14px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.2); transition: opacity .5s; font-size: 13px; }
@@ -149,7 +152,7 @@ body.big #grid, body.big .toolbar { display: none; }
   /* Line 1: open / undo / save buttons; line 2: folder, status, options */
   #btn-install, #btn-revert, #btn-save { order: 1; }
   header .spacer { order: 2; flex-basis: 100%; height: 0; }
-  #folder-name, #status, header label.opt { order: 3; font-size: 12px; }
+  #folder-name, #status, header label.opt, #btn-dest { order: 3; font-size: 12px; }
   #folder-name { max-width: 35vw; }
   #btn-revert { margin-left: auto; }
   header button, .toolbar button { padding: 5px 9px; font-size: 13px; }
@@ -180,6 +183,7 @@ body.big #grid, body.big .toolbar { display: none; }
   <span class="spacer"></span>
   <label class="opt" title="Inclure les photos des sous-dossiers (à cocher avant d'ouvrir le dossier)"><input type="checkbox" id="opt-recursive"> Sous-dossiers</label>
   <label class="opt" title="Avant chaque modification, copier le fichier d'origine dans un sous-dossier _originaux"><input type="checkbox" id="opt-backup" checked> Copie des originaux</label>
+  <button id="btn-dest" class="ghost" title="Photos partagées : dossier où sont enregistrées les versions modifiées (choisir le dossier d'origine, p. ex. DCIM/Camera, pour remplacer les originaux)"></button>
   <button id="btn-install" class="ghost hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)">Installer l'application</button>
   <button id="btn-revert" class="ghost">Annuler tout</button>
   <button id="btn-save" class="save">Enregistrer</button>

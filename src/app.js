@@ -86,6 +86,8 @@ const state = {
   root: null, items: [], byId: new Map(), selected: new Set(), anchor: null,
   knownTags: new Set(), knownAuthors: new Set(), sort: 'name', filter: '', loading: false, saving: false,
   view: 'grid', // 'grid' (thumbnails) or 'big' (one large photo in place of the thumbnails)
+  shared: false, // true when the photos came from the phone's Share menu (copies, no folder handles)
+  dest: null,    // shared mode: folder where the edited copies are written (FileSystemDirectoryHandle)
 };
 let nextId = 1;
 
@@ -477,6 +479,7 @@ async function openFolder() {
 
 async function loadFolder(dir) {
   startEngines();
+  state.shared = false; document.body.classList.remove('shared');
   state.root = dir; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   $('#folder-name').textContent = dir.name;
   const recursive = $('#opt-recursive').checked;
@@ -503,6 +506,162 @@ async function loadFolder(dir) {
   await readAllMeta(state.items);
 }
 
+// The file of an item: a folder item reads its handle, a shared item holds a File.
+function fileOf(it) { return it.file ? Promise.resolve(it.file) : it.fileHandle.getFile(); }
+
+// ---------------------------------------------------------------------------
+// Photos shared from another app (Android Share menu → Web Share Target)
+// ---------------------------------------------------------------------------
+// The service worker (web/sw.js) receives the POST from the Share menu, stores the files in
+// the SHARE_CACHE cache and redirects to ./?partage. The page takes them from there.
+const SHARE_CACHE = 'photos-meta-shared';
+const TYPE_EXT = { 'image/jpeg': 'jpg', 'image/heic': 'heic', 'image/heif': 'heif', 'image/png': 'png', 'image/webp': 'webp', 'image/tiff': 'tif' };
+
+async function takeSharedFiles() {
+  if (!('caches' in window)) return [];
+  const cache = await caches.open(SHARE_CACHE);
+  const files = [];
+  for (const req of await cache.keys()) {
+    const res = await cache.match(req);
+    if (res) {
+      const blob = await res.blob();
+      files.push(new File([blob], decodeURIComponent(res.headers.get('x-name') || ''), { type: blob.type, lastModified: Number(res.headers.get('x-modified')) || Date.now() }));
+    }
+    await cache.delete(req);
+  }
+  return files;
+}
+
+function loadShared(files) {
+  startEngines();
+  state.shared = true; document.body.classList.add('shared');
+  state.root = null; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  const used = new Set();
+  for (const f of files) {
+    let name = sanitizeName(f.name || '') || 'photo';
+    let ext = extOf(name).toLowerCase();
+    if (!EXTS.includes(ext) && TYPE_EXT[f.type]) { ext = TYPE_EXT[f.type]; name = `${name}.${ext}`; }
+    if (!EXTS.includes(ext)) continue;
+    let n = 1; const base = baseName(name);
+    while (used.has(name.toLowerCase())) name = `${base}_${n++}.${ext}`;
+    used.add(name.toLowerCase());
+    const it = { id: nextId++, name, origName: name, ext, file: f, fileHandle: null, dirHandle: null,
+      rel: '', dirKey: '.', meta: null, edits: {}, rename: null, thumbUrl: null, thumbState: 0 };
+    state.items.push(it); state.byId.set(it.id, it);
+  }
+  $('#folder-name').textContent = `Photos partagées (${state.items.length})`;
+  updateDest();
+  // With a single photo, select it straight away.
+  if (state.items.length === 1) state.selected.add(state.items[0].id);
+  renderGrid(); renderPanel(); updateSaveButton();
+  if (!state.items.length) { setStatus('Aucune photo prise en charge parmi les fichiers partagés.'); return; }
+  readAllMeta(state.items);
+}
+
+async function receiveShare() {
+  if (!new URLSearchParams(location.search).has('partage')) return;
+  history.replaceState(null, '', location.pathname);
+  let files = [];
+  try { files = await takeSharedFiles(); } catch (e) { toast('Photos partagées illisibles : ' + e.message, 'error'); }
+  if (!files.length) { toast('Aucune photo reçue du partage.', 'error'); return; }
+  loadShared(files);
+}
+
+// Shared mode: the destination folder of the edited copies is remembered (IndexedDB) between sessions.
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const rq = indexedDB.open('photos-meta', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+    rq.onerror = () => reject(rq.error);
+    rq.onsuccess = () => {
+      const tx = rq.result.transaction('kv', mode); const r = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => resolve(r && r.result); tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+const idbGet = (k) => idb('readonly', s => s.get(k)).catch(() => null);
+const idbSet = (k, v) => idb('readwrite', s => s.put(v, k)).catch(() => {});
+
+function updateDest() {
+  const b = $('#btn-dest');
+  b.textContent = state.dest ? `Copies dans : ${state.dest.name}` : 'Dossier des copies…';
+}
+async function chooseDest() {
+  if (!window.showDirectoryPicker) return null;
+  try {
+    state.dest = await window.showDirectoryPicker({ mode: 'readwrite', id: 'photos-copies', startIn: 'pictures' });
+    idbSet('dest', state.dest); updateDest(); return state.dest;
+  } catch (e) { if (e.name !== 'AbortError') toast('Impossible d\'ouvrir le dossier : ' + e.message, 'error'); return null; }
+}
+// Must run first in a click handler: requestPermission and the folder picker need the user's gesture.
+async function ensureDest() {
+  if (!window.showDirectoryPicker) return 'download';
+  if (!state.dest) { state.dest = await idbGet('dest'); updateDest(); }
+  if (state.dest) {
+    try {
+      if (await state.dest.queryPermission({ mode: 'readwrite' }) === 'granted' ||
+          await state.dest.requestPermission({ mode: 'readwrite' }) === 'granted') return state.dest;
+    } catch (e) { /* folder gone: ask again */ }
+  }
+  return chooseDest();
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// Saves the edited shared photos as new files (the originals in the gallery are not touched).
+async function saveShared(items) {
+  const dest = await ensureDest();
+  if (!dest) { toast('Choisissez le dossier où enregistrer les photos modifiées.', 'error'); return; }
+  state.saving = true; updateSaveButton();
+  const plan = plannedNames();
+  // A file of the same name in the destination (e.g. the original in DCIM/Camera): replace it or keep both.
+  let replace = false;
+  if (dest !== 'download') {
+    const clash = [];
+    for (const it of items) {
+      const t = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
+      try { await dest.getFileHandle(t); clash.push(t); } catch (e) { /* free */ }
+    }
+    if (clash.length) replace = confirm(`${clash.length} fichier(s) du même nom existent déjà dans « ${dest.name} » (${clash.slice(0, 3).join(', ')}${clash.length > 3 ? '…' : ''}).\n\nOK : les remplacer par les versions modifiées.\nAnnuler : garder les deux (nom suivi de _1).`);
+  }
+  let ok = 0; const errors = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}`);
+    try {
+      const file = await fileOf(it);
+      const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
+      let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
+      let data = file;
+      if (metaArgs.length) data = (await et.call({ type: 'write', file, ext: it.ext, args: metaArgs })).buf;
+      const out = new File([data], target, { type: file.type, lastModified: Date.now() });
+      if (dest === 'download') download(out, target);
+      else {
+        if (!replace) target = await uniqueIn(dest, target);
+        await writeFile(await dest.getFileHandle(target, { create: true }), out);
+      }
+      it.file = new File([out], target, { type: out.type });
+      it.name = target; it.origName = target; it.edits = {}; it.rename = null; ok++;
+      if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; it.bigSrc = null; }
+    } catch (e) {
+      errors.push(`${it.name} : ${e.message}`);
+    }
+  }
+  state.saving = false;
+  const saved = items.filter(it => !isDirty(it));
+  if (saved.length) await readAllMeta(saved);
+  renderGrid(); renderPanel(); updateSaveButton();
+  if (errors.length) {
+    toast(`${ok} photo(s) enregistrée(s), ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
+    console.warn(errors);
+  } else toast(dest === 'download' ? `${ok} photo(s) téléchargée(s).` : `${ok} photo(s) enregistrée(s) dans « ${dest.name} ».`, 'ok');
+}
+
 function setStatus(s) { $('#status').textContent = s || ''; }
 
 async function readAllMeta(items) {
@@ -516,7 +675,7 @@ async function readAllMeta(items) {
     setStatus(`Lecture des métadonnées ${Math.min(i + CHUNK, items.length)} / ${items.length}…`);
     const files = [];
     for (const it of chunk) {
-      try { files.push({ key: it.id, ext: it.ext, file: await it.fileHandle.getFile() }); } catch (e) { /* file vanished */ }
+      try { files.push({ key: it.id, ext: it.ext, file: await fileOf(it) }); } catch (e) { /* file vanished */ }
     }
     let res = [];
     try { res = await et.call({ type: 'read', files }); }
@@ -566,7 +725,7 @@ function pumpThumbs() {
 async function waitMeta(it) { while (!it.meta && state.loading) await new Promise(r => setTimeout(r, 200)); }
 
 async function makeThumb(it) {
-  const file = await it.fileHandle.getFile();
+  const file = await fileOf(it);
   if (BROWSER_IMG.includes(it.ext)) {
     const bmp = await createImageBitmap(file, { resizeWidth: 320, resizeQuality: 'medium' });
     it.thumbUrl = await bitmapToUrl(bmp); it.thumbState = 2; return;
@@ -766,7 +925,7 @@ function renderPanel() {
 function bigPreviewUrl(it) {
   if (!it.bigUrl) {
     it.bigUrl = (async () => {
-      const file = await it.fileHandle.getFile();
+      const file = await fileOf(it);
       if (BROWSER_IMG.includes(it.ext)) return URL.createObjectURL(file);
       if (['heic', 'heif', 'hif'].includes(it.ext)) return URL.createObjectURL(await heif.call({ file, maxSize: 1600 }));
       throw new Error('Aperçu indisponible');
@@ -1577,6 +1736,7 @@ async function writeFile(handle, data) {
 async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
+  if (state.shared) return saveShared(items);
   state.saving = true; updateSaveButton();
   const backup = $('#opt-backup').checked;
   const plan = plannedNames();
@@ -1764,6 +1924,7 @@ function viewerStep(d) {
 // ---------------------------------------------------------------------------
 function boot() {
   $('#btn-open').onclick = openFolder;
+  $('#btn-dest').onclick = chooseDest;
   $('#btn-save').onclick = saveAll;
   $('#btn-revert').onclick = revertAll;
   $('#btn-all').onclick = selectAll;
@@ -1794,6 +1955,7 @@ function boot() {
   }
   setupInstall();
   renderGrid(); renderPanel(); updateSaveButton();
+  receiveShare();
   // Start the engines early so the first folder opens faster.
   setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
 }
@@ -1821,4 +1983,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };
+window.__photoMeta = { loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };
