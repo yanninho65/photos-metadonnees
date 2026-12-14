@@ -1,0 +1,213 @@
+"""Library and online backup: two browser profiles (two "devices") share one Apps Script backend.
+The backend is the real apps-script/Code.gs run by tests/e2e/mock_apps_script.mjs (started here);
+requests to script.google.com are routed to it.
+Device A: connects through the Library window, adds a keyword and an author, saves a place template
+and a rename template. The sheets must show them (keywords as a tree). Device B: set up with the
+configuration link, gets everything, applies the place template in one click, uses the rename
+template, deletes a keyword; device A then sees the deletion. Also checks that "Copie des
+originaux" is off by default."""
+import asyncio, json, subprocess, sys, time, urllib.request, urllib.parse
+from playwright.async_api import async_playwright
+URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
+SCRIPT = 'https://script.google.com/macros/s/TEST/exec'
+KEY = 'test-key'
+NAMES = ['IMG_0001.heic', 'PHOTO_0003.jpg']
+
+def sec(title):
+    return f'#panel section:has(h3:text-is("{title}"))'
+
+def sheet(name):
+    with urllib.request.urlopen('http://localhost:8767/sheet?name=' + urllib.parse.quote(name)) as r:
+        return json.load(r)
+
+async def forward(route):
+    req = route.request
+    r = await route.fetch(url='http://localhost:8767/', method=req.method, post_data=req.post_data)
+    await route.fulfill(response=r)
+
+async def device(b, logs, url=URL):
+    ctx = await b.new_context(viewport={'width': 1400, 'height': 1000})
+    await ctx.route('https://script.google.com/**', forward)
+    pg = await ctx.new_page()
+    pg.on('pageerror', lambda e: logs.append('PAGEERROR: ' + str(e)))
+    await pg.goto(url)
+    await pg.wait_for_function('window.__photoMeta')
+    return ctx, pg
+
+async def open_folder(pg, name):
+    await pg.evaluate("""async ([names, name]) => {
+        const root = await navigator.storage.getDirectory();
+        try { await root.removeEntry(name, { recursive: true }); } catch {}
+        const d = await root.getDirectoryHandle(name, { create: true });
+        for (const n of names) {
+            const buf = await (await fetch('fixtures/' + n)).arrayBuffer();
+            const fh = await d.getFileHandle(n, { create: true }); const w = await fh.createWritable(); await w.write(buf); await w.close();
+        }
+        await __photoMeta.loadFolder(d); }""", [NAMES, name])
+    await pg.wait_for_function("document.querySelector('#status').textContent.includes('2 photos')", timeout=90000)
+
+async def synced(pg):
+    await pg.wait_for_function("document.querySelector('#btn-lib').dataset.sync === 'ok'", timeout=20000)
+
+async def main():
+    srv = subprocess.Popen(['node', 'tests/e2e/mock_apps_script.mjs', KEY, '8767'], stdout=subprocess.PIPE)
+    srv.stdout.readline()
+    logs = []
+    try:
+        async with async_playwright() as p:
+            b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+
+            # ---- Device A
+            ctxA, a = await device(b, logs)
+            assert not await a.is_checked('#opt-backup'), 'Copie des originaux must be off by default'
+            await a.click('#btn-lib')
+            await a.click('#libdlg .libtabs button:has-text("Sauvegarde en ligne")')
+            await a.screenshot(path='tests/output/library_sync_setup.png')
+            await a.click('#libdlg details summary:has-text("Clé")')
+            await a.fill('#libdlg details input', KEY)
+            await a.fill('#libdlg input[type=url]', SCRIPT)
+            await a.click('#libdlg button:has-text("Connecter")')
+            await synced(a)
+            assert 'Sauvegardée en ligne' in await a.inner_text('#libdlg .libhead')
+            await a.click('#libdlg button:has-text("Fermer")')
+
+            await open_folder(a, 'libA')
+            await a.keyboard.press('Control+a')
+            await a.fill(f'{sec("Mots-clés")} input', 'Lieux/France/Paris; Événements/Noël')
+            await a.press(f'{sec("Mots-clés")} input', 'Enter')
+            await a.fill(f'{sec("Auteur et droits")} input >> nth=0', 'Yann Blanché')
+            await a.press(f'{sec("Auteur et droits")} input >> nth=0', 'Tab')
+            # Place template
+            await a.fill(f'{sec("Localisation")} input[placeholder^="Lieu précis"]', 'Tour Eiffel')
+            await a.fill(f'{sec("Localisation")} input[placeholder="Ville"]', 'Paris')
+            await a.fill(f'{sec("Localisation")} input[placeholder="Pays"]', 'France')
+            await a.fill(f'{sec("Localisation")} input[placeholder^="Code pays"]', 'FR')
+            await a.fill(f'{sec("Localisation")} input[placeholder="Latitude"]', '48.8584')
+            await a.fill(f'{sec("Localisation")} input[placeholder="Longitude"]', '2.2945')
+            a.once('dialog', lambda d: asyncio.ensure_future(d.accept('Tour Eiffel')))
+            await a.click(f'{sec("Localisation")} button:has-text("Enregistrer comme modèle")')
+            await a.wait_for_function("__photoMeta.lib().places['Tour Eiffel']")
+            # Rename template
+            await a.fill(f'{sec("Renommer")} input.mono', '[AAAA]-[MM]-[JJ] Voyage [n]')
+            await a.fill(f'{sec("Renommer")} input[type=number]', '5')
+            await a.dispatch_event(f'{sec("Renommer")} input[type=number]', 'input')
+            a.once('dialog', lambda d: asyncio.ensure_future(d.accept('Voyage')))
+            await a.click(f'{sec("Renommer")} button:has-text("Enregistrer ce modèle")')
+            await a.wait_for_function("__photoMeta.lib().renames['Voyage']")
+            await a.wait_for_timeout(500)
+            await synced(a)
+
+            kw = sheet('Mots-clés')
+            rows = ['|'.join(r).rstrip('|') for r in kw[1:]]
+            print('Mots-clés sheet:', rows)
+            assert rows == ['Événements', '|Noël', 'Lieux', '|France', '||Paris'], rows
+            assert sheet('Auteurs')[1:] == [['Yann Blanché']]
+            assert sheet('Modèles de lieux')[1] == ['Tour Eiffel', 'Tour Eiffel', 'Paris', '', 'France', 'FR', '48.8584', '2.2945', '']
+            assert sheet('Modèles de renommage')[1] == ['Voyage', '[AAAA]-[MM]-[JJ] Voyage [n]', '5']
+
+            await a.click('#btn-lib')
+            await a.click('#libdlg .libtabs button:has-text("Mots-clés")')
+            await a.screenshot(path='tests/output/library_tags.png')
+            await a.click('#libdlg .libtabs button:has-text("Sauvegarde en ligne")')
+            await a.click('#libdlg button:has-text("Fermer")')
+
+            # ---- Device B, set up with the configuration link
+            link = URL + '#sync=' + urllib.parse.quote(SCRIPT, safe='') + '&cle=' + KEY
+            ctxB, bp = await device(b, logs, link)
+            await synced(bp)
+            assert '#' not in bp.url, 'the configuration link must be removed from the address'
+            lib = await bp.evaluate("__photoMeta.lib()")
+            assert 'Lieux/France/Paris' in lib['tags'] and 'Yann Blanché' in lib['authors'], lib
+            await open_folder(bp, 'libB')
+            await bp.keyboard.press('Control+a')
+            await bp.select_option(f'{sec("Localisation")} select.my-places', 'Tour Eiffel')
+            edits = await bp.evaluate("__photoMeta.state.items.map(i => [i.edits.place, i.edits.gps])")
+            for place, gps in edits:
+                assert place == {'sublocation': 'Tour Eiffel', 'city': 'Paris', 'state': '', 'country': 'France', 'countryCode': 'FR'}, place
+                assert gps == {'lat': 48.8584, 'lon': 2.2945, 'alt': None}, gps
+            await bp.select_option(f'{sec("Renommer")} select.my-renames', 'Voyage')
+            assert await bp.input_value(f'{sec("Renommer")} input.mono') == '[AAAA]-[MM]-[JJ] Voyage [n]'
+            assert await bp.input_value(f'{sec("Renommer")} input[type=number]') == '5'
+            await bp.screenshot(path='tests/output/library_panel.png', full_page=True)
+            # Autocomplete offers the library's keywords
+            opts = await bp.eval_on_selector_all('#dl-tags option', 'os => os.map(o => o.value)')
+            assert 'Lieux/France' in opts and 'Événements/Noël' in opts, opts
+
+            # Delete "Événements" (and Noël) from the library on B
+            await bp.click('#btn-lib')
+            bp.once('dialog', lambda d: asyncio.ensure_future(d.accept()))
+            await bp.evaluate("""[...document.querySelectorAll('#libdlg .tree .node')]
+                .find(n => n.querySelector('.lbl') && n.querySelector('.lbl').firstChild.textContent === 'Événements').querySelector('.x').click()""")
+            await bp.wait_for_function("!__photoMeta.lib().tags['Événements/Noël'] || __photoMeta.lib().tags['Événements/Noël'].del")
+            await bp.wait_for_timeout(500)
+            await synced(bp)
+            assert [r[0] for r in sheet('Mots-clés')[1:]] == ['Lieux', '', ''], sheet('Mots-clés')
+
+            # Device A picks up the deletion; re-opening its folder does not bring the keyword back
+            assert await a.evaluate("__photoMeta.syncNow()")
+            assert await a.evaluate("__photoMeta.lib().tags['Événements/Noël'].del") == 1
+
+            # ---- Library editor on device A (photos of the open folder have Lieux/France/Paris)
+            a.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+            node = lambda name: f'#libdlg .tree .node:has(> .lbl:text-matches("^{name}( [0-9]+)?$"))'
+            await a.click('#btn-lib')
+            await a.click('#libdlg .libtabs button:has-text("Mots-clés")')
+            for t in ['Animaux/Tigre', 'Lion']:
+                await a.fill('#libdlg input.add', t); await a.press('#libdlg input.add', 'Enter')
+            # Group: put Lion under Animaux with the move button
+            await a.hover(node('Lion')); await a.click(node('Lion') + ' .ico[title^="Déplacer"]')
+            await a.fill('#libdlg .inline input', 'Animaux'); await a.press('#libdlg .inline input', 'Enter')
+            assert await a.evaluate("!!__photoMeta.lib().tags['Animaux/Lion'] && __photoMeta.lib().tags['Lion'].del === 1")
+            await a.click('#libdlg button:has-text("Tout déplier")')
+            await a.screenshot(path='tests/output/library_editor.png')
+            # Rename a parent level: every keyword below follows, and the open photos too (confirmed)
+            await a.hover(node('Lieux')); await a.click(node('Lieux') + ' .ico[title="Renommer"]')
+            await a.fill('#libdlg .inline input', 'Endroits'); await a.press('#libdlg .inline input', 'Enter')
+            tags = await a.evaluate("Object.keys(__photoMeta.lib().tags).filter(k => !__photoMeta.lib().tags[k].del).sort()")
+            assert 'Endroits/France/Paris' in tags and 'Lieux/France/Paris' not in tags, tags
+            photo_tags = await a.evaluate("__photoMeta.state.items.map(i => i.edits.tags)")
+            assert all('Endroits/France/Paris' in t and 'Lieux/France/Paris' not in t for t in photo_tags), photo_tags
+            # Drag and drop: Tigre onto France
+            await a.drag_and_drop(node('Tigre'), node('France'))
+            assert await a.evaluate("!!__photoMeta.lib().tags['Endroits/France/Tigre'] && __photoMeta.lib().tags['Animaux/Tigre'].del === 1")
+            # Ungroup Animaux: Lion goes up one level
+            await a.hover(node('Animaux')); await a.click(node('Animaux') + ' .ico[title^="Dégrouper"]')
+            assert await a.evaluate("!!__photoMeta.lib().tags['Lion'] && !__photoMeta.lib().tags['Lion'].del && __photoMeta.lib().tags['Animaux/Lion'].del === 1")
+            # Collapse / expand
+            await a.click('#libdlg button:has-text("Tout replier")')
+            assert not await a.is_visible(node('Paris'))
+            await a.click(node('Endroits') + ' .tw'); await a.click(node('France') + ' .tw')
+            assert await a.is_visible(node('Paris'))
+            # Author rename, applied to the open photos
+            await a.click('#libdlg .libtabs button:has-text("Auteurs")')
+            await a.click('#libdlg ul.flat li:has-text("Yann Blanché") .ico')
+            await a.fill('#libdlg .inline input', 'Y. Blanché'); await a.press('#libdlg .inline input', 'Enter')
+            assert await a.evaluate("__photoMeta.state.items.every(i => i.edits.author[0] === 'Y. Blanché')")
+            # Place template: edit the city, rename the template
+            await a.click('#libdlg .libtabs button:has-text("Lieux")')
+            await a.click('#libdlg ul.flat li:has-text("Tour Eiffel") .ico')
+            await a.fill('#libdlg .tform label:has-text("Nom") input', 'Eiffel')
+            await a.fill('#libdlg .tform label:has-text("Ville") input', 'Paris 7e')
+            await a.click('#libdlg .tform button:has-text("Enregistrer")')
+            pl = await a.evaluate("__photoMeta.lib().places")
+            assert pl['Tour Eiffel'].get('del') == 1 and pl['Eiffel']['city'] == 'Paris 7e' and pl['Eiffel']['gps']['lat'] == 48.8584, pl
+            await a.click('#libdlg .libtabs button:has-text("Renommage")')
+            await a.click('#libdlg ul.flat li:has-text("Voyage") .ico')
+            await a.fill('#libdlg .tform label:has-text("Compteur") input', '10')
+            await a.click('#libdlg .tform button:has-text("Enregistrer")')
+            assert await a.evaluate("__photoMeta.lib().renames['Voyage'].n") == 10
+            await a.wait_for_timeout(500)
+            assert await a.evaluate("__photoMeta.syncNow()")
+            rows = ['|'.join(r).rstrip('|') for r in sheet('Mots-clés')[1:]]
+            print('Mots-clés sheet after editing:', rows)
+            assert rows == ['Endroits', '|France', '||Paris', '||Tigre', 'Lion'], rows
+            assert [r[0] for r in sheet('Modèles de lieux')[1:]] == ['Eiffel']
+            await bp.close(); await ctxB.close(); await ctxA.close()
+            await b.close()
+    finally:
+        srv.terminate()
+    errs = [l for l in logs if 'PAGEERROR' in l]
+    assert not errs, errs
+    print('OK library + online backup (two devices, sheets, place and rename templates, deletion)')
+
+asyncio.run(main())

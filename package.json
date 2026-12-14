@@ -1,13 +1,13 @@
 {
   "name": "photos-metadonnees",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Single-file HTML photo metadata editor (digiKam-compatible fields), powered by ExifTool compiled to WebAssembly.",
   "type": "module",
   "scripts": {
     "prebuild": "node scripts/extract-exiftool.mjs",
     "build": "node build.mjs",
-    "test": "node tests/exiftool.test.mjs"
+    "test": "node tests/library.test.mjs && node tests/exiftool.test.mjs"
   },
   "dependencies": {
     "@6over3/zeroperl-ts": "1.0.10",

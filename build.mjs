@@ -47,7 +47,15 @@ const parts = {
   '<!--MODELS-->': modelTags,
   '/*WASM_PERL*/': gz64(wasm),
   '/*APP*/': esc(app.outputFiles[0].text),
+  '/*APPS_SCRIPT*/': esc(appsScript()),
 };
+
+// Google Apps Script backend for the online backup, shown in the page ready to copy:
+// apps-script/Code.gs with the library merge code (src/library.js) inlined, `export` removed.
+function appsScript() {
+  const lib = readFileSync('src/library.js', 'utf8').replace(/^export /gm, '');
+  return readFileSync('apps-script/Code.gs', 'utf8').replace('/*LIBRARY*/', () => lib);
+}
 
 let html = readFileSync('src/template.html', 'utf8');
 for (const [k, v] of Object.entries(parts)) {

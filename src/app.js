@@ -2,6 +2,7 @@
    Runs entirely in the browser; files are read and saved in place through the
    File System Access API. */
 'use strict';
+import { libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
 
 // ---------------------------------------------------------------------------
 // Workers
@@ -683,8 +684,8 @@ async function readAllMeta(items) {
     for (const r of res) {
       const it = state.byId.get(r.key); if (!it) continue;
       it.meta = parseMeta(r.meta);
-      it.meta.tags.forEach(t => addKnownTag(t));
-      it.meta.author.forEach(a => state.knownAuthors.add(a));
+      it.meta.tags.forEach(t => addKnownTag(t, false));
+      it.meta.author.forEach(a => addKnownAuthor(a, false));
       if (it.thumbUrl && it.thumbState === 1) { /* keep */ }
       updateCard(it);
     }
@@ -696,9 +697,19 @@ async function readAllMeta(items) {
   renderPanel();
 }
 
-function addKnownTag(t) {
+// explicit = typed or chosen by the user (brings back a keyword deleted from the library);
+// otherwise only found in a folder (a keyword deleted from the library stays deleted).
+function addKnownTag(t, explicit = true) {
   const parts = t.split('/');
   for (let i = 1; i <= parts.length; i++) state.knownTags.add(parts.slice(0, i).join('/'));
+  libPut('tags', t, {}, explicit);
+}
+function addKnownAuthor(a, explicit = true) { state.knownAuthors.add(a); libPut('authors', a, {}, explicit); }
+// Keywords offered by autocomplete: the folder's and the library's (with every parent level).
+function allKnownTags() {
+  const set = new Set(state.knownTags);
+  for (const t of libKeys(lib(), 'tags')) { const p = t.split('/'); for (let i = 1; i <= p.length; i++) set.add(p.slice(0, i).join('/')); }
+  return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,12 +1112,12 @@ function sectionAuthor(items) {
     placeholder: ca.same ? 'Ex. : Yann Blanché (plusieurs : séparer par « ; »)' : '(valeurs différentes — taper pour remplacer)' });
   const rights = h('input', { type: 'text', value: cr.same ? (cr.value || '') : '',
     placeholder: cr.same ? 'Ex. : © 2026 Yann Blanché' : '(valeurs différentes — taper pour remplacer)' });
-  const known = new Set(state.knownAuthors); const last = lsGet('pm.lastAuthor', ''); if (last) known.add(last);
+  const known = new Set([...state.knownAuthors, ...libKeys(lib(), 'authors')]); const last = lsGet('pm.lastAuthor', ''); if (last) known.add(last);
   const dl = h('datalist', { id: 'dl-authors' }, [...known].sort((a, b) => a.localeCompare(b, 'fr')).map(a => h('option', { value: a })));
   const setAuthor = (v) => {
     const names = splitAuthors(v);
     for (const it of items) setEdit(it, 'author', names);
-    names.forEach(n => state.knownAuthors.add(n)); if (names.length) lsSet('pm.lastAuthor', names.join('; '));
+    names.forEach(n => addKnownAuthor(n)); if (names.length) lsSet('pm.lastAuthor', names.join('; '));
     afterEdit(items);
   };
   const setRights = (v) => { for (const it of items) setEdit(it, 'rights', v.trim()); afterEdit(items); };
@@ -1146,7 +1157,7 @@ function sectionTags(items) {
       h('button', { class: 'x', title: 'Retirer', onclick: (e) => { e.stopPropagation(); removeTag(items, t); } }, '×')));
   }
   if (!sorted.length) chips.append(h('span', { class: 'muted small' }, 'Aucun mot-clé'));
-  const dl = h('datalist', { id: 'dl-tags' }, [...state.knownTags].sort((a, b) => a.localeCompare(b, 'fr')).map(t => h('option', { value: t })));
+  const dl = h('datalist', { id: 'dl-tags' }, allKnownTags().map(t => h('option', { value: t })));
   const input = h('input', { type: 'text', list: 'dl-tags', placeholder: 'Ex. : Lieux/France/Paris (Entrée pour ajouter)', class: 'grow' });
   const add = () => {
     const tags = input.value.split(';').map(s => s.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
@@ -1263,8 +1274,34 @@ function sectionPlace(items) {
   };
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
+  // Place templates (library): choosing one applies it at once to the selection.
+  const places = libKeys(lib(), 'places');
+  const myPlaces = h('select', { class: 'my-places grow' }, h('option', { value: '' }, places.length ? 'Mes lieux…' : 'Mes lieux (aucun)'),
+    places.map(n => h('option', { value: n }, n)));
+  myPlaces.onchange = () => {
+    const name = myPlaces.value; myPlaces.value = '';
+    const e = lib().places[name]; if (!e || e.del) return;
+    applyPlaceTemplate(items, e);
+    toast(`« ${name} » appliqué à ${items.length} photo(s)${e.gps ? ' (avec les coordonnées GPS)' : ''}.`, 'ok');
+  };
+  const savePlace = () => {
+    const pl = Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value.trim()]));
+    if (!Object.values(pl).some(Boolean)) return toast('Remplissez d\'abord au moins un nom de lieu (ville, pays…).', 'error');
+    const gg = readGps();
+    const name = (prompt('Nom du modèle de lieu' + (gg ? ' (les coordonnées GPS sont incluses)' : '') + ' :',
+      [pl.sublocation, pl.city, pl.country].filter(Boolean).join(', ')) || '').trim();
+    if (!name) return;
+    const e = lib().places[name];
+    if (e && !e.del && !confirm(`Remplacer le modèle « ${name} » ?`)) return;
+    const data = { ...pl }; if (gg) data.gps = gg;
+    libPut('places', name, data);
+    toast(`Lieu « ${name} » enregistré : il suffira de le choisir dans « Mes lieux ».`, 'ok');
+    renderPanel();
+  };
+
   const mapBox = h('div', { id: 'map' });
   const sec = section('Localisation',
+    h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
     mapBox,
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
@@ -1273,9 +1310,19 @@ function sectionPlace(items) {
     h('div', { class: 'grid2' }, fields.sublocation, fields.city, fields.state, fields.country, fields.countryCode),
     h('div', { class: 'row wrap' }, h('button', { onclick: apply }, 'Appliquer la localisation'),
       h('button', { class: 'ghost', onclick: reverse }, 'Noms d\'après le GPS'),
+      h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, 'Enregistrer comme modèle'),
       h('button', { class: 'ghost danger', onclick: clearGps }, 'Supprimer le GPS')));
   setTimeout(() => initMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); }), 0);
   return sec;
+}
+
+function applyPlaceTemplate(items, e) {
+  const pl = { sublocation: e.sublocation || '', city: e.city || '', state: e.state || '', country: e.country || '', countryCode: e.countryCode || '' };
+  for (const it of items) {
+    setEdit(it, 'place', pl);
+    if (e.gps && isFinite(e.gps.lat) && isFinite(e.gps.lon)) setEdit(it, 'gps', { lat: e.gps.lat, lon: e.gps.lon, alt: e.gps.alt ?? null });
+  }
+  afterEdit(items);
 }
 
 function initMap(box, items, onPick) {
@@ -1331,6 +1378,22 @@ function sectionRename(items) {
     preview.textContent = lines.join('\n');
   };
   presets.onchange = () => { if (presets.value) { input.value = presets.value; presets.value = ''; upd(); } };
+  const mine = libKeys(lib(), 'renames');
+  const myTemplates = h('select', { class: 'my-renames' }, h('option', { value: '' }, mine.length ? 'Mes modèles…' : 'Mes modèles (aucun)'),
+    mine.map(n => h('option', { value: n }, n === lib().renames[n].p ? n : `${n} — ${lib().renames[n].p}`)));
+  myTemplates.onchange = () => {
+    const e = lib().renames[myTemplates.value]; myTemplates.value = '';
+    if (!e || e.del) return;
+    input.value = e.p || ''; if (e.n != null) start.value = e.n; upd();
+  };
+  const saveTemplate = () => {
+    const pat = input.value.trim(); if (!pat) return toast('Le modèle est vide.', 'error');
+    const name = (prompt('Nom du modèle de renommage :', pat) || '').trim(); if (!name) return;
+    const e = lib().renames[name];
+    if (e && !e.del && !confirm(`Remplacer le modèle « ${name} » ?`)) return;
+    libPut('renames', name, { p: pat, n: lastStart });
+    toast(`Modèle « ${name} » enregistré.`, 'ok'); renderPanel();
+  };
   input.addEventListener('input', upd); start.addEventListener('input', upd); upd();
   const pending = items.filter(i => i.rename != null).length;
   const apply = () => {
@@ -1347,7 +1410,9 @@ function sectionRename(items) {
     afterEdit(items);
   };
   return section('Renommer',
-    h('div', { class: 'row' }, input), tokens, h('div', { class: 'row' }, presets), startRow, preview,
+    h('div', { class: 'row' }, input), tokens,
+    h('div', { class: 'row wrap' }, myTemplates, presets, h('button', { class: 'ghost', onclick: saveTemplate, title: 'Garder ce modèle (et la valeur de départ du compteur) dans la bibliothèque' }, 'Enregistrer ce modèle')),
+    startRow, preview,
     h('div', { class: 'small muted' }, 'Tapez votre propre texte autour des éléments, ou cliquez sur un élément pour l\'insérer. Les noms ne changent qu\'à l\'enregistrement ; l\'extension est conservée. Le compteur suit l\'ordre des dates de prise de vue.'),
     h('div', { class: 'row wrap' }, h('button', { onclick: apply }, items.length > 1 ? 'Renommer la sélection' : 'Renommer cette photo'),
       pending ? h('button', { class: 'ghost', onclick: () => { items.forEach(i => { i.rename = null; i.renameN = null; }); afterEdit(items); } }, 'Ne pas renommer') : null),
@@ -1390,7 +1455,7 @@ function iou(a, b) {
 function knownPeople() {
   const set = new Set(Object.keys(faceLib()));
   const root = peopleRoot() + '/';
-  for (const t of state.knownTags) if (t.startsWith(root) && t.length > root.length) set.add(t.slice(root.length));
+  for (const t of allKnownTags()) if (t.startsWith(root) && t.length > root.length) set.add(t.slice(root.length));
   for (const it of state.items) for (const f of (cur(it, 'faces') || [])) if (f.name) set.add(f.name);
   return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
 }
@@ -1528,25 +1593,25 @@ function peopleSettings() {
   const n = Object.keys(faceLib()).length;
   return h('details', { class: 'small muted' }, h('summary', {}, 'Réglages'),
     h('div', { class: 'row' }, 'Mot-clé parent des personnes :', root),
-    h('div', {}, `Visages appris dans ce navigateur : ${n} personne(s). `,
-      n ? h('button', { class: 'ghost danger', onclick: () => { if (confirm('Effacer tous les visages appris dans ce navigateur ?')) { lsSet('pm.faceLib', '{}'); libCache = null; renderPanel(); } } }, 'Effacer') : null));
+    h('div', {}, `Visages appris : ${n} personne(s). `,
+      n ? h('button', { class: 'ghost danger', onclick: () => { if (confirm('Effacer tous les visages appris ?' + (syncUrl() ? ' Ils seront aussi effacés de la sauvegarde en ligne.' : ''))) { for (const k of libKeys(lib(), 'faces')) libDel('faces', k); renderPanel(); } } }, 'Effacer') : null,
+      ' ', h('button', { class: 'ghost', onclick: () => openLibrary('faces') }, 'Bibliothèque…')));
 }
 
-// --- Face library (128-d descriptors per person, stored only in this browser)
-let libCache = null;
+// --- Face library (128-d descriptors per person), kept in the library (see "Library" below)
 function faceLib() {
-  if (!libCache) { try { libCache = JSON.parse(lsGet('pm.faceLib', '{}')) || {}; } catch { libCache = {}; } }
-  return libCache;
+  const out = {};
+  for (const name of libKeys(lib(), 'faces')) out[name] = lib().faces[name].d || [];
+  return out;
 }
 function learnFace(name, desc) {
-  const lib = faceLib();
-  const list = lib[name] || (lib[name] = []);
+  const e = lib().faces[name];
+  const list = e && !e.del ? (e.d || []) : [];
   const d = Array.from(desc, v => Math.round(v * 1e4) / 1e4);
-  if (list.some(x => dist(x, d) < 0.15)) return;
-  list.push(d); if (list.length > 30) list.shift();
-  if (!lsSet('pm.faceLib', JSON.stringify(lib))) toast('Le navigateur refuse d\'enregistrer les visages appris.', 'error');
+  if (list.some(x => descDist(x, d) < 0.15)) return;
+  libPut('faces', name, { d: mergeDescriptors(list, [d]) });
 }
-function dist(a, b) { let s = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
+const dist = descDist;
 function bestMatch(desc) {
   let best = null;
   for (const [name, list] of Object.entries(faceLib())) for (const d of list) {
@@ -1936,6 +2001,7 @@ function boot() {
   $('#sort').onchange = (e) => { state.sort = e.target.value; renderGrid(); };
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   document.addEventListener('keydown', (e) => {
+    if (libDialog && libDialog.open) return; // the library window handles its own keys
     const tag = (e.target.tagName || '').toLowerCase();
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
@@ -1954,10 +2020,484 @@ function boot() {
     $('#compat').classList.remove('hidden');
   }
   setupInstall();
+  $('#btn-lib').onclick = () => openLibrary();
+  lib(); setupSync();
   renderGrid(); renderPanel(); updateSaveButton();
   receiveShare();
   // Start the engines early so the first folder opens faster.
   setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
+}
+
+// ---------------------------------------------------------------------------
+// Library (keywords, learned faces, authors, rename and place templates) and online backup
+// ---------------------------------------------------------------------------
+// Kept in localStorage ('pm.lib', merge rules in src/library.js) and, once set up, synchronized
+// with a Google Apps Script web app (apps-script/Code.gs) that stores it in a Google Sheet.
+let libData = null, libTimer = null, libRev = 0, libLastT = 0;
+function lib() {
+  if (!libData) {
+    try { libData = libNormalize(JSON.parse(lsGet('pm.lib', 'null'))); } catch { libData = libEmpty(); }
+    // Faces learned before the library existed
+    try {
+      const old = JSON.parse(lsGet('pm.faceLib', 'null'));
+      if (old && typeof old === 'object') {
+        for (const [name, list] of Object.entries(old)) if (!libData.faces[name] && Array.isArray(list) && list.length) libData.faces[name] = { t: libNow(), d: list };
+        localStorage.removeItem('pm.faceLib'); libStore();
+      }
+    } catch { /* nothing to migrate */ }
+  }
+  return libData;
+}
+function libNow() { libLastT = Math.max(Date.now(), libLastT + 1); return libLastT; }
+function libStore() {
+  if (!lsSet('pm.lib', JSON.stringify(libData))) toast('Le navigateur refuse d\'enregistrer la bibliothèque (stockage plein ?).', 'error');
+}
+// Saves soon (several changes in a row are written once), then synchronizes.
+function libChanged() {
+  libRev++;
+  clearTimeout(libTimer);
+  libTimer = setTimeout(() => { libStore(); scheduleSync(); }, 300);
+  updateSyncBadge();
+  refreshLibrary();
+}
+// Adds or updates an entry. revive = false leaves an entry deleted by the user deleted.
+function libPut(kind, key, data = {}, revive = true) {
+  key = String(key || '').trim(); if (!key) return;
+  const c = lib()[kind], e = c[key];
+  if (e && e.del && !revive) return;
+  if (e && !e.del) {
+    const { t, ...old } = e;
+    if (JSON.stringify(old) === JSON.stringify(data)) return;
+  }
+  c[key] = { t: libNow(), ...data };
+  libChanged();
+}
+function libDel(kind, key) {
+  const c = lib()[kind];
+  if (!c[key] || c[key].del) return;
+  c[key] = { t: libNow(), del: 1 };
+  libChanged();
+}
+
+// --- Online backup (Google Apps Script web app)
+const sync = { busy: false, again: false, timer: null, error: '', at: Number(lsGet('pm.syncAt', '')) || 0, rev: -1, lastPull: 0 };
+function syncUrl() { return lsGet('pm.syncUrl', ''); }
+function syncKey() {
+  let k = lsGet('pm.syncKey', '');
+  if (!k) {
+    const b = crypto.getRandomValues(new Uint8Array(12));
+    k = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+    lsSet('pm.syncKey', k);
+  }
+  return k;
+}
+function scheduleSync(delay = 2500) {
+  if (!syncUrl()) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => syncNow({ quiet: true }), delay);
+}
+async function syncNow({ quiet = false } = {}) {
+  const url = syncUrl(); if (!url) return false;
+  if (sync.busy) { sync.again = true; return false; }
+  sync.busy = true; updateSyncBadge();
+  clearTimeout(libTimer); libStore();
+  const rev = libRev;
+  try {
+    const res = await fetch(url, { method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // no CORS preflight (Apps Script does not answer one)
+      body: JSON.stringify({ key: syncKey(), action: 'sync', lib: lib() }) });
+    if (!res.ok) throw new Error(`le script répond ${res.status}`);
+    let j; try { j = await res.json(); } catch { throw new Error('réponse illisible (vérifiez l\'URL et que l\'accès est « Tout le monde »)'); }
+    if (!j.ok) throw new Error(j.error || 'refusé');
+    const before = JSON.stringify(libData);
+    libData = libMerge(libData, j.lib);
+    libStore();
+    sync.at = Date.now(); lsSet('pm.syncAt', String(sync.at)); sync.error = ''; sync.rev = rev; sync.lastPull = sync.at;
+    if (JSON.stringify(libData) !== before) { if (state.selected.size) renderPanel(); }
+    if (!quiet) toast('Bibliothèque synchronisée.', 'ok');
+    return true;
+  } catch (e) {
+    sync.error = navigator.onLine === false ? 'hors connexion' : (e && e.message) || String(e);
+    if (!quiet) toast('Synchronisation impossible : ' + sync.error, 'error');
+    return false;
+  } finally {
+    sync.busy = false;
+    if (sync.again || libRev !== rev) { sync.again = false; scheduleSync(1000); }
+    updateSyncBadge();
+    refreshLibrary();
+  }
+}
+function syncPending() { return !!syncUrl() && sync.rev !== libRev; }
+function updateSyncBadge() {
+  const b = $('#btn-lib'); if (!b) return;
+  const st = !syncUrl() ? '' : sync.busy ? 'busy' : sync.error ? 'err' : syncPending() ? 'busy' : 'ok';
+  b.dataset.sync = st;
+  b.title = !syncUrl() ? 'Mots-clés, personnes, auteurs, modèles de renommage et de lieux (sauvegarde en ligne non configurée)'
+    : sync.error ? 'Sauvegarde en ligne : ' + sync.error
+    : sync.at ? 'Sauvegarde en ligne : à jour (' + new Date(sync.at).toLocaleString('fr-FR') + ')' : 'Sauvegarde en ligne configurée';
+}
+// A link that sets up another computer or phone with the same backup: …/#sync=<url>&cle=<key>
+function syncLink() {
+  const base = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://yanninho65.github.io/photos-metadonnees/';
+  return `${base}#sync=${encodeURIComponent(syncUrl())}&cle=${encodeURIComponent(syncKey())}`;
+}
+function readSyncLink() {
+  const m = /[#&]sync=([^&]+)&cle=([^&]+)/.exec(location.hash);
+  if (!m) return;
+  const url = decodeURIComponent(m[1]), key = decodeURIComponent(m[2]);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!/^https:\/\//.test(url)) return;
+  lsSet('pm.syncUrl', url); lsSet('pm.syncKey', key);
+  toast('Sauvegarde en ligne configurée sur cet appareil.', 'ok');
+}
+function setupSync() {
+  readSyncLink();
+  updateSyncBadge();
+  if (syncUrl()) setTimeout(() => syncNow({ quiet: true }), 1500);
+  window.addEventListener('online', () => scheduleSync(500));
+  // Pick up changes made on another device when coming back to the page.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - sync.lastPull > 60000) scheduleSync(300);
+  });
+}
+
+// --- Library window
+let libDialog = null, libTab = 'tags';
+const LIB_TABS = [['tags', 'Mots-clés'], ['faces', 'Personnes'], ['authors', 'Auteurs'], ['renames', 'Renommage'], ['places', 'Lieux'], ['sync', 'Sauvegarde en ligne']];
+function openLibrary(tab) {
+  if (!libDialog) {
+    libDialog = h('dialog', { id: 'libdlg' });
+    libDialog.addEventListener('close', () => { if (state.selected.size) renderPanel(); });
+    libDialog.addEventListener('click', (e) => { if (e.target === libDialog) libDialog.close(); });
+    document.body.append(libDialog);
+  }
+  if (tab) libTab = tab;
+  renderLibrary();
+  if (!libDialog.open) libDialog.showModal();
+}
+function renderLibrary() {
+  const d = libDialog; if (!d) return;
+  const keepScroll = d.querySelector('.libbody') ? d.querySelector('.libbody').scrollTop : 0;
+  d.textContent = '';
+  const tabs = h('div', { class: 'libtabs' }, LIB_TABS.map(([k, label]) => {
+    const n = k === 'sync' ? null : libKeys(lib(), k).length;
+    return h('button', { class: 'ghost' + (k === libTab ? ' on' : ''), onclick: () => { libTab = k; renderLibrary(); } }, label, n != null ? h('span', { class: 'cnt' }, ` ${n}`) : null);
+  }));
+  const body = h('div', { class: 'libbody' });
+  ({ tags: libTags, faces: libFaces, authors: libAuthors, renames: libRenames, places: libPlaces, sync: libSync })[libTab](body);
+  d.append(h('div', { class: 'libhead' }, h('h2', {}, 'Bibliothèque'), h('span', { class: 'grow small muted libstatus' }, syncUrl() ? syncStatusText() : 'Gardée dans ce navigateur.'),
+    h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer')), tabs, body);
+  body.scrollTop = keepScroll;
+}
+// Re-renders the library window after a change, unless the user is typing in it (then only the
+// status line is updated, so a background synchronization never wipes what is being typed).
+function refreshLibrary() {
+  if (!libDialog || !libDialog.open) return;
+  const a = document.activeElement;
+  if (libUi.edit || (a && libDialog.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'))) {
+    const st = libDialog.querySelector('.libstatus');
+    if (st) st.textContent = syncUrl() ? syncStatusText() : 'Gardée dans ce navigateur.';
+    return;
+  }
+  renderLibrary();
+}
+function syncStatusText() {
+  if (sync.busy) return 'Synchronisation…';
+  if (sync.error) return 'Sauvegarde en ligne : ' + sync.error;
+  if (syncPending()) return 'Sauvegarde en ligne : modifications en attente';
+  return sync.at ? 'Sauvegardée en ligne le ' + new Date(sync.at).toLocaleString('fr-FR') : 'Sauvegarde en ligne configurée';
+}
+// --- Library editor: every list can be renamed, edited, reorganized and deleted from.
+// Changes made here can also be applied, as pending edits, to the photos of the open folder.
+const libUi = { open: new Set(), edit: null, filter: '', drag: null };
+const delBtn = (title, fn) => h('button', { class: 'x', title, onclick: fn }, '×');
+const icoBtn = (label, title, fn) => h('button', { class: 'ico', title, onclick: (e) => { e.stopPropagation(); fn(); } }, label);
+function libAddRow(placeholder, onAdd, list) {
+  const input = h('input', { type: 'text', placeholder, class: 'grow', list: list || null });
+  const go = () => { const v = input.value.trim(); if (!v) return; onAdd(v); renderLibrary(); setTimeout(() => { const i = libDialog.querySelector('.libbody input.add'); if (i) i.focus(); }, 0); };
+  input.classList.add('add');
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  return h('div', { class: 'row' }, input, h('button', { onclick: go }, 'Ajouter'));
+}
+// An inline text field that applies on Enter (or the OK button) and cancels on Escape.
+function inlineInput(value, onOk, { placeholder = '', list = null } = {}) {
+  const input = h('input', { type: 'text', value, placeholder, class: 'grow', list });
+  const ok = () => { const v = input.value.trim(); libUi.edit = null; if (v) onOk(v); renderLibrary(); };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); ok(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); libUi.edit = null; renderLibrary(); }
+  });
+  setTimeout(() => { input.focus(); input.select(); }, 0);
+  return h('span', { class: 'inline row' }, input, h('button', { onclick: ok }, 'OK'),
+    h('button', { class: 'ghost', onclick: () => { libUi.edit = null; renderLibrary(); } }, 'Annuler'));
+}
+const isEditing = (kind, key, mode) => libUi.edit && libUi.edit.kind === kind && libUi.edit.key === key && (!mode || libUi.edit.mode === mode);
+const startEdit = (kind, key, mode) => { libUi.edit = { kind, key, mode }; renderLibrary(); };
+
+// Applies f (old keyword -> new keyword, or null to remove) to the library and, if the user
+// agrees, to the photos of the open folder. Every keyword below a changed one follows it.
+function rewriteTags(f, what) {
+  const changes = libKeys(lib(), 'tags').map(t => [t, f(t)]).filter(([t, n]) => n !== t);
+  const touched = state.items.filter(it => (cur(it, 'tags') || []).some(t => f(t) !== t));
+  if (touched.length && confirm(`${what} aussi dans ${touched.length} photo(s) du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
+    for (const it of touched) {
+      const list = [];
+      for (const t of cur(it, 'tags') || []) { const n = f(t); if (n && !list.includes(n)) list.push(n); }
+      setEdit(it, 'tags', list);
+    }
+    afterEdit(touched);
+  }
+  for (const [t, n] of changes) { libDel('tags', t); if (n) libPut('tags', n); }
+  for (const t of [...state.knownTags]) {
+    const n = f(t);
+    if (n !== t) { state.knownTags.delete(t); if (n) { const p = n.split('/'); for (let i = 1; i <= p.length; i++) state.knownTags.add(p.slice(0, i).join('/')); } }
+  }
+  for (const p of [...libUi.open]) { const n = f(p); if (n && n !== p) libUi.open.add(n); }
+}
+const under = (t, path) => t === path || t.startsWith(path + '/');
+const cleanPath = (s) => s.split('/').map(x => x.trim()).filter(Boolean).join('/');
+function relocateTag(from, to) {
+  to = cleanPath(to);
+  if (!to || to === from) return;
+  if (under(to, from)) return toast('Impossible de ranger un mot-clé sous lui-même.', 'error');
+  rewriteTags(t => under(t, from) ? to + t.slice(from.length) : t, `Renommer « ${from} » en « ${to} »`);
+  const parent = to.includes('/') ? to.slice(0, to.lastIndexOf('/')) : '';
+  if (parent) { const p = parent.split('/'); for (let i = 1; i <= p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }
+}
+const parentOf = (path) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+const leafOf = (path) => path.slice(path.lastIndexOf('/') + 1);
+
+function libTags(body) {
+  const tags = libKeys(lib(), 'tags'), tagSet = new Set(tags);
+  const root = new Map();
+  for (const t of tags) {
+    let node = root; const parts = t.split('/');
+    parts.forEach((p, i) => {
+      if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() });
+      node = node.get(p).kids;
+    });
+  }
+  const allNodes = [];
+  const walk = (m) => { for (const n of m.values()) { allNodes.push(n.path); walk(n.kids); } };
+  walk(root);
+  const q = libUi.filter.trim().toLocaleLowerCase('fr');
+  const matches = (n) => !q || n.path.toLocaleLowerCase('fr').includes(q) || [...n.kids.values()].some(matches);
+  const sortKeys = (m) => [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr'));
+  const total = (n) => [...n.kids.values()].reduce((s, k) => s + 1 + total(k), 0);
+
+  const dropOn = (el, target) => {
+    el.addEventListener('dragover', (e) => { if (libUi.drag && !under(target, libUi.drag)) { e.preventDefault(); el.classList.add('over'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('over'));
+    el.addEventListener('drop', (e) => {
+      e.preventDefault(); e.stopPropagation(); el.classList.remove('over');
+      const from = libUi.drag; libUi.drag = null;
+      if (from && !under(target, from)) relocateTag(from, (target ? target + '/' : '') + leafOf(from));
+    });
+  };
+  const draw = (m) => h('ul', { class: 'tree' }, sortKeys(m).map(k => m.get(k)).filter(matches).map(n => {
+    const hasKids = n.kids.size > 0, open = hasKids && (libUi.open.has(n.path) || !!q);
+    const toggle = () => { if (libUi.open.has(n.path)) libUi.open.delete(n.path); else libUi.open.add(n.path); renderLibrary(); };
+    let label;
+    if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
+    else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('span', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide = premier niveau) :`),
+      inlineInput(parentOf(n.path), (v) => relocateTag(n.path, (v === '/' ? '' : cleanPath(v) + '/') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Ex. : Animaux' }));
+    else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('b', {}, leafOf(n.path)), h('span', { class: 'small muted' }, ' — nouveau sous-mot-clé :'),
+      inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Ex. : Tigre' }));
+    else label = h('span', { class: 'lbl' + (tagSet.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
+      hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
+    const editing = isEditing('tags', n.path);
+    const row = h('div', { class: 'node', draggable: editing ? null : 'true' },
+      h('button', { class: 'tw' + (hasKids ? '' : ' none'), title: open ? 'Replier' : 'Déplier', onclick: hasKids ? toggle : null }, hasKids ? (open ? '▾' : '▸') : '•'),
+      label,
+      editing ? null : h('span', { class: 'acts' },
+        icoBtn('✎', 'Renommer', () => startEdit('tags', n.path, 'rename')),
+        icoBtn('↦', 'Déplacer / ranger sous un autre mot-clé (ou glisser-déposer)', () => startEdit('tags', n.path, 'move')),
+        icoBtn('+', 'Ajouter un sous-mot-clé', () => startEdit('tags', n.path, 'add')),
+        hasKids ? icoBtn('⇤', 'Dégrouper : remonter les sous-mots-clés d\'un niveau et supprimer celui-ci', () => {
+          if (!confirm(`Dégrouper « ${n.path} » : ses sous-mots-clés remontent d'un niveau${tagSet.has(n.path) ? ' et « ' + leafOf(n.path) + ' » est supprimé' : ''} ?`)) return;
+          const par = parentOf(n.path);
+          rewriteTags(t => t === n.path ? null : t.startsWith(n.path + '/') ? (par ? par + '/' : '') + t.slice(n.path.length + 1) : t, `Dégrouper « ${n.path} »`);
+        }) : null,
+        h('button', { class: 'x', title: hasKids ? 'Supprimer ce mot-clé et ses sous-mots-clés' : 'Supprimer', onclick: (e) => {
+          e.stopPropagation();
+          if (!confirm(hasKids ? `Supprimer « ${n.path} » et ses ${total(n)} sous-mot(s)-clé(s) de la bibliothèque ?` : `Supprimer « ${n.path} » de la bibliothèque ?`)) return;
+          rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`);
+        } }, '×')));
+    row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
+    row.addEventListener('dragend', () => { libUi.drag = null; });
+    dropOn(row, n.path);
+    return h('li', {}, row, open ? draw(n.kids) : null);
+  }));
+  const search = h('input', { type: 'search', value: libUi.filter, placeholder: 'Chercher un mot-clé', class: 'grow' });
+  search.addEventListener('input', () => { libUi.filter = search.value; const pos = search.selectionStart; renderLibrary(); const s = libDialog.querySelector('.libbody input[type=search]'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } });
+  const tree = tags.length ? draw(root) : h('p', { class: 'muted' }, 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
+  const rootZone = h('div', { class: 'rootzone small muted' }, 'Déposer ici pour mettre au premier niveau');
+  dropOn(rootZone, '');
+  body.append(
+    h('p', { class: 'small muted' }, 'Les mots-clés rencontrés dans vos dossiers ou ajoutés, proposés à la saisie. ▸ pour déplier ; ✎ renommer (ou double-clic), ↦ ranger sous un autre mot-clé (ou glisser-déposer un mot-clé sur un autre), + sous-mot-clé, ⇤ dégrouper, × supprimer. Pour grouper « Tigre » et « Lion » sous « Animaux », rangez-les sous « Animaux ».'),
+    libAddRow('Nouveau mot-clé (ex. : Animaux/Tigre)', (v) => { const t = cleanPath(v); addKnownTag(t); const p = t.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }),
+    h('div', { class: 'row' }, search,
+      h('button', { class: 'ghost', onclick: () => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); } }, 'Tout déplier'),
+      h('button', { class: 'ghost', onclick: () => { libUi.open.clear(); renderLibrary(); } }, 'Tout replier')),
+    tree, tags.length ? rootZone : null,
+    h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
+}
+
+function libFaces(body) {
+  const names = libKeys(lib(), 'faces');
+  const rename = (from, to) => {
+    if (to === from) return;
+    const e = lib().faces[from], ex = lib().faces[to];
+    if (ex && !ex.del && !confirm(`« ${to} » existe déjà : réunir les visages des deux ?`)) return;
+    const touched = state.items.filter(it => (cur(it, 'faces') || []).some(f => f.name === from));
+    if (touched.length && confirm(`Renommer aussi « ${from} » en « ${to} » dans ${touched.length} photo(s) du dossier ouvert (visages et mot-clé) ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
+      for (const it of touched) setFaces(it, (cur(it, 'faces') || []).map(f => f.name === from ? { ...f, name: to } : f));
+      afterEdit(touched);
+    }
+    libDel('faces', from);
+    libPut('faces', to, { d: mergeDescriptors(ex && !ex.del ? ex.d : [], e.d) });
+    const pf = personTag(from), pt = personTag(to);
+    if (lib().tags[pf] && !lib().tags[pf].del) { libDel('tags', pf); libPut('tags', pt); }
+  };
+  body.append(h('p', { class: 'small muted' }, 'Personnes dont le visage a été appris (pour proposer leur nom sur les nouvelles photos). ✎ pour renommer (les visages sont réunis si le nom existe déjà), × pour oublier le visage (rien n\'est retiré des photos).'),
+    names.length ? h('ul', { class: 'flat' }, names.map(n => h('li', {},
+      isEditing('faces', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow', ondblclick: () => startEdit('faces', n) }, n),
+      h('span', { class: 'cnt' }, `${(lib().faces[n].d || []).length} visage(s)`),
+      icoBtn('✎', 'Renommer', () => startEdit('faces', n)),
+      delBtn('Oublier ce visage', () => { if (confirm(`Oublier le visage de « ${n} » ?`)) libDel('faces', n); }))))
+      : h('p', { class: 'muted' }, 'Aucun visage appris : nommez des visages dans le panneau « Personnes », ou « Apprendre du dossier ».'));
+}
+
+function libAuthors(body) {
+  const names = libKeys(lib(), 'authors');
+  const rename = (from, to) => {
+    if (to === from) return;
+    const touched = state.items.filter(it => (cur(it, 'author') || []).includes(from));
+    if (touched.length && confirm(`Remplacer aussi « ${from} » par « ${to} » dans ${touched.length} photo(s) du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
+      for (const it of touched) setEdit(it, 'author', [...new Set((cur(it, 'author') || []).map(a => a === from ? to : a))]);
+      afterEdit(touched);
+    }
+    libDel('authors', from); state.knownAuthors.delete(from); addKnownAuthor(to);
+  };
+  body.append(h('p', { class: 'small muted' }, 'Auteurs proposés à la saisie. ✎ pour corriger un nom, × pour le retirer de la liste (rien n\'est retiré des photos).'),
+    libAddRow('Nouvel auteur', (v) => splitAuthors(v).forEach(a => addKnownAuthor(a))),
+    names.length ? h('ul', { class: 'flat' }, names.map(n => h('li', {},
+      isEditing('authors', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow', ondblclick: () => startEdit('authors', n) }, n),
+      icoBtn('✎', 'Renommer', () => startEdit('authors', n)),
+      delBtn('Retirer de la liste', () => { libDel('authors', n); state.knownAuthors.delete(n); }))))
+      : h('p', { class: 'muted' }, 'Aucun auteur.'));
+}
+
+// Edit form for a template (rename or place): name + fields; saving under a new name replaces the old entry.
+function templateForm(kind, name, fields, toData) {
+  const nameIn = h('input', { type: 'text', value: name, placeholder: 'Nom' });
+  const inputs = fields.map(([k, label, v, cls]) => [k, h('input', { type: k === 'n' ? 'number' : 'text', value: v ?? '', placeholder: label, class: cls || '' })]);
+  const save = () => {
+    const nn = nameIn.value.trim(); if (!nn) return toast('Donnez un nom au modèle.', 'error');
+    const vals = Object.fromEntries(inputs.map(([k, el]) => [k, el.value.trim()]));
+    const data = toData(vals); if (!data) return;
+    const ex = lib()[kind][nn];
+    if (nn !== name && ex && !ex.del && !confirm(`Remplacer le modèle « ${nn} » ?`)) return;
+    libUi.edit = null;
+    if (nn !== name) libDel(kind, name);
+    libPut(kind, nn, data);
+    renderLibrary();
+  };
+  for (const el of [nameIn, ...inputs.map(x => x[1])]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  setTimeout(() => nameIn.focus(), 0);
+  return h('div', { class: 'tform' },
+    h('label', { class: 'fl' }, 'Nom', nameIn),
+    h('div', { class: 'grid2' }, inputs.map(([k, el]) => h('label', { class: 'fl' }, fields.find(f => f[0] === k)[1], el))),
+    h('div', { class: 'row' }, h('button', { onclick: save }, 'Enregistrer'), h('button', { class: 'ghost', onclick: () => { libUi.edit = null; renderLibrary(); } }, 'Annuler')));
+}
+function libRenames(body) {
+  const names = libKeys(lib(), 'renames');
+  body.append(h('p', { class: 'small muted' }, 'Modèles enregistrés depuis le panneau « Renommer » (bouton « Enregistrer ce modèle »), à choisir dans « Mes modèles ». ✎ pour modifier le nom, le modèle ou le départ du compteur.'),
+    names.length ? h('ul', { class: 'flat' }, names.map(n => {
+      const e = lib().renames[n];
+      if (isEditing('renames', n)) return h('li', {}, templateForm('renames', n,
+        [['p', 'Modèle', e.p, 'mono'], ['n', 'Compteur [n] à partir de', e.n ?? 1]],
+        (v) => v.p ? { p: v.p, n: Math.max(0, parseInt(v.n, 10) || 0) } : (toast('Le modèle est vide.', 'error'), null)));
+      return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), ' ', h('span', { class: 'mono small' }, e.p || ''),
+        /\[n\]/.test(e.p || '') ? h('span', { class: 'small muted' }, ` (compteur à partir de ${e.n ?? 1})`) : null),
+        icoBtn('✎', 'Modifier', () => startEdit('renames', n)),
+        delBtn('Supprimer ce modèle', () => { if (confirm(`Supprimer le modèle « ${n} » ?`)) libDel('renames', n); }));
+    })) : h('p', { class: 'muted' }, 'Aucun modèle de renommage.'));
+}
+function libPlaces(body) {
+  const names = libKeys(lib(), 'places');
+  body.append(h('p', { class: 'small muted' }, 'Lieux enregistrés depuis le panneau « Localisation » (bouton « Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ». ✎ pour modifier.'),
+    names.length ? h('ul', { class: 'flat' }, names.map(n => {
+      const e = lib().places[n], g = e.gps || {};
+      if (isEditing('places', n)) return h('li', {}, templateForm('places', n,
+        [['sublocation', 'Lieu précis', e.sublocation], ['city', 'Ville', e.city], ['state', 'Région / État', e.state], ['country', 'Pays', e.country],
+         ['countryCode', 'Code pays', e.countryCode], ['lat', 'Latitude', g.lat], ['lon', 'Longitude', g.lon], ['alt', 'Altitude (m)', g.alt]],
+        (v) => {
+          const num = (x) => { const f = parseFloat(String(x).replace(',', '.')); return isFinite(f) ? f : null; };
+          const la = num(v.lat), lo = num(v.lon), al = num(v.alt);
+          if ((v.lat || v.lon) && (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180)) { toast('Coordonnées invalides (ou laissez-les vides).', 'error'); return null; }
+          const d = { sublocation: v.sublocation, city: v.city, state: v.state, country: v.country, countryCode: v.countryCode };
+          if (la != null && lo != null) d.gps = { lat: round6(la), lon: round6(lo), alt: al };
+          return d;
+        }));
+      return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('br'),
+        h('span', { class: 'small muted' }, [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : ''))),
+        state.selected.size ? h('button', { class: 'ghost', onclick: () => { applyPlaceTemplate(sel(), e); toast(`« ${n} » appliqué à ${state.selected.size} photo(s).`, 'ok'); } }, 'Appliquer') : null,
+        icoBtn('✎', 'Modifier', () => startEdit('places', n)),
+        delBtn('Supprimer ce lieu', () => { if (confirm(`Supprimer le lieu « ${n} » ?`)) libDel('places', n); }));
+    })) : h('p', { class: 'muted' }, 'Aucun modèle de lieu.'));
+}
+function appsScriptCode() {
+  return document.getElementById('apps-script').textContent.replace('__KEY__', syncKey().replace(/[\\']/g, ''));
+}
+async function copyText(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(`${what} copié.`, 'ok'); }
+  catch { prompt('Copiez (Ctrl+C) :', text); }
+}
+function libSync(body) {
+  const url = h('input', { type: 'url', value: syncUrl(), placeholder: 'https://script.google.com/macros/s/…/exec', class: 'grow mono' });
+  const key = h('input', { type: 'text', value: syncKey(), class: 'grow mono', spellcheck: 'false' });
+  const connect = async () => {
+    const u = url.value.trim();
+    if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) return toast('Collez l\'URL de l\'application Web (elle commence par https://script.google.com/macros/s/ et finit par /exec).', 'error');
+    lsSet('pm.syncUrl', u);
+    if (key.value.trim()) lsSet('pm.syncKey', key.value.trim());
+    sync.rev = -1;
+    await syncNow();
+    renderLibrary();
+  };
+  const disconnect = () => {
+    if (!confirm('Arrêter la sauvegarde en ligne sur cet appareil ? (La feuille Google n\'est pas effacée.)')) return;
+    localStorage.removeItem('pm.syncUrl'); sync.error = ''; sync.at = 0; localStorage.removeItem('pm.syncAt');
+    updateSyncBadge(); renderLibrary();
+  };
+  if (syncUrl()) {
+    body.append(
+      h('p', {}, h('b', {}, syncStatusText()), '. La bibliothèque est envoyée automatiquement à chaque modification et récupérée à l\'ouverture de la page ; les modifications faites sur un autre appareil sont fusionnées.'),
+      h('div', { class: 'row wrap' }, h('button', { onclick: () => syncNow() }, 'Synchroniser maintenant'),
+        h('button', { class: 'ghost', onclick: () => copyText(syncLink(), 'Lien de configuration') }, 'Copier le lien pour un autre appareil'),
+        h('button', { class: 'ghost danger', onclick: disconnect }, 'Déconnecter')),
+      h('p', { class: 'small muted' }, 'Sur un autre ordinateur ou sur le téléphone, ouvrez ce lien une fois : la page y sera reliée à la même sauvegarde. Gardez-le pour vous (il contient la clé).'),
+      h('details', {}, h('summary', {}, 'Réglages'),
+        h('label', { class: 'fl' }, 'URL de l\'application Web', url), h('label', { class: 'fl' }, 'Clé', key),
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: connect }, 'Enregistrer et synchroniser')),
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, 'Copier le script Apps Script'))));
+    return;
+  }
+  body.append(
+    h('p', {}, 'Sauvegarde de la bibliothèque (mots-clés, visages, auteurs, modèles de renommage et de lieux) dans une feuille Google Sheets de votre compte, par un petit script Google Apps Script. Les photos, elles, ne sont jamais envoyées.'),
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Créez une feuille Google Sheets (', h('a', { href: 'https://sheets.new', target: '_blank', rel: 'noopener' }, 'sheets.new'), '), nommez-la par exemple « Photos méta – bibliothèque ».'),
+      h('li', {}, 'Menu ', h('b', {}, 'Extensions ▸ Apps Script'), '. Effacez le code, puis collez le script : ',
+        h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, 'Copier le script'), '. Enregistrez (disquette).'),
+      h('li', {}, h('b', {}, 'Déployer ▸ Nouveau déploiement'), ', type ', h('b', {}, 'Application Web'), ' ; Exécuter en tant que : ', h('b', {}, 'Moi'),
+        ' ; Qui a accès : ', h('b', {}, 'Tout le monde'), '. Cliquez sur Déployer et autorisez l\'accès (Paramètres avancés ▸ Accéder au projet si Google avertit que l\'application n\'est pas validée).'),
+      h('li', {}, 'Copiez l\'URL de l\'application Web et collez-la ici :')),
+    h('div', { class: 'row' }, url, h('button', { onclick: connect }, 'Connecter')),
+    h('details', { class: 'small muted' }, h('summary', {}, 'Clé'),
+      h('p', {}, 'Le script ne répond qu\'à cette clé (elle est déjà dans le script copié). Pour relier un autre appareil à une sauvegarde existante, saisissez sa clé ici avant de connecter, ou ouvrez le lien de configuration copié depuis l\'appareil déjà relié.'),
+      h('div', { class: 'row' }, key)),
+    h('p', { class: 'small muted' }, 'Vous pourrez consulter la feuille : les mots-clés y sont présentés par hiérarchie, avec les personnes, les auteurs et les modèles. Modifiez la bibliothèque dans cette page, pas dans la feuille.'));
 }
 
 // Online version (GitHub Pages): web app manifest + service worker make the page installable
@@ -1983,4 +2523,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };
+window.__photoMeta = { lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };

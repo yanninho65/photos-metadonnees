@@ -27,7 +27,7 @@ button:disabled { opacity: .45; cursor: default; filter: none; }
 button.ghost { background: transparent; color: var(--accent); }
 button.ghost.danger { color: var(--danger); border-color: var(--danger); }
 button.save { background: var(--ok); border-color: var(--ok); font-weight: 600; }
-input[type=text], input[type=search], input[type=number], input[type=datetime-local], select, textarea {
+input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], select, textarea {
   font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); min-width: 0; }
 textarea { width: 100%; resize: vertical; }
 input.n { width: 46px; }
@@ -124,6 +124,49 @@ body.shared header label.opt { display: none; }
 .toast.ok { background: var(--ok); }
 .toast.out { opacity: 0; }
 
+/* Library window (keywords tree, people, authors, templates, online backup) */
+#btn-lib[data-sync]::after { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
+#btn-lib[data-sync="ok"]::after { background: var(--ok); }
+#btn-lib[data-sync="busy"]::after { background: #d97706; }
+#btn-lib[data-sync="err"]::after { background: var(--danger); }
+#libdlg { width: min(760px, 96vw); max-height: 88vh; padding: 0; border: 1px solid var(--line); border-radius: 10px; display: none; flex-direction: column; }
+#libdlg[open] { display: flex; }
+#libdlg::backdrop { background: rgba(0,0,0,.35); }
+.libhead { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.libhead h2 { margin: 0; font-size: 17px; }
+.libtabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 14px 0; border-bottom: 1px solid var(--line); }
+.libtabs button { border: none; border-radius: 6px 6px 0 0; padding: 6px 10px; }
+.libtabs button.on { box-shadow: inset 0 -3px 0 var(--accent); font-weight: 600; }
+.libtabs .cnt, .libbody .cnt { color: var(--muted); font-size: 12px; font-weight: normal; }
+.libbody { padding: 10px 14px 16px; overflow: auto; min-height: 200px; }
+.libbody .x { border: none; background: none; color: var(--muted); padding: 0 6px; font-size: 16px; line-height: 1; }
+.libbody .x:hover { color: var(--danger); }
+ul.tree { list-style: none; margin: 0; padding-left: 18px; }
+.libbody > ul.tree { padding-left: 0; margin-top: 8px; }
+ul.tree li { margin: 1px 0; }
+ul.tree .node { display: flex; align-items: center; }
+ul.flat { list-style: none; margin: 8px 0 0; padding: 0; }
+ul.flat li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+ol.steps li { margin: 6px 0; }
+ul.tree .node { border-left: none; padding: 1px 4px; gap: 4px; width: 100%; box-sizing: border-box; border-radius: 6px; }
+ul.tree .node:hover { background: #f3f4f6; }
+ul.tree .node.over, .rootzone.over { background: var(--sel); outline: 2px dashed var(--accent); }
+ul.tree .tw { border: none; background: none; color: var(--ink); padding: 0 4px; width: 22px; font-size: 14px; }
+ul.tree .tw.none { color: var(--muted); cursor: default; font-size: 10px; }
+ul.tree .lbl { flex: 1; cursor: grab; }
+ul.tree .lbl.group { color: var(--muted); font-style: italic; }
+ul.tree ul.tree { border-left: 1px solid #c7d2fe; margin-left: 14px; padding-left: 8px; }
+.acts { display: inline-flex; gap: 2px; opacity: .25; }
+.node:hover .acts, ul.flat li:hover .ico, .acts:focus-within { opacity: 1; }
+.libbody .ico { border: none; background: none; color: var(--accent); padding: 0 6px; font-size: 15px; line-height: 1.2; }
+ul.flat .ico { opacity: .5; }
+.rootzone { border: 1px dashed var(--line); border-radius: 6px; padding: 6px; text-align: center; margin-top: 8px; }
+.inline { flex: 1; margin: 0; }
+.inline input { min-width: 120px; }
+.tform { flex: 1; padding: 6px 0; }
+@media (hover: none) { .acts, ul.flat .ico { opacity: 1; } .rootzone { display: none; } }
+@media (max-width: 800px) { #libdlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; } }
+
 /* Large photo view (replaces the thumbnails on the left, the panel stays on the right) */
 #viewer { flex: 1; min-height: 0; display: none; flex-direction: column; background: #262624; }
 body.big #viewer { display: flex; }
@@ -152,7 +195,7 @@ body.big #grid, body.big .toolbar { display: none; }
   /* Line 1: open / undo / save buttons; line 2: folder, status, options */
   #btn-install, #btn-revert, #btn-save { order: 1; }
   header .spacer { order: 2; flex-basis: 100%; height: 0; }
-  #folder-name, #status, header label.opt, #btn-dest { order: 3; font-size: 12px; }
+  #folder-name, #status, header label.opt, #btn-dest, #btn-lib { order: 3; font-size: 12px; }
   #folder-name { max-width: 35vw; }
   #btn-revert { margin-left: auto; }
   header button, .toolbar button { padding: 5px 9px; font-size: 13px; }
@@ -164,7 +207,7 @@ body.big #grid, body.big .toolbar { display: none; }
   #panel { width: 100%; border-left: none; padding: 8px 12px 24px; }
   body:not(.m-edit) #panel { display: none; }
   body.m-edit #left { display: none; }
-  input[type=text], input[type=search], input[type=number], input[type=datetime-local], select, textarea, .fl input, .fl textarea { font-size: 16px; }
+  input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], select, textarea, .fl input, .fl textarea { font-size: 16px; }
   .preview .pimg img { max-height: 55vh; }
   #mtabs { display: flex; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
   #mtabs button { flex: 1; border: none; border-radius: 0; background: transparent; color: var(--muted); padding: 12px 8px; font-weight: 600; }
@@ -182,7 +225,8 @@ body.big #grid, body.big .toolbar { display: none; }
   <span id="status"></span>
   <span class="spacer"></span>
   <label class="opt" title="Inclure les photos des sous-dossiers (à cocher avant d'ouvrir le dossier)"><input type="checkbox" id="opt-recursive"> Sous-dossiers</label>
-  <label class="opt" title="Avant chaque modification, copier le fichier d'origine dans un sous-dossier _originaux"><input type="checkbox" id="opt-backup" checked> Copie des originaux</label>
+  <label class="opt" title="Avant chaque modification, copier le fichier d'origine dans un sous-dossier _originaux"><input type="checkbox" id="opt-backup"> Copie des originaux</label>
+  <button id="btn-lib" class="ghost">Bibliothèque</button>
   <button id="btn-dest" class="ghost" title="Photos partagées : dossier où sont enregistrées les versions modifiées (choisir le dossier d'origine, p. ex. DCIM/Camera, pour remplacer les originaux)"></button>
   <button id="btn-install" class="ghost hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)">Installer l'application</button>
   <button id="btn-revert" class="ghost">Annuler tout</button>
@@ -212,6 +256,7 @@ body.big #grid, body.big .toolbar { display: none; }
 <script id="face-api" type="text/plain">/*FACE_API*/</script>
 <!--MODELS-->
 <script id="wasm-perl" type="application/octet-stream">/*WASM_PERL*/</script>
+<script id="apps-script" type="text/plain">/*APPS_SCRIPT*/</script>
 <script>/*APP*/</script>
 </body>
 </html>
