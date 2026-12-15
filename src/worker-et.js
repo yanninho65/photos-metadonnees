@@ -5,6 +5,7 @@ self.window = self;
 self.document = self.document || {};
 
 import { init, run } from './etcore.mjs';
+import { stripMotionJpeg, stripMotionHeicSef } from './motion.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
 const TINY_JPEG_B64 =
@@ -53,6 +54,8 @@ export const READ_TAGS = [
   '-IPTC:City', '-IPTC:Sub-location', '-IPTC:Province-State',
   '-IPTC:Country-PrimaryLocationName', '-IPTC:Country-PrimaryLocationCode',
   '-XMP-mwg-rs:RegionInfo', '-XMP-MP:RegionInfoMP',
+  // Motion photos (Samsung, Google): flags and the Google container items; Samsung trailer block name
+  '-XMP-GCamera:MotionPhoto', '-XMP-GCamera:MicroVideo', '-XMP-GContainer:ContainerDirectory', '-Samsung:EmbeddedVideoType',
   '-IFD1:ThumbnailImage',
   // Videos (MP4/MOV): QuickTime header (UTC), Apple Keys, Android/QuickTime user data, iTunes-style item list
   '-QuickTime:CreateDate', '-QuickTime:Duration', '-QuickTime:ImageWidth', '-QuickTime:ImageHeight',
@@ -71,7 +74,16 @@ async function readBatch(files) {
   return files.map((f, i) => ({ key: f.key, meta: byPath.get(inputs[i].path) || null }));
 }
 
-async function write(file, ext, args) {
+// stripMotion: remove the video of a motion photo first (see motion.js); ExifTool then removes the XMP flags.
+async function write(file, ext, args, stripMotion) {
+  if (stripMotion) {
+    const b = new Uint8Array(await file.arrayBuffer());
+    if (/^jpe?g$/i.test(ext)) {
+      const s = stripMotionJpeg(b);
+      if (!s) throw new Error('vidéo de la photo animée introuvable dans le fichier');
+      file = s;
+    } else file = stripMotionHeicSef(b);
+  }
   const inPath = `/src.${ext}`;
   const outPath = `/dst.${ext}`;
   const r = await run(['-m', ...args, '-o', outPath, inPath], [{ path: inPath, data: file }], [outPath]);
@@ -151,7 +163,7 @@ self.onmessage = (ev) => {
         const res = await readBatch(msg.files);
         self.postMessage({ id: msg.id, ok: true, result: res });
       } else if (msg.type === 'write') {
-        const res = await write(msg.file, msg.ext, msg.args);
+        const res = await write(msg.file, msg.ext, msg.args, msg.stripMotion);
         self.postMessage({ id: msg.id, ok: true, result: res }, [res.buf]);
       } else if (msg.type === 'geoReverse') {
         self.postMessage({ id: msg.id, ok: true, result: await geoReverse(msg.lat, msg.lon) });

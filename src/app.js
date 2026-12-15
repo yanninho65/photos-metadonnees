@@ -98,7 +98,7 @@ const state = {
 };
 let nextId = 1;
 
-const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces'];
+const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces', 'motion'];
 function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
 function isDirty(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
 function dirtyCount() { return state.items.filter(isDirty).length; }
@@ -241,6 +241,11 @@ function parseMeta(o) {
   const th = str(o['IFD1:ThumbnailImage']);
   m.thumb = th.startsWith('base64:') ? th.slice(7) : null;
   m.faces = parseFaces(o);
+  // Motion photo: a still image with a short video inside (Samsung Motion Photo, Google Motion Photo / Micro Video)
+  const dir = o['XMP-GContainer:ContainerDirectory'];
+  m.motionDir = dir ? (Array.isArray(dir) ? dir : [dir]).map(d => (d && d.Item) || d || {}) : [];
+  m.motion = !video && (Number(o['XMP-GCamera:MotionPhoto']) === 1 || Number(o['XMP-GCamera:MicroVideo']) === 1
+    || /MotionPhoto/i.test(str(o['Samsung:EmbeddedVideoType'])) || m.motionDir.some(i => i.Semantic === 'MotionPhoto'));
   return m;
 }
 function round6(x) { return Math.round(x * 1e6) / 1e6; }
@@ -405,6 +410,21 @@ function buildArgs(item) {
         for (const t of ['GPS:GPSAltitude', 'GPS:GPSAltitudeRef', 'XMP-exif:GPSAltitude', 'XMP-exif:GPSAltitudeRef']) set(t, '');
       }
     }
+  }
+
+  // Motion photo → still photo: the video bytes are cut by the worker (stripMotion, see motion.js);
+  // here the flags that announce a video, and the video's entry in the Google container directory.
+  if (e.motion === false) {
+    for (const t of ['MotionPhoto', 'MotionPhotoVersion', 'MotionPhotoPresentationTimestampUs',
+      'MicroVideo', 'MicroVideoVersion', 'MicroVideoOffset', 'MicroVideoPresentationTimestampUs']) set('XMP-GCamera:' + t, '');
+    const rest = (item.meta?.motionDir || []).filter(i => i.Semantic !== 'MotionPhoto' && !/^video\//i.test(i.Mime || ''));
+    set('XMP-GContainer:ContainerDirectory', '');
+    // Other items (e.g. an HDR gain map) stay: rewrite the directory without the video
+    if (rest.length > 1) for (const i of rest) {
+      const f = Object.entries(i).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${String(v).replace(/([,=\[\]{}|])/g, '|$1')}`);
+      set('XMP-GContainer:ContainerDirectory', `{Item={${f.join(',')}}}`);
+    }
+    if (/^(heic|heif|hif)$/.test(item.ext)) set('QuickTime:MotionPhotoVideo', ''); // HEIC: the 'mpvd' box
   }
 
   if ('place' in e) {
@@ -737,7 +757,7 @@ async function saveShared(items) {
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
       let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       let data = file;
-      if (metaArgs.length) data = (await et.call({ type: 'write', file, ext: it.ext, args: metaArgs })).buf;
+      if (metaArgs.length) data = (await et.call({ type: 'write', file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
       const out = new File([data], target, { type: file.type, lastModified: Date.now() });
       if (dest === 'download') download(out, target);
       else {
@@ -1041,6 +1061,8 @@ function fillCard(card, it, plan = plannedNames()) {
       h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, state.selected.has(it.id) ? '✓' : ''),
       isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
       cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null,
+      it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
+        title: cur(it, 'motion') === false ? 'Photo animée : le mouvement sera supprimé à l\'enregistrement' : 'Photo animée' }, '◉ Animée') : null,
       isVideo(it) ? h('span', { class: 'vid', title: 'Vidéo' }, '▶' + (it.meta && it.meta.duration ? ' ' + fmtDuration(it.meta.duration) : '')) : null),
     h('div', { class: 'cap' },
       h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name),
@@ -1143,6 +1165,8 @@ function renderPanel() {
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
   const photos = items.filter(it => !isVideo(it));
+  const moving = photos.filter(it => it.meta && it.meta.motion);
+  if (moving.length) panel.append(sectionMotion(moving, items.length));
   if (photos.length) panel.append(multi ? sectionPeopleMulti(photos) : sectionPeople(photos[0]));
   panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionAuthor(items), sectionTags(items),
     sectionPlace(items), sectionRename(items));
@@ -1191,6 +1215,23 @@ function mediaEl(it, src) {
   const v = h('video', { src, controls: true, preload: 'metadata', playsinline: true, ...(it.thumbUrl ? { poster: it.thumbUrl } : {}) });
   v.addEventListener('error', () => { if (!v.dataset.err) { v.dataset.err = 1; v.replaceWith(h('div', { class: 'ph' }, 'Ce navigateur ne peut pas lire cette vidéo (les métadonnées restent modifiables).')); } });
   return v;
+}
+
+// --- Motion photo: remove the short video, keep the still photo
+function sectionMotion(moving, total) {
+  const pending = moving.filter(it => cur(it, 'motion') === false).length;
+  const set = (v) => { for (const it of moving) setEdit(it, 'motion', v); afterEdit(moving); };
+  const n = moving.length, s = n > 1 ? 's' : '';
+  const what = total === 1 ? 'Cette photo est une photo animée (une courte vidéo accompagne la photo).'
+    : n === total ? `Les ${n} photos sélectionnées sont des photos animées.` : `${n} des ${total} fichiers sélectionnés sont des photos animées.`;
+  return section('Photo animée',
+    h('div', { class: 'small' }, pending === n
+      ? (n > 1 ? `Le mouvement des ${n} photos sera supprimé à l'enregistrement : il ne restera que les photos fixes.`
+        : 'Le mouvement sera supprimé à l\'enregistrement : il ne restera que la photo fixe.') : what),
+    h('div', { class: 'row wrap' }, pending === n
+      ? h('button', { class: 'ghost', onclick: () => set(true) }, 'Garder le mouvement')
+      : h('button', { class: 'ghost danger', onclick: () => set(false) }, n > 1 ? `Supprimer le mouvement (${n} photo${s})` : 'Supprimer le mouvement')),
+    pending === n ? null : h('div', { class: 'small muted' }, 'La vidéo intégrée est retirée du fichier (photo fixe, fichier plus léger) ; la photo et ses métadonnées sont conservées. Activez « Copie des originaux » dans les réglages pour garder la version animée.'));
 }
 
 function section(title, ...kids) { return h('section', {}, h('h3', {}, title), ...kids); }
@@ -2081,7 +2122,7 @@ async function saveAll() {
 
       let data = null;
       if (metaArgs.length) {
-        const res = await et.call({ type: 'write', file, ext: it.ext, args: metaArgs });
+        const res = await et.call({ type: 'write', file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false });
         data = res.buf;
       }
 
