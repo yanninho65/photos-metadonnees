@@ -43,6 +43,7 @@ ExifTool-based tool later, without any conversion.
 | Library | **Bibliothèque** (bottom bar) opens above the bottom bar, which stays visible, on large tiles, one per list. It keeps, across folders: every keyword met or added, the learned faces, the authors, rename templates and place templates. Keywords are shown as a collapsible tree (▸ / ▾, expand/collapse all, search) with, for each one, the number of photos of the open folder that carry it; **Dans le dossier ouvert** shows only those, including keywords that are on the photos but not in the library. Touching the count, or **Voir les photos** in the ⋮ menu, shows just those photos and selects them (a bar above the grid clears the filter); the same exists for people and authors. Every keyword (⋮ menu) can be renamed (its sub-keywords follow), moved under another one (button or drag and drop), given a sub-keyword, ungrouped (its children move up a level) or deleted; renames and deletions can also be applied to the photos of the open folder (as pending edits). People, authors and templates can be renamed, edited and deleted the same way. |
 | Templates | **Renommer**: *Enregistrer ce modèle* keeps the pattern and the counter start; *Mes modèles* brings it back. **Localisation**: *Enregistrer comme modèle* keeps the place names (and the GPS position if filled); choosing it in *Mes lieux* applies it at once to the selection. |
 | Online backup | The library can be backed up to a Google Sheet of your own through a small Google Apps Script web app (set-up steps and the script, key included, in **Bibliothèque ▸ Sauvegarde en ligne**). Sync is automatic (on change, on start, when coming back to the page); several computers/phones merge their changes. *Copier le lien pour un autre appareil* gives a link that sets up another device. The sheet shows keywords as a tree (one column per level), people, authors and templates. Photos are never sent. |
+| Motion photos | Samsung (JPEG, HEIC) and Google Pixel motion photos carry a **◉ Animée** badge. The **Photo animée** section (shown when the selection holds some) has **Supprimer le mouvement**: on saving, the embedded video is removed and only the still photo remains (smaller file, all metadata kept); **Garder le mouvement** cancels it. Works on a whole selection. |
 | Saving | All edits stay pending (marked on the thumbnails) until **Enregistrer** / Ctrl+S. **Copie des originaux** (off by default) copies the originals to `_originaux/` first. |
 
 ## Using it
@@ -93,6 +94,7 @@ rating `xmp:Rating` + `MicrosoftPhoto:Rating` + EXIF `Rating` / `RatingPercent`)
 | Time zone | `EXIF:OffsetTimeOriginal`, `OffsetTimeDigitized`, `OffsetTime`, and the offset appended to every XMP and IPTC date/time above |
 | GPS | `GPS:GPSLatitude/Ref`, `GPSLongitude/Ref`, `GPSAltitude/Ref`, `GPSMapDatum` · `XMP-exif:GPSLatitude`, `GPSLongitude`, `GPSAltitude/Ref` |
 | Place names | `XMP-iptcCore:Location`, `CountryCode` · `XMP-photoshop:City`, `State`, `Country` · IPTC `Sub-location`, `City`, `Province-State`, `Country-PrimaryLocationName`, `Country-PrimaryLocationCode` (3 letters) |
+| Motion removed | `XMP-GCamera:MotionPhoto`, `MotionPhotoVersion`, `MotionPhotoPresentationTimestampUs`, `MicroVideo*` emptied · `XMP-GContainer:ContainerDirectory` emptied (rewritten without the video item when other items, e.g. an HDR gain map, exist) · HEIC: `QuickTime:MotionPhotoVideo` (`mpvd` box) deleted · video bytes cut by `src/motion.js` (see below) |
 | People | `XMP-mwg-rs:RegionInfo` (MWG regions, type Face, normalized, plus `AppliedToDimensions`) · `XMP-MP:RegionInfoMP` (Microsoft Photo regions) · keyword `Personnes/<Name>` in all keyword fields |
 
 **Videos (MP4, MOV, M4V, 3GP)** have no EXIF or IPTC. They get the XMP tags above (stored by ExifTool
@@ -226,6 +228,18 @@ cells of a hidden "Données" sheet, rewrites the readable sheets only when somet
 returns the merged library, which the page merges again. Keywords found while reading a folder are
 added without reviving ones the user deleted; keywords typed or chosen revive them.
 
+**Motion photos.** Read: `XMP-GCamera:MotionPhoto` / `MicroVideo`, `XMP-GContainer:ContainerDirectory` (item
+`Semantic=MotionPhoto`) and `Samsung:EmbeddedVideoType` (`MotionPhoto_Data`) → `meta.motion`, `meta.motionDir`. Removing is
+the pending edit `motion: false`; `saveAll()` / `saveShared()` then call the worker with `stripMotion: true`, and
+`src/motion.js` edits the bytes before ExifTool runs (ExifTool cannot delete one item of a JPEG trailer):
+- JPEG: the primary image ends at its EOI (`jpegEnd`). The video is either inside the Samsung trailer block `0x0a30`
+  "MotionPhoto_Data" (SEF: blocks, then `SEFH` index with each block's negative offset and size, its length, `SEFT`),
+  or appended after the image (Google), with the Samsung block then holding only `mpv2` + offset + size. The video bytes
+  and the `0x0a30` block are cut and the SEF index is rebuilt for the remaining blocks (e.g. `Image_UTC_Data`), so the
+  rest of the Samsung trailer is kept. Samsung "Sound & shot" files (`QDIOBS` trailer) are refused.
+- HEIC: ExifTool deletes the `mpvd` box; `stripMotionHeicSef()` only drops the `0x0a30` entry of a Samsung `sefd` box
+  when that box ends the file (resizing it then shifts nothing).
+
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
 
@@ -253,6 +267,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()`, `mediaEl()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText` (title, caption and `ratingRow()` stars), `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. `faceLayer()` returns nothing for a video and `detectFacesFor()` skips videos. |
 | Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary(tab)`, `renderLibrary()`, `libHome()`, `libTags()` … `libSync()`, `actionSheet()`, `tagUsage()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. `libTab` is `'home'` (tiles, `LIB_SECTIONS`) or a list. The library is a non-modal `<dialog>` placed above the bottom bar (`--bar-real`, measured by a ResizeObserver) with a `#libscrim` behind it on a computer, so the bar stays usable; `closeLibrary()` is called by the other bar buttons and Escape. `actionSheet(title, sub, actions)` shows a menu of large buttons (bottom sheet on a phone); its actions run after it closes. `tagUsage()` maps every keyword path (and parent level) to the photos of the open folder carrying it. Place templates: `applyPlaceTemplate()`. |
+| Motion photos | `sectionMotion(moving, total)`; `buildArgs()` (`e.motion === false`); `src/motion.js` (`stripMotionJpeg`, `stripMotionHeicSef`) | Badge `.vid.motion` on cards; section shown above « Personnes » when the selection holds motion photos. |
 | Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
 | Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files (shared photos: `saveShared()`). |
 | Boot | `boot()`, `setupInstall()`, `window.__photoMeta` | Event wiring; manifest + service worker + install button (online only); `__photoMeta` exposes internals to the end-to-end tests. |
@@ -269,7 +284,7 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
   `file` (a `File`) and no handles. Always read the contents with `fileOf(item)`.
 - `item.meta` holds the values read from the file; `item.edits` the pending changes, keyed by the field
   names in `FIELDS`: `date`, `offset`, `title`, `desc`, `rating` (0-5), `author` (array), `rights`, `tags` (array),
-  `gps`, `place`, `faces`.
+  `gps`, `place`, `faces`, `motion` (only ever set to `false`: remove the video).
 - Read a value with `cur(item, field)` (pending edit if any, else the file's value); change it with
   `setEdit(item, field, value)` (the edit is dropped when it equals the original); then call
   `afterEdit(items)` to refresh cards, panel and the Save button.
@@ -315,7 +330,7 @@ python3 tests/e2e/make_fixtures.py
 npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video t_motion; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
 cp -r tests/fixtures /tmp/site/
@@ -334,6 +349,7 @@ src/
   worker-et.js       ExifTool worker (read batches, write, geolocation)
   etcore.mjs         minimal ExifTool runner on zeroperl (shared with Node tests)
   worker-heif.js     HEIC preview worker (libheif)
+  motion.js          removes the video of motion photos (JPEG trailer, Samsung SEF index, HEIC sefd)
   library.js         library merge rules (page + Apps Script)
 apps-script/
   Code.gs            Google Apps Script backend of the online backup (src/library.js inlined by the build)
@@ -345,6 +361,7 @@ scripts/
   make-icons.py          draws the icons in web/ (cairocffi)
 tests/
   exiftool.test.mjs  Node test: writes every field group with buildArgs-like arguments and reads them back
+  motion.test.mjs    Node test: motion-photo video removal (in-memory files; fixtures too when present)
   library.test.mjs   Node test: library merge, and the Apps Script run in a sandbox (apps-script-sandbox.mjs)
   e2e/               Playwright (Python) end-to-end scripts used during development
 build.mjs            bundles everything into dist/Photos-metadonnees.html
@@ -375,7 +392,7 @@ If a new zeroperl release changes the WASI file code, `scripts/zeroperl-patch.mj
 ## Tests
 
 ```bash
-npm test               # Node: library merge + Apps Script backend, ExifTool round-trip on generated fixtures
+npm test               # Node: library merge + Apps Script backend, ExifTool round-trip on generated fixtures, motion-photo removal
 ```
 
 The end-to-end scripts in `tests/e2e/` drive headless Chrome with Playwright (Python). They copy
@@ -384,7 +401,10 @@ edit through the UI, save, and verify the written files with ExifTool. `t_librar
 `tests/e2e/mock_apps_script.mjs` (the real `Code.gs` in a sandbox, port 8767) and routes
 `script.google.com` to it. Fixtures are generated by
 `tests/e2e/make_fixtures.py` (Pillow + pillow-heif; ffmpeg for the videos `VID_0001.mp4`, an Android-like
-MP4 with UTC dates only, and `IMG_0005.mov`, an iPhone-like MOV with `Keys:CreationDate`). `t_video.py` checks
+MP4 with UTC dates only, `IMG_0005.mov`, an iPhone-like MOV with `Keys:CreationDate`, and the motion photos
+`MOTION_0006.jpg` (Samsung, video in the SEF block), `PXL_0007.MP.jpg` (Pixel, appended video), `MOTION_0008.heic`
+(Samsung HEIC, `mpvd` + `sefd` with `mpv2`)). `t_motion.py` checks the badge, the section, removal on one photo and on a
+selection, saving, and that the written files decode, hold no video and keep their other metadata. `t_video.py` checks
 video listing, thumbnails, dates and time zones, saving, and reads the written videos back with ExifTool in
 Node; run it with `TZ=America/New_York`, as it expects that zone for the UTC-only video. `npm test` also
 round-trips the video tags when those fixtures exist (skipped otherwise, as on GitHub).
@@ -401,6 +421,7 @@ round-trips the video tags when those fixtures exist (skipped otherwise, as on G
   depuis les fichiers".
 - The file's "modified" date in the file explorer becomes the save date; the shooting date is
   what the metadata holds.
+- Motion photos were tested on files built like Samsung's and Google's, not on files from every phone model.
 - RAW files are listed only for DNG; other RAW formats are not handled.
 - The library (keywords, faces, authors, templates) lives in the browser profile; clearing browser data
   erases it unless the online backup is set up (the names in the photos are not affected).
