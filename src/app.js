@@ -86,6 +86,7 @@ const DATE_TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS)\]/;
 const state = {
   root: null, items: [], byId: new Map(), selected: new Set(), anchor: null,
   knownTags: new Set(), knownAuthors: new Set(), sort: 'name', filter: '', loading: false, saving: false,
+  pick: null,    // { label, ids }: only these photos are shown (library ▸ Voir les photos)
   view: 'grid', // 'grid' (thumbnails) or 'big' (one large photo in place of the thumbnails)
   shared: false, // true when the photos came from the phone's Share menu (copies, no folder handles)
   dest: null,    // shared mode: folder where the edited copies are written (FileSystemDirectoryHandle)
@@ -481,7 +482,7 @@ async function openFolder() {
 async function loadFolder(dir) {
   startEngines();
   state.shared = false; document.body.classList.remove('shared');
-  state.root = dir; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  state.root = dir; state.pick = null; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   $('#folder-name').textContent = dir.name;
   const recursive = $('#opt-recursive').checked;
   const found = [];
@@ -536,7 +537,7 @@ async function takeSharedFiles() {
 function loadShared(files) {
   startEngines();
   state.shared = true; document.body.classList.add('shared');
-  state.root = null; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  state.root = null; state.pick = null; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   const used = new Set();
   for (const f of files) {
     let name = sanitizeName(f.name || '') || 'photo';
@@ -776,11 +777,68 @@ async function bitmapToUrl(bmp, orientation = 1) {
 }
 
 // ---------------------------------------------------------------------------
+// Icons (24×24 line drawings, stroke = currentColor) and theme
+// ---------------------------------------------------------------------------
+const ICONS = {
+  folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+  photos: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.8"/><path d="M21 15.5l-4.5-4.5L6 21"/>',
+  edit: '<path d="M4 20h4.5L19.3 9.2a2.1 2.1 0 0 0 0-3l-1.5-1.5a2.1 2.1 0 0 0-3 0L4 15.5z"/><path d="M13.5 6l4.5 4.5"/>',
+  library: '<path d="M12.6 3.4L20.6 11.4a2 2 0 0 1 0 2.8l-6.4 6.4a2 2 0 0 1-2.8 0L3.4 12.6A2 2 0 0 1 3 11.4V5a2 2 0 0 1 2-2h6.4a2 2 0 0 1 1.2.4z"/><circle cx="8" cy="8" r="1.6"/>',
+  tag: '<path d="M12.6 3.4L20.6 11.4a2 2 0 0 1 0 2.8l-6.4 6.4a2 2 0 0 1-2.8 0L3.4 12.6A2 2 0 0 1 3 11.4V5a2 2 0 0 1 2-2h6.4a2 2 0 0 1 1.2.4z"/><circle cx="8" cy="8" r="1.6"/>',
+  more: '<circle class="f" cx="12" cy="5" r="1.9"/><circle class="f" cx="12" cy="12" r="1.9"/><circle class="f" cx="12" cy="19" r="1.9"/>',
+  check: '<path d="M4.5 12.5l5 5L20 7"/>',
+  undo: '<path d="M9 14.5L4 9.5l5-5"/><path d="M4 9.5h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  selectall: '<rect x="3" y="3" width="14" height="14" rx="3.5"/><path d="M7 10l2.5 2.5L14 8"/><path d="M21 7.5V17a4 4 0 0 1-4 4H7.5"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  chevron: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
+  chevdown: '<path d="M5.5 9l6.5 6.5L18.5 9"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+  author: '<path d="M12 20h8.5"/><path d="M16.2 3.8a2.3 2.3 0 0 1 3.2 3.2L7.5 18.9 3.5 20l1.1-4z"/>',
+  rename: '<path d="M4 7V5h16v2M12 5v14M8.5 19h7"/>',
+  place: '<path d="M12 21s-7-6.1-7-11.2a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/>',
+  cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6 3.8 3.8 0 0 1-.4 7.4z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>',
+  move: '<path d="M4 12h11M11 8l4 4-4 4"/><path d="M19 4v16"/>',
+  ungroup: '<path d="M21 6H11M21 12H11M21 18H3"/><path d="M7 8l-4 4 4 4"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  install: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M5 20.5h14"/>',
+  sync: '<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.3L20 15.5"/><path d="M20 20v-4.5h-4.5"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
+  apply: '<path d="M4.5 12.5l5 5L20 7"/>',
+  logout: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+};
+function icon(name, cls = '') {
+  const s = document.createElement('span');
+  s.className = 'ic' + (cls ? ' ' + cls : '');
+  s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+  return s;
+}
+function fillIcons(root = document) {
+  for (const el of root.querySelectorAll('i[data-ic]')) el.replaceWith(icon(el.dataset.ic));
+}
+// Theme: 'auto' follows the system; 'light' / 'dark' force it.
+function applyTheme(t = lsGet('pm.theme', 'auto')) {
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.content = dark ? '#000000' : '#f3f3f5';
+  for (const b of document.querySelectorAll('#theme-seg button')) b.classList.toggle('on', b.dataset.theme === t);
+}
+
+// ---------------------------------------------------------------------------
 // Grid
 // ---------------------------------------------------------------------------
 function visibleItems() {
   const f = state.filter.trim().toLowerCase();
   let list = state.items;
+  if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
   if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
   list = [...list];
@@ -792,10 +850,12 @@ function visibleItems() {
 function renderGrid() {
   const grid = $('#grid'); grid.textContent = '';
   io.disconnect();
+  renderPickbar();
   if (!state.items.length) {
-    grid.append(h('div', { class: 'empty' }, state.root ? 'Aucune photo prise en charge dans ce dossier.'
-      : h('div', {}, h('p', { class: 'big' }, 'Ouvrez un dossier de photos pour commencer.'),
-        h('p', {}, 'Les fichiers restent sur votre ordinateur : rien n\'est envoyé sur Internet.'))));
+    grid.append(h('div', { class: 'empty' }, icon('photos', 'hero'),
+      h('div', { class: 'big' }, state.root ? 'Aucune photo prise en charge dans ce dossier.' : 'Ouvrez un dossier de photos pour commencer.'),
+      h('div', {}, 'Les fichiers restent sur votre appareil : rien n\'est envoyé sur Internet.'),
+      state.shared ? null : h('button', { onclick: openFolder }, icon('folder'), 'Ouvrir un dossier')));
     return;
   }
   grid.classList.toggle('has-sel', state.selected.size > 0);
@@ -806,6 +866,28 @@ function renderGrid() {
     fillCard(card, it, plan);
     grid.append(card); io.observe(card);
   }
+}
+
+// Photos picked from the library ("Voir les photos"): only they are shown until the filter is cleared.
+function showPhotos(items, label) {
+  if (!items.length) return toast('Aucune photo du dossier ouvert.');
+  state.pick = { label, ids: new Set(items.map(i => i.id)) };
+  state.selected.clear(); for (const it of items) state.selected.add(it.id); state.anchor = items[0].id;
+  if (libDialog && libDialog.open) libDialog.close();
+  if (state.view === 'big') setView('grid');
+  if (isMobile()) setMobileTab(false);
+  renderGrid(); renderPanel();
+  $('#grid').scrollTop = 0;
+}
+function clearPick() { state.pick = null; renderGrid(); }
+function renderPickbar() {
+  const bar = $('#pickbar'); if (!bar) return;
+  bar.textContent = '';
+  if (state.pick && !state.items.length) state.pick = null;
+  bar.classList.toggle('hidden', !state.pick);
+  if (!state.pick) return;
+  bar.append(icon('eye'), h('span', { class: 't' }, `${state.pick.label} · ${state.pick.ids.size} photo(s), sélectionnée(s)`),
+    h('button', { class: 'icon', title: 'Afficher toutes les photos', onclick: clearPick }, icon('close')));
 }
 
 function fillCard(card, it, plan = plannedNames()) {
@@ -1778,8 +1860,9 @@ function updateSaveButton() {
   const n = dirtyCount();
   const b = $('#btn-save');
   b.disabled = !n || state.saving;
-  b.textContent = n ? `Enregistrer (${n})` : 'Enregistrer';
+  $('span:not(.ic)', b).textContent = n ? `Enregistrer (${n})` : 'Enregistrer';
   $('#btn-revert').disabled = !n || state.saving;
+  document.body.classList.toggle('dirty', n > 0);
 }
 
 async function uniqueIn(dir, name, exclude) {
@@ -1884,7 +1967,7 @@ function updateTabs() {
   const n = state.selected.size, edit = document.body.classList.contains('m-edit');
   $('#tab-photos').classList.toggle('on', !edit);
   $('#tab-edit').classList.toggle('on', edit);
-  $('#tab-edit').textContent = n ? `Modifier (${n})` : 'Modifier';
+  $('#tab-edit span:not(.ic)').textContent = n ? `Modifier (${n})` : 'Modifier';
 }
 
 function setView(v) {
@@ -1926,7 +2009,7 @@ function renderViewer() {
   const oldImg = $('.stage .fwrap img', v);
   v.textContent = '';
   v.append(h('div', { class: 'vbar' },
-    h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, '← Vignettes'),
+    h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, icon('grid'), 'Vignettes'),
     h('span', { class: 'vname', title: it ? it.name : '' }, it ? it.name : ''),
     h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : '')));
   const stage = h('div', { class: 'stage' });
@@ -1988,7 +2071,20 @@ function viewerStep(d) {
 // Boot
 // ---------------------------------------------------------------------------
 function boot() {
+  fillIcons(); applyTheme();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   $('#btn-open').onclick = openFolder;
+  $('#btn-open-top').onclick = openFolder;
+  const more = $('#moredlg');
+  $('#btn-more').onclick = () => more.showModal();
+  more.addEventListener('click', (e) => {
+    if (e.target === more) return more.close();
+    const act = e.target.closest('[data-act]'); if (act) {
+      more.close();
+      ({ open: openFolder, all: selectAll, none: () => { state.selected.clear(); syncSelection(); }, big: () => setView('big'), close: () => {} })[act.dataset.act]();
+    }
+    const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
+  });
   $('#btn-dest').onclick = chooseDest;
   $('#btn-save').onclick = saveAll;
   $('#btn-revert').onclick = revertAll;
@@ -2001,7 +2097,7 @@ function boot() {
   $('#sort').onchange = (e) => { state.sort = e.target.value; renderGrid(); };
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   document.addEventListener('keydown', (e) => {
-    if (libDialog && libDialog.open) return; // the library window handles its own keys
+    if (document.querySelector('dialog[open]')) return; // dialogs (library, sheets) handle their own keys
     const tag = (e.target.tagName || '').toLowerCase();
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
@@ -2161,42 +2257,50 @@ function setupSync() {
   });
 }
 
-// --- Library window
-let libDialog = null, libTab = 'tags';
-const LIB_TABS = [['tags', 'Mots-clés'], ['faces', 'Personnes'], ['authors', 'Auteurs'], ['renames', 'Renommage'], ['places', 'Lieux'], ['sync', 'Sauvegarde en ligne']];
+// --- Library window: a home screen with large tiles, one screen per list.
+let libDialog = null, libTab = 'home';
+const LIB_SECTIONS = [
+  ['tags', 'Mots-clés', 'tag', 'c1'], ['faces', 'Personnes', 'person', 'c2'], ['authors', 'Auteurs', 'author', 'c3'],
+  ['renames', 'Modèles de renommage', 'rename', 'c4'], ['places', 'Modèles de lieux', 'place', 'c5'], ['sync', 'Sauvegarde en ligne', 'cloud', 'c6'],
+];
 function openLibrary(tab) {
   if (!libDialog) {
     libDialog = h('dialog', { id: 'libdlg' });
-    libDialog.addEventListener('close', () => { if (state.selected.size) renderPanel(); });
+    libDialog.addEventListener('close', () => { libUi.edit = null; if (state.selected.size) renderPanel(); });
     libDialog.addEventListener('click', (e) => { if (e.target === libDialog) libDialog.close(); });
     document.body.append(libDialog);
   }
-  if (tab) libTab = tab;
+  libTab = tab || 'home';
   renderLibrary();
   if (!libDialog.open) libDialog.showModal();
 }
+function libGo(tab) { libTab = tab; libUi.edit = null; renderLibrary(); }
 function renderLibrary() {
   const d = libDialog; if (!d) return;
-  const keepScroll = d.querySelector('.libbody') ? d.querySelector('.libbody').scrollTop : 0;
+  const old = d.querySelector('.libbody');
+  const keepScroll = old && d.dataset.tab === libTab ? old.scrollTop : 0;
+  d.dataset.tab = libTab;
   d.textContent = '';
-  const tabs = h('div', { class: 'libtabs' }, LIB_TABS.map(([k, label]) => {
-    const n = k === 'sync' ? null : libKeys(lib(), k).length;
-    return h('button', { class: 'ghost' + (k === libTab ? ' on' : ''), onclick: () => { libTab = k; renderLibrary(); } }, label, n != null ? h('span', { class: 'cnt' }, ` ${n}`) : null);
-  }));
+  const sec = LIB_SECTIONS.find(x => x[0] === libTab);
   const body = h('div', { class: 'libbody' });
-  ({ tags: libTags, faces: libFaces, authors: libAuthors, renames: libRenames, places: libPlaces, sync: libSync })[libTab](body);
-  d.append(h('div', { class: 'libhead' }, h('h2', {}, 'Bibliothèque'), h('span', { class: 'grow small muted libstatus' }, syncUrl() ? syncStatusText() : 'Gardée dans ce navigateur.'),
-    h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer')), tabs, body);
+  if (!sec) libHome(body);
+  else ({ tags: libTags, faces: libFaces, authors: libAuthors, renames: libRenames, places: libPlaces, sync: libSync })[libTab](body);
+  d.append(
+    h('div', { class: 'libhead' },
+      sec ? h('button', { class: 'icon', title: 'Retour', onclick: () => libGo('home') }, icon('back')) : null,
+      h('h2', {}, sec ? sec[1] : 'Bibliothèque'),
+      h('button', { class: 'icon', title: 'Fermer', onclick: () => d.close() }, icon('close'))),
+    h('div', { class: 'libstatus' }, libStatusLine()), body);
   body.scrollTop = keepScroll;
 }
+function libStatusLine() { return syncUrl() ? syncStatusText() : 'Gardée dans ce navigateur (sauvegarde en ligne non configurée).'; }
 // Re-renders the library window after a change, unless the user is typing in it (then only the
 // status line is updated, so a background synchronization never wipes what is being typed).
 function refreshLibrary() {
   if (!libDialog || !libDialog.open) return;
   const a = document.activeElement;
   if (libUi.edit || (a && libDialog.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'))) {
-    const st = libDialog.querySelector('.libstatus');
-    if (st) st.textContent = syncUrl() ? syncStatusText() : 'Gardée dans ce navigateur.';
+    const st = libDialog.querySelector('.libstatus'); if (st) st.textContent = libStatusLine();
     return;
   }
   renderLibrary();
@@ -2207,17 +2311,62 @@ function syncStatusText() {
   if (syncPending()) return 'Sauvegarde en ligne : modifications en attente';
   return sync.at ? 'Sauvegardée en ligne le ' + new Date(sync.at).toLocaleString('fr-FR') : 'Sauvegarde en ligne configurée';
 }
+function libHome(body) {
+  const used = tagUsage();
+  const usedTags = new Set(state.items.flatMap(it => cur(it, 'tags') || [])).size;
+  const n = (k) => libKeys(lib(), k).length;
+  const subs = {
+    tags: `${n('tags')} mot(s)-clé(s)` + (state.items.length ? ` · ${usedTags} utilisé(s) dans le dossier ouvert` : ''),
+    faces: `${n('faces')} personne(s) reconnue(s)`,
+    authors: `${n('authors')} auteur(s)`,
+    renames: `${n('renames')} modèle(s)`,
+    places: `${n('places')} lieu(x)`,
+    sync: !syncUrl() ? 'Non configurée' : sync.error ? 'Erreur : ' + sync.error : syncPending() ? 'Modifications en attente' : 'À jour',
+  };
+  body.append(h('div', { class: 'libtiles' }, LIB_SECTIONS.map(([k, label, ic, c]) =>
+    h('button', { class: 'libtile ' + c, onclick: () => libGo(k) },
+      h('span', { class: 'bub' }, icon(ic)), h('span', {}, h('b', {}, label), h('small', {}, subs[k]))))));
+}
+
+// --- Action sheet (large buttons, bottom of the screen on a phone)
+function actionSheet(title, sub, actions) {
+  const d = h('dialog', { class: 'sheet' });
+  const close = () => { if (d.open) d.close(); };
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => { if (e.target === d) close(); });
+  d.append(h('div', { class: 'sheethead' }, title, sub ? h('small', {}, sub) : null),
+    ...actions.filter(Boolean).map(a => h('button', { class: 'sheetbtn' + (a.danger ? ' danger' : ''), disabled: a.disabled || null,
+      onclick: () => { close(); setTimeout(a.run, 0); } }, icon(a.icon), h('span', {}, a.label), a.note ? h('span', { class: 'note' }, a.note) : null)),
+    h('button', { class: 'sheetbtn cancel', onclick: close }, 'Annuler'));
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+const moreBtn = (title, fn) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); fn(); } }, icon('more'));
+const useChip = (n, onclick) => n ? h('button', { class: 'use', title: 'Voir ces photos', onclick: (e) => { e.stopPropagation(); onclick(); } }, `${n} photo${n > 1 ? 's' : ''}`) : null;
+
+// --- Usage in the open folder
+// Keyword path (and every parent level) -> ids of the photos of the open folder that carry it.
+function tagUsage() {
+  const m = new Map();
+  for (const it of state.items) for (const t of cur(it, 'tags') || []) {
+    const p = t.split('/');
+    for (let i = 1; i <= p.length; i++) { const k = p.slice(0, i).join('/'); if (!m.has(k)) m.set(k, new Set()); m.get(k).add(it.id); }
+  }
+  return m;
+}
+const photosWithTag = (path) => state.items.filter(it => (cur(it, 'tags') || []).some(t => under(t, path)));
+const photosWithAuthor = (a) => state.items.filter(it => (cur(it, 'author') || []).includes(a));
+const photosWithPerson = (n) => state.items.filter(it => (cur(it, 'faces') || []).some(f => f.name === n) || (cur(it, 'tags') || []).includes(personTag(n)));
+
 // --- Library editor: every list can be renamed, edited, reorganized and deleted from.
 // Changes made here can also be applied, as pending edits, to the photos of the open folder.
-const libUi = { open: new Set(), edit: null, filter: '', drag: null };
-const delBtn = (title, fn) => h('button', { class: 'x', title, onclick: fn }, '×');
-const icoBtn = (label, title, fn) => h('button', { class: 'ico', title, onclick: (e) => { e.stopPropagation(); fn(); } }, label);
+const libUi = { open: new Set(), edit: null, filter: '', drag: null, scope: 'all' };
 function libAddRow(placeholder, onAdd, list) {
-  const input = h('input', { type: 'text', placeholder, class: 'grow', list: list || null });
+  const input = h('input', { type: 'text', placeholder, class: 'grow add', list: list || null });
   const go = () => { const v = input.value.trim(); if (!v) return; onAdd(v); renderLibrary(); setTimeout(() => { const i = libDialog.querySelector('.libbody input.add'); if (i) i.focus(); }, 0); };
-  input.classList.add('add');
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-  return h('div', { class: 'row' }, input, h('button', { onclick: go }, 'Ajouter'));
+  return h('div', { class: 'row' }, input, h('button', { onclick: go }, icon('plus'), 'Ajouter'));
 }
 // An inline text field that applies on Enter (or the OK button) and cancels on Escape.
 function inlineInput(value, onOk, { placeholder = '', list = null } = {}) {
@@ -2237,7 +2386,9 @@ const startEdit = (kind, key, mode) => { libUi.edit = { kind, key, mode }; rende
 // Applies f (old keyword -> new keyword, or null to remove) to the library and, if the user
 // agrees, to the photos of the open folder. Every keyword below a changed one follows it.
 function rewriteTags(f, what) {
-  const changes = libKeys(lib(), 'tags').map(t => [t, f(t)]).filter(([t, n]) => n !== t);
+  const keys = new Set(libKeys(lib(), 'tags'));
+  for (const it of state.items) for (const t of cur(it, 'tags') || []) keys.add(t);
+  const changes = [...keys].map(t => [t, f(t)]).filter(([t, n]) => n !== t);
   const touched = state.items.filter(it => (cur(it, 'tags') || []).some(t => f(t) !== t));
   if (touched.length && confirm(`${what} aussi dans ${touched.length} photo(s) du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
     for (const it of touched) {
@@ -2268,9 +2419,14 @@ const parentOf = (path) => path.includes('/') ? path.slice(0, path.lastIndexOf('
 const leafOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 
 function libTags(body) {
-  const tags = libKeys(lib(), 'tags'), tagSet = new Set(tags);
+  const libTagList = libKeys(lib(), 'tags');
+  const usage = tagUsage();
+  const exact = new Set(libTagList);
+  for (const it of state.items) for (const t of cur(it, 'tags') || []) exact.add(t);
+  const scope = state.items.length ? libUi.scope : 'all';
+  const source = [...exact].filter(t => scope === 'all' || usage.has(t));
   const root = new Map();
-  for (const t of tags) {
+  for (const t of source) {
     let node = root; const parts = t.split('/');
     parts.forEach((p, i) => {
       if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() });
@@ -2284,6 +2440,7 @@ function libTags(body) {
   const matches = (n) => !q || n.path.toLocaleLowerCase('fr').includes(q) || [...n.kids.values()].some(matches);
   const sortKeys = (m) => [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr'));
   const total = (n) => [...n.kids.values()].reduce((s, k) => s + 1 + total(k), 0);
+  const nUsed = (path) => (usage.get(path) || new Set()).size;
 
   const dropOn = (el, target) => {
     el.addEventListener('dragover', (e) => { if (libUi.drag && !under(target, libUi.drag)) { e.preventDefault(); el.classList.add('over'); } });
@@ -2294,52 +2451,70 @@ function libTags(body) {
       if (from && !under(target, from)) relocateTag(from, (target ? target + '/' : '') + leafOf(from));
     });
   };
+  const ungroup = (n) => {
+    if (!confirm(`Dégrouper « ${n.path} » : ses sous-mots-clés remontent d'un niveau${exact.has(n.path) ? ' et « ' + leafOf(n.path) + ' » est supprimé' : ''} ?`)) return;
+    const par = parentOf(n.path);
+    rewriteTags(t => t === n.path ? null : t.startsWith(n.path + '/') ? (par ? par + '/' : '') + t.slice(n.path.length + 1) : t, `Dégrouper « ${n.path} »`);
+  };
+  const remove = (n) => {
+    const kids = total(n);
+    if (!confirm(kids ? `Supprimer « ${n.path} » et ses ${kids} sous-mot(s)-clé(s) de la bibliothèque ?` : `Supprimer « ${n.path} » de la bibliothèque ?`)) return;
+    rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`);
+  };
+  const menu = (n) => {
+    const used = nUsed(n.path), kids = n.kids.size > 0;
+    actionSheet(leafOf(n.path), n.path !== leafOf(n.path) ? n.path : null, [
+      { icon: 'eye', label: 'Voir les photos', note: state.items.length ? `${used} dans le dossier ouvert` : 'aucun dossier ouvert', disabled: !used,
+        run: () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`) },
+      { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename') },
+      { icon: 'move', label: 'Déplacer / ranger sous…', run: () => startEdit('tags', n.path, 'move') },
+      { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add') },
+      kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
+      { icon: 'trash', label: kids ? 'Supprimer avec ses sous-mots-clés' : 'Supprimer', danger: true, run: () => remove(n) },
+    ]);
+  };
   const draw = (m) => h('ul', { class: 'tree' }, sortKeys(m).map(k => m.get(k)).filter(matches).map(n => {
-    const hasKids = n.kids.size > 0, open = hasKids && (libUi.open.has(n.path) || !!q);
+    const hasKids = n.kids.size > 0, open = hasKids && (libUi.open.has(n.path) || !!q || scope === 'used');
     const toggle = () => { if (libUi.open.has(n.path)) libUi.open.delete(n.path); else libUi.open.add(n.path); renderLibrary(); };
     let label;
     if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
-    else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('span', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide = premier niveau) :`),
-      inlineInput(parentOf(n.path), (v) => relocateTag(n.path, (v === '/' ? '' : cleanPath(v) + '/') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Ex. : Animaux' }));
-    else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('b', {}, leafOf(n.path)), h('span', { class: 'small muted' }, ' — nouveau sous-mot-clé :'),
+    else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide ou « / » = premier niveau) :`),
+      inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Ex. : Animaux' }));
+    else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
       inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Ex. : Tigre' }));
-    else label = h('span', { class: 'lbl' + (tagSet.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
+    else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
       hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
     const editing = isEditing('tags', n.path);
-    const row = h('div', { class: 'node', draggable: editing ? null : 'true' },
-      h('button', { class: 'tw' + (hasKids ? '' : ' none'), title: open ? 'Replier' : 'Déplier', onclick: hasKids ? toggle : null }, hasKids ? (open ? '▾' : '▸') : '•'),
+    const row = h('div', { class: 'node', draggable: editing ? null : 'true', onclick: (e) => { if (!editing && hasKids && e.target.closest('.lbl')) toggle(); } },
+      h('button', { class: 'tw' + (hasKids ? '' : ' none'), title: hasKids ? (open ? 'Replier' : 'Déplier') : '', onclick: hasKids ? (e) => { e.stopPropagation(); toggle(); } : null },
+        hasKids ? icon(open ? 'chevdown' : 'chevron') : null),
       label,
-      editing ? null : h('span', { class: 'acts' },
-        icoBtn('✎', 'Renommer', () => startEdit('tags', n.path, 'rename')),
-        icoBtn('↦', 'Déplacer / ranger sous un autre mot-clé (ou glisser-déposer)', () => startEdit('tags', n.path, 'move')),
-        icoBtn('+', 'Ajouter un sous-mot-clé', () => startEdit('tags', n.path, 'add')),
-        hasKids ? icoBtn('⇤', 'Dégrouper : remonter les sous-mots-clés d\'un niveau et supprimer celui-ci', () => {
-          if (!confirm(`Dégrouper « ${n.path} » : ses sous-mots-clés remontent d'un niveau${tagSet.has(n.path) ? ' et « ' + leafOf(n.path) + ' » est supprimé' : ''} ?`)) return;
-          const par = parentOf(n.path);
-          rewriteTags(t => t === n.path ? null : t.startsWith(n.path + '/') ? (par ? par + '/' : '') + t.slice(n.path.length + 1) : t, `Dégrouper « ${n.path} »`);
-        }) : null,
-        h('button', { class: 'x', title: hasKids ? 'Supprimer ce mot-clé et ses sous-mots-clés' : 'Supprimer', onclick: (e) => {
-          e.stopPropagation();
-          if (!confirm(hasKids ? `Supprimer « ${n.path} » et ses ${total(n)} sous-mot(s)-clé(s) de la bibliothèque ?` : `Supprimer « ${n.path} » de la bibliothèque ?`)) return;
-          rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`);
-        } }, '×')));
+      editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
+      editing ? null : moreBtn('Actions', () => menu(n)));
     row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
     row.addEventListener('dragend', () => { libUi.drag = null; });
     dropOn(row, n.path);
     return h('li', {}, row, open ? draw(n.kids) : null);
   }));
-  const search = h('input', { type: 'search', value: libUi.filter, placeholder: 'Chercher un mot-clé', class: 'grow' });
+  const search = h('input', { type: 'search', value: libUi.filter, placeholder: 'Chercher un mot-clé' });
   search.addEventListener('input', () => { libUi.filter = search.value; const pos = search.selectionStart; renderLibrary(); const s = libDialog.querySelector('.libbody input[type=search]'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } });
-  const tree = tags.length ? draw(root) : h('p', { class: 'muted' }, 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
-  const rootZone = h('div', { class: 'rootzone small muted' }, 'Déposer ici pour mettre au premier niveau');
+  const usedCount = [...exact].filter(t => usage.has(t)).length;
+  const seg = h('div', { class: 'seg' },
+    h('button', { class: scope === 'all' ? 'on' : '', onclick: () => { libUi.scope = 'all'; renderLibrary(); } }, `Tous (${exact.size})`),
+    h('button', { class: scope === 'used' ? 'on' : '', disabled: !state.items.length || null, title: state.items.length ? '' : 'Ouvrez d\'abord un dossier',
+      onclick: () => { libUi.scope = 'used'; renderLibrary(); } }, `Dans le dossier ouvert (${usedCount})`));
+  const tree = source.length ? h('div', { class: 'card2' }, draw(root))
+    : h('p', { class: 'intro' }, scope === 'used' ? 'Aucun mot-clé sur les photos du dossier ouvert.' : 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
+  const rootZone = h('div', { class: 'rootzone' }, 'Déposer ici un mot-clé pour le mettre au premier niveau');
   dropOn(rootZone, '');
   body.append(
-    h('p', { class: 'small muted' }, 'Les mots-clés rencontrés dans vos dossiers ou ajoutés, proposés à la saisie. ▸ pour déplier ; ✎ renommer (ou double-clic), ↦ ranger sous un autre mot-clé (ou glisser-déposer un mot-clé sur un autre), + sous-mot-clé, ⇤ dégrouper, × supprimer. Pour grouper « Tigre » et « Lion » sous « Animaux », rangez-les sous « Animaux ».'),
+    h('p', { class: 'intro' }, 'Touchez ▸ pour déplier, le nombre de photos pour les voir, ⋮ pour renommer, déplacer, grouper ou supprimer. Sur ordinateur, vous pouvez aussi glisser un mot-clé sur un autre.'),
     libAddRow('Nouveau mot-clé (ex. : Animaux/Tigre)', (v) => { const t = cleanPath(v); addKnownTag(t); const p = t.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }),
-    h('div', { class: 'row' }, search,
-      h('button', { class: 'ghost', onclick: () => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); } }, 'Tout déplier'),
-      h('button', { class: 'ghost', onclick: () => { libUi.open.clear(); renderLibrary(); } }, 'Tout replier')),
-    tree, tags.length ? rootZone : null,
+    seg,
+    h('div', { class: 'row find' }, h('label', { class: 'searchbox' }, icon('search'), search),
+      h('button', { class: 'ghost', title: 'Tout déplier', onclick: () => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); } }, icon('chevdown'), 'Tout déplier'),
+      h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { libUi.open.clear(); renderLibrary(); } }, icon('chevron'), 'Tout replier')),
+    tree, source.length ? rootZone : null,
     h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
 }
 
@@ -2359,33 +2534,44 @@ function libFaces(body) {
     const pf = personTag(from), pt = personTag(to);
     if (lib().tags[pf] && !lib().tags[pf].del) { libDel('tags', pf); libPut('tags', pt); }
   };
-  body.append(h('p', { class: 'small muted' }, 'Personnes dont le visage a été appris (pour proposer leur nom sur les nouvelles photos). ✎ pour renommer (les visages sont réunis si le nom existe déjà), × pour oublier le visage (rien n\'est retiré des photos).'),
-    names.length ? h('ul', { class: 'flat' }, names.map(n => h('li', {},
-      isEditing('faces', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow', ondblclick: () => startEdit('faces', n) }, n),
-      h('span', { class: 'cnt' }, `${(lib().faces[n].d || []).length} visage(s)`),
-      icoBtn('✎', 'Renommer', () => startEdit('faces', n)),
-      delBtn('Oublier ce visage', () => { if (confirm(`Oublier le visage de « ${n} » ?`)) libDel('faces', n); }))))
-      : h('p', { class: 'muted' }, 'Aucun visage appris : nommez des visages dans le panneau « Personnes », ou « Apprendre du dossier ».'));
+  body.append(h('p', { class: 'intro' }, 'Personnes dont le visage a été appris, pour proposer leur nom sur les nouvelles photos. Oublier un visage ne retire rien des photos.'),
+    names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
+      const used = photosWithPerson(n);
+      return h('li', {},
+        isEditing('faces', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted' }, `${(lib().faces[n].d || []).length} visage(s) appris`)),
+        isEditing('faces', n) ? null : useChip(used.length, () => showPhotos(used, `Personne « ${n} »`)),
+        isEditing('faces', n) ? null : moreBtn('Actions', () => actionSheet(n, null, [
+          { icon: 'eye', label: 'Voir les photos', note: `${used.length} dans le dossier ouvert`, disabled: !used.length, run: () => showPhotos(used, `Personne « ${n} »`) },
+          { icon: 'rename', label: 'Renommer', run: () => startEdit('faces', n) },
+          { icon: 'trash', label: 'Oublier ce visage', danger: true, run: () => { if (confirm(`Oublier le visage de « ${n} » ?`)) libDel('faces', n); } },
+        ])));
+    }))) : h('p', { class: 'intro' }, 'Aucun visage appris : nommez des visages dans le panneau « Personnes », ou « Apprendre du dossier ».'));
 }
 
 function libAuthors(body) {
   const names = libKeys(lib(), 'authors');
   const rename = (from, to) => {
     if (to === from) return;
-    const touched = state.items.filter(it => (cur(it, 'author') || []).includes(from));
+    const touched = photosWithAuthor(from);
     if (touched.length && confirm(`Remplacer aussi « ${from} » par « ${to} » dans ${touched.length} photo(s) du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
       for (const it of touched) setEdit(it, 'author', [...new Set((cur(it, 'author') || []).map(a => a === from ? to : a))]);
       afterEdit(touched);
     }
     libDel('authors', from); state.knownAuthors.delete(from); addKnownAuthor(to);
   };
-  body.append(h('p', { class: 'small muted' }, 'Auteurs proposés à la saisie. ✎ pour corriger un nom, × pour le retirer de la liste (rien n\'est retiré des photos).'),
+  body.append(h('p', { class: 'intro' }, 'Auteurs proposés à la saisie. Les retirer de la liste ne les retire pas des photos.'),
     libAddRow('Nouvel auteur', (v) => splitAuthors(v).forEach(a => addKnownAuthor(a))),
-    names.length ? h('ul', { class: 'flat' }, names.map(n => h('li', {},
-      isEditing('authors', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow', ondblclick: () => startEdit('authors', n) }, n),
-      icoBtn('✎', 'Renommer', () => startEdit('authors', n)),
-      delBtn('Retirer de la liste', () => { libDel('authors', n); state.knownAuthors.delete(n); }))))
-      : h('p', { class: 'muted' }, 'Aucun auteur.'));
+    names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
+      const used = photosWithAuthor(n);
+      return h('li', {},
+        isEditing('authors', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow' }, h('b', {}, n)),
+        isEditing('authors', n) ? null : useChip(used.length, () => showPhotos(used, `Auteur « ${n} »`)),
+        isEditing('authors', n) ? null : moreBtn('Actions', () => actionSheet(n, null, [
+          { icon: 'eye', label: 'Voir les photos', note: `${used.length} dans le dossier ouvert`, disabled: !used.length, run: () => showPhotos(used, `Auteur « ${n} »`) },
+          { icon: 'rename', label: 'Renommer', run: () => startEdit('authors', n) },
+          { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => { libDel('authors', n); state.knownAuthors.delete(n); } },
+        ])));
+    }))) : h('p', { class: 'intro' }, 'Aucun auteur.'));
 }
 
 // Edit form for a template (rename or place): name + fields; saving under a new name replaces the old entry.
@@ -2408,26 +2594,28 @@ function templateForm(kind, name, fields, toData) {
   return h('div', { class: 'tform' },
     h('label', { class: 'fl' }, 'Nom', nameIn),
     h('div', { class: 'grid2' }, inputs.map(([k, el]) => h('label', { class: 'fl' }, fields.find(f => f[0] === k)[1], el))),
-    h('div', { class: 'row' }, h('button', { onclick: save }, 'Enregistrer'), h('button', { class: 'ghost', onclick: () => { libUi.edit = null; renderLibrary(); } }, 'Annuler')));
+    h('div', { class: 'row' }, h('button', { onclick: save }, icon('check'), 'Enregistrer'), h('button', { class: 'ghost', onclick: () => { libUi.edit = null; renderLibrary(); } }, 'Annuler')));
 }
 function libRenames(body) {
   const names = libKeys(lib(), 'renames');
-  body.append(h('p', { class: 'small muted' }, 'Modèles enregistrés depuis le panneau « Renommer » (bouton « Enregistrer ce modèle »), à choisir dans « Mes modèles ». ✎ pour modifier le nom, le modèle ou le départ du compteur.'),
-    names.length ? h('ul', { class: 'flat' }, names.map(n => {
+  body.append(h('p', { class: 'intro' }, 'Modèles enregistrés depuis le panneau « Renommer » (« Enregistrer ce modèle »), à choisir dans « Mes modèles ».'),
+    names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
       const e = lib().renames[n];
       if (isEditing('renames', n)) return h('li', {}, templateForm('renames', n,
         [['p', 'Modèle', e.p, 'mono'], ['n', 'Compteur [n] à partir de', e.n ?? 1]],
         (v) => v.p ? { p: v.p, n: Math.max(0, parseInt(v.n, 10) || 0) } : (toast('Le modèle est vide.', 'error'), null)));
-      return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), ' ', h('span', { class: 'mono small' }, e.p || ''),
-        /\[n\]/.test(e.p || '') ? h('span', { class: 'small muted' }, ` (compteur à partir de ${e.n ?? 1})`) : null),
-        icoBtn('✎', 'Modifier', () => startEdit('renames', n)),
-        delBtn('Supprimer ce modèle', () => { if (confirm(`Supprimer le modèle « ${n} » ?`)) libDel('renames', n); }));
-    })) : h('p', { class: 'muted' }, 'Aucun modèle de renommage.'));
+      return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted mono' }, e.p || ''),
+        /\[n\]/.test(e.p || '') ? h('div', { class: 'small muted' }, `Compteur à partir de ${e.n ?? 1}`) : null),
+        moreBtn('Actions', () => actionSheet(n, e.p, [
+          { icon: 'edit', label: 'Modifier', run: () => startEdit('renames', n) },
+          { icon: 'trash', label: 'Supprimer', danger: true, run: () => { if (confirm(`Supprimer le modèle « ${n} » ?`)) libDel('renames', n); } },
+        ])));
+    }))) : h('p', { class: 'intro' }, 'Aucun modèle de renommage.'));
 }
 function libPlaces(body) {
   const names = libKeys(lib(), 'places');
-  body.append(h('p', { class: 'small muted' }, 'Lieux enregistrés depuis le panneau « Localisation » (bouton « Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ». ✎ pour modifier.'),
-    names.length ? h('ul', { class: 'flat' }, names.map(n => {
+  body.append(h('p', { class: 'intro' }, 'Lieux enregistrés depuis le panneau « Localisation » (« Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ».'),
+    names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
       const e = lib().places[n], g = e.gps || {};
       if (isEditing('places', n)) return h('li', {}, templateForm('places', n,
         [['sublocation', 'Lieu précis', e.sublocation], ['city', 'Ville', e.city], ['state', 'Région / État', e.state], ['country', 'Pays', e.country],
@@ -2440,12 +2628,15 @@ function libPlaces(body) {
           if (la != null && lo != null) d.gps = { lat: round6(la), lon: round6(lo), alt: al };
           return d;
         }));
-      return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('br'),
-        h('span', { class: 'small muted' }, [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : ''))),
-        state.selected.size ? h('button', { class: 'ghost', onclick: () => { applyPlaceTemplate(sel(), e); toast(`« ${n} » appliqué à ${state.selected.size} photo(s).`, 'ok'); } }, 'Appliquer') : null,
-        icoBtn('✎', 'Modifier', () => startEdit('places', n)),
-        delBtn('Supprimer ce lieu', () => { if (confirm(`Supprimer le lieu « ${n} » ?`)) libDel('places', n); }));
-    })) : h('p', { class: 'muted' }, 'Aucun modèle de lieu.'));
+      const detail = [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '');
+      return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted' }, detail)),
+        moreBtn('Actions', () => actionSheet(n, detail, [
+          { icon: 'apply', label: 'Appliquer à la sélection', note: state.selected.size ? `${state.selected.size} photo(s)` : 'aucune photo sélectionnée', disabled: !state.selected.size,
+            run: () => { applyPlaceTemplate(sel(), e); toast(`« ${n} » appliqué à ${state.selected.size} photo(s).`, 'ok'); } },
+          { icon: 'edit', label: 'Modifier', run: () => startEdit('places', n) },
+          { icon: 'trash', label: 'Supprimer', danger: true, run: () => { if (confirm(`Supprimer le lieu « ${n} » ?`)) libDel('places', n); } },
+        ])));
+    }))) : h('p', { class: 'intro' }, 'Aucun modèle de lieu.'));
 }
 function appsScriptCode() {
   return document.getElementById('apps-script').textContent.replace('__KEY__', syncKey().replace(/[\\']/g, ''));
@@ -2471,33 +2662,36 @@ function libSync(body) {
     localStorage.removeItem('pm.syncUrl'); sync.error = ''; sync.at = 0; localStorage.removeItem('pm.syncAt');
     updateSyncBadge(); renderLibrary();
   };
+  const big = (ic, label, fn, cls = '') => h('button', { class: 'sheetbtn ' + cls, onclick: fn }, icon(ic), h('span', {}, label));
   if (syncUrl()) {
     body.append(
-      h('p', {}, h('b', {}, syncStatusText()), '. La bibliothèque est envoyée automatiquement à chaque modification et récupérée à l\'ouverture de la page ; les modifications faites sur un autre appareil sont fusionnées.'),
-      h('div', { class: 'row wrap' }, h('button', { onclick: () => syncNow() }, 'Synchroniser maintenant'),
-        h('button', { class: 'ghost', onclick: () => copyText(syncLink(), 'Lien de configuration') }, 'Copier le lien pour un autre appareil'),
-        h('button', { class: 'ghost danger', onclick: disconnect }, 'Déconnecter')),
-      h('p', { class: 'small muted' }, 'Sur un autre ordinateur ou sur le téléphone, ouvrez ce lien une fois : la page y sera reliée à la même sauvegarde. Gardez-le pour vous (il contient la clé).'),
+      h('div', { class: 'syncbox' }, h('div', { class: 'syncstate' }, icon('cloud'), h('span', {}, syncStatusText())),
+        h('p', { class: 'small muted' }, 'La bibliothèque est envoyée automatiquement à chaque modification et récupérée à l\'ouverture de la page ; les modifications faites sur un autre appareil sont fusionnées.')),
+      h('div', { class: 'syncbox' },
+        big('sync', 'Synchroniser maintenant', () => syncNow()),
+        big('link', 'Copier le lien pour un autre appareil', () => copyText(syncLink(), 'Lien de configuration')),
+        big('copy', 'Copier le script Apps Script', () => copyText(appsScriptCode(), 'Script')),
+        big('logout', 'Déconnecter cet appareil', disconnect, 'danger')),
+      h('p', { class: 'intro' }, 'Le lien relie un autre ordinateur ou le téléphone à la même sauvegarde : ouvrez-le une fois sur l\'appareil. Gardez-le pour vous (il contient la clé).'),
       h('details', {}, h('summary', {}, 'Réglages'),
         h('label', { class: 'fl' }, 'URL de l\'application Web', url), h('label', { class: 'fl' }, 'Clé', key),
-        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: connect }, 'Enregistrer et synchroniser')),
-        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, 'Copier le script Apps Script'))));
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: connect }, 'Enregistrer et synchroniser'))));
     return;
   }
   body.append(
-    h('p', {}, 'Sauvegarde de la bibliothèque (mots-clés, visages, auteurs, modèles de renommage et de lieux) dans une feuille Google Sheets de votre compte, par un petit script Google Apps Script. Les photos, elles, ne sont jamais envoyées.'),
-    h('ol', { class: 'steps' },
+    h('p', { class: 'intro' }, 'Sauvegarde de la bibliothèque (mots-clés, visages, auteurs, modèles de renommage et de lieux) dans une feuille Google Sheets de votre compte, par un petit script Google Apps Script. Les photos ne sont jamais envoyées.'),
+    h('div', { class: 'syncbox' }, h('ol', { class: 'steps' },
       h('li', {}, 'Créez une feuille Google Sheets (', h('a', { href: 'https://sheets.new', target: '_blank', rel: 'noopener' }, 'sheets.new'), '), nommez-la par exemple « Photos méta – bibliothèque ».'),
-      h('li', {}, 'Menu ', h('b', {}, 'Extensions ▸ Apps Script'), '. Effacez le code, puis collez le script : ',
-        h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, 'Copier le script'), '. Enregistrez (disquette).'),
+      h('li', {}, 'Menu ', h('b', {}, 'Extensions ▸ Apps Script'), '. Effacez le code, collez le script, enregistrez.',
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, icon('copy'), 'Copier le script'))),
       h('li', {}, h('b', {}, 'Déployer ▸ Nouveau déploiement'), ', type ', h('b', {}, 'Application Web'), ' ; Exécuter en tant que : ', h('b', {}, 'Moi'),
-        ' ; Qui a accès : ', h('b', {}, 'Tout le monde'), '. Cliquez sur Déployer et autorisez l\'accès (Paramètres avancés ▸ Accéder au projet si Google avertit que l\'application n\'est pas validée).'),
-      h('li', {}, 'Copiez l\'URL de l\'application Web et collez-la ici :')),
-    h('div', { class: 'row' }, url, h('button', { onclick: connect }, 'Connecter')),
-    h('details', { class: 'small muted' }, h('summary', {}, 'Clé'),
-      h('p', {}, 'Le script ne répond qu\'à cette clé (elle est déjà dans le script copié). Pour relier un autre appareil à une sauvegarde existante, saisissez sa clé ici avant de connecter, ou ouvrez le lien de configuration copié depuis l\'appareil déjà relié.'),
+        ' ; Qui a accès : ', h('b', {}, 'Tout le monde'), '. Déployez et autorisez l\'accès (Paramètres avancés ▸ Accéder au projet si Google avertit que l\'application n\'est pas validée).'),
+      h('li', {}, 'Copiez l\'URL de l\'application Web et collez-la ici :',
+        h('div', { class: 'row' }, url, h('button', { onclick: connect }, 'Connecter'))))),
+    h('details', {}, h('summary', {}, 'Clé'),
+      h('p', { class: 'small muted' }, 'Le script ne répond qu\'à cette clé (elle est déjà dans le script copié). Pour relier un autre appareil à une sauvegarde existante, saisissez sa clé ici avant de connecter, ou ouvrez le lien de configuration copié depuis l\'appareil déjà relié.'),
       h('div', { class: 'row' }, key)),
-    h('p', { class: 'small muted' }, 'Vous pourrez consulter la feuille : les mots-clés y sont présentés par hiérarchie, avec les personnes, les auteurs et les modèles. Modifiez la bibliothèque dans cette page, pas dans la feuille.'));
+    h('p', { class: 'intro' }, 'Dans la feuille, les mots-clés sont présentés par hiérarchie, avec les personnes, les auteurs et les modèles. Modifiez la bibliothèque dans cette page, pas dans la feuille.'));
 }
 
 // Online version (GitHub Pages): web app manifest + service worker make the page installable

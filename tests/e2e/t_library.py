@@ -46,6 +46,14 @@ async def open_folder(pg, name):
         await __photoMeta.loadFolder(d); }""", [NAMES, name])
     await pg.wait_for_function("document.querySelector('#status').textContent.includes('2 photos')", timeout=90000)
 
+async def lib_go(pg, label):
+    await pg.evaluate("__photoMeta.openLibrary()")
+    await pg.click(f'#libdlg .libtile:has-text("{label}")')
+
+async def sheet_do(pg, row_selector, action):
+    await pg.click(row_selector + ' .more')
+    await pg.click(f'dialog.sheet[open] .sheetbtn:has-text("{action}")')
+
 async def synced(pg):
     await pg.wait_for_function("document.querySelector('#btn-lib').dataset.sync === 'ok'", timeout=20000)
 
@@ -61,15 +69,16 @@ async def main():
             ctxA, a = await device(b, logs)
             assert not await a.is_checked('#opt-backup'), 'Copie des originaux must be off by default'
             await a.click('#btn-lib')
-            await a.click('#libdlg .libtabs button:has-text("Sauvegarde en ligne")')
+            await a.screenshot(path='tests/output/library_home.png')
+            await a.click('#libdlg .libtile:has-text("Sauvegarde en ligne")')
             await a.screenshot(path='tests/output/library_sync_setup.png')
             await a.click('#libdlg details summary:has-text("Clé")')
             await a.fill('#libdlg details input', KEY)
             await a.fill('#libdlg input[type=url]', SCRIPT)
             await a.click('#libdlg button:has-text("Connecter")')
             await synced(a)
-            assert 'Sauvegardée en ligne' in await a.inner_text('#libdlg .libhead')
-            await a.click('#libdlg button:has-text("Fermer")')
+            assert 'Sauvegardée en ligne' in await a.inner_text('#libdlg .libstatus')
+            await a.click('#libdlg button[title="Fermer"]')
 
             await open_folder(a, 'libA')
             await a.keyboard.press('Control+a')
@@ -105,11 +114,23 @@ async def main():
             assert sheet('Modèles de lieux')[1] == ['Tour Eiffel', 'Tour Eiffel', 'Paris', '', 'France', 'FR', '48.8584', '2.2945', '']
             assert sheet('Modèles de renommage')[1] == ['Voyage', '[AAAA]-[MM]-[JJ] Voyage [n]', '5']
 
-            await a.click('#btn-lib')
-            await a.click('#libdlg .libtabs button:has-text("Mots-clés")')
+            await lib_go(a, 'Mots-clés')
+            await a.click('#libdlg button:has-text("Tout déplier")')
             await a.screenshot(path='tests/output/library_tags.png')
-            await a.click('#libdlg .libtabs button:has-text("Sauvegarde en ligne")')
-            await a.click('#libdlg button:has-text("Fermer")')
+            # Usage in the open folder, "Dans le dossier ouvert", "Voir les photos"
+            assert await a.inner_text('#libdlg .node:has(> .lbl:text-matches("^Paris$")) .use') == '2 photos'
+            await a.click('#libdlg .seg button:has-text("Dans le dossier ouvert")')
+            assert await a.is_visible('#libdlg .node:has(> .lbl:text-matches("^Noël$"))')
+            await a.evaluate("__photoMeta.state.selected.clear()")
+            await a.click('#libdlg .node:has(> .lbl:text-matches("^Paris$")) .use')
+            assert not await a.is_visible('#libdlg')
+            assert 'Lieux/France/Paris' in await a.inner_text('#pickbar')
+            assert await a.evaluate("__photoMeta.state.selected.size") == 2
+            await a.click('#pickbar button')
+            assert await a.is_hidden('#pickbar')
+            await lib_go(a, 'Mots-clés')
+            await a.click('#libdlg .seg button:has-text("Tous")')
+            await a.click('#libdlg button[title="Fermer"]')
 
             # ---- Device B, set up with the configuration link
             link = URL + '#sync=' + urllib.parse.quote(SCRIPT, safe='') + '&cle=' + KEY
@@ -134,10 +155,9 @@ async def main():
             assert 'Lieux/France' in opts and 'Événements/Noël' in opts, opts
 
             # Delete "Événements" (and Noël) from the library on B
-            await bp.click('#btn-lib')
+            await lib_go(bp, 'Mots-clés')
             bp.once('dialog', lambda d: asyncio.ensure_future(d.accept()))
-            await bp.evaluate("""[...document.querySelectorAll('#libdlg .tree .node')]
-                .find(n => n.querySelector('.lbl') && n.querySelector('.lbl').firstChild.textContent === 'Événements').querySelector('.x').click()""")
+            await sheet_do(bp, '#libdlg .node:has(> .lbl:text-matches("^Événements( [0-9]+)?$"))', 'Supprimer')
             await bp.wait_for_function("!__photoMeta.lib().tags['Événements/Noël'] || __photoMeta.lib().tags['Événements/Noël'].del")
             await bp.wait_for_timeout(500)
             await synced(bp)
@@ -150,18 +170,17 @@ async def main():
             # ---- Library editor on device A (photos of the open folder have Lieux/France/Paris)
             a.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
             node = lambda name: f'#libdlg .tree .node:has(> .lbl:text-matches("^{name}( [0-9]+)?$"))'
-            await a.click('#btn-lib')
-            await a.click('#libdlg .libtabs button:has-text("Mots-clés")')
+            await lib_go(a, 'Mots-clés')
             for t in ['Animaux/Tigre', 'Lion']:
                 await a.fill('#libdlg input.add', t); await a.press('#libdlg input.add', 'Enter')
             # Group: put Lion under Animaux with the move button
-            await a.hover(node('Lion')); await a.click(node('Lion') + ' .ico[title^="Déplacer"]')
+            await sheet_do(a, node('Lion'), 'Déplacer')
             await a.fill('#libdlg .inline input', 'Animaux'); await a.press('#libdlg .inline input', 'Enter')
             assert await a.evaluate("!!__photoMeta.lib().tags['Animaux/Lion'] && __photoMeta.lib().tags['Lion'].del === 1")
             await a.click('#libdlg button:has-text("Tout déplier")')
             await a.screenshot(path='tests/output/library_editor.png')
             # Rename a parent level: every keyword below follows, and the open photos too (confirmed)
-            await a.hover(node('Lieux')); await a.click(node('Lieux') + ' .ico[title="Renommer"]')
+            await sheet_do(a, node('Lieux'), 'Renommer')
             await a.fill('#libdlg .inline input', 'Endroits'); await a.press('#libdlg .inline input', 'Enter')
             tags = await a.evaluate("Object.keys(__photoMeta.lib().tags).filter(k => !__photoMeta.lib().tags[k].del).sort()")
             assert 'Endroits/France/Paris' in tags and 'Lieux/France/Paris' not in tags, tags
@@ -171,28 +190,28 @@ async def main():
             await a.drag_and_drop(node('Tigre'), node('France'))
             assert await a.evaluate("!!__photoMeta.lib().tags['Endroits/France/Tigre'] && __photoMeta.lib().tags['Animaux/Tigre'].del === 1")
             # Ungroup Animaux: Lion goes up one level
-            await a.hover(node('Animaux')); await a.click(node('Animaux') + ' .ico[title^="Dégrouper"]')
-            assert await a.evaluate("!!__photoMeta.lib().tags['Lion'] && !__photoMeta.lib().tags['Lion'].del && __photoMeta.lib().tags['Animaux/Lion'].del === 1")
+            await sheet_do(a, node('Animaux'), 'Dégrouper')
+            await a.wait_for_function("!!__photoMeta.lib().tags['Lion'] && !__photoMeta.lib().tags['Lion'].del && __photoMeta.lib().tags['Animaux/Lion'].del === 1", timeout=5000)
             # Collapse / expand
             await a.click('#libdlg button:has-text("Tout replier")')
             assert not await a.is_visible(node('Paris'))
             await a.click(node('Endroits') + ' .tw'); await a.click(node('France') + ' .tw')
             assert await a.is_visible(node('Paris'))
             # Author rename, applied to the open photos
-            await a.click('#libdlg .libtabs button:has-text("Auteurs")')
-            await a.click('#libdlg ul.flat li:has-text("Yann Blanché") .ico')
+            await lib_go(a, 'Auteurs')
+            await sheet_do(a, '#libdlg ul.flat li:has-text("Yann Blanché")', 'Renommer')
             await a.fill('#libdlg .inline input', 'Y. Blanché'); await a.press('#libdlg .inline input', 'Enter')
             assert await a.evaluate("__photoMeta.state.items.every(i => i.edits.author[0] === 'Y. Blanché')")
             # Place template: edit the city, rename the template
-            await a.click('#libdlg .libtabs button:has-text("Lieux")')
-            await a.click('#libdlg ul.flat li:has-text("Tour Eiffel") .ico')
+            await lib_go(a, 'Modèles de lieux')
+            await sheet_do(a, '#libdlg ul.flat li:has-text("Tour Eiffel")', 'Modifier')
             await a.fill('#libdlg .tform label:has-text("Nom") input', 'Eiffel')
             await a.fill('#libdlg .tform label:has-text("Ville") input', 'Paris 7e')
             await a.click('#libdlg .tform button:has-text("Enregistrer")')
             pl = await a.evaluate("__photoMeta.lib().places")
             assert pl['Tour Eiffel'].get('del') == 1 and pl['Eiffel']['city'] == 'Paris 7e' and pl['Eiffel']['gps']['lat'] == 48.8584, pl
-            await a.click('#libdlg .libtabs button:has-text("Renommage")')
-            await a.click('#libdlg ul.flat li:has-text("Voyage") .ico')
+            await lib_go(a, 'Modèles de renommage')
+            await sheet_do(a, '#libdlg ul.flat li:has-text("Voyage")', 'Modifier')
             await a.fill('#libdlg .tform label:has-text("Compteur") input', '10')
             await a.click('#libdlg .tform button:has-text("Enregistrer")')
             assert await a.evaluate("__photoMeta.lib().renames['Voyage'].n") == 10
