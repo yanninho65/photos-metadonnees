@@ -30,7 +30,7 @@ ExifTool-based tool later, without any conversion.
 | Phone | Responsive layout below 800 px: thumbnails full width, the bottom bar becomes the navigation: **Photos**, **Modifier (n)**, **Bibliothèque**, **Plus** (open a folder, select all, large photo, settings, theme); **Enregistrer** / **Annuler tout** float above it when edits are pending. Tapping a photo opens its edit panel, the round check box adds it to the selection without leaving the grid. |
 | Selection | Click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on each thumbnail (adds/removes without Ctrl). Every section of the panel works on the whole selection ("Modification groupée"). |
 | Date & time | Set the same date and time on a selection, or only the time (each photo keeps its day), or only the day (each photo keeps its time); shift a selection by days/hours/minutes/seconds. |
-| Time zone | Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. A video that only holds UTC dates (Android) is shown in the computer's time zone, with a note in the panel. |
+| Time zone | **Proposed from GPS and date:** when the selected photos have a GPS position, the section starts with the zone of that place (nearest city of ExifTool's database) and the offset each photo gets on its own date, e.g. "1 photo en UTC+2 (heure d'été), 1 en UTC+1 (heure d'hiver)"; one button applies to each photo the zone of its own place (local time kept), and that zone is also preselected at the top of the list. Every zone is labelled with its place, winter and summer offsets and French name ("Paris (France) — UTC+1 en hiver, UTC+2 en été"), grouped by continent; the current offset is shown with frequent zones that use it at the photo's date; a live "Résultat" line shows what applying the chosen zone will give. Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. A video that only holds UTC dates (Android) is shown in the computer's time zone, with a note in the panel. |
 | Title & caption | Single or batch editing; mixed values are shown as such and only overwritten if you type. |
 | Author & copyright | One or several authors (separated by `;`), suggestions from the folder and the last author used; copyright text, or "© année + auteur" filled per photo from its shooting year; clear buttons. |
 | Rating | 1 to 5 stars under the caption (touch the current rating again, or **Effacer**, to remove it), on one photo or a whole selection. |
@@ -44,6 +44,7 @@ ExifTool-based tool later, without any conversion.
 | Templates | **Renommer**: *Enregistrer ce modèle* keeps the pattern and the counter start; *Mes modèles* brings it back. **Localisation**: *Enregistrer comme modèle* keeps the place names (and the GPS position if filled); choosing it in *Mes lieux* applies it at once to the selection. |
 | Online backup | The library can be backed up to a Google Sheet of your own through a small Google Apps Script web app (set-up steps and the script, key included, in **Bibliothèque ▸ Sauvegarde en ligne**). Sync is automatic (on change, on start, when coming back to the page); several computers/phones merge their changes. *Copier le lien pour un autre appareil* gives a link that sets up another device. The sheet shows keywords as a tree (one column per level), people, authors and templates. Photos are never sent. |
 | Motion photos | Samsung (JPEG, HEIC) and Google Pixel motion photos carry a **◉ Animée** badge. The **Photo animée** section (shown when the selection holds some) has **Supprimer le mouvement**: on saving, the embedded video is removed and only the still photo remains (smaller file, all metadata kept); **Garder le mouvement** cancels it. Works on a whole selection. |
+| Pending changes | **Modifications (n)** (bottom bar, list icon on a phone; also **Voir le détail** in the panel) lists every unsaved change, **par photo** or **par type de modification**, as "before → after" (keywords as `+ added` / `− removed`, one line each). Each line can be undone (↶) on its own; a whole file, or a whole kind of change (e.g. one keyword added to 40 photos, or the title of all of them), in one click. Touching a file name shows that photo. **Enregistrer** and **Tout annuler** are also in the list. |
 | Saving | All edits stay pending (marked on the thumbnails) until **Enregistrer** / Ctrl+S. **Copie des originaux** (off by default) copies the originals to `_originaux/` first. |
 
 ## Using it
@@ -183,7 +184,11 @@ most 1 s) and draws that frame on a canvas (JPEG thumbnail). The panel and the l
 HEVC only where the computer has the decoder; otherwise no thumbnail, but the metadata can be edited.
 
 **Time zones.** Offsets are computed with `Intl.DateTimeFormat` for the photo's own local date,
-so a July photo in `Europe/Paris` gets `+02:00` and a December one `+01:00`.
+so a July photo in `Europe/Paris` gets `+02:00` and a December one `+01:00`. Only the offset is stored (EXIF has
+no field for the zone name). Zone labels (`zoneLabel()`) take the offsets of 15 January and 15 July (smaller =
+winter/standard, larger = summer) and the French `longGeneric` name from `Intl`. The zone of a GPS position comes
+from the worker's `geoZones` call: ExifTool's city database is loaded once (`-listgeo`) and the nearest city is
+found in JavaScript for all points at once (positions rounded to 0.01°, cached in `gpsZoneCache`).
 
 **Faces.** [`@vladmandic/face-api`](https://github.com/vladmandic/face-api) (TensorFlow.js) with
 the SSD MobileNet v1 detector, 68-point landmarks and the 128-d recognition model, loaded only
@@ -271,6 +276,8 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Thumbnails, Grid | `makeThumb`, `videoFrame`, `fmtDuration`, `renderGrid`, `fillCard`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | Grid cards and selection (including the `.chk` check box). `state.pick` (`{ label, ids }`, set by `showPhotos()` from the library) limits the grid to some photos; `#pickbar` shows it with a button to clear it. |
 | Large view, phone layout | `setView('grid' \| 'big')`, `renderViewer()`, `queueViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `setMobileTab()`, `updateTabs()` | `state.view` + `body.big` show `#viewer` instead of `#grid`; `renderPanel()` queues a viewer re-render, so every edit refreshes both. The viewer image is sized in JS to fit `.stage` (ResizeObserver) so the face layer matches it. Phone (`max-width: 800px`, same value in CSS and `mobileMq`): `body.m-edit` shows the panel, otherwise the left side; `#mtabs` (the bottom bar) switches. Bottom bar buttons marked `.d-only` show on a computer only, `.m-only` on a phone only; `#moredlg` is the Plus / Réglages sheet (`data-act` buttons); `body.dirty` shows the floating save group on a phone. |
 | Icons, theme | `ICONS`, `icon(name)`, `fillIcons()`, `applyTheme()` | Inline SVG icons (`<i data-ic="…">` in the template is replaced at boot); theme in `pm.theme` (`auto` / `light` / `dark` → `<html data-theme>`). |
+| Time zone section | `ZONE_NAMES`, `zoneInfo()`, `zoneLabel()`, `seasonOf()`, `fmtOff()`, `zoneOptions(gpsZones)`, `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | Labels (place, winter/summer offsets), the GPS proposal block `.tzsugg` (filled asynchronously; its button must not contain "Appliquer le fuseau", which tests click), the "Résultat" preview `.tzprev`. `zoneResult(it, zone, convert, srcZone)` is the single computation used by the preview and by **Appliquer le fuseau**. |
+| Pending changes | `FIELD_LABELS`, `pendingOf(it, plan)`, `undoChange(it, ch)`, `showVal()`, `openPending()`, `renderPending()`, `pendingTotal()` | `pendingOf` turns `item.edits` (+ `item.rename`) into displayable changes, one per keyword added/removed. `undoChange` reverts one (a keyword list equal, as a set, to the original drops the edit). The dialog `#pendlg` re-renders from `updateSaveButton()` while open. |
 | Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()`, `mediaEl()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText` (title, caption and `ratingRow()` stars), `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. `faceLayer()` returns nothing for a video and `detectFacesFor()` skips videos. |
 | Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary(tab)`, `renderLibrary()`, `libHome()`, `libTags()` … `libSync()`, `actionSheet()`, `tagUsage()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. `libTab` is `'home'` (tiles, `LIB_SECTIONS`) or a list. The library is a non-modal `<dialog>` placed above the bottom bar (`--bar-real`, measured by a ResizeObserver) with a `#libscrim` behind it on a computer, so the bar stays usable; `closeLibrary()` is called by the other bar buttons and Escape. `actionSheet(title, sub, actions)` shows a menu of large buttons (bottom sheet on a phone); its actions run after it closes. `tagUsage()` maps every keyword path (and parent level) to the photos of the open folder carrying it. Place templates: `applyPlaceTemplate()`. |
@@ -332,12 +339,12 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
 
 ```bash
 npm install
-pip install playwright pillow pillow-heif numpy    # scripts expect Chrome at /usr/bin/google-chrome; ffmpeg for the video fixtures
+pip install playwright pillow pillow-heif numpy   # (--break-system-packages if needed)    # scripts expect Chrome at /usr/bin/google-chrome; ffmpeg for the video fixtures
 python3 tests/e2e/make_fixtures.py
 npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video t_motion; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video t_motion t_pending; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
 cp -r tests/fixtures /tmp/site/
@@ -411,7 +418,9 @@ edit through the UI, save, and verify the written files with ExifTool. `t_librar
 MP4 with UTC dates only, `IMG_0005.mov`, an iPhone-like MOV with `Keys:CreationDate`, and the motion photos
 `MOTION_0006.jpg` (Samsung, video in the SEF block), `PXL_0007.MP.jpg` (Pixel, appended video), `MOTION_0008.heic`
 (Samsung HEIC, `mpvd` + `sefd` with `mpv2`)). `t_motion.py` checks the badge, the section, removal on one photo and on a
-selection, saving, and that the written files decode, hold no video and keep their other metadata. `t_video.py` checks
+selection, saving, and that the written files decode, hold no video and keep their other metadata. `t_pending.py` checks the
+time zone proposed from GPS (summer and winter photos), the zone labels and the pending changes list (undo one keyword,
+one kind of change, one field of one photo, then save from the list). `t_video.py` checks
 video listing, thumbnails, dates and time zones, saving, and reads the written videos back with ExifTool in
 Node; run it with `TZ=America/New_York`, as it expects that zone for the UTC-only video. `npm test` also
 round-trips the video tags when those fixtures exist (skipped otherwise, as on GitHub).
