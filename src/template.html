@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
 <title>Photos — métadonnées</title>
 <meta name="theme-color" content="#f3f3f5">
 <style>/*LEAFLET_CSS*/</style>
@@ -224,9 +224,10 @@ body.big #grid, body.big .toolbar, body.big #pickbar { display: none; }
 #mtabs .tab .ic { width: 26px; height: 26px; }
 @media (hover: hover) { #mtabs .tab:hover { background: var(--surface2); filter: none; } }
 #mtabs .tab.on { color: var(--accent); }
+#mtabs { position: relative; z-index: 45; }
 #mtabs .tab.on .ic { background: var(--tonal); border-radius: 14px; width: 54px; padding: 0 14px; box-sizing: border-box; }
 #btn-lib { position: relative; }
-#btn-lib[data-sync]::after { content: ''; position: absolute; top: 6px; right: calc(50% - 20px); width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); }
+#btn-lib[data-sync]:not([data-sync=""])::after { content: ''; position: absolute; top: 6px; right: calc(50% - 20px); width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); }
 #btn-lib[data-sync="ok"]::after { background: var(--ok); }
 #btn-lib[data-sync="busy"]::after { background: #f59e0b; }
 #btn-lib[data-sync="err"]::after { background: var(--danger); }
@@ -256,8 +257,11 @@ dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 
 .seg button.on { background: var(--raised); color: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .seg button:disabled { opacity: .4; }
 
-#libdlg { width: min(920px, 96vw); max-height: 88vh; min-height: min(560px, 88vh); border-radius: 30px; display: none; flex-direction: column; overflow: hidden; }
+/* The library opens above the bottom bar, which stays visible and usable (non-modal dialog). */
+#libdlg { position: fixed; inset: 20px 0 calc(var(--bar-real, var(--bar-h)) + 16px) 0; margin: 0 auto; width: min(920px, 96vw); height: auto; max-height: none;
+  border-radius: 30px; display: none; flex-direction: column; overflow: hidden; z-index: 40; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 #libdlg[open] { display: flex; }
+#libscrim { position: fixed; left: 0; right: 0; top: 0; bottom: var(--bar-real, var(--bar-h)); background: rgba(0,0,0,.45); z-index: 39; }
 .libhead { display: flex; align-items: center; gap: 8px; padding: 16px 18px 6px; }
 .libhead h2 { margin: 0; font-size: 28px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .libstatus { padding: 0 22px 8px; color: var(--muted); font-size: 13px; }
@@ -339,7 +343,9 @@ ol.steps { padding-left: 22px; } ol.steps li { margin: 10px 0; }
   body:not(.dirty) #savegroup { display: none; }
   #savegroup button { padding: 11px 18px; }
   #toasts { bottom: calc(var(--bar-h) + 84px); }
-  #libdlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  #libdlg { inset: 0 0 var(--bar-real, var(--bar-h)) 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
+  #libscrim { display: none; }
+  body.dirty #libdlg .libbody { padding-bottom: 100px; }
   .libhead h2 { font-size: 30px; }
   .libbody { padding: 6px 12px 30px; }
   .libtiles { grid-template-columns: 1fr 1fr; gap: 10px; }

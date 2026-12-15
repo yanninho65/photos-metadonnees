@@ -1964,9 +1964,10 @@ function setMobileTab(edit) {
   if (!edit) queueViewer();
 }
 function updateTabs() {
-  const n = state.selected.size, edit = document.body.classList.contains('m-edit');
-  $('#tab-photos').classList.toggle('on', !edit);
-  $('#tab-edit').classList.toggle('on', edit);
+  const n = state.selected.size, edit = document.body.classList.contains('m-edit'), libOpen = !!(libDialog && libDialog.open);
+  $('#tab-photos').classList.toggle('on', !edit && !libOpen);
+  $('#tab-edit').classList.toggle('on', edit && !libOpen);
+  $('#btn-lib').classList.toggle('on', libOpen);
   $('#tab-edit span:not(.ic)').textContent = n ? `Modifier (${n})` : 'Modifier';
 }
 
@@ -2090,14 +2091,24 @@ function boot() {
   $('#btn-revert').onclick = revertAll;
   $('#btn-all').onclick = selectAll;
   $('#btn-big').onclick = () => setView('big');
-  $('#tab-photos').onclick = () => setMobileTab(false);
-  $('#tab-edit').onclick = () => setMobileTab(true);
+  $('#tab-photos').onclick = () => { closeLibrary(); setMobileTab(false); };
+  $('#tab-edit').onclick = () => { closeLibrary(); setMobileTab(true); };
+  // Any other button of the bottom bar (except Save / Undo) leaves the library.
+  $('#mtabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.id !== 'btn-lib' && b.id !== 'btn-more' && !b.closest('#savegroup')) closeLibrary();
+  }, true);
+  // Real height of the bottom bar (safe area included), used to place the library above it.
+  new ResizeObserver(() => document.documentElement.style.setProperty('--bar-real', $('#mtabs').getBoundingClientRect().height + 'px')).observe($('#mtabs'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
   mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
   $('#sort').onchange = (e) => { state.sort = e.target.value; renderGrid(); };
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   document.addEventListener('keydown', (e) => {
-    if (document.querySelector('dialog[open]')) return; // dialogs (library, sheets) handle their own keys
+    if (document.querySelector('dialog[open]')) { // dialogs (library, sheets) handle their own keys
+      if (e.key === 'Escape' && libDialog && libDialog.open && !document.querySelector('dialog.sheet[open]')) { e.preventDefault(); closeLibrary(); }
+      return;
+    }
     const tag = (e.target.tagName || '').toLowerCase();
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
@@ -2116,7 +2127,7 @@ function boot() {
     $('#compat').classList.remove('hidden');
   }
   setupInstall();
-  $('#btn-lib').onclick = () => openLibrary();
+  $('#btn-lib').onclick = () => { if (libDialog && libDialog.open) closeLibrary(); else openLibrary(); };
   lib(); setupSync();
   renderGrid(); renderPanel(); updateSaveButton();
   receiveShare();
@@ -2265,15 +2276,20 @@ const LIB_SECTIONS = [
 ];
 function openLibrary(tab) {
   if (!libDialog) {
+    // Not modal: the bottom bar stays visible and usable below it (a scrim covers the rest on a computer).
     libDialog = h('dialog', { id: 'libdlg' });
-    libDialog.addEventListener('close', () => { libUi.edit = null; if (state.selected.size) renderPanel(); });
-    libDialog.addEventListener('click', (e) => { if (e.target === libDialog) libDialog.close(); });
+    libDialog.addEventListener('close', () => { libUi.edit = null; $('#libscrim')?.remove(); updateTabs(); if (state.selected.size) renderPanel(); });
     document.body.append(libDialog);
   }
   libTab = tab || 'home';
   renderLibrary();
-  if (!libDialog.open) libDialog.showModal();
+  if (!libDialog.open) {
+    document.body.append(h('div', { id: 'libscrim', onclick: () => libDialog.close() }));
+    libDialog.show();
+    updateTabs();
+  }
 }
+function closeLibrary() { if (libDialog && libDialog.open) libDialog.close(); }
 function libGo(tab) { libTab = tab; libUi.edit = null; renderLibrary(); }
 function renderLibrary() {
   const d = libDialog; if (!d) return;
