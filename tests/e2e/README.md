@@ -23,7 +23,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 | `t_library.py` | library and online backup with two browser profiles against `mock_apps_script.mjs` (the real `Code.gs`, port 8767, started by the script): set-up, keywords/authors/templates, readable sheets, configuration link, place and rename templates, tree editor (rename, move, drag and drop, ungroup, collapse), deletion seen by the other device; "Copie des originaux" off by default |
 | `t_install.py` | online version: manifest, service worker, install button, offline reload (serve index.html + `web/*` on port 8766) |
 | `t_share.py` | online version: share target (form POST to `./partage` as Android sends it), shared photos opened, edited, saved to a chosen folder, replace / keep both, folder remembered (needs `fixtures/` next to index.html on port 8766) |
-| `t_motion.py` | motion photos (Samsung JPEG/HEIC, Pixel): badge, « Photo animée » section, « Supprimer le mouvement » on one photo and a selection, save, still image decodes, no video left, other metadata kept |
+| `t_motion.py` | motion photos (Samsung JPEG/HEIC, Pixel): badge, « Photo animée » section, « Supprimer le mouvement » on one photo and a selection, save, still image decodes, no video left, other metadata kept; saving a file that changes on disk after `getFile()` (stale snapshot) |
 | `t_draw.py` | drawing a face region by hand on a rotated JPEG, naming it, keyword added |
 | `t_faces.py` | face detection, naming → `Personnes/…` keywords, learning and suggestions (needs portraits in `fixtures/faces/`; slow without a GPU) |
 

@@ -163,6 +163,13 @@ translations) packed and gzipped (`.cache/exiftool_lib.gz`, about 4.4 MB). The p
 
   A 300 MB video is written in about 3 s by Node, a few seconds in Chrome on a computer.
 
+**Reading before saving.** A `File` from `getFile()` is a snapshot: reading it throws `NotReadableError` ("state had
+changed") if the file changed on disk in between, as happens with a photo the phone's camera or gallery is still
+finishing. `snapshotOf(it)` reads the contents into memory (files up to 200 MB; larger ones are passed as is) and retries
+with a fresh `getFile()` up to three times; `saveAll()` and `saveShared()` use it, so the backup copy and ExifTool see the
+same bytes. Shared photos are copied into memory when taken from the share cache (`takeSharedFiles()`), since the cache
+entry is deleted right after.
+
 **Web Workers.** ExifTool and the HEIC decoder each run in a worker created from an inline blob,
 so the interface stays responsive; Perl calls are serialized in the worker.
 
@@ -268,7 +275,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. `faceLayer()` returns nothing for a video and `detectFacesFor()` skips videos. |
 | Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary(tab)`, `renderLibrary()`, `libHome()`, `libTags()` … `libSync()`, `actionSheet()`, `tagUsage()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. `libTab` is `'home'` (tiles, `LIB_SECTIONS`) or a list. The library is a non-modal `<dialog>` placed above the bottom bar (`--bar-real`, measured by a ResizeObserver) with a `#libscrim` behind it on a computer, so the bar stays usable; `closeLibrary()` is called by the other bar buttons and Escape. `actionSheet(title, sub, actions)` shows a menu of large buttons (bottom sheet on a phone); its actions run after it closes. `tagUsage()` maps every keyword path (and parent level) to the photos of the open folder carrying it. Place templates: `applyPlaceTemplate()`. |
 | Motion photos | `sectionMotion(moving, total)`; `buildArgs()` (`e.motion === false`); `src/motion.js` (`stripMotionJpeg`, `stripMotionHeicSef`) | Badge `.vid.motion` on cards; section shown above « Personnes » when the selection holds motion photos. |
-| Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
+| Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
 | Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files (shared photos: `saveShared()`). |
 | Boot | `boot()`, `setupInstall()`, `window.__photoMeta` | Event wiring; manifest + service worker + install button (online only); `__photoMeta` exposes internals to the end-to-end tests. |
 
