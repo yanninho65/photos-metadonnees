@@ -139,12 +139,20 @@ translations) packed and gzipped (`.cache/exiftool_lib.gz`, about 4.4 MB). The p
 - treat warnings as warnings (the package wrapper fails on any stderr output);
 - use ExifTool's built-in geolocation database (`-listgeo`, `-api geolocation=…`) for offline
   city search, reverse geocoding and time-zone lookup;
-- write large files (videos) in reasonable time: input files are `Blob`s read lazily by slices, and the
-  output buffer is reserved once from the input size (`globalThis.__etOutHint`). zeroperl-ts's own
-  `fd_write` reallocates and copies the whole file on every write that extends it (quadratic: a 300 MB
-  video never finished), so `scripts/zeroperl-patch.mjs`, an esbuild plugin used by `build.mjs`, replaces
-  it in the bundle; the build fails if the patched code is not found after a zeroperl-ts update. The
-  output buffer is handed to the page without a copy. A 300 MB video is written in about 15 s.
+- read and write large files (videos) in reasonable time. `scripts/zeroperl-patch.mjs`, an esbuild plugin
+  used by `build.mjs`, replaces two WASI functions of zeroperl-ts in the bundle (the build fails if their
+  code is not found after a zeroperl-ts update; Node tests use the unpatched module, and written files are
+  byte-identical either way):
+  - `fd_read`: the original is async and reads a `Blob` with one `slice().arrayBuffer()` per call; Perl
+    reads 8 KB at a time, so a 100 MB video meant 12,000 asynchronous reads and Asyncify unwinds (minutes
+    on a phone). The patch reads ahead into a block cached on the file node (`node.__c`, 64 KB doubling
+    to 16 MB while reading stays in order) and answers from it synchronously; only a miss returns a promise.
+  - `fd_write`: the original reallocates and copies the whole file on every write that extends it
+    (quadratic: a 300 MB video never finished). The patch grows the output in a buffer reserved once
+    from the input size (`globalThis.__etOutHint`, set by `src/etcore.mjs`), else ×1.5. The output buffer
+    is handed to the page without a copy.
+
+  A 300 MB video is written in about 3 s by Node, a few seconds in Chrome on a computer.
 
 **Web Workers.** ExifTool and the HEIC decoder each run in a worker created from an inline blob,
 so the interface stays responsive; Perl calls are serialized in the worker.
