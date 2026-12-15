@@ -1,8 +1,8 @@
 # Photos — métadonnées
 
-A photo metadata editor that is **one HTML file**. Open it in Microsoft Edge or Google Chrome,
+A photo and video metadata editor that is **one HTML file**. Open it in Microsoft Edge or Google Chrome,
 point it at a folder, edit dates, time zones, keywords, titles, captions, authors, copyright, locations
-and the people in your photos — one photo at a time or a whole selection at once — then press **Save**: the files are rewritten in place, in the same
+and the people in your photos (and the same fields, faces excepted, in MP4/MOV videos) — one photo at a time or a whole selection at once — then press **Save**: the files are rewritten in place, in the same
 metadata fields that [digiKam](https://www.digikam.org/) uses.
 
 Nothing is installed and nothing leaves the computer: the page carries its own copy of
@@ -24,12 +24,13 @@ ExifTool-based tool later, without any conversion.
 | Area | What you can do |
 |---|---|
 | Folder | Open a local folder (optionally with sub-folders); thumbnails, sort by name or date, filter by name/title/author/keyword/place. |
+| Videos | MP4, MOV, M4V and 3GP are listed with the photos: thumbnail taken from the video, ▶ badge with the duration, playable in the panel and the large view. Date, time zone, title, caption, author, copyright, keywords, place, GPS and renaming work as for photos (faces do not). |
 | Large view | **Grande photo** (toolbar), **Agrandir** (panel) or double-click a thumbnail: the selected photo is shown large in place of the thumbnails, the edit panel stays on the right. Arrows / ← → browse the folder (or only the selection when several photos are selected), swipe on a phone; face regions can be drawn on the large photo; **← Vignettes** or Escape goes back. |
 | Look | Samsung One UI-inspired: large title, rounded cards, filled fields, pill buttons, switches, icons. A bottom bar with big icon buttons holds the actions (computer: Ouvrir, Tout sélectionner, Grande photo, Bibliothèque, Réglages, Annuler tout, Enregistrer). **Thème** (Réglages): automatic (follows the system), light or dark. |
 | Phone | Responsive layout below 800 px: thumbnails full width, the bottom bar becomes the navigation: **Photos**, **Modifier (n)**, **Bibliothèque**, **Plus** (open a folder, select all, large photo, settings, theme); **Enregistrer** / **Annuler tout** float above it when edits are pending. Tapping a photo opens its edit panel, the round check box adds it to the selection without leaving the grid. |
 | Selection | Click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on each thumbnail (adds/removes without Ctrl). Every section of the panel works on the whole selection ("Modification groupée"). |
 | Date & time | Set the same date and time on a selection, or only the time (each photo keeps its day), or only the day (each photo keeps its time); shift a selection by days/hours/minutes/seconds. |
-| Time zone | Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. |
+| Time zone | Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. A video that only holds UTC dates (Android) is shown in the computer's time zone, with a note in the panel. |
 | Title & caption | Single or batch editing; mixed values are shown as such and only overwritten if you type. |
 | Author & copyright | One or several authors (separated by `;`), suggestions from the folder and the last author used; copyright text, or "© année + auteur" filled per photo from its shooting year; clear buttons. |
 | Keywords | Hierarchical keywords (`Lieux/France/Paris`), add/remove on a whole selection, partial keywords shown with their count, autocomplete from the folder. |
@@ -87,6 +88,22 @@ The fields mirror the digiKam set-up this tool was built for (Settings ▸ Metad
 | Place names | `XMP-iptcCore:Location`, `CountryCode` · `XMP-photoshop:City`, `State`, `Country` · IPTC `Sub-location`, `City`, `Province-State`, `Country-PrimaryLocationName`, `Country-PrimaryLocationCode` (3 letters) |
 | People | `XMP-mwg-rs:RegionInfo` (MWG regions, type Face, normalized, plus `AppliedToDimensions`) · `XMP-MP:RegionInfoMP` (Microsoft Photo regions) · keyword `Personnes/<Name>` in all keyword fields |
 
+**Videos (MP4, MOV, M4V, 3GP)** have no EXIF or IPTC. They get the XMP tags above (stored by ExifTool
+inside the video; digiKam 8 reads them there and writes the same way when its ExifTool backend is enabled),
+plus the QuickTime fields read by phones, Windows and Google Photos:
+
+| Edit | Tags written in videos |
+|---|---|
+| Date | `QuickTime:CreateDate`, `ModifyDate`, `TrackCreateDate`, `TrackModifyDate`, `MediaCreateDate`, `MediaModifyDate` (every track) in **UTC** · `Keys:CreationDate` (local time + offset, as iPhones write it) · the XMP dates of the photo table, with the offset |
+| Time zone | the offset in `Keys:CreationDate` and the XMP dates; the UTC values are recomputed from it (no offset recorded: this computer's zone) |
+| Keywords, place | the XMP tags of the photo table |
+| Title · Caption | XMP as for photos · `ItemList:Title` · `ItemList:Comment` |
+| Author · Copyright | `XMP-dc:Creator`, `XMP-tiff:Artist` · `ItemList:Artist` · `XMP-dc:Rights` · `ItemList:Copyright` |
+| GPS | `UserData:GPSCoordinates` (Android `©xyz`) · `Keys:GPSCoordinates` (Apple) · `XMP-exif:GPSLatitude/Longitude/Altitude` |
+
+Reading a video's date: XMP dates first, then `Keys:CreationDate`, then `QuickTime:CreateDate` (UTC, shown in
+the computer's time zone, `meta.utcOnly`).
+
 Reading follows digiKam's order (e.g. keywords from `TagsList`, then `HierarchicalSubject`,
 `dc:Subject`, IPTC; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
 
@@ -114,7 +131,13 @@ driven directly (`src/etcore.mjs`) to:
   line breaks, so any character is safe;
 - treat warnings as warnings (the package wrapper fails on any stderr output);
 - use ExifTool's built-in geolocation database (`-listgeo`, `-api geolocation=…`) for offline
-  city search, reverse geocoding and time-zone lookup.
+  city search, reverse geocoding and time-zone lookup;
+- write large files (videos) in reasonable time: input files are `Blob`s read lazily by slices, and the
+  output buffer is reserved once from the input size (`globalThis.__etOutHint`). zeroperl-ts's own
+  `fd_write` reallocates and copies the whole file on every write that extends it (quadratic: a 300 MB
+  video never finished), so `scripts/zeroperl-patch.mjs`, an esbuild plugin used by `build.mjs`, replaces
+  it in the bundle; the build fails if the patched code is not found after a zeroperl-ts update. The
+  output buffer is handed to the page without a copy. A 300 MB video is written in about 15 s.
 
 **Web Workers.** ExifTool and the HEIC decoder each run in a worker created from an inline blob,
 so the interface stays responsive; Perl calls are serialized in the worker.
@@ -122,6 +145,11 @@ so the interface stays responsive; Perl calls are serialized in the worker.
 **HEIC previews.** Chromium cannot display HEIC, so `libheif-js` decodes previews in a worker
 (OffscreenCanvas → JPEG). If the file has an EXIF thumbnail it is used for the grid instead,
 which is much faster.
+
+**Video previews.** `videoFrame()` loads the video in a hidden `<video>`, seeks to a third of it (at
+most 1 s) and draws that frame on a canvas (JPEG thumbnail). The panel and the large view show a
+`<video controls>` on an object URL of the file (`mediaEl()`). Codecs are the browser's: H.264 always,
+HEVC only where the computer has the decoder; otherwise no thumbnail, but the metadata can be edited.
 
 **Time zones.** Offsets are computed with `Intl.DateTimeFormat` for the photo's own local date,
 so a July photo in `Europe/Paris` gets `+02:00` and a December one `+01:00`.
@@ -189,19 +217,19 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Section | Main functions | What it does |
 |---|---|---|
 | Workers | `WorkerClient`, `startEngines()` | Starts the ExifTool and HEIC workers; `et.call({ type: 'read' \| 'write' \| 'geoReverse' \| … })`. |
-| Constants | `EXTS`, `IPTC_EXTS`, `FAVORITE_ZONES`, `RENAME_*` | Supported file types, IPTC-capable types, UI presets. |
+| Constants | `EXTS`, `VIDEO_EXTS`, `isVideo(it)`, `IPTC_EXTS`, `LOCAL_ZONE`, `FAVORITE_ZONES`, `RENAME_*` | Supported file types (videos included), IPTC-capable types, the computer's time zone, UI presets. |
 | State | `state`, `FIELDS`, `cur()`, `setEdit()`, `isDirty()`, `sel()` | See "Data model" below. |
-| Metadata parsing | `parseMeta(o)`, `parseFaces(o)` | ExifTool JSON (`-G1 -n -struct`) → `item.meta`. |
-| Writing | `buildArgs(item)` | `item.edits` → ExifTool arguments: one `-Group:Tag=value` per line, one line per list value, empty value clears. Only edited field groups are written. |
+| Metadata parsing | `parseMeta(o)`, `parseFaces(o)` | ExifTool JSON (`-G1 -n -struct`) → `item.meta`. Videos are recognised by `File:FileType` (`meta.video`); they also get `meta.duration` and, when only the UTC QuickTime date exists, `meta.utcOnly`. |
+| Writing | `buildArgs(item)` | `item.edits` → ExifTool arguments: one `-Group:Tag=value` per line, one line per list value, empty value clears. Only edited field groups are written. For a video (`isVideo(item)`) no EXIF/IPTC/faces: XMP + QuickTime/Keys/ItemList/UserData (see "What is written where"). |
 | Dates and time zones | `dtParts`, `partsToMs`, `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` | Dates are `YYYY:MM:DD hh:mm:ss` strings, offsets `±hh:mm`; millisecond values are the wall-clock time treated as UTC. |
 | Renaming | `renderPattern`, `plannedNames` | Tokens → new names, collision-safe. |
 | DOM helpers | `h(tag, attrs, ...kids)`, `$`, `$$`, `toast()` | `h()` builds elements; `on…` attributes become listeners. |
 | Opening a folder | `openFolder`, `loadFolder`, `readAllMeta` | Scans the folder, reads metadata in chunks of 8, fills `state.knownTags` and `state.knownAuthors` (autocomplete). |
-| Thumbnails, Grid | `makeThumb`, `renderGrid`, `fillCard`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | Grid cards and selection (including the `.chk` check box). `state.pick` (`{ label, ids }`, set by `showPhotos()` from the library) limits the grid to some photos; `#pickbar` shows it with a button to clear it. |
+| Thumbnails, Grid | `makeThumb`, `videoFrame`, `fmtDuration`, `renderGrid`, `fillCard`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | Grid cards and selection (including the `.chk` check box). `state.pick` (`{ label, ids }`, set by `showPhotos()` from the library) limits the grid to some photos; `#pickbar` shows it with a button to clear it. |
 | Large view, phone layout | `setView('grid' \| 'big')`, `renderViewer()`, `queueViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `setMobileTab()`, `updateTabs()` | `state.view` + `body.big` show `#viewer` instead of `#grid`; `renderPanel()` queues a viewer re-render, so every edit refreshes both. The viewer image is sized in JS to fit `.stage` (ResizeObserver) so the face layer matches it. Phone (`max-width: 800px`, same value in CSS and `mobileMq`): `body.m-edit` shows the panel, otherwise the left side; `#mtabs` (the bottom bar) switches. Bottom bar buttons marked `.d-only` show on a computer only, `.m-only` on a phone only; `#moredlg` is the Plus / Réglages sheet (`data-act` buttons); `body.dirty` shows the floating save group on a phone. |
 | Icons, theme | `ICONS`, `icon(name)`, `fillIcons()`, `applyTheme()` | Inline SVG icons (`<i data-ic="…">` in the template is replaced at boot); theme in `pm.theme` (`auto` / `light` / `dark` → `<html data-theme>`). |
-| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti`. |
-| People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. |
+| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()`, `mediaEl()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
+| People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. `faceLayer()` returns nothing for a video and `detectFacesFor()` skips videos. |
 | Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary(tab)`, `renderLibrary()`, `libHome()`, `libTags()` … `libSync()`, `actionSheet()`, `tagUsage()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. `libTab` is `'home'` (tiles, `LIB_SECTIONS`) or a list. The library is a non-modal `<dialog>` placed above the bottom bar (`--bar-real`, measured by a ResizeObserver) with a `#libscrim` behind it on a computer, so the bar stays usable; `closeLibrary()` is called by the other bar buttons and Escape. `actionSheet(title, sub, actions)` shows a menu of large buttons (bottom sheet on a phone); its actions run after it closes. `tagUsage()` maps every keyword path (and parent level) to the photos of the open folder carrying it. Place templates: `applyPlaceTemplate()`. |
 | Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
 | Saving | `saveAll()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files (shared photos: `saveShared()`). |
@@ -260,12 +288,12 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
 
 ```bash
 npm install
-pip install playwright pillow pillow-heif numpy    # scripts expect Chrome at /usr/bin/google-chrome
+pip install playwright pillow pillow-heif numpy    # scripts expect Chrome at /usr/bin/google-chrome; ffmpeg for the video fixtures
 python3 tests/e2e/make_fixtures.py
 npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
 cp -r tests/fixtures /tmp/site/
@@ -291,6 +319,7 @@ web/
   manifest.webmanifest, sw.js, icon-*.png   installable app and share target (copied next to index.html on GitHub Pages)
 scripts/
   extract-exiftool.mjs   extracts the ExifTool script from @uswriting/exiftool into .cache/
+  zeroperl-patch.mjs     esbuild plugin: fast in-place growth of files written by ExifTool (large videos)
   make-icons.py          draws the icons in web/ (cairocffi)
 tests/
   exiftool.test.mjs  Node test: writes every field group with buildArgs-like arguments and reads them back
@@ -320,13 +349,22 @@ fixtures into the browser's Origin Private File System, open it as if it were a 
 edit through the UI, save, and verify the written files with ExifTool. `t_library.py` starts
 `tests/e2e/mock_apps_script.mjs` (the real `Code.gs` in a sandbox, port 8767) and routes
 `script.google.com` to it. Fixtures are generated by
-`tests/e2e/make_fixtures.py` (Pillow + pillow-heif).
+`tests/e2e/make_fixtures.py` (Pillow + pillow-heif; ffmpeg for the videos `VID_0001.mp4`, an Android-like
+MP4 with UTC dates only, and `IMG_0005.mov`, an iPhone-like MOV with `Keys:CreationDate`). `t_video.py` checks
+video listing, thumbnails, dates and time zones, saving, and reads the written videos back with ExifTool in
+Node; run it with `TZ=America/New_York`, as it expects that zone for the UTC-only video. `npm test` also
+round-trips the video tags when those fixtures exist (skipped otherwise, as on GitHub).
 
 ## Known limitations
 
 - Editing a folder in place needs the File System Access API (Edge or Chrome on a computer, recent Chrome on Android).
 - Photos shared from the gallery are copies: the edited versions are saved as new files unless you pick the original folder and accept to replace them. The share menu entry needs the app installed from Chrome on Android.
 - IPTC cannot be stored in HEIC files; HEIC gets EXIF + XMP only (digiKam does the same).
+- Videos: MP4, MOV, M4V and 3GP only (ExifTool cannot write AVI or MKV); no face regions. The thumbnail and
+  playback depend on the browser's codecs (HEVC needs a hardware/OS decoder). A video is held in memory
+  while it is written, so very large files (several GB) may fail with "fichier trop volumineux". digiKam
+  reads the XMP of videos from version 8.0; for videos already in its database, use "Relire les métadonnées
+  depuis les fichiers".
 - The file's "modified" date in the file explorer becomes the save date; the shooting date is
   what the metadata holds.
 - RAW files are listed only for DNG; other RAW formats are not handled.
