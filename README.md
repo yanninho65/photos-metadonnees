@@ -73,13 +73,15 @@ first use (a few more seconds) and is much faster on a computer with a GPU.
 
 ## What is written where
 
-The fields mirror the digiKam set-up this tool was built for (Settings ▸ Metadata ▸ Advanced):
+The fields mirror the digiKam set-up this tool was built for (Settings ▸ Metadata ▸ Advanced). Keywords, title
+and caption follow [Setup of digiKam for Windows compatibility](https://userbase.kde.org/Digikam/Tutorials/Setup_of_digiKam_for_Windows_compatibility),
+except that `lr:hierarchicalSubject` keeps Lightroom's `|` separator:
 
 | Edit | Tags written |
 |---|---|
-| Keywords | `XMP-digiKam:TagsList` (path, `/`) · `XMP-lr:HierarchicalSubject` (path, `\|`) · `XMP-dc:Subject` (full path, `/`) · `IPTC:Keywords` (leaf only, JPEG/TIFF) |
-| Title | `XMP-dc:Title` · `XMP-acdsee:Caption` · `IPTC:ObjectName` (JPEG/TIFF, 64 chars) |
-| Caption | `XMP-dc:Description` · `EXIF:ImageDescription` · `EXIF:UserComment` · `IPTC:Caption-Abstract` (JPEG/TIFF) |
+| Keywords | `XMP-microsoft:LastKeywordXMP` (full path, `/`, Windows) · `XMP-dc:Subject` (full path, `/`) · `XMP-lr:HierarchicalSubject` (path, `\|`, Lightroom). `XMP-digiKam:TagsList` and `IPTC:Keywords` are neither read nor written (old values stay as they are) |
+| Title | `XMP-dc:Title` only |
+| Caption | `EXIF:ImageDescription` · `XMP-dc:Description` (nothing else: `UserComment` and IPTC `Caption-Abstract` are left as they are) |
 | Author | `XMP-dc:Creator` (one entry per author) · `EXIF:Artist`, `EXIF:XPAuthor` (Windows Explorer), `XMP-tiff:Artist` (authors joined with `; `) · `IPTC:By-line` (one per author, 32 chars, JPEG/TIFF) |
 | Copyright | `XMP-dc:Rights` · `EXIF:Copyright` · `IPTC:CopyrightNotice` (128 chars, JPEG/TIFF) |
 | Date | `EXIF:DateTimeOriginal`, `CreateDate`, `ModifyDate` · `XMP-exif:DateTimeOriginal`, `DateTimeDigitized` · `XMP-photoshop:DateCreated` · `XMP-tiff:DateTime` · `XMP-xmp:CreateDate`, `ModifyDate`, `MetadataDate` · `IPTC:DateCreated/TimeCreated`, `DigitalCreationDate/Time` (JPEG/TIFF) |
@@ -104,8 +106,8 @@ plus the QuickTime fields read by phones, Windows and Google Photos:
 Reading a video's date: XMP dates first, then `Keys:CreationDate`, then `QuickTime:CreateDate` (UTC, shown in
 the computer's time zone, `meta.utcOnly`).
 
-Reading follows digiKam's order (e.g. keywords from `TagsList`, then `HierarchicalSubject`,
-`dc:Subject`, IPTC; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
+Reading follows digiKam's order (keywords from `LastKeywordXMP`, then `dc:Subject`, then
+`HierarchicalSubject`; caption from `ImageDescription`, then `dc:Description`; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
 
 ## Technical choices
 
@@ -123,9 +125,14 @@ Chromium browsers.
 inside the ISO-BMFF container, `iloc` offsets) and covering EXIF + XMP + IPTC + MWG structures
 consistently is what ExifTool does best; JavaScript libraries are mostly read-only or JPEG-only.
 ExifTool runs through [zeroperl](https://github.com/uswriting/zeroperl) (Perl compiled to WASI
-WebAssembly). The Perl script is taken from
-[`@uswriting/exiftool`](https://www.npmjs.com/package/@uswriting/exiftool), but the runtime is
-driven directly (`src/etcore.mjs`) to:
+WebAssembly). `zeroperl.wasm` embeds an older Image::ExifTool (13.42), so the build takes the official
+ExifTool distribution instead: the version is pinned in `package.json` (`"config": { "exiftool": "13.68" }`),
+`scripts/fetch-exiftool.mjs` clones that tag of [github.com/exiftool/exiftool](https://github.com/exiftool/exiftool)
+into `.cache/`, strips the documentation after `__END__`, and writes the `exiftool` script
+(`.cache/exiftool_script.js`) and the library (`.pm`/`.pl` modules and `Geolocation.dat`, without the `Lang/`
+translations) packed and gzipped (`.cache/exiftool_lib.gz`, about 4.4 MB). The page carries the library as base64
+(`#exiftool-lib`); at start-up `etcore.init()` unpacks it under `/lib`, which the `exiftool` script puts first in
+`@INC`, so the embedded copy is never used. The runtime is driven directly (`src/etcore.mjs`) to:
 - read metadata for several files in one ExifTool run (the Perl start-up dominates the cost);
 - pass every argument through an argfile (`-@`), with `#[CSTR]` lines for values containing
   line breaks, so any character is safe;
@@ -318,7 +325,7 @@ apps-script/
 web/
   manifest.webmanifest, sw.js, icon-*.png   installable app and share target (copied next to index.html on GitHub Pages)
 scripts/
-  extract-exiftool.mjs   extracts the ExifTool script from @uswriting/exiftool into .cache/
+  fetch-exiftool.mjs     downloads the pinned ExifTool version, packs script + library into .cache/
   zeroperl-patch.mjs     esbuild plugin: fast in-place growth of files written by ExifTool (large videos)
   make-icons.py          draws the icons in web/ (cairocffi)
 tests/
@@ -334,9 +341,21 @@ Requires Node.js 20+.
 
 ```bash
 npm install
-npm run build          # runs scripts/extract-exiftool.mjs, then build.mjs
-# → dist/Photos-metadonnees.html (about 23 MB)
+npm run build          # runs scripts/fetch-exiftool.mjs (needs git and GitHub access the first time), then build.mjs
+# → dist/Photos-metadonnees.html (about 29 MB)
 ```
+
+### Updating ExifTool
+
+1. Check the latest production release on [ExifTool's version history](https://exiftool.sourceforge.net/history.html)
+   (the tags of [github.com/exiftool/exiftool](https://github.com/exiftool/exiftool) match the version numbers).
+2. Change `config.exiftool` in `package.json`.
+3. `npm run build && npm test` (the build checks the downloaded script and library report that version; the test prints it).
+   With the fixtures of `tests/e2e/make_fixtures.py`, also run `HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test`
+   and the end-to-end scripts.
+4. Push to `main`: GitHub Actions builds the page with the new version.
+
+If a new zeroperl release changes the WASI file code, `scripts/zeroperl-patch.mjs` stops the build with a message.
 
 ## Tests
 
@@ -380,7 +399,6 @@ round-trips the video tags when those fixtures exist (skipped otherwise, as on G
 |---|---|---|
 | [ExifTool](https://exiftool.org/) by Phil Harvey | metadata engine | Perl (Artistic / GPL) |
 | [zeroperl](https://github.com/uswriting/zeroperl) / `@6over3/zeroperl-ts` | Perl in WebAssembly | see package |
-| [`@uswriting/exiftool`](https://www.npmjs.com/package/@uswriting/exiftool) | ExifTool script packaging | Apache-2.0 |
 | [libheif-js](https://github.com/catdad-experiments/libheif-js) | HEIC decoding | LGPL-3.0 |
 | [Leaflet](https://leafletjs.com/) | map | BSD-2-Clause |
 | [face-api](https://github.com/vladmandic/face-api) (TensorFlow.js inside) | face detection/recognition | MIT (TF.js: Apache-2.0) |
