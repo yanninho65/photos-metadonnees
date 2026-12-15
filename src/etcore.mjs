@@ -24,6 +24,9 @@ export async function run(args, files = [], outputs = []) {
   await perl.reset();
   const temp = [];
   for (const f of files) { fs.addFile(f.path, f.data); temp.push(f.path); }
+  // Output files grow while ExifTool writes them: reserve about the size of the inputs once
+  // (read by the patched WASI fd_write, see build.mjs) instead of growing chunk by chunk.
+  globalThis.__etOutHint = outputs.length ? files.reduce((n, f) => n + (f.data.size ?? f.data.byteLength ?? 0), 0) + (1 << 20) : 0;
   const argPath = '/args.txt';
   // Arguments go through an argfile so values may contain any character.
   fs.addFile(argPath, new TextEncoder().encode(args.join('\n') + '\n'));
@@ -36,14 +39,19 @@ export async function run(args, files = [], outputs = []) {
     for (const p of outputs) {
       const node = fs.lookup(p);
       if (node && node.content) {
-        collected[p] = node.content instanceof Blob ? await node.content.arrayBuffer()
-          : node.content.buffer.slice(node.content.byteOffset, node.content.byteOffset + node.content.byteLength);
+        const c = node.content;
+        // A whole buffer is handed over as is (no copy of a large video); a reserved buffer is cut to size.
+        collected[p] = c instanceof Blob ? await c.arrayBuffer()
+          : c.byteOffset === 0 && c.byteLength === c.buffer.byteLength ? c.buffer
+          : c.byteOffset === 0 && typeof c.buffer.transfer === 'function' ? c.buffer.transfer(c.byteLength)
+          : c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength);
       }
       temp.push(p);
     }
     return { ok: result.success && result.exitCode === 0, exitCode: result.exitCode,
              stdout: out.join(''), stderr: err.join('') || (perl.getLastError ? perl.getLastError() || '' : ''), outputs: collected };
   } finally {
+    globalThis.__etOutHint = 0;
     for (const p of temp) { try { fs.removeFile(p); } catch {} }
   }
 }

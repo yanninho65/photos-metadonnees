@@ -4,4 +4,6 @@ dist/
 tests/output/
 tests/fixtures/*.heic
 tests/fixtures/*.jpg
+tests/fixtures/*.mp4
+tests/fixtures/*.mov
 tests/Photos-metadonnees.html

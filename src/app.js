@@ -56,7 +56,11 @@ function startEngines() {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const EXTS = ['heic', 'heif', 'hif', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'dng'];
+const VIDEO_EXTS = ['mp4', 'mov', 'm4v', '3gp'];
+const EXTS = ['heic', 'heif', 'hif', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'dng', ...VIDEO_EXTS];
+const isVideo = (it) => VIDEO_EXTS.includes(it.ext);
+// Time zone of this computer: the local time shown for a video that only holds UTC dates.
+const LOCAL_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
 const IPTC_EXTS = ['jpg', 'jpeg', 'tif', 'tiff'];
 const BROWSER_IMG = ['jpg', 'jpeg', 'png', 'webp'];
 const BACKUP_DIR = '_originaux';
@@ -129,21 +133,38 @@ function normOffset(s) {
 function parseMeta(o) {
   o = o || {};
   const m = {};
+  const video = /^(MP4|MOV|M4V|3GP|3G2)$/i.test(str(o['File:FileType']));
+  m.video = video;
   // Date: same reading order as digiKam (EXIF first, then XMP, then IPTC)
   let d = null;
-  for (const k of ['ExifIFD:DateTimeOriginal', 'ExifIFD:CreateDate', 'XMP-exif:DateTimeOriginal',
+  // Videos: XMP dates (written by this page or digiKam), then Apple's Keys:CreationDate (local time and
+  // offset), then the QuickTime header, which holds UTC: it is shown in this computer's time zone.
+  if (video) {
+    for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-xmp:CreateDate', 'XMP-photoshop:DateCreated', 'Keys:CreationDate']) {
+      d = parseDateStr(str(o[k])); if (d) break;
+    }
+    if (!d) {
+      const u = parseDateStr(str(o['QuickTime:CreateDate']));
+      if (u) {
+        const ms = partsToMs(dtParts(u.date));
+        d = { date: msToDt(ms + zoneOffsetAtInstant(LOCAL_ZONE, ms) * 60000), offset: '' };
+        m.utcOnly = true;
+      }
+    }
+  }
+  for (const k of video ? [] : ['ExifIFD:DateTimeOriginal', 'ExifIFD:CreateDate', 'XMP-exif:DateTimeOriginal',
     'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate']) {
     d = parseDateStr(str(o[k])); if (d) break;
   }
-  if (!d && o['IPTC:DateCreated']) d = parseDateStr(`${str(o['IPTC:DateCreated'])} ${str(o['IPTC:TimeCreated']) || '00:00:00'}`);
-  if (!d) d = parseDateStr(str(o['IFD0:ModifyDate']));
+  if (!d && !video && o['IPTC:DateCreated']) d = parseDateStr(`${str(o['IPTC:DateCreated'])} ${str(o['IPTC:TimeCreated']) || '00:00:00'}`);
+  if (!d && !video) d = parseDateStr(str(o['IFD0:ModifyDate']));
   let xmpOff = '';
   for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate']) {
     const p = parseDateStr(str(o[k])); if (p && p.offset) { xmpOff = p.offset; break; }
   }
   m.date = d ? d.date : null;
   m.offset = normOffset(first(o, ['ExifIFD:OffsetTimeOriginal', 'ExifIFD:OffsetTime', 'ExifIFD:OffsetTimeDigitized']))
-    || (d && d.offset) || xmpOff || '';
+    || (d && d.offset) || (video && m.utcOnly ? '' : xmpOff) || '';
 
   // Keywords
   let tags = arr(o['XMP-digiKam:TagsList']);
@@ -153,8 +174,8 @@ function parseMeta(o) {
   if (!tags.length) tags = arr(o['XMP-microsoft:LastKeywordXMP']);
   m.tags = [...new Set(tags)];
 
-  m.title = first(o, ['XMP-dc:Title', 'XMP-acdsee:Caption', 'IPTC:ObjectName', 'IFD0:XPTitle']);
-  m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ExifIFD:UserComment']);
+  m.title = first(o, ['XMP-dc:Title', 'XMP-acdsee:Caption', 'IPTC:ObjectName', 'IFD0:XPTitle', 'ItemList:Title', 'UserData:Title']);
+  m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ExifIFD:UserComment', 'ItemList:Comment', 'ItemList:Description']);
 
   // Author(s) and copyright (digiKam: dc:creator / Exif Artist / IPTC By-line; dc:rights / Exif Copyright / IPTC CopyrightNotice)
   const splitNames = (v) => arr(v).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean);
@@ -163,8 +184,9 @@ function parseMeta(o) {
   if (!authors.length) authors = arr(o['IPTC:By-line']);
   if (!authors.length) authors = splitNames(o['XMP-tiff:Artist']);
   if (!authors.length) authors = splitNames(o['IFD0:XPAuthor']);
+  if (!authors.length) authors = splitNames(o['ItemList:Artist']);
   m.author = [...new Set(authors)];
-  m.rights = first(o, ['XMP-dc:Rights', 'IFD0:Copyright', 'IPTC:CopyrightNotice']);
+  m.rights = first(o, ['XMP-dc:Rights', 'IFD0:Copyright', 'IPTC:CopyrightNotice', 'ItemList:Copyright']);
 
   // GPS
   let gps = null;
@@ -178,6 +200,11 @@ function parseMeta(o) {
     gps = { lat: Number(o['XMP-exif:GPSLatitude']), lon: Number(o['XMP-exif:GPSLongitude']), alt: null };
     if (o['XMP-exif:GPSAltitude'] != null) gps.alt = Number(o['XMP-exif:GPSAltitude']);
     if (!isFinite(gps.lat) || !isFinite(gps.lon)) gps = null;
+  } else {
+    // Videos: "lat lon [alt]" (Apple: Keys, Android: UserData ©xyz)
+    const v = first(o, ['Keys:GPSCoordinates', 'UserData:GPSCoordinates', 'ItemList:GPSCoordinates']).split(/[\s,]+/).map(Number);
+    if (v.length >= 2 && isFinite(v[0]) && isFinite(v[1]) && !(v[0] === 0 && v[1] === 0))
+      gps = { lat: v[0], lon: v[1], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null };
   }
   if (gps) { gps.lat = round6(gps.lat); gps.lon = round6(gps.lon); if (gps.alt != null) gps.alt = Math.round(gps.alt * 10) / 10; }
   m.gps = gps;
@@ -190,9 +217,14 @@ function parseMeta(o) {
     countryCode: first(o, ['XMP-iptcCore:CountryCode', 'IPTC:Country-PrimaryLocationCode']),
   };
   m.orientation = Number(o['IFD0:Orientation']) || 1;
-  m.camera = [str(o['IFD0:Make']), str(o['IFD0:Model'])].filter(Boolean).join(' ');
+  m.camera = [str(o['IFD0:Make']) || str(o['Keys:Make']), str(o['IFD0:Model']) || str(o['Keys:Model'])].filter(Boolean).join(' ');
   m.width = Number(o['File:ImageWidth']) || null;
   m.height = Number(o['File:ImageHeight']) || null;
+  if (video) {
+    const tk = Object.keys(o).find(k => /:ImageWidth$/.test(k) && Number(o[k]));
+    if (tk) { m.width = Number(o[tk]); m.height = Number(o[tk.replace('Width', 'Height')]) || null; }
+    m.duration = Number(o['QuickTime:Duration']) || null;
+  }
   const th = str(o['IFD1:ThumbnailImage']);
   m.thumb = th.startsWith('base64:') ? th.slice(7) : null;
   m.faces = parseFaces(o);
@@ -233,9 +265,26 @@ function parseFaces(o) {
 function buildArgs(item) {
   const e = item.edits, a = [];
   const iptc = IPTC_EXTS.includes(item.ext);
+  // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
+  // QuickTime fields read by phones, Windows and Google Photos.
+  const video = isVideo(item);
   const set = (tag, v) => a.push(`-${tag}=${v ?? ''}`);
 
-  if ('date' in e || 'offset' in e) {
+  if (video && ('date' in e || 'offset' in e)) {
+    const dt = cur(item, 'date'), off = cur(item, 'offset') || '';
+    const p = dtParts(dt);
+    if (p) {
+      // QuickTime header dates are UTC; without a recorded offset, the local time is this computer's.
+      const local = partsToMs(p);
+      const offMin = off ? offsetToMin(off) : zoneOffsetForLocal(LOCAL_ZONE, local);
+      const utc = msToDt(local - offMin * 60000);
+      for (const t of ['CreateDate', 'ModifyDate', 'TrackCreateDate', 'TrackModifyDate', 'MediaCreateDate', 'MediaModifyDate'])
+        set('QuickTime:' + t, utc);
+      set('Keys:CreationDate', dt + off);
+      for (const t of ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'XMP-photoshop:DateCreated',
+        'XMP-tiff:DateTime', 'XMP-xmp:CreateDate', 'XMP-xmp:ModifyDate', 'XMP-xmp:MetadataDate']) set(t, dt + off);
+    }
+  } else if ('date' in e || 'offset' in e) {
     const dt = cur(item, 'date'), off = cur(item, 'offset') || '';
     if (dt) {
       // EXIF (Exif.Photo.DateTimeOriginal / DateTimeDigitized, Exif.Image.DateTime)
@@ -269,11 +318,14 @@ function buildArgs(item) {
     const v = cur(item, 'title') || '';
     set('XMP-dc:Title', v); set('XMP-acdsee:Caption', v);
     if (iptc) set('IPTC:ObjectName', v.slice(0, 64));
+    if (video) set('ItemList:Title', v);
   }
 
   if ('desc' in e) {
     const v = cur(item, 'desc') || '';
-    set('XMP-dc:Description', v); set('EXIF:ImageDescription', v); set('EXIF:UserComment', v);
+    set('XMP-dc:Description', v);
+    if (video) set('ItemList:Comment', v);
+    else { set('EXIF:ImageDescription', v); set('EXIF:UserComment', v); }
     if (iptc) set('IPTC:Caption-Abstract', v.slice(0, 2000));
   }
 
@@ -281,19 +333,31 @@ function buildArgs(item) {
     const names = cur(item, 'author') || [];
     const joined = names.join('; ');
     if (!names.length) set('XMP-dc:Creator', ''); else names.forEach(n => set('XMP-dc:Creator', n));
-    set('EXIF:Artist', joined); set('EXIF:XPAuthor', joined); set('XMP-tiff:Artist', joined);
+    set('XMP-tiff:Artist', joined);
+    if (video) set('ItemList:Artist', joined);
+    else { set('EXIF:Artist', joined); set('EXIF:XPAuthor', joined); }
     if (iptc) { if (!names.length) set('IPTC:By-line', ''); else names.forEach(n => set('IPTC:By-line', n.slice(0, 32))); }
   }
 
   if ('rights' in e) {
     const v = cur(item, 'rights') || '';
-    set('XMP-dc:Rights', v); set('EXIF:Copyright', v);
+    set('XMP-dc:Rights', v);
+    if (video) set('ItemList:Copyright', v); else set('EXIF:Copyright', v);
     if (iptc) set('IPTC:CopyrightNotice', v.slice(0, 128));
   }
 
   if ('gps' in e) {
     const g = cur(item, 'gps');
-    if (!g) {
+    if (video) {
+      const xyz = g ? [g.lat, g.lon, ...(g.alt != null && isFinite(g.alt) ? [g.alt] : [])].join(', ') : '';
+      set('UserData:GPSCoordinates', xyz); set('Keys:GPSCoordinates', xyz);
+      if (!g) set('ItemList:GPSCoordinates', '');
+      set('XMP-exif:GPSLatitude', g ? g.lat : ''); set('XMP-exif:GPSLongitude', g ? g.lon : '');
+      if (g && g.alt != null && isFinite(g.alt)) {
+        set('XMP-exif:GPSAltitude', Math.abs(g.alt)); a.push(`-XMP-exif:GPSAltitudeRef#=${g.alt < 0 ? 1 : 0}`);
+      } else { set('XMP-exif:GPSAltitude', ''); set('XMP-exif:GPSAltitudeRef', ''); }
+      if (g) set('XMP-exif:GPSMapDatum', 'WGS-84');
+    } else if (!g) {
       a.push('-GPS:all=');
       for (const t of ['GPSLatitude', 'GPSLongitude', 'GPSAltitude', 'GPSAltitudeRef', 'GPSMapDatum', 'GPSVersionID'])
         set('XMP-exif:' + t, '');
@@ -324,7 +388,7 @@ function buildArgs(item) {
     }
   }
 
-  if ('faces' in e) {
+  if ('faces' in e && !video) {
     // Same structures as digiKam: MWG regions (centre-based) and Microsoft Photo regions (top-left).
     const named = (cur(item, 'faces') || []).filter(f => f.name);
     const num = (v) => String(round6(v));
@@ -504,7 +568,7 @@ async function loadFolder(dir) {
     state.items.push(it); state.byId.set(it.id, it);
   }
   renderGrid(); renderPanel(); updateSaveButton();
-  if (!state.items.length) { setStatus('Aucune photo dans ce dossier.'); return; }
+  if (!state.items.length) { setStatus('Aucune photo ni vidéo dans ce dossier.'); return; }
   await readAllMeta(state.items);
 }
 
@@ -517,7 +581,8 @@ function fileOf(it) { return it.file ? Promise.resolve(it.file) : it.fileHandle.
 // The service worker (web/sw.js) receives the POST from the Share menu, stores the files in
 // the SHARE_CACHE cache and redirects to ./?partage. The page takes them from there.
 const SHARE_CACHE = 'photos-meta-shared';
-const TYPE_EXT = { 'image/jpeg': 'jpg', 'image/heic': 'heic', 'image/heif': 'heif', 'image/png': 'png', 'image/webp': 'webp', 'image/tiff': 'tif' };
+const TYPE_EXT = { 'image/jpeg': 'jpg', 'image/heic': 'heic', 'image/heif': 'heif', 'image/png': 'png', 'image/webp': 'webp', 'image/tiff': 'tif',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v', 'video/3gpp': '3gp' };
 
 async function takeSharedFiles() {
   if (!('caches' in window)) return [];
@@ -659,12 +724,17 @@ async function saveShared(items) {
   if (saved.length) await readAllMeta(saved);
   renderGrid(); renderPanel(); updateSaveButton();
   if (errors.length) {
-    toast(`${ok} photo(s) enregistrée(s), ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
+    toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
     console.warn(errors);
-  } else toast(dest === 'download' ? `${ok} photo(s) téléchargée(s).` : `${ok} photo(s) enregistrée(s) dans « ${dest.name} ».`, 'ok');
+  } else toast(dest === 'download' ? `${ok} photo(s) téléchargée(s).` : `${ok} ${savedWord(items)} dans « ${dest.name} ».`, 'ok');
 }
 
 function setStatus(s) { $('#status').textContent = s || ''; }
+function countText() {
+  const v = state.items.filter(isVideo).length, p = state.items.length - v;
+  const part = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  return v ? (p ? `${part(p, 'photo')} · ${part(v, 'vidéo')}` : part(v, 'vidéo')) : part(p, 'photo');
+}
 
 async function readAllMeta(items) {
   state.loading = true;
@@ -693,7 +763,7 @@ async function readAllMeta(items) {
     if (chunk.some(it => state.selected.has(it.id))) renderPanel();
   }
   state.loading = false;
-  setStatus(`${state.items.length} photo${state.items.length > 1 ? 's' : ''}`);
+  setStatus(countText());
   if (state.sort === 'date') renderGrid();
   renderPanel();
 }
@@ -738,6 +808,7 @@ async function waitMeta(it) { while (!it.meta && state.loading) await new Promis
 
 async function makeThumb(it) {
   const file = await fileOf(it);
+  if (isVideo(it)) { it.thumbUrl = await videoFrame(file, 320); it.thumbState = 2; return; }
   if (BROWSER_IMG.includes(it.ext)) {
     const bmp = await createImageBitmap(file, { resizeWidth: 320, resizeQuality: 'medium' });
     it.thumbUrl = await bitmapToUrl(bmp); it.thumbState = 2; return;
@@ -755,6 +826,41 @@ async function makeThumb(it) {
     it.thumbUrl = URL.createObjectURL(blob); it.thumbState = 2; return;
   }
   it.thumbState = 3;
+}
+
+// A frame of a video (about a third of the way in, at most 1 s), as a JPEG object URL. Fails when the
+// browser cannot decode the video (e.g. HEVC on a computer without the decoder): no thumbnail then.
+async function videoFrame(file, max) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  const wait = (ev, ms) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('délai dépassé')), ms);
+    v.addEventListener(ev, () => { clearTimeout(t); res(); }, { once: true });
+    v.addEventListener('error', () => { clearTimeout(t); rej(new Error('vidéo illisible')); }, { once: true });
+  });
+  try {
+    v.src = url;
+    await wait('loadeddata', 20000);
+    const at = Math.min(1, (v.duration || 0) / 3);
+    if (at > 0.05) { v.currentTime = at; await wait('seeked', 10000).catch(() => {}); }
+    if (!v.videoWidth) throw new Error('vidéo illisible');
+    const s = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(v.videoWidth * s)); c.height = Math.max(1, Math.round(v.videoHeight * s));
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('vidéo illisible');
+    return URL.createObjectURL(blob);
+  } finally {
+    v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url);
+  }
+}
+function fmtDuration(sec) {
+  if (!sec) return '';
+  sec = Math.round(sec);
+  const z = n => String(n).padStart(2, '0');
+  return sec >= 3600 ? `${Math.floor(sec / 3600)}:${z(Math.floor(sec / 60) % 60)}:${z(sec % 60)}` : `${Math.floor(sec / 60)}:${z(sec % 60)}`;
 }
 
 async function bitmapToUrl(bmp, orientation = 1) {
@@ -853,7 +959,7 @@ function renderGrid() {
   renderPickbar();
   if (!state.items.length) {
     grid.append(h('div', { class: 'empty' }, icon('photos', 'hero'),
-      h('div', { class: 'big' }, state.root ? 'Aucune photo prise en charge dans ce dossier.' : 'Ouvrez un dossier de photos pour commencer.'),
+      h('div', { class: 'big' }, state.root ? 'Aucune photo ni vidéo prise en charge dans ce dossier.' : 'Ouvrez un dossier de photos pour commencer.'),
       h('div', {}, 'Les fichiers restent sur votre appareil : rien n\'est envoyé sur Internet.'),
       state.shared ? null : h('button', { onclick: openFolder }, icon('folder'), 'Ouvrir un dossier')));
     return;
@@ -895,14 +1001,15 @@ function fillCard(card, it, plan = plannedNames()) {
   card.classList.toggle('sel', state.selected.has(it.id));
   card.classList.toggle('dirty', isDirty(it));
   const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' })
-    : h('div', { class: 'ph' }, it.thumbState === 3 ? 'Aperçu indisponible' : '…');
+    : h('div', { class: 'ph' }, it.thumbState === 3 ? (isVideo(it) ? 'Vidéo (aperçu indisponible)' : 'Aperçu indisponible') : '…');
   const newName = it.rename != null ? plan.get(it.id) : null;
   const tags = cur(it, 'tags') || [];
   card.append(
     h('div', { class: 'thumb' }, img,
       h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, state.selected.has(it.id) ? '✓' : ''),
       isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
-      cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null),
+      cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null,
+      isVideo(it) ? h('span', { class: 'vid', title: 'Vidéo' }, '▶' + (it.meta && it.meta.duration ? ' ' + fmtDuration(it.meta.duration) : '')) : null),
     h('div', { class: 'cap' },
       h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name),
       newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null,
@@ -982,25 +1089,29 @@ function renderPanel() {
     const it = items[0];
     const src = it.bigSrc || it.thumbUrl;
     pv.append(h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
-      src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…'),
+      it.bigSrc ? mediaEl(it, it.bigSrc) : src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…'),
       faceLayer(it))));
     const info = [it.rel ? it.rel + '/' + it.name : it.name];
     if (it.meta && it.meta.camera) info.push(it.meta.camera);
     if (it.meta && it.meta.width) info.push(`${it.meta.width} × ${it.meta.height}`);
+    if (it.meta && it.meta.duration) info.push(fmtDuration(it.meta.duration));
     const bigOn = state.view === 'big' && !isMobile();
     pv.append(h('div', { class: 'pactions' }, h('div', { class: 'pinfo' }, info.join(' · ')),
-      h('button', { class: 'ghost', title: 'Afficher la photo en grand à gauche, à la place des vignettes',
+      h('button', { class: 'ghost', title: isVideo(it) ? 'Afficher la vidéo en grand à gauche, à la place des vignettes' : 'Afficher la photo en grand à gauche, à la place des vignettes',
         onclick: () => { if (isMobile()) { setView('big'); setMobileTab(false); } else setView(bigOn ? 'grid' : 'big'); } },
         bigOn ? 'Vignettes' : 'Agrandir')));
     if (!it.bigSrc) loadBigPreview(it, pv);
   } else {
-    pv.append(h('div', { class: 'pinfo strong' }, `${items.length} photos sélectionnées`),
+    const nv = items.filter(isVideo).length;
+    pv.append(h('div', { class: 'pinfo strong' }, nv === items.length ? `${items.length} vidéos sélectionnées`
+      : nv ? `${items.length} fichiers sélectionnés (${items.length - nv} photo${items.length - nv > 1 ? 's' : ''}, ${nv} vidéo${nv > 1 ? 's' : ''})` : `${items.length} photos sélectionnées`),
       h('div', { class: 'small muted' }, 'Modification groupée : chaque changement ci-dessous s\'applique à toutes les photos sélectionnées. Les champs aux valeurs différentes ne sont remplacés que si vous les modifiez.'));
   }
   panel.append(pv);
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
-  panel.append(multi ? sectionPeopleMulti(items) : sectionPeople(items[0]));
+  const photos = items.filter(it => !isVideo(it));
+  if (photos.length) panel.append(multi ? sectionPeopleMulti(photos) : sectionPeople(photos[0]));
   panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionAuthor(items), sectionTags(items),
     sectionPlace(items), sectionRename(items));
   const sameSel = panel.dataset.sel === items.map(i => i.id).join(',');
@@ -1019,7 +1130,7 @@ function bigPreviewUrl(it) {
   if (!it.bigUrl) {
     it.bigUrl = (async () => {
       const file = await fileOf(it);
-      if (BROWSER_IMG.includes(it.ext)) return URL.createObjectURL(file);
+      if (BROWSER_IMG.includes(it.ext) || isVideo(it)) return URL.createObjectURL(file);
       if (['heic', 'heif', 'hif'].includes(it.ext)) return URL.createObjectURL(await heif.call({ file, maxSize: 1600 }));
       throw new Error('Aperçu indisponible');
     })();
@@ -1036,10 +1147,18 @@ async function loadBigPreview(it, pv) {
     if (state.view === 'big') queueViewer();
     if (token !== previewToken) return;
     const wrap = $('.fwrap', pv); if (!wrap) return;
-    const old = $('img, .ph', wrap);
-    const img = h('img', { src: url, alt: '' });
+    const old = $('img, video, .ph', wrap);
+    const img = mediaEl(it, url);
     if (old) old.replaceWith(img); else wrap.prepend(img);
   } catch (e) { /* keep the thumbnail */ }
+}
+
+// The large picture of an item: an image, or a playable video (thumbnail as poster).
+function mediaEl(it, src) {
+  if (!isVideo(it)) return h('img', { src, alt: '' });
+  const v = h('video', { src, controls: true, preload: 'metadata', playsinline: true, ...(it.thumbUrl ? { poster: it.thumbUrl } : {}) });
+  v.addEventListener('error', () => { if (!v.dataset.err) { v.dataset.err = 1; v.replaceWith(h('div', { class: 'ph' }, 'Ce navigateur ne peut pas lire cette vidéo (les métadonnées restent modifiables).')); } });
+  return v;
 }
 
 function section(title, ...kids) { return h('section', {}, h('h3', {}, title), ...kids); }
@@ -1126,6 +1245,7 @@ function setZone(select, z) {
 }
 function sectionZone(items) {
   const c = common(items, 'offset');
+  const utcOnly = items.filter(it => it.meta && it.meta.utcOnly && !('date' in it.edits) && !cur(it, 'offset')).length;
   const curTxt = c.same ? (c.value ? 'UTC' + c.value : 'aucun fuseau enregistré') : 'différents selon les photos';
   const zone = h('select', { class: 'grow' }, zoneOptions()); setZone(zone, lastZone);
   const src = h('select', { class: 'grow' }, zoneOptions()); setZone(src, lastSrcZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -1172,7 +1292,8 @@ function sectionZone(items) {
     h('label', { class: 'radio' }, conv, ' Garder le même instant et recalculer l\'heure locale dans ce fuseau'),
     srcRow,
     h('div', { class: 'row' }, h('button', { onclick: apply }, 'Appliquer le fuseau')),
-    h('div', { class: 'small muted' }, 'Le décalage tient compte de l\'heure d\'été à la date de chaque photo. Il est écrit dans les champs EXIF OffsetTime et dans toutes les dates XMP.'));
+    utcOnly ? h('div', { class: 'small multi' }, `${utcOnly > 1 ? `${utcOnly} vidéos n'ont` : 'Cette vidéo n\'a'} pas de fuseau : l'heure affichée est l'heure UTC du fichier convertie dans le fuseau de cet ordinateur (${LOCAL_ZONE.replace(/_/g, ' ')}). Si la vidéo a été tournée ailleurs, choisissez le fuseau du lieu avec « Garder le même instant ».`) : null,
+    h('div', { class: 'small muted' }, 'Le décalage tient compte de l\'heure d\'été à la date de chaque photo. Il est écrit dans les champs EXIF OffsetTime et dans toutes les dates XMP' + (items.some(isVideo) ? ' ; pour une vidéo, les dates QuickTime sont enregistrées en UTC et CreationDate avec le décalage.' : '.')));
 }
 
 // --- Title & caption
@@ -1558,6 +1679,7 @@ function setFaces(it, faces) {
 }
 
 function faceLayer(it) {
+  if (isVideo(it)) return null;
   const layer = h('div', { class: 'faces' + (faceUi.draw && faceUi.itemId === it.id ? ' draw' : '') });
   const o = dispOrient(it);
   (cur(it, 'faces') || []).forEach((f, i) => {
@@ -1774,6 +1896,8 @@ async function photoCanvas(it, max = Number(lsGet('pm.faceMax', '')) || 1280) {
 
 let faceBusy = false;
 async function detectFacesFor(items) {
+  items = items.filter(it => !isVideo(it));
+  if (!items.length) return;
   if (faceBusy) return toast('Une analyse est déjà en cours.');
   faceBusy = true;
   let found = 0, done = 0;
@@ -1809,7 +1933,7 @@ async function detectFacesFor(items) {
     toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
   } finally {
     faceBusy = false;
-    setStatus(`${state.items.length} photos`);
+    setStatus(countText());
     afterEdit(items);
   }
   if (done) toast(found ? `${found} nouveau(x) visage(s) trouvé(s). Donnez-leur un nom (ou confirmez les propositions).` : 'Aucun nouveau visage trouvé.');
@@ -1848,7 +1972,7 @@ async function learnFromFolder() {
     }
   } catch (e) {
     toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
-  } finally { faceBusy = false; setStatus(`${state.items.length} photos`); }
+  } finally { faceBusy = false; setStatus(countText()); }
   toast(`${learned} visage(s) appris sur ${items.length} photo(s). Les prochaines détections proposeront ces noms.`, 'ok');
   renderPanel();
 }
@@ -1880,6 +2004,8 @@ async function writeFile(handle, data) {
   try { await w.write(data); await w.close(); }
   catch (e) { try { await w.abort(); } catch {} throw e; }
 }
+
+const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' : 'photo(s) enregistrée(s)';
 
 async function saveAll() {
   const items = state.items.filter(isDirty);
@@ -1938,10 +2064,10 @@ async function saveAll() {
   if (saved.length) await readAllMeta(saved);
   renderGrid(); renderPanel(); updateSaveButton();
   if (errors.length) {
-    toast(`${ok} photo(s) enregistrée(s), ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
+    toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
     console.warn(errors);
-  } else toast(`${ok} photo(s) enregistrée(s)${backup ? ` (originaux copiés dans « ${BACKUP_DIR} »)` : ''}.`, 'ok');
-  setStatus(`${state.items.length} photos`);
+  } else toast(`${ok} ${savedWord(items)}${backup ? ` (originaux copiés dans « ${BACKUP_DIR} »)` : ''}.`, 'ok');
+  setStatus(countText());
 }
 
 function revertAll() {
@@ -2007,7 +2133,7 @@ function renderViewer() {
   const multi = state.selected.size > 1;
   const list = multi ? visibleItems().filter(x => state.selected.has(x.id)) : visibleItems();
   const idx = it ? list.findIndex(x => x.id === it.id) : -1;
-  const oldImg = $('.stage .fwrap img', v);
+  const oldImg = $('.stage .fwrap img, .stage .fwrap video', v);
   v.textContent = '';
   v.append(h('div', { class: 'vbar' },
     h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, icon('grid'), 'Vignettes'),
@@ -2019,9 +2145,9 @@ function renderViewer() {
   const src = it.bigSrc || it.thumbUrl;
   let img = null;
   if (src) {
-    // Re-use the element when the picture is the same, so a re-render does not flicker.
-    img = oldImg && oldImg.getAttribute('src') === src ? oldImg : h('img', { src, alt: '' });
-    img.onload = fitViewer;
+    // Re-use the element when the picture is the same, so a re-render does not flicker (nor stop a video).
+    img = oldImg && oldImg.getAttribute('src') === src ? oldImg : it.bigSrc ? mediaEl(it, src) : h('img', { src, alt: '' });
+    img.onload = fitViewer; img.onloadedmetadata = fitViewer;
   }
   stage.append(h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)),
     h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
@@ -2043,14 +2169,15 @@ function renderViewer() {
 
 // Size the image (and the face layer over it) to fit the stage, keeping its proportions.
 function fitViewer() {
-  const stage = $('#viewer .stage'), img = $('#viewer .stage .fwrap img');
-  if (!stage || !img || !img.naturalWidth) return;
+  const stage = $('#viewer .stage'), img = $('#viewer .stage .fwrap img, #viewer .stage .fwrap video');
+  const nw = img && (img.naturalWidth || img.videoWidth), nh = img && (img.naturalHeight || img.videoHeight);
+  if (!stage || !img || !nw) return;
   const pad = isMobile() ? 4 : 16;
   const W = stage.clientWidth - pad * 2, H = stage.clientHeight - pad * 2;
   if (W <= 0 || H <= 0) return;
-  const s = Math.min(W / img.naturalWidth, H / img.naturalHeight);
-  img.style.width = Math.max(1, Math.floor(img.naturalWidth * s)) + 'px';
-  img.style.height = Math.max(1, Math.floor(img.naturalHeight * s)) + 'px';
+  const s = Math.min(W / nw, H / nh);
+  img.style.width = Math.max(1, Math.floor(nw * s)) + 'px';
+  img.style.height = Math.max(1, Math.floor(nh * s)) + 'px';
 }
 
 function viewerStep(d) {

@@ -77,6 +77,46 @@ for (const [name, data] of files) {
   console.log(`ok  ${name}`);
 }
 
+// Videos (MP4/MOV): the fields the page writes in videos (XMP, QuickTime UTC dates, Keys, ItemList, GPS).
+// Uses the fixtures made by tests/e2e/make_fixtures.py when they exist (needs ffmpeg).
+{
+  const fsx = await import('node:fs');
+  const VIDEO_ARGS = [
+    ...['CreateDate', 'ModifyDate', 'TrackCreateDate', 'TrackModifyDate', 'MediaCreateDate', 'MediaModifyDate']
+      .map(t => `-QuickTime:${t}=2026:12:01 15:20:30`),
+    '-Keys:CreationDate=2026:12:01 10:20:30-05:00', '-XMP-exif:DateTimeOriginal=2026:12:01 10:20:30-05:00',
+    '-XMP-xmp:CreateDate=2026:12:01 10:20:30-05:00',
+    '-XMP-digiKam:TagsList=Lieux/États-Unis/Washington', '-XMP-lr:HierarchicalSubject=Lieux|États-Unis|Washington',
+    '-XMP-dc:Subject=Lieux/États-Unis/Washington',
+    '-XMP-dc:Title=Réunion, été', '-ItemList:Title=Réunion, été',
+    '-XMP-dc:Creator=Yann Blanché', '-XMP-tiff:Artist=Yann Blanché', '-ItemList:Artist=Yann Blanché',
+    '-UserData:GPSCoordinates=38.8951, -77.0364', '-Keys:GPSCoordinates=38.8951, -77.0364',
+    '-XMP-exif:GPSLatitude=38.8951', '-XMP-exif:GPSLongitude=-77.0364',
+  ];
+  const VREAD = ['-a', '-QuickTime:CreateDate', '-Track1:TrackCreateDate', '-Track2:MediaCreateDate', '-Keys:CreationDate',
+    '-XMP-exif:DateTimeOriginal', '-XMP-digiKam:TagsList', '-XMP-dc:Title', '-ItemList:Title', '-XMP-dc:Creator',
+    '-ItemList:Artist', '-UserData:GPSCoordinates', '-Keys:GPSCoordinates', '-XMP-exif:GPSLatitude', '-QuickTime:Duration'];
+  for (const name of ['VID_0001.mp4', 'IMG_0005.mov']) {
+    const path = new URL(`./fixtures/${name}`, import.meta.url);
+    if (!fsx.existsSync(path)) { console.log(`skip ${name} (run tests/e2e/make_fixtures.py with ffmpeg)`); continue; }
+    const m = await writeRead(name, new Uint8Array(fsx.readFileSync(path)), VIDEO_ARGS, VREAD);
+    assert.equal(m['QuickTime:CreateDate'], '2026:12:01 15:20:30');
+    assert.equal(m['Track1:TrackCreateDate'], '2026:12:01 15:20:30');
+    assert.equal(m['Track2:MediaCreateDate'], '2026:12:01 15:20:30');
+    assert.equal(m['Keys:CreationDate'], '2026:12:01 10:20:30-05:00');
+    assert.equal(m['XMP-exif:DateTimeOriginal'], '2026:12:01 10:20:30-05:00');
+    assert.deepEqual([m['XMP-digiKam:TagsList']].flat(), ['Lieux/États-Unis/Washington']);
+    assert.equal(m['XMP-dc:Title'], 'Réunion, été');
+    assert.equal(m['ItemList:Title'], 'Réunion, été');
+    assert.deepEqual([m['XMP-dc:Creator']].flat(), ['Yann Blanché']);
+    assert.equal(m['ItemList:Artist'], 'Yann Blanché');
+    assert.equal(m['UserData:GPSCoordinates'], '38.8951 -77.0364');
+    assert.ok(Math.abs(m['XMP-exif:GPSLatitude'] - 38.8951) < 1e-6);
+    assert.ok(m['QuickTime:Duration'] > 2.9);
+    console.log(`ok  ${name}`);
+  }
+}
+
 // Offline geolocation database
 const geo = await run(['-json', '-n', '-api', 'geolocation=38.9,-77.03', '-Geolocation*', '/g.jpg'], [{ path: '/g.jpg', data: b64(JPEG_B64) }]);
 const g = JSON.parse(geo.stdout)[0];

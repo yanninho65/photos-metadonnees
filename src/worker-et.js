@@ -51,6 +51,11 @@ export const READ_TAGS = [
   '-IPTC:Country-PrimaryLocationName', '-IPTC:Country-PrimaryLocationCode',
   '-XMP-mwg-rs:RegionInfo', '-XMP-MP:RegionInfoMP',
   '-IFD1:ThumbnailImage',
+  // Videos (MP4/MOV): QuickTime header (UTC), Apple Keys, Android/QuickTime user data, iTunes-style item list
+  '-QuickTime:CreateDate', '-QuickTime:Duration', '-QuickTime:ImageWidth', '-QuickTime:ImageHeight',
+  '-Keys:CreationDate', '-Keys:GPSCoordinates', '-Keys:Make', '-Keys:Model',
+  '-UserData:GPSCoordinates', '-UserData:Title', '-ItemList:GPSCoordinates',
+  '-ItemList:Title', '-ItemList:Comment', '-ItemList:Description', '-ItemList:Artist', '-ItemList:Copyright',
 ];
 
 async function readBatch(files) {
@@ -151,7 +156,10 @@ self.onmessage = (ev) => {
         self.postMessage({ id: msg.id, ok: true, result: await geoSearch(msg.query) });
       }
     } catch (e) {
-      self.postMessage({ id: msg.id, ok: false, error: String(e && e.message || e) });
+      let error = String(e && e.message || e);
+      if (/allocation failed|out of memory|invalid (typed )?array length/i.test(error))
+        error = 'fichier trop volumineux pour la mémoire du navigateur';
+      self.postMessage({ id: msg.id, ok: false, error });
     }
   });
 };

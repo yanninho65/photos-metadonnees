@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { zeroperlPatch } from './scripts/zeroperl-patch.mjs';
 
 const pkgFile = (spec) => fileURLToPath(import.meta.resolve(spec));
 const nm = (rel) => join(dirname(fileURLToPath(import.meta.url)), 'node_modules', rel);
@@ -16,7 +17,7 @@ const common = {
 };
 
 const [et, heif, app] = await Promise.all([
-  build({ ...common, entryPoints: ['src/worker-et.js'] }),
+  build({ ...common, entryPoints: ['src/worker-et.js'], plugins: [zeroperlPatch] }),
   build({ ...common, entryPoints: ['src/worker-heif.js'], define: { 'process.env.NODE_ENV': '"production"' } }),
   build({ ...common, entryPoints: ['src/app.js'] }),
 ]);
