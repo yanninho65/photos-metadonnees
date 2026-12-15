@@ -696,7 +696,7 @@ async function saveShared(items) {
   let ok = 0; const errors = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}`);
+    setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}${await sizeNote(it)}`);
     try {
       const file = await fileOf(it);
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
@@ -2002,6 +2002,11 @@ async function writeFile(handle, data) {
   catch (e) { try { await w.abort(); } catch {} throw e; }
 }
 
+// " (98 Mo, vidéo)" for a large video, so a longer save is expected.
+async function sizeNote(it) {
+  if (!isVideo(it)) return '';
+  try { const mb = (await fileOf(it)).size / 1048576; return mb >= 20 ? ` (${Math.round(mb)} Mo, vidéo)` : ''; } catch { return ''; }
+}
 const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' : 'photo(s) enregistrée(s)';
 
 async function saveAll() {
@@ -2014,7 +2019,7 @@ async function saveAll() {
   let ok = 0; const errors = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}`);
+    setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}${await sizeNote(it)}`);
     try {
       const file = await it.fileHandle.getFile();
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
