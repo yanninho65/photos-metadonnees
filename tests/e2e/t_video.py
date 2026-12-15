@@ -17,7 +17,7 @@ const res = {};
 for (const f of process.argv.slice(2)) {
   const ext = f.split('.').pop();
   const r = await run(['-json', '-a', '-G1', '-n', '-QuickTime:CreateDate', '-Track1:TrackCreateDate', '-Keys:CreationDate',
-    '-XMP-exif:DateTimeOriginal', '-XMP-microsoft:LastKeywordXMP', '-XMP-dc:Title', '-ItemList:Title', '-XMP-dc:Creator',
+    '-XMP-exif:DateTimeOriginal', '-XMP-digiKam:TagsList', '-XMP-dc:Title', '-ItemList:Title', '-XMP-dc:Creator',
     '-ItemList:Artist', '-UserData:GPSCoordinates', '-XMP-exif:GPSLatitude', '/c.' + ext],
     [{ path: '/c.' + ext, data: new Uint8Array(readFileSync(f)) }]);
   res[f.split('/').pop()] = JSON.parse(r.stdout)[0];
@@ -108,7 +108,7 @@ async def main():
         assert mov['QuickTime:CreateDate'] == '2026:07:14 20:30:00' and mov['Keys:CreationDate'] == '2026:07:14 15:30:00-05:00'
         for f in (mp4, mov):
             assert f['XMP-dc:Title'] == 'Réunion, été' and f['ItemList:Title'] == 'Réunion, été'
-            assert [f['XMP-microsoft:LastKeywordXMP']] == ['Lieux/États-Unis/Washington'] or f['XMP-microsoft:LastKeywordXMP'] == ['Lieux/États-Unis/Washington']
+            assert [f['XMP-digiKam:TagsList']] == ['Lieux/États-Unis/Washington'] or f['XMP-digiKam:TagsList'] == ['Lieux/États-Unis/Washington']
             assert f['ItemList:Artist'] == 'Yann Blanché' and f['UserData:GPSCoordinates'] == '38.8951 -77.0364'
         # Large view plays the video
         await pg.click('.card:has-text("IMG_0005.mov")')

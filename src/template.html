@@ -148,6 +148,11 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .muted { color: var(--muted); }
 .mono { font-family: Consolas, "Cascadia Mono", "Roboto Mono", monospace; }
 .multi { color: var(--dirty); font-size: 12px; }
+.stars { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-top: 4px; }
+.stars button.star { background: transparent; color: var(--accent); padding: 0; width: 38px; height: 38px; min-height: 0;
+  font-size: 26px; line-height: 1; font-weight: 400; }
+.stars button.star:not(.on) { color: var(--muted, var(--ink)); opacity: .6; }
+.stars .multi { margin-left: 8px; }
 .warn { background: var(--warn-bg); color: var(--warn-ink); padding: 10px 14px; border-radius: 16px; font-size: 13px; margin: 0 0 12px; }
 .hint { color: var(--muted); padding: 30px 18px !important; text-align: center; }
 .hint p:first-child { color: var(--ink); font-size: 17px; font-weight: 600; }

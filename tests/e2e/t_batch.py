@@ -42,6 +42,9 @@ async def main():
         # Keyword
         await pg.fill(f'{sec("Mots-clés")} input', 'Événements/Noël')
         await pg.press(f'{sec("Mots-clés")} input', 'Enter')
+        # Rating: 4 stars for all
+        await pg.click(f'{sec("Titre et légende")} button.star >> nth=3')
+        assert await pg.evaluate("__photoMeta.state.items.every(i => i.edits.rating === 4)")
         # Same time for all, keep each day (IMG_0002 has no date -> skipped)
         await pg.eval_on_selector(f'{sec("Date et heure de prise de vue")} input[type=datetime-local]', "e => { e.value = '2000-01-01T08:15:00'; }")
         await pg.select_option(f'{sec("Date et heure de prise de vue")} select >> nth=0', 'time')
@@ -70,9 +73,12 @@ async def main():
             assert m['XMP-dc:Creator'] == ['Yann Blanché', 'Marine'], m
             assert m['IFD0:Artist'] == 'Yann Blanché; Marine'
             assert m['IFD0:XPAuthor'] == 'Yann Blanché; Marine'
-            assert 'Événements/Noël' in m['XMP-microsoft:LastKeywordXMP'], m
-            assert 'Événements/Noël' in m['XMP-dc:Subject'] and 'Événements|Noël' in m['XMP-lr:HierarchicalSubject']
-            assert 'XMP-digiKam:TagsList' not in m and 'IPTC:Keywords' not in m
+            assert 'Événements/Noël' in m['XMP-digiKam:TagsList'], m
+            assert 'Noël' in m['XMP-dc:Subject'] and 'Événements/Noël' not in m['XMP-dc:Subject']
+            assert 'Événements|Noël' in m['XMP-lr:HierarchicalSubject']
+            assert 'XMP-microsoft:LastKeywordXMP' not in m
+            assert m['XMP-xmp:Rating'] == 4 and m['XMP-microsoft:RatingPercent'] == 75 and m['IFD0:Rating'] == 4, m
+        assert 'Noël' in [raw['PHOTO_0003.jpg']['IPTC:Keywords']] or 'Noël' in raw['PHOTO_0003.jpg']['IPTC:Keywords']
         for n in ['IMG_0001.heic', 'PHOTO_0003.jpg']:
             m = raw[n]
             assert m['ExifIFD:DateTimeOriginal'] == '2026:12:01 09:15:00', m['ExifIFD:DateTimeOriginal']

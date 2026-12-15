@@ -25,7 +25,11 @@ if (!existsSync(join(dir, 'exiftool'))) {
 // Perl stops reading a file at __END__; what follows is documentation (POD), not needed here.
 const stripPod = (text) => { const i = text.search(/^__END__\r?$/m); return i < 0 ? text : text.slice(0, i); };
 
-const script = stripPod(readFileSync(join(dir, 'exiftool'), 'utf8'));
+// WASI has no signals: setting $SIG{INT} / $SIG{CONT} only prints "No such signal" on every run.
+const SIGNALS = /^\$SIG\{(INT|CONT)\}\s*=.*$/gm;
+let script = stripPod(readFileSync(join(dir, 'exiftool'), 'utf8'));
+if ((script.match(SIGNALS) || []).length !== 2) throw new Error('exiftool script: signal handlers not found, update scripts/fetch-exiftool.mjs');
+script = script.replace(SIGNALS, '# $&  (removed: no signals in WebAssembly)');
 const found = /my \$version = '([\d.]+)'/.exec(script)?.[1];
 if (found !== ver) throw new Error(`exiftool script reports version ${found}, expected ${ver}`);
 writeFileSync('.cache/exiftool_script.js', 'export default ' + JSON.stringify(script) + ';\n');

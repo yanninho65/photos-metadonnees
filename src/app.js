@@ -98,7 +98,7 @@ const state = {
 };
 let nextId = 1;
 
-const FIELDS = ['date', 'offset', 'title', 'desc', 'author', 'rights', 'tags', 'gps', 'place', 'faces'];
+const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces'];
 function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
 function isDirty(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
 function dirtyCount() { return state.items.filter(isDirty).length; }
@@ -167,18 +167,31 @@ function parseMeta(o) {
   m.offset = normOffset(first(o, ['ExifIFD:OffsetTimeOriginal', 'ExifIFD:OffsetTime', 'ExifIFD:OffsetTimeDigitized']))
     || (d && d.offset) || (video && m.utcOnly ? '' : xmpOff) || '';
 
-  // Keywords, title, caption: digiKam set up for Windows compatibility (userbase.kde.org,
-  // "Setup of digiKam for Windows compatibility"), fields read in its priority order.
-  let tags = arr(o['XMP-microsoft:LastKeywordXMP']);
-  if (!tags.length) tags = arr(o['XMP-dc:Subject']);
+  const splitNames = (v) => arr(v).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean);
+  // Keywords, title, caption, rating: Metadata Working Group guidelines (the fields every program reads),
+  // plus digiKam's TagsList and Lightroom's hierarchicalSubject for the hierarchy. Full paths first.
+  let tags = arr(o['XMP-digiKam:TagsList']);
   if (!tags.length) tags = arr(o['XMP-lr:HierarchicalSubject']).map(t => t.split('|').join('/'));
+  if (!tags.length) tags = arr(o['XMP-microsoft:LastKeywordXMP']);
+  if (!tags.length) tags = arr(o['XMP-dc:Subject']);
+  if (!tags.length) tags = arr(o['IPTC:Keywords']);
+  if (!tags.length) tags = splitNames(o['IFD0:XPKeywords']);
   m.tags = [...new Set(tags)];
 
-  m.title = first(o, ['XMP-dc:Title', 'ItemList:Title', 'UserData:Title']);
-  m.desc = first(o, ['IFD0:ImageDescription', 'XMP-dc:Description', 'ItemList:Comment', 'ItemList:Description']);
+  m.title = first(o, ['XMP-dc:Title', 'IPTC:ObjectName', 'IFD0:XPTitle', 'XMP-acdsee:Caption', 'ItemList:Title', 'UserData:Title']);
+  m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ItemList:Comment', 'ItemList:Description']);
+  // Older copies of the caption (written by earlier versions of this page or by other programs) are
+  // cleared when the caption changes, but only when they hold that same text.
+  m.descCopies = ['ExifIFD:UserComment', 'IFD0:XPComment', 'XMP-exif:UserComment', 'XMP-tiff:ImageDescription', 'XMP-acdsee:Notes']
+    .filter(k => m.desc && str(o[k]) === m.desc);
+
+  // Rating 0-5 (0: none). MicrosoftPhoto and EXIF RatingPercent use 1/25/50/75/99.
+  const pct = (v) => { const n = Number(v); return n > 0 ? Math.min(5, Math.max(1, Math.round(n / 25) + 1)) : 0; };
+  const r = [o['XMP-xmp:Rating'], o['IFD0:Rating']].map(Number).find(n => Number.isFinite(n) && n !== 0);
+  m.rating = r != null ? Math.max(0, Math.min(5, Math.round(r)))
+    : pct(o['XMP-microsoft:RatingPercent'] ?? o['IFD0:RatingPercent']);
 
   // Author(s) and copyright (digiKam: dc:creator / Exif Artist / IPTC By-line; dc:rights / Exif Copyright / IPTC CopyrightNotice)
-  const splitNames = (v) => arr(v).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean);
   let authors = arr(o['XMP-dc:Creator']);
   if (!authors.length) authors = splitNames(o['IFD0:Artist']);
   if (!authors.length) authors = arr(o['IPTC:By-line']);
@@ -303,12 +316,20 @@ function buildArgs(item) {
 
   if ('tags' in e) {
     const tags = cur(item, 'tags') || [];
-    // Full path with "/" (Windows, digiKam); Lightroom's hierarchicalSubject keeps its own "|" separator.
+    // Hierarchy: digiKam TagsList ("/") and Lightroom hierarchicalSubject ("|"). Flat keywords (MWG):
+    // the last level of each keyword in dc:subject and IPTC Keywords, read by every other program.
+    const leaves = [...new Set(tags.map(t => t.split('/').pop()))];
     const lists = {
-      'XMP-microsoft:LastKeywordXMP': tags,
-      'XMP-dc:Subject': tags,
+      'XMP-digiKam:TagsList': tags,
       'XMP-lr:HierarchicalSubject': tags.map(t => t.split('/').join('|')),
+      'XMP-dc:Subject': leaves,
     };
+    if (iptc) lists['IPTC:Keywords'] = [...new Set(leaves.map(t => t.slice(0, 64)))];
+    // Older keyword fields (Windows Live Photo Gallery, Windows Explorer, ACDSee, MediaPro) are emptied,
+    // so that no program shows a keyword that was removed.
+    for (const t of ['XMP-microsoft:LastKeywordXMP', 'XMP-microsoft:LastKeywordIPTC', 'XMP-acdsee:Categories', 'XMP-mediapro:CatalogSets'])
+      lists[t] = [];
+    if (!video) lists['EXIF:XPKeywords'] = [];
     for (const [tag, vals] of Object.entries(lists)) {
       if (!vals.length) set(tag, ''); else vals.forEach(v => set(tag, v));
     }
@@ -317,13 +338,27 @@ function buildArgs(item) {
   if ('title' in e) {
     const v = cur(item, 'title') || '';
     set('XMP-dc:Title', v);
+    if (iptc) set('IPTC:ObjectName', v.slice(0, 64));
     if (video) set('ItemList:Title', v);
+    // Windows Explorer reads XPTitle before dc:title; ACDSee's caption was written by earlier versions.
+    else set('EXIF:XPTitle', '');
+    set('XMP-acdsee:Caption', '');
   }
 
   if ('desc' in e) {
     const v = cur(item, 'desc') || '';
-    if (video) set('ItemList:Comment', v); else set('EXIF:ImageDescription', v);
     set('XMP-dc:Description', v);
+    if (video) set('ItemList:Comment', v); else set('EXIF:ImageDescription', v);
+    if (iptc) set('IPTC:Caption-Abstract', v.slice(0, 2000));
+    const tagOf = { 'ExifIFD:UserComment': 'EXIF:UserComment', 'IFD0:XPComment': 'EXIF:XPComment' };
+    for (const k of item.meta?.descCopies || []) if (!(video && tagOf[k])) set(tagOf[k] || k, '');
+  }
+
+  if ('rating' in e) {
+    const n = cur(item, 'rating') || 0;
+    const pc = n ? [0, 1, 25, 50, 75, 99][n] : '';
+    set('XMP-xmp:Rating', n || ''); set('XMP-microsoft:RatingPercent', pc);
+    if (!video) { set('EXIF:Rating', n || ''); set('EXIF:RatingPercent', pc); }
   }
 
   if ('author' in e) {
@@ -1301,7 +1336,18 @@ function sectionText(items) {
   desc.value = cd.same ? (cd.value || '') : '';
   title.addEventListener('change', () => { for (const it of items) setEdit(it, 'title', title.value.trim()); afterEdit(items); });
   desc.addEventListener('change', () => { for (const it of items) setEdit(it, 'desc', desc.value.trim()); afterEdit(items); });
-  return section('Titre et légende', h('label', { class: 'fl' }, 'Titre', title), h('label', { class: 'fl' }, 'Légende', desc));
+  return section('Titre et légende', h('label', { class: 'fl' }, 'Titre', title), h('label', { class: 'fl' }, 'Légende', desc),
+    ratingRow(items));
+}
+
+// Rating: 1 to 5 stars; touching the current rating again removes it.
+function ratingRow(items) {
+  const c = common(items, 'rating'), n = c.same ? (c.value || 0) : 0;
+  const pick = (k) => { const v = c.same && n === k ? 0 : k; for (const it of items) setEdit(it, 'rating', v); afterEdit(items); };
+  const stars = [1, 2, 3, 4, 5].map(k => h('button', { type: 'button', class: 'star' + (k <= n ? ' on' : ''),
+    title: k + (k > 1 ? ' étoiles' : ' étoile'), 'aria-label': k + (k > 1 ? ' étoiles' : ' étoile'), onclick: () => pick(k) }, k <= n ? '★' : '☆'));
+  const clear = n || !c.same ? h('button', { type: 'button', class: 'text', onclick: () => { for (const it of items) setEdit(it, 'rating', 0); afterEdit(items); } }, 'Effacer') : null;
+  return h('div', { class: 'fl' }, 'Note', h('div', { class: 'stars' }, ...stars, clear, multiNote(c)));
 }
 
 // --- Author & copyright
@@ -1367,7 +1413,7 @@ function sectionTags(items) {
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', chips, h('div', { class: 'row' }, input, h('button', { onclick: add }, 'Ajouter')), dl,
-    h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Écrits comme digiKam réglé pour Windows : LastKeywordXMP et dc:subject (chemin complet), plus lr:hierarchicalSubject pour Lightroom.'));
+    h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Hiérarchie dans TagsList (digiKam) et lr:hierarchicalSubject (Lightroom) ; dernier niveau dans dc:subject et IPTC Keywords (tous les logiciels).'));
   sec.classList.add('tags');
   return sec;
 }
