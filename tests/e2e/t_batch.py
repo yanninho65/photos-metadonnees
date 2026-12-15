@@ -70,7 +70,9 @@ async def main():
             assert m['XMP-dc:Creator'] == ['Yann Blanché', 'Marine'], m
             assert m['IFD0:Artist'] == 'Yann Blanché; Marine'
             assert m['IFD0:XPAuthor'] == 'Yann Blanché; Marine'
-            assert 'Événements/Noël' in m['XMP-digiKam:TagsList']
+            assert 'Événements/Noël' in m['XMP-microsoft:LastKeywordXMP'], m
+            assert 'Événements/Noël' in m['XMP-dc:Subject'] and 'Événements|Noël' in m['XMP-lr:HierarchicalSubject']
+            assert 'XMP-digiKam:TagsList' not in m and 'IPTC:Keywords' not in m
         for n in ['IMG_0001.heic', 'PHOTO_0003.jpg']:
             m = raw[n]
             assert m['ExifIFD:DateTimeOriginal'] == '2026:12:01 09:15:00', m['ExifIFD:DateTimeOriginal']

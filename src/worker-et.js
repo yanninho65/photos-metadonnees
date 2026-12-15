@@ -19,12 +19,13 @@ function b64ToBytes(b64) {
   return out;
 }
 
-async function ensure(gz) {
+const gunzip = (gz) => new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+
+async function ensure(gz, libGz) {
   if (!ready) {
     ready = (async () => {
-      const stream = new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'));
-      const wasm = await new Response(stream).arrayBuffer();
-      await init(async () => new Response(wasm.slice(0), { headers: { 'Content-Type': 'application/wasm' } }));
+      const [wasm, lib] = await Promise.all([gunzip(gz), gunzip(libGz)]);
+      await init(async () => new Response(wasm.slice(0), { headers: { 'Content-Type': 'application/wasm' } }), new Uint8Array(lib));
     })();
   }
   return ready;
@@ -36,10 +37,8 @@ export const READ_TAGS = [
   '-EXIF:OffsetTimeOriginal', '-EXIF:OffsetTime', '-EXIF:OffsetTimeDigitized',
   '-XMP-exif:DateTimeOriginal', '-XMP-photoshop:DateCreated', '-XMP-xmp:CreateDate',
   '-IPTC:DateCreated', '-IPTC:TimeCreated',
-  '-XMP-digiKam:TagsList', '-XMP-lr:HierarchicalSubject', '-XMP-dc:Subject', '-IPTC:Keywords',
-  '-XMP-microsoft:LastKeywordXMP',
-  '-XMP-dc:Title', '-XMP-acdsee:Caption', '-IPTC:ObjectName', '-EXIF:XPTitle',
-  '-XMP-dc:Description', '-EXIF:ImageDescription', '-IPTC:Caption-Abstract', '-EXIF:UserComment',
+  '-XMP-microsoft:LastKeywordXMP', '-XMP-dc:Subject', '-XMP-lr:HierarchicalSubject',
+  '-XMP-dc:Title', '-EXIF:ImageDescription', '-XMP-dc:Description',
   '-XMP-dc:Creator', '-EXIF:Artist', '-IPTC:By-line', '-XMP-tiff:Artist', '-EXIF:XPAuthor',
   '-XMP-dc:Rights', '-EXIF:Copyright', '-IPTC:CopyrightNotice',
   '-GPS:GPSLatitude', '-GPS:GPSLatitudeRef', '-GPS:GPSLongitude', '-GPS:GPSLongitudeRef',
@@ -142,7 +141,7 @@ self.onmessage = (ev) => {
   const msg = ev.data;
   chain = chain.then(async () => {
     try {
-      if (msg.type === 'init') { await ensure(msg.gz); self.postMessage({ id: msg.id, ok: true }); return; }
+      if (msg.type === 'init') { await ensure(msg.gz, msg.lib); self.postMessage({ id: msg.id, ok: true }); return; }
       await ready;
       if (msg.type === 'read') {
         const res = await readBatch(msg.files);

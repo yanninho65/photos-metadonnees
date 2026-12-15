@@ -5,13 +5,15 @@
   "description": "Single-file HTML photo metadata editor (digiKam-compatible fields), powered by ExifTool compiled to WebAssembly.",
   "type": "module",
   "scripts": {
-    "prebuild": "node scripts/extract-exiftool.mjs",
+    "prebuild": "node scripts/fetch-exiftool.mjs",
     "build": "node build.mjs",
     "test": "node tests/library.test.mjs && node tests/exiftool.test.mjs"
   },
+  "config": {
+    "exiftool": "13.68"
+  },
   "dependencies": {
     "@6over3/zeroperl-ts": "1.0.10",
-    "@uswriting/exiftool": "1.0.9",
     "@vladmandic/face-api": "1.7.15",
     "leaflet": "1.9.4",
     "libheif-js": "1.23.7"

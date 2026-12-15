@@ -6,16 +6,27 @@ let perl = null, fs = null;
 const out = [], err = [];
 const dec = new TextDecoder();
 
-export async function init(fetchFn) {
+// lib: the unpacked .cache/exiftool_lib.gz (see scripts/fetch-exiftool.mjs). Its files go under
+// /lib, which the exiftool script puts first in @INC, ahead of the older copy inside zeroperl.wasm.
+export async function init(fetchFn, lib) {
   if (perl) return;
   fs = new MemoryFileSystem({ '/': '' });
   fs.addFile('/exiftool', EXIFTOOL);
+  for (const [path, data] of unpackLib(lib)) fs.addFile('/lib/' + path, data);
   perl = await ZeroPerl.create({
     fileSystem: fs,
     stdout: d => out.push(typeof d === 'string' ? d : dec.decode(d)),
     stderr: d => err.push(typeof d === 'string' ? d : dec.decode(d)),
     fetch: fetchFn,
   });
+}
+
+export function unpackLib(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const n = b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24);
+  const index = JSON.parse(dec.decode(b.subarray(4, 4 + n)));
+  let at = 4 + n;
+  return index.map(([path, size]) => { const data = b.subarray(at, at + size); at += size; return [path, data]; });
 }
 
 // files: [{path, data(Blob|Uint8Array)}]; outputs: paths to collect after the run

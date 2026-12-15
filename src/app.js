@@ -49,7 +49,8 @@ function startEngines() {
   et = new WorkerClient(makeWorker('worker-et'));
   heif = new WorkerClient(makeWorker('worker-heif'));
   const gz = b64ToBytes(document.getElementById('wasm-perl').textContent);
-  etReady = et.call({ type: 'init', gz }, [gz.buffer]);
+  const lib = b64ToBytes(document.getElementById('exiftool-lib').textContent);
+  etReady = et.call({ type: 'init', gz, lib }, [gz.buffer, lib.buffer]);
   return etReady;
 }
 
@@ -166,16 +167,15 @@ function parseMeta(o) {
   m.offset = normOffset(first(o, ['ExifIFD:OffsetTimeOriginal', 'ExifIFD:OffsetTime', 'ExifIFD:OffsetTimeDigitized']))
     || (d && d.offset) || (video && m.utcOnly ? '' : xmpOff) || '';
 
-  // Keywords
-  let tags = arr(o['XMP-digiKam:TagsList']);
-  if (!tags.length) tags = arr(o['XMP-lr:HierarchicalSubject']).map(t => t.split('|').join('/'));
+  // Keywords, title, caption: digiKam set up for Windows compatibility (userbase.kde.org,
+  // "Setup of digiKam for Windows compatibility"), fields read in its priority order.
+  let tags = arr(o['XMP-microsoft:LastKeywordXMP']);
   if (!tags.length) tags = arr(o['XMP-dc:Subject']);
-  if (!tags.length) tags = arr(o['IPTC:Keywords']);
-  if (!tags.length) tags = arr(o['XMP-microsoft:LastKeywordXMP']);
+  if (!tags.length) tags = arr(o['XMP-lr:HierarchicalSubject']).map(t => t.split('|').join('/'));
   m.tags = [...new Set(tags)];
 
-  m.title = first(o, ['XMP-dc:Title', 'XMP-acdsee:Caption', 'IPTC:ObjectName', 'IFD0:XPTitle', 'ItemList:Title', 'UserData:Title']);
-  m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ExifIFD:UserComment', 'ItemList:Comment', 'ItemList:Description']);
+  m.title = first(o, ['XMP-dc:Title', 'ItemList:Title', 'UserData:Title']);
+  m.desc = first(o, ['IFD0:ImageDescription', 'XMP-dc:Description', 'ItemList:Comment', 'ItemList:Description']);
 
   // Author(s) and copyright (digiKam: dc:creator / Exif Artist / IPTC By-line; dc:rights / Exif Copyright / IPTC CopyrightNotice)
   const splitNames = (v) => arr(v).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean);
@@ -303,12 +303,12 @@ function buildArgs(item) {
 
   if ('tags' in e) {
     const tags = cur(item, 'tags') || [];
+    // Full path with "/" (Windows, digiKam); Lightroom's hierarchicalSubject keeps its own "|" separator.
     const lists = {
-      'XMP-digiKam:TagsList': tags,
-      'XMP-lr:HierarchicalSubject': tags.map(t => t.split('/').join('|')),
+      'XMP-microsoft:LastKeywordXMP': tags,
       'XMP-dc:Subject': tags,
+      'XMP-lr:HierarchicalSubject': tags.map(t => t.split('/').join('|')),
     };
-    if (iptc) lists['IPTC:Keywords'] = [...new Set(tags.map(t => t.split('/').pop()))];
     for (const [tag, vals] of Object.entries(lists)) {
       if (!vals.length) set(tag, ''); else vals.forEach(v => set(tag, v));
     }
@@ -316,17 +316,14 @@ function buildArgs(item) {
 
   if ('title' in e) {
     const v = cur(item, 'title') || '';
-    set('XMP-dc:Title', v); set('XMP-acdsee:Caption', v);
-    if (iptc) set('IPTC:ObjectName', v.slice(0, 64));
+    set('XMP-dc:Title', v);
     if (video) set('ItemList:Title', v);
   }
 
   if ('desc' in e) {
     const v = cur(item, 'desc') || '';
+    if (video) set('ItemList:Comment', v); else set('EXIF:ImageDescription', v);
     set('XMP-dc:Description', v);
-    if (video) set('ItemList:Comment', v);
-    else { set('EXIF:ImageDescription', v); set('EXIF:UserComment', v); }
-    if (iptc) set('IPTC:Caption-Abstract', v.slice(0, 2000));
   }
 
   if ('author' in e) {
@@ -1370,7 +1367,7 @@ function sectionTags(items) {
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', chips, h('div', { class: 'row' }, input, h('button', { onclick: add }, 'Ajouter')), dl,
-    h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Écrits comme digiKam : TagsList, lr:hierarchicalSubject, dc:subject (chemin complet) et IPTC Keywords (JPEG).'));
+    h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Écrits comme digiKam réglé pour Windows : LastKeywordXMP et dc:subject (chemin complet), plus lr:hierarchicalSubject pour Lightroom.'));
   sec.classList.add('tags');
   return sec;
 }

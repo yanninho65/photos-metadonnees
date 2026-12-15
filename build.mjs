@@ -47,6 +47,7 @@ const parts = {
   '/*FACE_API*/': esc(readFileSync(nm('@vladmandic/face-api/dist/face-api.js'), 'utf8')),
   '<!--MODELS-->': modelTags,
   '/*WASM_PERL*/': gz64(wasm),
+  '/*EXIFTOOL_LIB*/': readFileSync('.cache/exiftool_lib.gz').toString('base64'),
   '/*APP*/': esc(app.outputFiles[0].text),
   '/*APPS_SCRIPT*/': esc(appsScript()),
 };
