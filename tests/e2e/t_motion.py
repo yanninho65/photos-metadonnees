@@ -107,6 +107,27 @@ async def main():
                       'Google:MotionPhotoVideo', 'QuickTime:MotionPhotoVideo', 'ExifTool:Warning'):
                 assert k not in m, (n, k)
         assert r['MOTION_0006.jpg']['Samsung:TimeStamp'] and r['MOTION_0008.heic']['Samsung:TimeStamp']
+        # A photo still being finished by the phone: the file changes on disk after getFile() (stale snapshot,
+        # NotReadableError). Saving must read it again and succeed.
+        stale = await pg.evaluate("""async () => {
+            const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('stale', { create: true });
+            const fh = await d.getFileHandle('MOTION_0006.jpg', { create: true });
+            const put = async () => { const w = await fh.createWritable(); await w.write(await (await fetch('fixtures/MOTION_0006.jpg')).arrayBuffer()); await w.close(); };
+            await put();
+            await __photoMeta.loadFolder(d);
+            while (!__photoMeta.state.items[0]?.meta) await new Promise(r => setTimeout(r, 100));
+            const it = __photoMeta.state.items[0];
+            const real = fh.getFile.bind(fh); let calls = 0;
+            it.fileHandle.getFile = async () => { calls++; const f = await real(); if (calls === 1) { await new Promise(r => setTimeout(r, 20)); await put(); } return f; };
+            let staleErr = '';
+            { const f = await real(); await new Promise(r => setTimeout(r, 20)); await put(); try { await f.arrayBuffer(); } catch (e) { staleErr = e.name; } }
+            __photoMeta.setEdit(it, 'motion', false); __photoMeta.afterEdit([it]);
+            await __photoMeta.saveAll();
+            const out = await real();
+            return { staleErr, calls, size: out.size, motion: it.meta.motion, dirty: Object.keys(it.edits).length };
+        }""")
+        print('stale', stale)
+        assert stale['staleErr'] and stale['calls'] >= 2 and stale['motion'] is False and stale['dirty'] == 0 and stale['size'] < sizes['MOTION_0006.jpg'] - 8000
         bad = [l for l in logs if 'PAGEERROR' in l]
         print('errors:', bad); assert not bad
         print('OK t_motion')

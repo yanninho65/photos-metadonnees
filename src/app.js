@@ -627,6 +627,27 @@ async function loadFolder(dir) {
 // The file of an item: a folder item reads its handle, a shared item holds a File.
 function fileOf(it) { return it.file ? Promise.resolve(it.file) : it.fileHandle.getFile(); }
 
+// A File is a snapshot: reading it fails ("state had changed", NotReadableError) if the file changed on disk
+// after getFile(), e.g. a photo the phone's camera or gallery is still finishing (Samsung motion photos).
+// Before saving, the contents are read into memory (files up to SNAP_MAX), retrying with a fresh snapshot.
+const SNAP_MAX = 200 * 1024 * 1024;
+const isStale = (e) => /NotReadable|InvalidState|NotFound/.test(e && e.name) || /state had changed|could not be read/i.test(e && e.message);
+async function snapshotOf(it) {
+  for (let i = 0; ; i++) {
+    try {
+      const f = await fileOf(it);
+      if (f.size > SNAP_MAX) return f;
+      return new File([await f.arrayBuffer()], f.name, { type: f.type, lastModified: f.lastModified });
+    } catch (e) {
+      if (!isStale(e) || it.file || i >= 3) {
+        if (isStale(e)) throw new Error('le fichier a été modifié par une autre application pendant la lecture (photo en cours de traitement par l\'appareil ?) : réessayez dans quelques secondes');
+        throw e;
+      }
+      await new Promise(r => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Photos shared from another app (Android Share menu → Web Share Target)
 // ---------------------------------------------------------------------------
@@ -643,7 +664,8 @@ async function takeSharedFiles() {
   for (const req of await cache.keys()) {
     const res = await cache.match(req);
     if (res) {
-      const blob = await res.blob();
+      // Copied into memory: the cache entry is deleted just below
+      const blob = new Blob([await (await res.blob()).arrayBuffer()], { type: (res.headers.get('content-type') || '') });
       files.push(new File([blob], decodeURIComponent(res.headers.get('x-name') || ''), { type: blob.type, lastModified: Number(res.headers.get('x-modified')) || Date.now() }));
     }
     await cache.delete(req);
@@ -753,7 +775,7 @@ async function saveShared(items) {
     const it = items[i];
     setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}${await sizeNote(it)}`);
     try {
-      const file = await fileOf(it);
+      const file = await snapshotOf(it);
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
       let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       let data = file;
@@ -2108,11 +2130,11 @@ async function saveAll() {
     const it = items[i];
     setStatus(`Enregistrement ${i + 1} / ${items.length} : ${it.name}${await sizeNote(it)}`);
     try {
-      const file = await it.fileHandle.getFile();
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
       let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       if (target.toLowerCase() === it.name.toLowerCase()) target = it.name;
       if (!metaArgs.length && target === it.name) { it.rename = null; continue; }
+      const file = await snapshotOf(it);
 
       if (backup) {
         const bdir = await it.dirHandle.getDirectoryHandle(BACKUP_DIR, { create: true });
