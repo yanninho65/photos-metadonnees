@@ -973,6 +973,7 @@ const ICONS = {
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle class="f" cx="4.5" cy="6" r="1.4"/><circle class="f" cx="4.5" cy="12" r="1.4"/><circle class="f" cx="4.5" cy="18" r="1.4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   chevron: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
   chevdown: '<path d="M5.5 9l6.5 6.5L18.5 9"/>',
@@ -1198,7 +1199,8 @@ function renderPanel() {
   if (items.some(isDirty)) {
     panel.append(h('div', { class: 'row end' },
       h('button', { class: 'ghost', onclick: () => { for (const it of items) { it.edits = {}; it.rename = null; } afterEdit(items); } },
-        multi ? 'Annuler les modifications de la sélection' : 'Annuler les modifications de cette photo')));
+        multi ? 'Annuler les modifications de la sélection' : 'Annuler les modifications de cette photo'),
+      h('button', { class: 'ghost', onclick: openPending, title: 'Liste de toutes les modifications en attente, pour en annuler certaines' }, 'Voir le détail')));
   }
   panel.scrollTop = sameSel ? keepScroll : 0;
 }
@@ -1317,78 +1319,248 @@ function multi(items) { return items.length > 1; }
 let lastDateMode = 'all';
 
 // --- Time zone
-function zoneOptions() {
-  const frag = [];
-  frag.push(h('option', { value: '' }, '— Choisir un fuseau —'));
-  const now = Date.now();
-  const lab = z => `${z.replace(/_/g, ' ')} (UTC${minToOffset(zoneOffsetAtInstant(z, now))} aujourd'hui)`;
-  frag.push(h('optgroup', { label: 'Fréquents' }, FAVORITE_ZONES.map(z => h('option', { value: z }, lab(z)))));
+// Zones are shown with their place, their winter and summer offsets and their French name, so that the
+// change of time is visible. An IANA zone gives each photo the offset in force on its own date.
+const ZONE_NAMES = {
+  'Europe/Paris': 'Paris (France)', 'America/New_York': 'New York, Washington (États-Unis, Est)',
+  'America/Martinique': 'Martinique', 'America/Guadeloupe': 'Guadeloupe', 'America/Cayenne': 'Cayenne (Guyane)',
+  'America/Port-au-Prince': 'Port-au-Prince (Haïti)', 'America/Santiago': 'Santiago (Chili)',
+  'America/Mexico_City': 'Mexico (Mexique)', 'America/Bogota': 'Bogota (Colombie)', 'America/Sao_Paulo': 'São Paulo (Brésil)',
+  'Indian/Reunion': 'La Réunion', 'Pacific/Tahiti': 'Tahiti (Polynésie française)', 'Pacific/Noumea': 'Nouméa (Nouvelle-Calédonie)',
+  'Europe/London': 'Londres (Royaume-Uni)', 'UTC': 'UTC (temps universel)',
+};
+const ZONE_REGIONS = { Africa: 'Afrique', America: 'Amériques', Antarctica: 'Antarctique', Arctic: 'Arctique', Asia: 'Asie',
+  Atlantic: 'Océan Atlantique', Australia: 'Australie', Europe: 'Europe', Indian: 'Océan Indien', Pacific: 'Océan Pacifique' };
+// -300 -> "UTC−5", 330 -> "UTC+5:30"
+function fmtOff(min) {
+  if (min == null) return '—';
+  const a = Math.abs(min), hh = Math.floor(a / 60), mm = a % 60;
+  return `UTC${min < 0 ? '−' : '+'}${hh}${mm ? ':' + String(mm).padStart(2, '0') : ''}`;
+}
+function zoneCity(z) {
+  if (ZONE_NAMES[z]) return ZONE_NAMES[z];
+  if (z.startsWith('fixed:')) return 'Décalage fixe';
+  const p = z.split('/'), city = p[p.length - 1].replace(/_/g, ' ');
+  return p.length > 2 ? `${city} (${p[1].replace(/_/g, ' ')})` : city;
+}
+// { std, dst, generic }: winter (standard) and summer offsets of `zone` in `year`, French generic name.
+const zoneInfoCache = new Map();
+function zoneInfo(z, year = new Date().getFullYear()) {
+  const k = z + '|' + year;
+  let i = zoneInfoCache.get(k); if (i) return i;
+  if (z.startsWith('fixed:')) { const o = offsetToMin(z.slice(6)); i = { std: o, dst: o, generic: '' }; }
+  else {
+    const a = zoneOffsetAtInstant(z, Date.UTC(year, 0, 15, 12)), b = zoneOffsetAtInstant(z, Date.UTC(year, 6, 15, 12));
+    let generic = '';
+    try {
+      generic = new Intl.DateTimeFormat('fr-FR', { timeZone: z, timeZoneName: 'longGeneric' })
+        .formatToParts(new Date(Date.UTC(year, 0, 15))).find(x => x.type === 'timeZoneName')?.value || '';
+    } catch { generic = ''; }
+    if (/^(UTC|GMT|TU)\b/.test(generic) || /\d/.test(generic)) generic = '';
+    i = { std: Math.min(a, b), dst: Math.max(a, b), generic };
+  }
+  zoneInfoCache.set(k, i);
+  return i;
+}
+function zoneOffsText(z) {
+  const i = zoneInfo(z);
+  return i.std === i.dst ? `${fmtOff(i.std)} toute l'année` : `${fmtOff(i.std)} en hiver, ${fmtOff(i.dst)} en été`;
+}
+function zoneLabel(z) {
+  if (z.startsWith('fixed:')) return `${fmtOff(offsetToMin(z.slice(6)))} fixe (jamais d'heure d'été)`;
+  const i = zoneInfo(z);
+  return `${zoneCity(z)} — ${zoneOffsText(z)}${i.generic && !ZONE_NAMES[z] ? ' · ' + i.generic : ''}`;
+}
+// "heure d'été" / "heure d'hiver" for an offset of `zone` in a given year ('' when the zone has no change of time).
+function seasonOf(z, offMin, year) {
+  const i = zoneInfo(z, year);
+  if (i.std === i.dst) return '';
+  return offMin === i.dst ? 'heure d\'été' : offMin === i.std ? 'heure d\'hiver' : '';
+}
+let zoneAllCache = null;
+function zoneOptions(gpsZones = []) {
+  const frag = [h('option', { value: '' }, '— Choisir un fuseau —')];
+  if (gpsZones.length) frag.push(h('optgroup', { label: 'D\'après le GPS des photos' }, gpsZones.map(z => h('option', { value: z }, zoneLabel(z)))));
+  frag.push(h('optgroup', { label: 'Fréquents' }, FAVORITE_ZONES.map(z => h('option', { value: z }, zoneLabel(z)))));
+  if (!zoneAllCache) {
+    let all = [];
+    try { all = Intl.supportedValuesOf('timeZone'); } catch { all = []; }
+    const groups = new Map();
+    for (const z of all) {
+      if (FAVORITE_ZONES.includes(z)) continue;
+      const r = ZONE_REGIONS[z.split('/')[0]] || 'Autres';
+      if (!groups.has(r)) groups.set(r, []);
+      groups.get(r).push([z, zoneLabel(z)]);
+    }
+    zoneAllCache = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'fr'))
+      .map(([r, list]) => [r, list.sort((a, b) => a[1].localeCompare(b[1], 'fr'))]);
+  }
+  for (const [r, list] of zoneAllCache) frag.push(h('optgroup', { label: r }, list.map(([z, l]) => h('option', { value: z }, l))));
   const fixed = [];
-  for (let m = -12 * 60; m <= 14 * 60; m += 30) fixed.push(h('option', { value: 'fixed:' + minToOffset(m) }, 'UTC' + minToOffset(m)));
-  for (const m of [345, 525, 765, -570]) fixed.push(h('option', { value: 'fixed:' + minToOffset(m) }, 'UTC' + minToOffset(m)));
-  frag.push(h('optgroup', { label: 'Décalage fixe (sans heure d\'été)' }, fixed));
-  let all = [];
-  try { all = Intl.supportedValuesOf('timeZone'); } catch { all = []; }
-  frag.push(h('optgroup', { label: 'Tous les fuseaux' }, all.filter(z => !FAVORITE_ZONES.includes(z)).map(z => h('option', { value: z }, z.replace(/_/g, ' ')))));
+  for (let m = -12 * 60; m <= 14 * 60; m += 30) fixed.push(h('option', { value: 'fixed:' + minToOffset(m) }, zoneLabel('fixed:' + minToOffset(m))));
+  for (const m of [345, 525, 765, -570]) fixed.push(h('option', { value: 'fixed:' + minToOffset(m) }, zoneLabel('fixed:' + minToOffset(m))));
+  frag.push(h('optgroup', { label: 'Décalage fixe (aucun changement d\'heure été / hiver)' }, fixed));
   return frag;
 }
 let lastZone = '', lastSrcZone = '';
 function setZone(select, z) {
   if (!z) { select.value = ''; return; }
   select.value = z;
-  if (select.value !== z) { select.append(h('option', { value: z }, z.replace(/_/g, ' '))); select.value = z; }
+  if (select.value !== z) { select.append(h('option', { value: z }, zoneLabel(z))); select.value = z; }
 }
+
+// Time zone of a photo's GPS position (nearest city of ExifTool's database), cached by position (~1 km).
+const gpsZoneCache = new Map();
+const gpsKey = (g) => `${g.lat.toFixed(2)},${g.lon.toFixed(2)}`;
+function gpsZoneOf(it) { const g = cur(it, 'gps'); return g ? gpsZoneCache.get(gpsKey(g)) : undefined; }
+async function loadGpsZones(items) {
+  const need = [...new Set(items.map(it => cur(it, 'gps')).filter(Boolean).map(gpsKey))].filter(k => !gpsZoneCache.has(k));
+  if (!need.length) return;
+  await startEngines();
+  const res = await et.call({ type: 'geoZones', points: need.map(k => k.split(',').map(Number)) });
+  need.forEach((k, i) => gpsZoneCache.set(k, (res && res[i]) || null));
+}
+
+// What applying zone `z` would give a photo: { date, offset } (null without a date or source zone).
+function zoneResult(it, z, convert, srcZone) {
+  const pp = dtParts(cur(it, 'date')); if (!pp) return null;
+  const local = partsToMs(pp);
+  if (!convert) return { date: cur(it, 'date'), offset: minToOffset(zoneOffsetForLocal(z, local)) };
+  let fromMin = offsetToMin(cur(it, 'offset'));
+  if (fromMin == null) { if (!srcZone) return null; fromMin = zoneOffsetForLocal(srcZone, local); }
+  const instant = local - fromMin * 60000;
+  const toMin = zoneOffsetAtInstant(z, instant);
+  return { date: msToDt(instant + toMin * 60000), offset: minToOffset(toMin) };
+}
+const yearOf = (dt) => (dtParts(dt) || [new Date().getFullYear()])[0];
+// "UTC+2 (heure d'été)" for a zone and a result
+function offSeason(z, off, dt) { const m = offsetToMin(off), s = seasonOf(z, m, yearOf(dt)); return fmtOff(m) + (s ? ` (${s})` : ''); }
+// "3 photos en UTC+2 (heure d'été), 2 en UTC+1 (heure d'hiver)"
+function offCounts(z, results) {
+  const m = new Map();
+  for (const r of results) { const k = offSeason(z, r.offset, r.date); m.set(k, (m.get(k) || 0) + 1); }
+  const parts = [...m].map(([k, n], i) => i === 0 ? `${n} photo${n > 1 ? 's' : ''} en ${k}` : `${n} en ${k}`);
+  return parts.join(', ');
+}
+
 function sectionZone(items) {
   const c = common(items, 'offset');
   const utcOnly = items.filter(it => it.meta && it.meta.utcOnly && !('date' in it.edits) && !cur(it, 'offset')).length;
-  const curTxt = c.same ? (c.value ? 'UTC' + c.value : 'aucun fuseau enregistré') : 'différents selon les photos';
+  // Current offset, with the frequent zones that use it on the photo's date
+  let curTxt = c.same ? (c.value ? fmtOff(offsetToMin(c.value)) : 'aucun fuseau enregistré') : 'différents selon les photos';
+  let curHint = '';
+  if (c.same && c.value) {
+    const it = items.find(i => dtParts(cur(i, 'date')));
+    if (it) {
+      const local = partsToMs(dtParts(cur(it, 'date'))), off = offsetToMin(c.value);
+      const m = FAVORITE_ZONES.filter(z => z !== 'UTC' && zoneOffsetForLocal(z, local) === off).slice(0, 3)
+        .map(z => { const s = seasonOf(z, off, yearOf(cur(it, 'date'))); return zoneCity(z).replace(/ \(.*\)$/, '') + (s ? ` en ${s}` : ''); });
+      if (m.length) curHint = ` — comme ${m.join(', ')}`;
+    }
+  }
   const zone = h('select', { class: 'grow' }, zoneOptions()); setZone(zone, lastZone);
-  const src = h('select', { class: 'grow' }, zoneOptions()); setZone(src, lastSrcZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const src = h('select', { class: 'grow' }, zoneOptions()); setZone(src, lastSrcZone || LOCAL_ZONE);
   const keep = h('input', { type: 'radio', name: 'tzmode', value: 'keep', checked: true });
   const conv = h('input', { type: 'radio', name: 'tzmode', value: 'conv' });
   const srcRow = h('div', { class: 'row sub hidden' }, h('span', { class: 'lbl' }, 'Si une photo n\'a pas de fuseau, heure d\'origine en'), src);
-  const toggle = () => srcRow.classList.toggle('hidden', !conv.checked);
-  keep.onchange = conv.onchange = toggle;
+  const prev = h('div', { class: 'small tzprev' });
+  const updPrev = () => {
+    srcRow.classList.toggle('hidden', !conv.checked);
+    const z = zone.value; prev.textContent = '';
+    if (!z) return;
+    const rs = items.map(it => [it, zoneResult(it, z, conv.checked, src.value)]).filter(x => x[1]);
+    if (!rs.length) { prev.textContent = 'Aucune photo datée : renseignez d\'abord la date.'; return; }
+    if (rs.length === 1 && items.length === 1) {
+      const [it, r] = rs[0];
+      prev.append('Résultat : ', h('b', {}, `${fmtDate(r.date)} ${offSeason(z, r.offset, r.date)}`),
+        conv.checked ? ` (avant : ${fmtDate(cur(it, 'date'))} ${cur(it, 'offset') ? fmtOff(offsetToMin(cur(it, 'offset'))) : 'sans fuseau'})` : ' — heure inchangée');
+    } else {
+      prev.append('Résultat : ', h('b', {}, offCounts(z, rs.map(x => x[1]))), conv.checked ? ' — heures recalculées' : ' — heures inchangées');
+      if (rs.length < items.length) prev.append(` ; ${items.length - rs.length} sans date ignorée(s)`);
+    }
+  };
+  zone.onchange = () => { lastZone = zone.value; updPrev(); };
+  src.onchange = updPrev; keep.onchange = conv.onchange = updPrev;
   const apply = () => {
     const z = zone.value; if (!z) return toast('Choisissez un fuseau.', 'error');
     lastZone = z; lastSrcZone = src.value;
     let skipped = 0;
     for (const it of items) {
-      const pp = dtParts(cur(it, 'date')); if (!pp) { skipped++; continue; }
-      const local = partsToMs(pp);
-      if (keep.checked) {
-        setEdit(it, 'offset', minToOffset(zoneOffsetForLocal(z, local)));
-      } else {
-        let fromMin = offsetToMin(cur(it, 'offset'));
-        if (fromMin == null) { if (!src.value) { skipped++; continue; } fromMin = zoneOffsetForLocal(src.value, local); }
-        const instant = local - fromMin * 60000;
-        const toMin = zoneOffsetAtInstant(z, instant);
-        setEdit(it, 'date', msToDt(instant + toMin * 60000));
-        setEdit(it, 'offset', minToOffset(toMin));
-      }
+      const r = zoneResult(it, z, conv.checked, src.value);
+      if (!r) { skipped++; continue; }
+      if (conv.checked) setEdit(it, 'date', r.date);
+      setEdit(it, 'offset', r.offset);
     }
     if (skipped) toast(`${skipped} photo(s) sans date ignorée(s) : renseignez d'abord la date.`);
     afterEdit(items);
   };
-  const fromGps = async () => {
-    const withGps = items.filter(it => cur(it, 'gps'));
-    if (!withGps.length) return toast('Aucune photo sélectionnée n\'a de coordonnées GPS.', 'error');
-    const g = cur(withGps[0], 'gps');
-    try {
-      const r = await et.call({ type: 'geoReverse', lat: g.lat, lon: g.lon });
-      if (r && r.GeolocationTimeZone) { setZone(zone, r.GeolocationTimeZone); lastZone = zone.value; toast(`Fuseau proposé : ${r.GeolocationTimeZone} (${r.GeolocationCity || ''}). Cliquez sur « Appliquer le fuseau ».`); }
-      else toast('Fuseau introuvable pour ces coordonnées.', 'error');
-    } catch (e) { toast(e.message, 'error'); }
+
+  // Proposal from the GPS position and the shooting date, at the top of the section
+  const sugg = h('div', { class: 'tzsugg hidden' });
+  const withGps = items.filter(it => cur(it, 'gps'));
+  const fillSugg = () => {
+    sugg.textContent = '';
+    const groups = new Map(); let noZone = 0;
+    for (const it of withGps) {
+      const g = gpsZoneOf(it);
+      if (!g) { noZone++; continue; }
+      if (!groups.has(g.zone)) groups.set(g.zone, { g, items: [] });
+      groups.get(g.zone).items.push(it);
+    }
+    if (!groups.size) { sugg.classList.add('hidden'); return; }
+    sugg.classList.remove('hidden');
+    let todo = 0;
+    const lines = [...groups.values()].map(({ g, items: its }) => {
+      const rs = its.map(it => zoneResult(it, g.zone, false)).filter(Boolean);
+      const done = its.filter((it, i) => { const r = zoneResult(it, g.zone, false); return r && cur(it, 'offset') === r.offset; }).length;
+      todo += rs.length - done;
+      const place = [g.city, g.country].filter(Boolean).join(', ');
+      return h('div', { class: 'tzline' },
+        h('b', {}, place || zoneCity(g.zone)), ' ', h('span', { class: 'muted' }, `(${g.zone.replace(/_/g, ' ')})`), h('br'),
+        rs.length ? (its.length === 1 && items.length === 1 ? offSeason(g.zone, rs[0].offset, rs[0].date) + ' à la date de la photo' : offCounts(g.zone, rs))
+          : 'photo(s) sans date', done && done === rs.length ? h('span', { class: 'ok' }, ' ✓ déjà enregistré') : null);
+    });
+    const use = () => {
+      let n = 0;
+      for (const it of withGps) {
+        const g = gpsZoneOf(it); const r = g && zoneResult(it, g.zone, false);
+        if (r) { setEdit(it, 'offset', r.offset); n++; }
+      }
+      if (groups.size === 1) lastZone = [...groups.keys()][0];
+      if (!n) toast('Aucune photo datée : renseignez d\'abord la date.', 'error');
+      afterEdit(items);
+    };
+    const without = items.length - withGps.length + noZone;
+    sugg.append(...[h('div', { class: 'tzhead' }, 'Proposé d\'après le GPS et la date de prise de vue'), ...lines,
+      todo ? h('div', { class: 'row wrap' }, h('button', { onclick: use, title: 'Enregistre le décalage du lieu de chaque photo, à sa date (heure d\'été ou d\'hiver) ; l\'heure affichée ne change pas' },
+        groups.size > 1 ? 'Utiliser le fuseau du lieu de chaque photo' : (items.length > 1 ? 'Utiliser ce fuseau pour ces photos' : 'Utiliser ce fuseau'))) : null,
+      without ? h('div', { class: 'small muted' }, `${without} photo${without > 1 ? 's' : ''} sans position GPS : choisissez le fuseau ci-dessous.`) : null].filter(Boolean));
+    // Also offered first in the list, and chosen when the selection has a single place zone
+    const gz = [...groups.keys()];
+    zone.prepend(h('optgroup', { label: 'D\'après le GPS des photos' }, gz.map(z => h('option', { value: z }, zoneLabel(z)))));
+    zone.prepend(zone.querySelector('option[value=""]'));
+    if (gz.length === 1) { zone.value = gz[0]; lastZone = gz[0]; } else setZone(zone, lastZone);
+    updPrev();
   };
+  if (withGps.length) {
+    if (withGps.every(it => gpsZoneCache.has(gpsKey(cur(it, 'gps'))))) fillSugg();
+    else {
+      sugg.classList.remove('hidden'); sugg.textContent = 'Recherche du fuseau d\'après le GPS…';
+      loadGpsZones(withGps).then(() => { if (sugg.isConnected) fillSugg(); })
+        .catch(() => { if (sugg.isConnected) sugg.classList.add('hidden'); });
+    }
+  }
+  updPrev();
   return section('Fuseau horaire',
-    h('div', { class: 'small' }, 'Actuel : ', h('b', {}, curTxt)),
-    h('div', { class: 'row' }, zone, h('button', { class: 'ghost', onclick: fromGps, title: 'Proposer le fuseau du lieu GPS' }, 'D\'après le GPS')),
+    sugg,
+    h('div', { class: 'small' }, 'Actuel : ', h('b', {}, curTxt), curHint),
+    h('div', { class: 'row' }, zone),
     h('label', { class: 'radio' }, keep, ' L\'heure affichée est la bonne heure locale : enregistrer seulement le fuseau'),
     h('label', { class: 'radio' }, conv, ' Garder le même instant et recalculer l\'heure locale dans ce fuseau'),
-    srcRow,
+    srcRow, prev,
     h('div', { class: 'row' }, h('button', { onclick: apply }, 'Appliquer le fuseau')),
     utcOnly ? h('div', { class: 'small multi' }, `${utcOnly > 1 ? `${utcOnly} vidéos n'ont` : 'Cette vidéo n\'a'} pas de fuseau : l'heure affichée est l'heure UTC du fichier convertie dans le fuseau de cet ordinateur (${LOCAL_ZONE.replace(/_/g, ' ')}). Si la vidéo a été tournée ailleurs, choisissez le fuseau du lieu avec « Garder le même instant ».`) : null,
-    h('div', { class: 'small muted' }, 'Le décalage tient compte de l\'heure d\'été à la date de chaque photo. Il est écrit dans les champs EXIF OffsetTime et dans toutes les dates XMP' + (items.some(isVideo) ? ' ; pour une vidéo, les dates QuickTime sont enregistrées en UTC et CreationDate avec le décalage.' : '.')));
+    h('div', { class: 'small muted' }, 'Heure d\'été automatique : avec un lieu de la liste, chaque photo reçoit le décalage en vigueur à sa date (p. ex. Paris : UTC+1 en hiver, UTC+2 en été). Seul le « décalage fixe » ne change jamais. Le fichier garde le décalage (pas le nom du lieu) : champs EXIF OffsetTime et toutes les dates XMP' + (items.some(isVideo) ? ' ; pour une vidéo, les dates QuickTime sont enregistrées en UTC et CreationDate avec le décalage.' : '.')));
 }
 
 // --- Title & caption
@@ -2092,6 +2264,9 @@ function updateSaveButton() {
   b.disabled = !n || state.saving;
   $('span:not(.ic)', b).textContent = n ? `Enregistrer (${n})` : 'Enregistrer';
   $('#btn-revert').disabled = !n || state.saving;
+  const pb = $('#btn-pending');
+  if (pb) { const t = n ? pendingTotal() : 0; pb.disabled = !n; $('span:not(.ic)', pb).textContent = t ? `Modifications (${t})` : 'Modifications'; pb.dataset.n = t || ''; }
+  if (pendDlg) renderPending();
   document.body.classList.toggle('dirty', n > 0);
 }
 
@@ -2185,6 +2360,131 @@ function revertAll() {
   if (!confirm('Annuler toutes les modifications non enregistrées ?')) return;
   for (const it of state.items) { it.edits = {}; it.rename = null; }
   renderGrid(); renderPanel(); updateSaveButton();
+}
+
+// ---------------------------------------------------------------------------
+// Pending changes: the list of every unsaved change, each one can be undone on its own
+// ---------------------------------------------------------------------------
+const FIELD_LABELS = { date: 'Date et heure', offset: 'Fuseau horaire', title: 'Titre', desc: 'Légende', rating: 'Note',
+  author: 'Auteur', rights: 'Copyright', tags: 'Mots-clés', gps: 'Coordonnées GPS', place: 'Lieu', faces: 'Personnes',
+  motion: 'Photo animée', rename: 'Nom du fichier' };
+const PENDING_FIELDS = [...FIELDS, 'rename'];
+const itemLabel = (it) => it.rel ? `${it.rel}/${it.name}` : it.name;
+function showVal(f, v, it) {
+  const trunc = (t) => t.length > 90 ? t.slice(0, 89) + '…' : t;
+  switch (f) {
+    case 'date': return v ? fmtDate(v) : '(aucune)';
+    case 'offset': return v ? fmtOff(offsetToMin(v)) : '(aucun)';
+    case 'title': case 'desc': case 'rights': return v ? `« ${trunc(v)} »` : '(vide)';
+    case 'rating': return v ? '★'.repeat(v) : '(aucune)';
+    case 'author': return v && v.length ? v.join('; ') : '(aucun)';
+    case 'gps': return v ? `${v.lat}, ${v.lon}${v.alt != null ? ` · ${v.alt} m` : ''}` : '(aucune)';
+    case 'place': { const t = v ? [v.sublocation, v.city, v.state, v.country].filter(Boolean).join(', ') : ''; return t || '(vide)'; }
+    case 'faces': { const n = (v || []).map(x => x.name || 'sans nom'); return n.length ? `${n.length} visage${n.length > 1 ? 's' : ''} : ${n.join(', ')}` : '(aucun)'; }
+    case 'motion': return v === false ? 'mouvement supprimé (photo fixe)' : 'photo animée';
+    default: return String(v ?? '');
+  }
+}
+// The pending changes of one file: [{ f, from, to }] and, for keywords, [{ f: 'tags', tag, add }] one per keyword.
+function pendingOf(it, plan) {
+  const out = [];
+  for (const f of FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(it.edits, f)) continue;
+    const orig = it.meta ? it.meta[f] : undefined, v = it.edits[f];
+    if (f === 'tags') {
+      const o = new Set(orig || []), n = new Set(v || []);
+      for (const t of n) if (!o.has(t)) out.push({ f, tag: t, add: true });
+      for (const t of o) if (!n.has(t)) out.push({ f, tag: t, add: false });
+      if (!out.some(x => x.f === 'tags')) out.push({ f, from: 'ordre des mots-clés', to: 'modifié' });
+    } else out.push({ f, from: showVal(f, orig, it), to: showVal(f, v, it) });
+  }
+  if (it.rename != null) out.push({ f: 'rename', from: it.name, to: (plan || plannedNames()).get(it.id) || it.name });
+  return out;
+}
+function undoChange(it, ch) {
+  if (ch.f === 'rename') { it.rename = null; it.renameN = null; return; }
+  if (ch.f === 'tags' && ch.tag) {
+    const tags = cur(it, 'tags') || [];
+    const next = ch.add ? tags.filter(t => t !== ch.tag) : [...tags, ch.tag];
+    const orig = (it.meta && it.meta.tags) || [];
+    if (next.length === orig.length && next.every(t => orig.includes(t))) delete it.edits.tags; else setEdit(it, 'tags', next);
+    return;
+  }
+  delete it.edits[ch.f];
+}
+function pendingTotal() { const plan = plannedNames(); return state.items.filter(isDirty).reduce((n, it) => n + pendingOf(it, plan).length, 0); }
+
+let pendDlg = null, pendBy = 'photo';
+function openPending() {
+  if (pendDlg) { renderPending(); return; }
+  const d = h('dialog', { class: 'sheet wide', id: 'pendlg' });
+  d.addEventListener('close', () => { d.remove(); pendDlg = null; });
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  document.body.append(d); pendDlg = d;
+  renderPending(); d.showModal();
+}
+function renderPending() {
+  const d = pendDlg; if (!d) return;
+  const keep = d.scrollTop; d.textContent = '';
+  const plan = plannedNames();
+  const items = state.items.filter(isDirty).sort((a, b) => itemLabel(a).localeCompare(itemLabel(b), 'fr', { numeric: true }));
+  const changes = items.map(it => [it, pendingOf(it, plan)]);
+  const total = changes.reduce((n, [, c]) => n + c.length, 0);
+  const done = (affected) => { afterEdit(affected); renderPending(); };
+  const undoBtn = (title, run) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); run(); } }, icon('undo'));
+  const nameBtn = (it) => h('button', { class: 'text pname', title: 'Afficher cette photo', onclick: () => {
+    d.close(); state.selected.clear(); state.selected.add(it.id); state.anchor = it.id; syncSelection();
+    if (isMobile()) setMobileTab(true);
+  } }, itemLabel(it));
+  const change = (it, ch) => ch.tag
+    ? h('span', { class: 'pchg' }, h('span', { class: ch.add ? 'padd' : 'prem' }, ch.add ? `+ ${ch.tag}` : `− ${ch.tag}`))
+    : h('span', { class: 'pchg' }, h('span', { class: 'pfrom' }, ch.from), ' → ', h('span', { class: 'pto' }, ch.to));
+  d.append(h('div', { class: 'sheethead' }, 'Modifications en attente',
+    h('small', {}, total ? `${items.length} fichier${items.length > 1 ? 's' : ''} · ${total} modification${total > 1 ? 's' : ''}. Rien n'est écrit dans les fichiers avant « Enregistrer » ; ↶ annule une modification.`
+      : 'Aucune modification en attente.')));
+  if (total) {
+    const seg = h('div', { class: 'seg' },
+      h('button', { class: pendBy === 'photo' ? 'on' : '', onclick: () => { pendBy = 'photo'; renderPending(); } }, 'Par photo'),
+      h('button', { class: pendBy === 'field' ? 'on' : '', onclick: () => { pendBy = 'field'; renderPending(); } }, 'Par type de modification'));
+    d.append(h('div', { style: 'padding: 0 6px' }, seg));
+    const body = h('div', { class: 'pendbody' });
+    if (pendBy === 'photo') {
+      for (const [it, chs] of changes) {
+        body.append(h('div', { class: 'card2' },
+          h('div', { class: 'phead' }, nameBtn(it),
+            h('button', { class: 'ghost small', onclick: () => { it.edits = {}; it.rename = null; it.renameN = null; done([it]); } }, 'Tout annuler pour ce fichier')),
+          h('ul', { class: 'flat' }, chs.map(ch => h('li', {},
+            h('div', { class: 'grow' }, h('div', { class: 'plbl' }, FIELD_LABELS[ch.f]), change(it, ch)),
+            undoBtn('Annuler cette modification', () => { undoChange(it, ch); done([it]); }))))));
+      }
+    } else {
+      // One block per kind of change; keywords: one block per keyword added or removed
+      const groups = new Map();
+      for (const [it, chs] of changes) for (const ch of chs) {
+        const k = ch.tag ? `tags|${ch.add ? '+' : '-'}|${ch.tag}` : ch.f;
+        if (!groups.has(k)) groups.set(k, { ch, list: [] });
+        groups.get(k).list.push([it, ch]);
+      }
+      const order = (k) => PENDING_FIELDS.indexOf(k.split('|')[0]);
+      for (const [k, { ch, list }] of [...groups].sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0], 'fr'))) {
+        const title = ch.tag ? `Mot-clé ${ch.add ? 'ajouté' : 'retiré'} : ${ch.tag}` : FIELD_LABELS[ch.f];
+        const n = list.length;
+        body.append(h('div', { class: 'card2' },
+          h('div', { class: 'phead' }, h('b', { class: 'grow' }, title, h('span', { class: 'cnt' }, ` · ${n} fichier${n > 1 ? 's' : ''}`)),
+            h('button', { class: 'ghost small', onclick: () => { for (const [it, c] of list) undoChange(it, c); done(list.map(x => x[0])); } },
+              n > 1 ? `Annuler pour les ${n}` : 'Annuler')),
+          h('ul', { class: 'flat' }, list.map(([it, c]) => h('li', {},
+            h('div', { class: 'grow' }, nameBtn(it), c.tag ? null : h('div', {}, change(it, c))),
+            undoBtn('Annuler pour ce fichier', () => { undoChange(it, c); done([it]); }))))));
+      }
+    }
+    d.append(body);
+  }
+  d.append(h('div', { class: 'row end pfoot' },
+    total ? h('button', { class: 'ghost danger', onclick: () => { d.close(); revertAll(); } }, 'Tout annuler') : null,
+    h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
+    total ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${items.length})`) : null));
+  d.scrollTop = keep;
 }
 
 // ---------------------------------------------------------------------------
@@ -2327,6 +2627,7 @@ function boot() {
   $('#btn-dest').onclick = chooseDest;
   $('#btn-save').onclick = saveAll;
   $('#btn-revert').onclick = revertAll;
+  $('#btn-pending').onclick = openPending;
   $('#btn-all').onclick = selectAll;
   $('#btn-big').onclick = () => setView('big');
   $('#tab-photos').onclick = () => { closeLibrary(); setMobileTab(false); };

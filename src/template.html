@@ -318,6 +318,28 @@ ol.steps { padding-left: 22px; } ol.steps li { margin: 10px 0; }
 .syncstate .ic { width: 30px; height: 30px; color: var(--accent); }
 @media (hover: none) { .rootzone { display: none; } }
 
+
+/* Pending changes list */
+dialog.sheet.wide { width: min(760px, 96vw); }
+.pendbody { padding: 0 4px; }
+.pendbody .card2 { padding: 8px 10px; }
+.phead { display: flex; align-items: center; gap: 8px; padding: 4px 2px 6px; border-bottom: 1px solid var(--line); }
+.phead .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.phead button.small { padding: 6px 12px; font-size: 13px; min-height: 0; white-space: nowrap; }
+button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: normal; overflow-wrap: anywhere; flex: 1; justify-content: flex-start; min-height: 0; }
+.plbl { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.pchg { font-size: 14px; overflow-wrap: anywhere; }
+.pfrom { color: var(--muted); text-decoration: line-through; }
+.pto { font-weight: 600; }
+.padd { color: var(--ok); font-weight: 600; }
+.prem { color: var(--danger); font-weight: 600; text-decoration: line-through; }
+.pfoot { padding: 10px 8px 2px; flex-wrap: wrap; }
+.tzsugg { background: var(--tonal); border-radius: 16px; padding: 10px 14px; margin: 4px 0 10px; font-size: 14px; }
+.tzsugg .tzhead { font-weight: 700; color: var(--accent); margin-bottom: 4px; }
+.tzsugg .tzline { margin: 4px 0 8px; }
+.tzsugg .ok { color: var(--ok); font-weight: 600; }
+.tzprev { margin: 6px 0; }
+
 /* Desktop: everything in the bottom bar */
 @media (min-width: 801px) {
   #mtabs .tab.d-hide { display: none; }
@@ -350,6 +372,10 @@ ol.steps { padding-left: 22px; } ol.steps li { margin: 10px 0; }
     background: var(--raised); padding: 6px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 50; }
   body:not(.dirty) #savegroup { display: none; }
   #savegroup button { padding: 11px 18px; }
+  #savegroup { gap: 6px; max-width: calc(100vw - 12px); }
+  #savegroup button { padding: 11px 13px; font-size: 14px; white-space: nowrap; }
+  #savegroup #btn-pending { padding: 11px 12px; }
+  #savegroup #btn-pending span:not(.ic) { display: none; }
   #toasts { bottom: calc(var(--bar-h) + 84px); }
   #libdlg { inset: 0 0 var(--bar-real, var(--bar-h)) 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
   #libscrim { display: none; }
@@ -397,6 +423,7 @@ ol.steps { padding-left: 22px; } ol.steps li { margin: 10px 0; }
   <button id="btn-lib" class="tab" title="Mots-clés, personnes, auteurs, modèles de renommage et de lieux, sauvegarde en ligne"><i data-ic="library"></i><span>Bibliothèque</span></button>
   <button id="btn-more" class="tab" title="Réglages et autres actions"><i data-ic="more"></i><span class="m-only">Plus</span><span class="d-only">Réglages</span></button>
   <div id="savegroup">
+    <button id="btn-pending" class="ghost" title="Voir la liste des modifications en attente et en annuler certaines"><i data-ic="list"></i><span>Modifications</span></button>
     <button id="btn-revert" class="ghost" title="Annuler toutes les modifications non enregistrées"><i data-ic="undo"></i><span>Annuler tout</span></button>
     <button id="btn-save" class="save" title="Enregistrer les modifications dans les fichiers (Ctrl+S)"><i data-ic="check"></i><span>Enregistrer</span></button>
   </div>

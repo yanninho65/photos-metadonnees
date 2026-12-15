@@ -101,6 +101,24 @@ async function geoReverse(lat, lon) {
   try { return JSON.parse(r.stdout)[0] || null; } catch { return null; }
 }
 
+// Time zone of the nearest city of ExifTool's database for each [lat, lon] (one ExifTool run in all,
+// then plain JavaScript), so the zones of a whole selection are found at once.
+async function geoZones(points) {
+  const db = await loadGeoDB();
+  return points.map(([lat, lon]) => {
+    const c = Math.cos(lat * Math.PI / 180);
+    let best = null, bd = Infinity;
+    for (const r of db) {
+      const dy = r.lat - lat;
+      let dx = Math.abs(r.lon - lon); if (dx > 180) dx = 360 - dx;
+      dx *= c;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = r; }
+    }
+    return best && best.timeZone ? { zone: best.timeZone, city: best.city, country: best.country } : null;
+  });
+}
+
 let geoDB = null;
 function norm(s) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-'’]/g, ' ').replace(/\s+/g, ' ').trim(); }
 
@@ -167,6 +185,8 @@ self.onmessage = (ev) => {
         self.postMessage({ id: msg.id, ok: true, result: res }, [res.buf]);
       } else if (msg.type === 'geoReverse') {
         self.postMessage({ id: msg.id, ok: true, result: await geoReverse(msg.lat, msg.lon) });
+      } else if (msg.type === 'geoZones') {
+        self.postMessage({ id: msg.id, ok: true, result: await geoZones(msg.points) });
       } else if (msg.type === 'geoSearch') {
         self.postMessage({ id: msg.id, ok: true, result: await geoSearch(msg.query) });
       }
