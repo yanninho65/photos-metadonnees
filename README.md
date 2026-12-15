@@ -33,6 +33,7 @@ ExifTool-based tool later, without any conversion.
 | Time zone | Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. A video that only holds UTC dates (Android) is shown in the computer's time zone, with a note in the panel. |
 | Title & caption | Single or batch editing; mixed values are shown as such and only overwritten if you type. |
 | Author & copyright | One or several authors (separated by `;`), suggestions from the folder and the last author used; copyright text, or "© année + auteur" filled per photo from its shooting year; clear buttons. |
+| Rating | 1 to 5 stars under the caption (touch the current rating again, or **Effacer**, to remove it), on one photo or a whole selection. |
 | Keywords | Hierarchical keywords (`Lieux/France/Paris`), add/remove on a whole selection, partial keywords shown with their count, autocomplete from the folder. |
 | Location | GPS coordinates (map, paste from Google Maps, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
 | People | Draw face regions, name them, automatic face detection, name suggestions learned from faces already named (including faces named in digiKam). Naming a face adds the `Personnes/<Name>` keyword, as digiKam does. |
@@ -73,15 +74,19 @@ first use (a few more seconds) and is much faster on a computer with a GPU.
 
 ## What is written where
 
-The fields mirror the digiKam set-up this tool was built for (Settings ▸ Metadata ▸ Advanced). Keywords, title
-and caption follow [Setup of digiKam for Windows compatibility](https://userbase.kde.org/Digikam/Tutorials/Setup_of_digiKam_for_Windows_compatibility),
-except that `lr:hierarchicalSubject` keeps Lightroom's `|` separator:
+Keywords, title, caption and rating follow the [Metadata Working Group](https://en.wikipedia.org/wiki/Metadata_Working_Group)
+guidelines (the same value in every EXIF / IPTC / XMP field that carries it, so that any program reads it),
+with the keyword hierarchy kept for digiKam and Lightroom. digiKam must be set up the same way
+(Settings ▸ Metadata ▸ Advanced: `TagsList`, `hierarchicalSubject` with `|`, `dc:subject` and IPTC `Keywords`
+without the tag path; title `dc:title` + `ObjectName`; caption `dc:description` + `ImageDescription` + IPTC `Caption`;
+rating `xmp:Rating` + `MicrosoftPhoto:Rating` + EXIF `Rating` / `RatingPercent`).
 
 | Edit | Tags written |
 |---|---|
-| Keywords | `XMP-microsoft:LastKeywordXMP` (full path, `/`, Windows) · `XMP-dc:Subject` (full path, `/`) · `XMP-lr:HierarchicalSubject` (path, `\|`, Lightroom). `XMP-digiKam:TagsList` and `IPTC:Keywords` are neither read nor written (old values stay as they are) |
-| Title | `XMP-dc:Title` only |
-| Caption | `EXIF:ImageDescription` · `XMP-dc:Description` (nothing else: `UserComment` and IPTC `Caption-Abstract` are left as they are) |
+| Keywords | `XMP-digiKam:TagsList` (path, `/`) · `XMP-lr:HierarchicalSubject` (path, `\|`) · `XMP-dc:Subject` and `IPTC:Keywords` (last level only, e.g. `Paris`; IPTC on JPEG/TIFF, 64 chars). Emptied: `XMP-microsoft:LastKeywordXMP`, `LastKeywordIPTC`, `EXIF:XPKeywords`, `XMP-acdsee:Categories`, `XMP-mediapro:CatalogSets` |
+| Title | `XMP-dc:Title` · `IPTC:ObjectName` (JPEG/TIFF, 64 chars). Emptied: `EXIF:XPTitle` (read first by Windows Explorer), `XMP-acdsee:Caption` |
+| Caption | `XMP-dc:Description` · `EXIF:ImageDescription` · `IPTC:Caption-Abstract` (JPEG/TIFF). `EXIF:UserComment`, `XPComment`, `XMP-exif:UserComment`, `XMP-tiff:ImageDescription`, `XMP-acdsee:Notes` are emptied only when they hold the previous caption (`meta.descCopies`); otherwise (camera data, another comment) they are left alone |
+| Rating | `XMP-xmp:Rating` (1-5) · `XMP-microsoft:RatingPercent` and `EXIF:RatingPercent` (1, 25, 50, 75, 99) · `EXIF:Rating`; 0 stars clears them all. No colour label |
 | Author | `XMP-dc:Creator` (one entry per author) · `EXIF:Artist`, `EXIF:XPAuthor` (Windows Explorer), `XMP-tiff:Artist` (authors joined with `; `) · `IPTC:By-line` (one per author, 32 chars, JPEG/TIFF) |
 | Copyright | `XMP-dc:Rights` · `EXIF:Copyright` · `IPTC:CopyrightNotice` (128 chars, JPEG/TIFF) |
 | Date | `EXIF:DateTimeOriginal`, `CreateDate`, `ModifyDate` · `XMP-exif:DateTimeOriginal`, `DateTimeDigitized` · `XMP-photoshop:DateCreated` · `XMP-tiff:DateTime` · `XMP-xmp:CreateDate`, `ModifyDate`, `MetadataDate` · `IPTC:DateCreated/TimeCreated`, `DigitalCreationDate/Time` (JPEG/TIFF) |
@@ -99,15 +104,16 @@ plus the QuickTime fields read by phones, Windows and Google Photos:
 | Date | `QuickTime:CreateDate`, `ModifyDate`, `TrackCreateDate`, `TrackModifyDate`, `MediaCreateDate`, `MediaModifyDate` (every track) in **UTC** · `Keys:CreationDate` (local time + offset, as iPhones write it) · the XMP dates of the photo table, with the offset |
 | Time zone | the offset in `Keys:CreationDate` and the XMP dates; the UTC values are recomputed from it (no offset recorded: this computer's zone) |
 | Keywords, place | the XMP tags of the photo table |
-| Title · Caption | XMP as for photos · `ItemList:Title` · `ItemList:Comment` |
+| Title · Caption · Rating | XMP as for photos · `ItemList:Title` · `ItemList:Comment` |
 | Author · Copyright | `XMP-dc:Creator`, `XMP-tiff:Artist` · `ItemList:Artist` · `XMP-dc:Rights` · `ItemList:Copyright` |
 | GPS | `UserData:GPSCoordinates` (Android `©xyz`) · `Keys:GPSCoordinates` (Apple) · `XMP-exif:GPSLatitude/Longitude/Altitude` |
 
 Reading a video's date: XMP dates first, then `Keys:CreationDate`, then `QuickTime:CreateDate` (UTC, shown in
 the computer's time zone, `meta.utcOnly`).
 
-Reading follows digiKam's order (keywords from `LastKeywordXMP`, then `dc:Subject`, then
-`HierarchicalSubject`; caption from `ImageDescription`, then `dc:Description`; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
+Reading follows digiKam's order (keywords from `TagsList`, then `HierarchicalSubject`, `LastKeywordXMP`,
+`dc:Subject`, IPTC, `XPKeywords`; title from `dc:Title`, then `ObjectName`, `XPTitle`; caption from `dc:Description`,
+then `ImageDescription`, IPTC; rating from `xmp:Rating`, then EXIF `Rating`, then the percentages; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
 
 ## Technical choices
 
@@ -132,7 +138,8 @@ into `.cache/`, strips the documentation after `__END__`, and writes the `exifto
 (`.cache/exiftool_script.js`) and the library (`.pm`/`.pl` modules and `Geolocation.dat`, without the `Lang/`
 translations) packed and gzipped (`.cache/exiftool_lib.gz`, about 4.4 MB). The page carries the library as base64
 (`#exiftool-lib`); at start-up `etcore.init()` unpacks it under `/lib`, which the `exiftool` script puts first in
-`@INC`, so the embedded copy is never used. The runtime is driven directly (`src/etcore.mjs`) to:
+`@INC`, so the embedded copy is never used. The two `$SIG{INT}` / `$SIG{CONT}` lines of the script are commented out
+(WASI has no signals; they printed "No such signal" on every run). The runtime is driven directly (`src/etcore.mjs`) to:
 - read metadata for several files in one ExifTool run (the Perl start-up dominates the cost);
 - pass every argument through an argfile (`-@`), with `#[CSTR]` lines for values containing
   line breaks, so any character is safe;
@@ -243,7 +250,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Thumbnails, Grid | `makeThumb`, `videoFrame`, `fmtDuration`, `renderGrid`, `fillCard`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | Grid cards and selection (including the `.chk` check box). `state.pick` (`{ label, ids }`, set by `showPhotos()` from the library) limits the grid to some photos; `#pickbar` shows it with a button to clear it. |
 | Large view, phone layout | `setView('grid' \| 'big')`, `renderViewer()`, `queueViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `setMobileTab()`, `updateTabs()` | `state.view` + `body.big` show `#viewer` instead of `#grid`; `renderPanel()` queues a viewer re-render, so every edit refreshes both. The viewer image is sized in JS to fit `.stage` (ResizeObserver) so the face layer matches it. Phone (`max-width: 800px`, same value in CSS and `mobileMq`): `body.m-edit` shows the panel, otherwise the left side; `#mtabs` (the bottom bar) switches. Bottom bar buttons marked `.d-only` show on a computer only, `.m-only` on a phone only; `#moredlg` is the Plus / Réglages sheet (`data-act` buttons); `body.dirty` shows the floating save group on a phone. |
 | Icons, theme | `ICONS`, `icon(name)`, `fillIcons()`, `applyTheme()` | Inline SVG icons (`<i data-ic="…">` in the template is replaced at boot); theme in `pm.theme` (`auto` / `light` / `dark` → `<html data-theme>`). |
-| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()`, `mediaEl()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText`, `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
+| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()`, `mediaEl()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText` (title, caption and `ratingRow()` stars), `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. `faceLayer()` returns nothing for a video and `detectFacesFor()` skips videos. |
 | Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary(tab)`, `renderLibrary()`, `libHome()`, `libTags()` … `libSync()`, `actionSheet()`, `tagUsage()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. `libTab` is `'home'` (tiles, `LIB_SECTIONS`) or a list. The library is a non-modal `<dialog>` placed above the bottom bar (`--bar-real`, measured by a ResizeObserver) with a `#libscrim` behind it on a computer, so the bar stays usable; `closeLibrary()` is called by the other bar buttons and Escape. `actionSheet(title, sub, actions)` shows a menu of large buttons (bottom sheet on a phone); its actions run after it closes. `tagUsage()` maps every keyword path (and parent level) to the photos of the open folder carrying it. Place templates: `applyPlaceTemplate()`. |
 | Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
@@ -261,7 +268,7 @@ that list never reaches `parseMeta`); `src/template.html` holds the page skeleto
 - One `item` per file: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`; a shared photo has
   `file` (a `File`) and no handles. Always read the contents with `fileOf(item)`.
 - `item.meta` holds the values read from the file; `item.edits` the pending changes, keyed by the field
-  names in `FIELDS`: `date`, `offset`, `title`, `desc`, `author` (array), `rights`, `tags` (array),
+  names in `FIELDS`: `date`, `offset`, `title`, `desc`, `rating` (0-5), `author` (array), `rights`, `tags` (array),
   `gps`, `place`, `faces`.
 - Read a value with `cur(item, field)` (pending edit if any, else the file's value); change it with
   `setEdit(item, field, value)` (the edit is dropped when it equals the original); then call
