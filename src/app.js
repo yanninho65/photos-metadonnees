@@ -202,22 +202,28 @@ function parseMeta(o) {
   m.rights = first(o, ['XMP-dc:Rights', 'IFD0:Copyright', 'IPTC:CopyrightNotice', 'ItemList:Copyright']);
 
   // GPS
+  // Samsung phones (and some apps) leave empty placeholder GPS tags: ExifTool gives "" (Number("") is 0) or 0/0.
+  // An empty value or the 0,0 point is "no position", so the next source (XMP, video atoms) is tried.
+  const gnum = (v) => (v == null || str(v) === '' ? NaN : Number(v));
+  const gok = (la, lo) => isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && !(la === 0 && lo === 0);
   let gps = null;
-  const glat = Number(o['GPS:GPSLatitude']), glon = Number(o['GPS:GPSLongitude']);
-  if (o['GPS:GPSLatitude'] != null && o['GPS:GPSLongitude'] != null && isFinite(glat) && isFinite(glon)) {
+  const glat = gnum(o['GPS:GPSLatitude']), glon = gnum(o['GPS:GPSLongitude']);
+  const xlat = gnum(o['XMP-exif:GPSLatitude']), xlon = gnum(o['XMP-exif:GPSLongitude']);
+  if (gok(glat, glon)) {
     gps = { lat: glat * (/^S/i.test(str(o['GPS:GPSLatitudeRef'])) ? -1 : 1),
             lon: glon * (/^W/i.test(str(o['GPS:GPSLongitudeRef'])) ? -1 : 1), alt: null };
-    if (o['GPS:GPSAltitude'] != null && isFinite(Number(o['GPS:GPSAltitude'])))
-      gps.alt = Number(o['GPS:GPSAltitude']) * (Number(o['GPS:GPSAltitudeRef']) === 1 ? -1 : 1);
-  } else if (o['XMP-exif:GPSLatitude'] != null && o['XMP-exif:GPSLongitude'] != null) {
-    gps = { lat: Number(o['XMP-exif:GPSLatitude']), lon: Number(o['XMP-exif:GPSLongitude']), alt: null };
-    if (o['XMP-exif:GPSAltitude'] != null) gps.alt = Number(o['XMP-exif:GPSAltitude']);
-    if (!isFinite(gps.lat) || !isFinite(gps.lon)) gps = null;
+    const ga = gnum(o['GPS:GPSAltitude']);
+    if (isFinite(ga)) gps.alt = ga * (Number(o['GPS:GPSAltitudeRef']) === 1 ? -1 : 1);
+  } else if (gok(xlat, xlon)) {
+    gps = { lat: xlat, lon: xlon, alt: null };
+    const xa = gnum(o['XMP-exif:GPSAltitude']);
+    if (isFinite(xa)) gps.alt = xa * (Number(o['XMP-exif:GPSAltitudeRef']) === 1 ? -1 : 1);
   } else {
     // Videos: "lat lon [alt]" (Apple: Keys, Android: UserData ©xyz)
-    const v = first(o, ['Keys:GPSCoordinates', 'UserData:GPSCoordinates', 'ItemList:GPSCoordinates']).split(/[\s,]+/).map(Number);
-    if (v.length >= 2 && isFinite(v[0]) && isFinite(v[1]) && !(v[0] === 0 && v[1] === 0))
-      gps = { lat: v[0], lon: v[1], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null };
+    for (const k of ['Keys:GPSCoordinates', 'UserData:GPSCoordinates', 'ItemList:GPSCoordinates']) {
+      const v = str(o[k]).split(/[\s,]+/).filter(Boolean).map(Number);
+      if (v.length >= 2 && gok(v[0], v[1])) { gps = { lat: v[0], lon: v[1], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null }; break; }
+    }
   }
   if (gps) { gps.lat = round6(gps.lat); gps.lon = round6(gps.lon); if (gps.alt != null) gps.alt = Math.round(gps.alt * 10) / 10; }
   m.gps = gps;

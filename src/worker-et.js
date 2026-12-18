@@ -48,7 +48,7 @@ export const READ_TAGS = [
   '-XMP-dc:Rights', '-EXIF:Copyright', '-IPTC:CopyrightNotice',
   '-GPS:GPSLatitude', '-GPS:GPSLatitudeRef', '-GPS:GPSLongitude', '-GPS:GPSLongitudeRef',
   '-GPS:GPSAltitude', '-GPS:GPSAltitudeRef',
-  '-XMP-exif:GPSLatitude', '-XMP-exif:GPSLongitude', '-XMP-exif:GPSAltitude',
+  '-XMP-exif:GPSLatitude', '-XMP-exif:GPSLongitude', '-XMP-exif:GPSAltitude', '-XMP-exif:GPSAltitudeRef',
   '-XMP-photoshop:City', '-XMP-photoshop:State', '-XMP-photoshop:Country',
   '-XMP-iptcCore:Location', '-XMP-iptcCore:CountryCode',
   '-IPTC:City', '-IPTC:Sub-location', '-IPTC:Province-State',
