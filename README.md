@@ -120,7 +120,11 @@ the computer's time zone, `meta.utcOnly`).
 Reading GPS: `GPS:` (EXIF) first, then `XMP-exif:`, then (videos) `Keys:`, `UserData:`, `ItemList:GPSCoordinates`.
 An empty value or the point 0,0 counts as no position and the next source is tried: Samsung phones leave empty
 placeholder GPS tags (ExifTool gives `""`, which `Number()` turns into 0), and without this the page showed
-0, 0 and proposed the time zone of the Gulf of Guinea.
+0, 0 and proposed the time zone of the Gulf of Guinea. Blank GPS tags set `meta.gpsBlank`: the Localisation section then shows a
+warning. On Android this is what the system leaves when it hides a photo's position from an app that has no
+media-location permission (the browser): the Gallery may still show the place, but the file the page receives
+has none, and saving would replace the original without it, so `saveAll()` asks for confirmation first
+(`IS_ANDROID`).
 
 Reading follows digiKam's order (keywords from `TagsList`, then `HierarchicalSubject`, `LastKeywordXMP`,
 `dc:Subject`, IPTC, `XPKeywords`; title from `dc:Title`, then `ObjectName`, `XPTitle`; caption from `dc:Description`,
@@ -471,6 +475,7 @@ round-trips the video tags when those fixtures exist (skipped otherwise, as on G
 - The online backup needs a Google account; edit the library in the page, not in the sheet (the
   sheets are rewritten). Two devices changing the same entry at the same time: the latest change wins.
 - If an IT policy disables the File System Access API in Edge, folders cannot be opened.
+- On Android, the system can hide the GPS position of photos handed to the browser (blank GPS tags). The page cannot get it back; edit such photos on a computer, or enter the position before saving.
 
 ## Third-party components
 
