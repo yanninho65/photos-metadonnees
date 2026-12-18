@@ -598,7 +598,7 @@ async function openFolder() {
 async function loadFolder(dir) {
   startEngines();
   state.shared = false; document.body.classList.remove('shared');
-  state.root = dir; state.pick = null; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  state.root = dir; state.pick = null; facet.keep.clear(); facet.folded.clear(); state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   $('#folder-name').textContent = dir.name;
   const recursive = $('#opt-recursive').checked;
   const found = [];
@@ -676,7 +676,7 @@ async function takeSharedFiles() {
 function loadShared(files) {
   startEngines();
   state.shared = true; document.body.classList.add('shared');
-  state.root = null; state.pick = null; state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  state.root = null; state.pick = null; facet.keep.clear(); facet.folded.clear(); state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   const used = new Set();
   for (const f of files) {
     let name = sanitizeName(f.name || '') || 'photo';
@@ -838,7 +838,7 @@ async function readAllMeta(items) {
   }
   state.loading = false;
   setStatus(countText());
-  if (state.sort === 'date') renderGrid();
+  if (state.sort === 'date' || facetActive()) renderGrid();
   renderPanel();
 }
 
@@ -972,6 +972,10 @@ const ICONS = {
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  filter: '<path d="M4 5.5h16l-6.2 7.3v5.4l-3.6 1.8v-7.2z"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  star: '<path d="M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4-3.9 5.6-.8z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle class="f" cx="4.5" cy="6" r="1.4"/><circle class="f" cx="4.5" cy="12" r="1.4"/><circle class="f" cx="4.5" cy="18" r="1.4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -1016,16 +1020,29 @@ function applyTheme(t = lsGet('pm.theme', 'auto')) {
 // ---------------------------------------------------------------------------
 // Grid
 // ---------------------------------------------------------------------------
-function visibleItems() {
+// Search box, library pick and "Filtres" (missing values), then the sort: one entry per photo.
+function filteredItems() {
   const f = state.filter.trim().toLowerCase();
   let list = state.items;
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
   if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
+  if (facet.missing.size) list = list.filter(it => {
+    if (matchesMissing(it)) { facet.keep.add(it.id); return true; }
+    return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
+  });
   list = [...list];
   if (state.sort === 'date') list.sort((a, b) => (cur(a, 'date') || '9999').localeCompare(cur(b, 'date') || '9999') || a.name.localeCompare(b.name));
   else list.sort((a, b) => (a.rel + '/' + a.name).localeCompare(b.rel + '/' + b.name, 'fr', { numeric: true }));
   return list;
+}
+// Photos in display order (grouped: order of first appearance in the groups), each once.
+function visibleItems() {
+  const list = filteredItems();
+  if (!facet.group) return list;
+  const seen = new Set(), out = [];
+  for (const g of gridGroups(list)) for (const it of g.items) if (!seen.has(it.id)) { seen.add(it.id); out.push(it); }
+  return out;
 }
 
 function renderGrid() {
@@ -1041,12 +1058,251 @@ function renderGrid() {
   }
   grid.classList.toggle('has-sel', state.selected.size > 0);
   const plan = plannedNames();
-  for (const it of visibleItems()) {
-    const card = h('div', { class: 'card', 'data-id': it.id, tabindex: 0, onclick: (e) => onCardClick(e, it),
+  // gridOrder: every card in display order (a photo may appear in several groups), for Shift+click ranges.
+  gridOrder = [];
+  facet.sig.clear();
+  const addCard = (it) => {
+    const card = h('div', { class: 'card', 'data-id': it.id, 'data-pos': gridOrder.length, tabindex: 0, onclick: (e) => onCardClick(e, it, Number(card.dataset.pos)),
       ondblclick: (e) => { if (!e.target.closest('.chk')) setView('big'); } });
+    gridOrder.push(it);
     fillCard(card, it, plan);
     grid.append(card); io.observe(card);
+  };
+  const list = filteredItems();
+  if (!list.length) {
+    grid.append(h('div', { class: 'empty' }, icon('search', 'hero'), h('div', { class: 'big' }, 'Aucune photo ne correspond aux filtres.')));
+    renderFacetbar();
+    return;
   }
+  if (!facet.group) { for (const it of list) addCard(it); renderFacetbar(); return; }
+  const def = GROUPS[facet.group];
+  for (const it of list) facet.sig.set(it.id, groupSig(it));
+  for (const g of gridGroups(list)) {
+    const fkey = facet.group + '\u0001' + g.key;
+    const folded = facet.folded.has(fkey);
+    const ids = g.items.map(i => i.id);
+    const allSel = ids.every(id => state.selected.has(id));
+    grid.append(h('div', { class: 'ghead' + (folded ? ' folded' : '') + (g.none ? ' none' : ''), tabindex: 0, role: 'button', 'aria-expanded': String(!folded),
+      title: folded ? 'Déplier ce groupe' : 'Replier ce groupe',
+      onclick: () => { folded ? facet.folded.delete(fkey) : facet.folded.add(fkey); const y = grid.scrollTop; renderGrid(); grid.scrollTop = y; },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+      h('span', { class: 'gchev' }, icon('chevdown')),
+      h('span', { class: 'gt', title: g.label }, def.icon ? icon(def.icon) : null, h('span', {}, g.label)),
+      h('span', { class: 'gn' }, String(g.items.length)),
+      h('button', { class: 'gsel ghost' + (allSel ? ' on' : ''), title: 'Sélectionner les photos de ce groupe (Ctrl+clic : les ajouter à la sélection)',
+        onclick: (e) => { e.stopPropagation(); selectGroup(g.items, e.ctrlKey || e.metaKey); } },
+        icon(allSel ? 'check' : 'selectall'), h('span', {}, allSel ? 'Sélectionnées' : 'Sélectionner'))));
+    if (!folded) for (const it of g.items) addCard(it);
+  }
+  renderFacetbar();
+}
+
+// ---------------------------------------------------------------------------
+// Filters ("Filtres"): photos missing a value, and grouping of the grid
+// ---------------------------------------------------------------------------
+// missing: keys of MISSING (photos lacking ALL of them, or at least one when `any`).
+// keep: ids that matched once; an edited photo stays shown until "Actualiser" (so filling the
+// missing value on a selection does not make it vanish while it is being edited).
+// sig: group keys of each photo when the grid was drawn (to tell when a grouped grid is out of date).
+const facet = { missing: new Set(), any: false, group: '', keep: new Set(), folded: new Set(), sig: new Map() };
+let gridOrder = [];
+const placeOf = (it, k) => String((cur(it, 'place') || {})[k] || '').trim();
+const keywordsOf = (it) => (cur(it, 'tags') || []).filter(t => !under(t, peopleRoot()));
+function peopleOf(it) {
+  const root = peopleRoot() + '/', n = new Set();
+  for (const f of cur(it, 'faces') || []) if (f.name) n.add(f.name);
+  for (const t of cur(it, 'tags') || []) if (t.startsWith(root) && t.length > root.length) n.add(t.slice(root.length));
+  return [...n];
+}
+// Each entry: the value that is missing. Groups of chips in the dialog follow `sec`.
+const MISSING = [
+  { k: 'people', sec: 'Personnes et mots-clés', label: 'Personnes', test: it => !peopleOf(it).length },
+  { k: 'tags', sec: 'Personnes et mots-clés', label: 'Mots-clés', test: it => !keywordsOf(it).length },
+  { k: 'sublocation', sec: 'Lieu', label: 'Lieu', test: it => !placeOf(it, 'sublocation') },
+  { k: 'city', sec: 'Lieu', label: 'Ville', test: it => !placeOf(it, 'city') },
+  { k: 'state', sec: 'Lieu', label: 'Région', test: it => !placeOf(it, 'state') },
+  { k: 'country', sec: 'Lieu', label: 'Pays', test: it => !placeOf(it, 'country') },
+  { k: 'gps', sec: 'Lieu', label: 'Coordonnées GPS', test: it => !cur(it, 'gps') },
+  { k: 'date', sec: 'Date', label: 'Date', test: it => !cur(it, 'date') },
+  { k: 'offset', sec: 'Date', label: 'Fuseau horaire', test: it => !cur(it, 'offset') },
+  { k: 'title', sec: 'Texte', label: 'Titre', test: it => !cur(it, 'title') },
+  { k: 'desc', sec: 'Texte', label: 'Légende', test: it => !cur(it, 'desc') },
+  { k: 'author', sec: 'Texte', label: 'Auteur', test: it => !(cur(it, 'author') || []).length },
+  { k: 'rating', sec: 'Texte', label: 'Note', test: it => !cur(it, 'rating') },
+];
+const MISSING_BY = Object.fromEntries(MISSING.map(m => [m.k, m]));
+function matchesMissing(it) {
+  if (!facet.missing.size) return true;
+  if (!it.meta) return false;
+  const tests = [...facet.missing].map(k => MISSING_BY[k].test(it));
+  return facet.any ? tests.some(Boolean) : tests.every(Boolean);
+}
+
+const MONTH_FMT = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
+const placeGroup = (k, withCountry) => (it) => {
+  const v = placeOf(it, k); if (!v) return [];
+  const c = withCountry ? placeOf(it, 'country') : '';
+  return [{ key: v.toLowerCase() + '\u0001' + c.toLowerCase(), label: c && c !== v ? `${v}, ${c}` : v }];
+};
+// Grouping: keys(it) gives the groups of a photo ({ key, label, sort? }); a photo can be in several.
+const GROUPS = {
+  tag: { label: 'Mot-clé', icon: 'tag', none: 'Sans mot-clé', keys: it => keywordsOf(it).map(t => ({ key: t, label: t.split('/').join(' › ') })) },
+  person: { label: 'Personne', icon: 'person', none: 'Sans personne', keys: it => peopleOf(it).map(n => ({ key: n, label: n })) },
+  sublocation: { label: 'Lieu', icon: 'place', none: 'Sans lieu', keys: it => {
+    const v = placeOf(it, 'sublocation'); if (!v) return [];
+    const c = placeOf(it, 'city') || placeOf(it, 'country');
+    return [{ key: v.toLowerCase() + '\u0001' + c.toLowerCase(), label: c ? `${v} — ${c}` : v }]; } },
+  city: { label: 'Ville', icon: 'place', none: 'Sans ville', keys: placeGroup('city', true) },
+  state: { label: 'Région', icon: 'place', none: 'Sans région', keys: placeGroup('state', true) },
+  country: { label: 'Pays', icon: 'place', none: 'Sans pays', keys: placeGroup('country', false) },
+  offset: { label: 'Fuseau horaire', icon: 'clock', none: 'Sans fuseau horaire', keys: it => {
+    const o = cur(it, 'offset'); if (!o) return [];
+    const m = /^([+-])(\d{2}):?(\d{2})$/.exec(o);
+    const min = m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+    return [{ key: o, label: m ? fmtOff(min) : o, sort: min }]; } },
+  author: { label: 'Auteur', icon: 'author', none: 'Sans auteur', keys: it => (cur(it, 'author') || []).map(a => ({ key: a, label: a })) },
+  rating: { label: 'Note', icon: 'star', none: 'Sans note', keys: it => { const r = Number(cur(it, 'rating')) || 0;
+    return r ? [{ key: String(r), label: '★'.repeat(r) + '☆'.repeat(5 - r), sort: -r }] : []; } },
+  month: { label: 'Mois', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date')); if (!p) return [];
+    const k = `${p[0]}-${String(p[1]).padStart(2, '0')}`; const l = MONTH_FMT.format(new Date(p[0], p[1] - 1, 1));
+    return [{ key: k, label: l.charAt(0).toUpperCase() + l.slice(1), sort: k }]; } },
+  year: { label: 'Année', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date'));
+    return p ? [{ key: String(p[0]), label: String(p[0]), sort: String(p[0]) }] : []; } },
+  folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || '(dossier ouvert)', sort: it.rel || '' }] },
+};
+function groupKeysOf(it) {
+  const def = GROUPS[facet.group];
+  if (!def || !it.meta && facet.group !== 'folder') return [];
+  const seen = new Set();
+  return def.keys(it).filter(g => !seen.has(g.key) && seen.add(g.key));
+}
+const groupSig = (it) => groupKeysOf(it).map(g => g.key).sort().join('\u0002');
+// [{ key, label, items, none }] in order; photos without a value last ("Sans …").
+function gridGroups(list) {
+  const map = new Map(), none = [];
+  for (const it of list) {
+    const ks = groupKeysOf(it);
+    if (!ks.length) { none.push(it); continue; }
+    for (const g of ks) {
+      if (!map.has(g.key)) map.set(g.key, { key: g.key, label: g.label, sort: g.sort ?? g.label, items: [] });
+      map.get(g.key).items.push(it);
+    }
+  }
+  const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
+    : String(a.sort).localeCompare(String(b.sort), 'fr', { numeric: true, sensitivity: 'base' }));
+  if (none.length) out.push({ key: '\u0000none', label: GROUPS[facet.group].none || 'Autres', items: none, none: true });
+  return out;
+}
+function facetActive() { return facet.missing.size > 0 || !!facet.group; }
+// Photos shown although they no longer match (edited since), and photos whose groups changed.
+function facetStale() {
+  let n = 0;
+  if (facet.missing.size) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !matchesMissing(it)) n++; }
+  if (facet.group) for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && groupSig(it) !== sig) n++; }
+  return n;
+}
+function setFacet(change) {
+  if ('missing' in change) facet.missing = new Set(change.missing);
+  if ('any' in change) facet.any = !!change.any;
+  if ('group' in change) { facet.group = GROUPS[change.group] ? change.group : ''; lsSet('pm.group', facet.group); }
+  facet.keep.clear();
+  // Selected photos that are no longer shown leave the selection (edits never reach hidden photos by surprise).
+  const shown = new Set(filteredItems().map(i => i.id));
+  let dropped = false;
+  for (const id of [...state.selected]) if (!shown.has(id)) { state.selected.delete(id); dropped = true; }
+  renderGrid(); if (dropped) renderPanel();
+  updateFilterButton();
+}
+function refreshFacet() { const y = $('#grid').scrollTop; facet.keep.clear(); renderGrid(); $('#grid').scrollTop = y; }
+function selectGroup(items, add) {
+  const all = items.every(i => state.selected.has(i.id));
+  if (!add) state.selected.clear();
+  if (add && all) for (const i of items) state.selected.delete(i.id);
+  else for (const i of items) state.selected.add(i.id);
+  if (items[0]) { state.anchor = items[0].id; state.anchorPos = null; }
+  syncSelection();
+}
+function syncGroupHeads() {
+  const groups = facet.group ? gridGroups(filteredItems()) : [];
+  $$('#grid .ghead').forEach((head, i) => {
+    const g = groups[i]; if (!g) return;
+    const all = g.items.every(it => state.selected.has(it.id));
+    const b = $('.gsel', head); if (!b) return;
+    b.classList.toggle('on', all);
+    b.replaceChildren(icon(all ? 'check' : 'selectall'), h('span', {}, all ? 'Sélectionnées' : 'Sélectionner'));
+  });
+}
+function facetSummary() {
+  const parts = [];
+  if (facet.missing.size) {
+    const names = MISSING.filter(m => facet.missing.has(m.k)).map(m => m.label.toLowerCase());
+    parts.push((facet.missing.size > 1 && facet.any ? 'Sans (au moins un) : ' : 'Sans : ') + names.join(', '));
+  }
+  if (facet.group) parts.push('Regroupées par ' + GROUPS[facet.group].label.toLowerCase());
+  return parts.join(' · ');
+}
+function renderFacetbar() {
+  const bar = $('#facetbar'); if (!bar) return;
+  bar.textContent = '';
+  const on = facetActive() && state.items.length > 0;
+  bar.classList.toggle('hidden', !on);
+  updateFilterButton();
+  if (!on) return;
+  const n = filteredItems().length, stale = facetStale();
+  bar.append(...[icon('filter'),
+    h('button', { class: 't', title: 'Modifier les filtres', onclick: openFilters }, `${facetSummary()} · ${n} photo${n > 1 ? 's' : ''}`),
+    stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
+      icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
+    h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => setFacet({ missing: [], any: false, group: '' }) }, icon('close'))].filter(Boolean));
+}
+function updateFilterButton() {
+  const b = $('#btn-filter'); if (!b) return;
+  const n = facet.missing.size + (facet.group ? 1 : 0);
+  b.classList.toggle('on', n > 0);
+  const c = $('.fcount', b); if (c) c.textContent = n ? String(n) : '';
+}
+
+// The "Filtres" sheet: chips for the missing values (with their count in the folder), how to combine
+// them, and the grouping. Every change applies at once.
+let filterDialog = null;
+function openFilters() {
+  if (filterDialog && filterDialog.open) return;
+  const d = filterDialog = h('dialog', { class: 'sheet', id: 'filterdlg' });
+  d.addEventListener('close', () => { d.remove(); if (filterDialog === d) filterDialog = null; });
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  document.body.append(d);
+  renderFilters();
+  d.showModal();
+}
+function renderFilters() {
+  const d = filterDialog; if (!d) return;
+  const y = d.scrollTop;
+  const loaded = state.items.filter(it => it.meta);
+  const count = (m) => loaded.filter(m.test).length;
+  const chip = (on, label, n, onclick, title) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), title: title || null, onclick },
+    on ? icon('check') : null, h('span', {}, label), n != null ? h('span', { class: 'cnt' }, String(n)) : null);
+  const toggleMissing = (k) => { const s = new Set(facet.missing); s.has(k) ? s.delete(k) : s.add(k); setFacet({ missing: s }); renderFilters(); };
+  const secs = [...new Set(MISSING.map(m => m.sec))];
+  const n = filteredItems().length;
+  d.replaceChildren(
+    h('div', { class: 'sheethead' }, 'Filtres', h('small', {}, `${n} photo${n > 1 ? 's' : ''} affichée${n > 1 ? 's' : ''} sur ${state.items.length}`)),
+    h('div', { class: 'sheetsec fsec' },
+      h('div', { class: 'flabel' }, 'Afficher les photos sans…'),
+      ...secs.map(sec => h('div', { class: 'fgroup' }, h('div', { class: 'fsub' }, sec),
+        h('div', { class: 'fchips' }, ...MISSING.filter(m => m.sec === sec).map(m =>
+          chip(facet.missing.has(m.k), m.label, count(m), () => toggleMissing(m.k), `Photos sans ${m.label.toLowerCase()} dans le dossier : ${count(m)}`))))),
+      h('div', { class: 'seg', id: 'facet-any' },
+        h('button', { class: facet.any ? '' : 'on', disabled: facet.missing.size < 2 || null, onclick: () => { setFacet({ any: false }); renderFilters(); } }, 'Tous ces critères'),
+        h('button', { class: facet.any ? 'on' : '', disabled: facet.missing.size < 2 || null, onclick: () => { setFacet({ any: true }); renderFilters(); } }, 'Au moins un'))),
+    h('div', { class: 'sheetsec fsec' },
+      h('div', { class: 'flabel' }, 'Regrouper par'),
+      h('div', { class: 'fchips', id: 'facet-group' },
+        chip(!facet.group, 'Aucun', null, () => { setFacet({ group: '' }); renderFilters(); }),
+        ...Object.entries(GROUPS).map(([k, g]) => chip(facet.group === k, g.label, null, () => { setFacet({ group: k }); renderFilters(); })))),
+    h('div', { class: 'frow' },
+      h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { setFacet({ missing: [], any: false, group: '' }); renderFilters(); } }, icon('undo'), 'Tout effacer'),
+      h('button', { onclick: () => d.close() }, icon('check'), `Voir ${n} photo${n > 1 ? 's' : ''}`)));
+  d.scrollTop = y;
 }
 
 // Photos picked from the library ("Voir les photos"): only they are shown until the filter is cleared.
@@ -1095,25 +1351,29 @@ function fillCard(card, it, plan = plannedNames()) {
       tags.length ? h('div', { class: 'tg' }, tags.map(t => t.split('/').pop()).join(' · ')) : null));
 }
 
+// A photo can have several cards (grouped by keyword, person, author…).
 function updateCard(it) {
-  const card = $(`.card[data-id="${it.id}"]`);
-  if (card) fillCard(card, it);
+  for (const card of $$(`.card[data-id="${it.id}"]`)) fillCard(card, it);
 }
-function refreshCards(items) { const plan = plannedNames(); for (const it of items) { const c = $(`.card[data-id="${it.id}"]`); if (c) fillCard(c, it, plan); } }
+function refreshCards(items) { const plan = plannedNames(); for (const it of items) for (const c of $$(`.card[data-id="${it.id}"]`)) fillCard(c, it, plan); }
 
-function onCardClick(e, it) {
-  const list = visibleItems();
+function onCardClick(e, it, pos) {
+  // Cards in display order (same photo possibly twice when grouped); pos = index of the clicked card.
+  const list = gridOrder.length ? gridOrder : visibleItems();
+  if (pos == null || list[pos] !== it) pos = list.indexOf(it);
   // The round check box on a thumbnail adds/removes that photo, like Ctrl+click.
   const toggle = e.ctrlKey || e.metaKey || !!(e.target && e.target.closest && e.target.closest('.chk'));
   if (e.shiftKey && state.anchor != null) {
-    const a = list.findIndex(x => x.id === state.anchor), b = list.findIndex(x => x.id === it.id);
+    let a = state.anchorPos;
+    if (a == null || !list[a] || list[a].id !== state.anchor) a = list.findIndex(x => x.id === state.anchor);
+    if (a < 0) a = pos;
     if (!(e.ctrlKey || e.metaKey)) state.selected.clear();
-    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.selected.add(list[i].id);
+    for (let i = Math.min(a, pos); i <= Math.max(a, pos); i++) state.selected.add(list[i].id);
   } else if (toggle) {
     state.selected.has(it.id) ? state.selected.delete(it.id) : state.selected.add(it.id);
-    state.anchor = it.id;
+    state.anchor = it.id; state.anchorPos = pos;
   } else {
-    state.selected.clear(); state.selected.add(it.id); state.anchor = it.id;
+    state.selected.clear(); state.selected.add(it.id); state.anchor = it.id; state.anchorPos = pos;
   }
   syncSelection();
   // On a phone, tapping a photo (not its check box) opens the edit view.
@@ -1131,6 +1391,7 @@ function syncSelection() {
     c.classList.toggle('sel', on);
     const k = $('.chk', c); if (k) k.textContent = on ? '✓' : '';
   });
+  if (facet.group) syncGroupHeads();
   renderPanel();
 }
 
@@ -1309,6 +1570,7 @@ function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'va
 
 function afterEdit(items) {
   refreshCards(state.items.filter(i => i.rename != null || items.includes(i)));
+  if (facetActive()) renderFacetbar();
   renderPanel(); updateSaveButton(); if (map) refreshMapMarkers();
 }
 
@@ -2748,6 +3010,8 @@ function boot() {
   mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
   $('#sort').onchange = (e) => { state.sort = e.target.value; renderGrid(); };
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
+  $('#btn-filter').onclick = openFilters;
+  facet.group = GROUPS[lsGet('pm.group', '')] ? lsGet('pm.group', '') : '';
   document.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) { // dialogs (library, sheets) handle their own keys
       if (e.key === 'Escape' && libDialog && libDialog.open && !document.querySelector('dialog.sheet[open]')) { e.preventDefault(); closeLibrary(); }
@@ -3377,4 +3641,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };
+window.__photoMeta = { facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };

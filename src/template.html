@@ -106,6 +106,38 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 #pickbar { display: flex; align-items: center; gap: 8px; margin: 0 22px 10px; padding: 8px 8px 8px 16px; background: var(--tonal); color: var(--accent); border-radius: 999px; font-weight: 600; }
 #pickbar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pickbar button.icon { color: var(--accent); width: 34px; height: 34px; }
+#facetbar { display: flex; align-items: center; gap: 6px; margin: 0 22px 10px; padding: 6px 6px 6px 16px; background: var(--surface2); color: var(--ink); border-radius: 999px; }
+#facetbar > .ic { color: var(--accent); flex: none; }
+#facetbar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: var(--ink); font-weight: 600; padding: 4px 6px; justify-content: flex-start; min-height: 0; }
+#facetbar .refresh { flex: none; background: var(--tonal); color: var(--accent); padding: 6px 12px; min-height: 34px; }
+#facetbar button.icon { width: 34px; height: 34px; flex: none; }
+#btn-filter { flex: none; position: relative; background: var(--surface2); color: var(--ink); }
+#btn-filter.on { background: var(--tonal); color: var(--accent); }
+#btn-filter .fcount:empty { display: none; }
+#btn-filter .fcount { background: var(--accent); color: var(--accent-ink); border-radius: 999px; font-size: 11.5px; min-width: 19px; height: 19px; line-height: 19px; padding: 0 5px; text-align: center; }
+.ghead { grid-column: 1 / -1; position: sticky; top: -4px; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 6px 8px; margin-top: 4px;
+  background: var(--bg); cursor: pointer; user-select: none; outline: none; font-weight: 700; font-size: 16px; }
+.ghead:first-child { margin-top: 0; }
+.ghead:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; border-radius: 12px; }
+.ghead .gchev { display: inline-flex; color: var(--muted); transition: transform .15s; }
+.ghead.folded .gchev { transform: rotate(-90deg); }
+.ghead .gt { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.ghead .gt > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghead .gt .ic { color: var(--accent); flex: none; }
+.ghead.none .gt { color: var(--muted); }
+.ghead .gn { background: var(--surface2); color: var(--muted); border-radius: 999px; font-size: 12.5px; padding: 2px 9px; font-weight: 600; flex: none; }
+.ghead .gsel { margin-left: auto; flex: none; background: var(--surface2); color: var(--ink); padding: 5px 12px; min-height: 32px; font-size: 13.5px; }
+.ghead .gsel.on { background: var(--tonal); color: var(--accent); }
+.fsec { padding: 6px 14px 4px; }
+.flabel { font-weight: 700; padding: 8px 0 4px; }
+.fsub { color: var(--muted); font-size: 13px; padding: 8px 0 6px; }
+.fchips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
+.fchip { background: var(--surface2); color: var(--ink); font-weight: 500; padding: 7px 13px; min-height: 36px; gap: 6px; font-size: 14.5px; }
+.fchip .cnt { color: var(--muted); font-size: 12.5px; }
+.fchip.on { background: var(--accent); color: var(--accent-ink); }
+.fchip.on .cnt { color: inherit; opacity: .85; }
+@media (hover: hover) { .fchip:hover { filter: none; outline: 2px solid var(--line); } }
+.frow { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 6px 2px; flex-wrap: wrap; }
 #grid { flex: 1; overflow: auto; padding: 4px 22px 22px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-content: start; }
 .card { background: var(--surface); border-radius: 20px; overflow: hidden; cursor: pointer; user-select: none; outline: none; box-shadow: var(--shadow);
   border: 3px solid transparent; transition: border-color .12s; }
@@ -221,7 +253,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 600; paddi
 /* Large photo view (replaces the thumbnails on the left, the panel stays on the right) */
 #viewer { flex: 1; min-height: 0; display: none; flex-direction: column; background: #000; border-radius: var(--r-card); margin: 0 6px 12px 22px; overflow: hidden; }
 body.big #viewer { display: flex; }
-body.big #grid, body.big .toolbar, body.big #pickbar { display: none; }
+body.big #grid, body.big .toolbar, body.big #pickbar, body.big #facetbar { display: none; }
 .vbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: rgba(20,20,22,.9); color: #f1f1f3; }
 .vbar button.ghost { background: rgba(255,255,255,.12); color: #fff; }
 .vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -368,7 +400,10 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
   #btn-open-top { display: inline-flex; }
   .toolbar { padding: 2px 16px 10px; }
   .toolbar select { max-width: 42vw; }
-  #pickbar { margin: 0 16px 10px; }
+  #pickbar, #facetbar { margin: 0 16px 10px; }
+  #btn-filter .fl-t { display: none; }
+  #btn-filter { padding: 8px 12px; }
+  #facetbar .refresh span { display: none; }
   #grid { padding: 2px 12px 90px; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .cap { padding: 6px 10px 8px; }
   .chk { width: 30px; height: 30px; line-height: 26px; font-size: 16px; }
@@ -422,8 +457,10 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
     <div class="toolbar">
       <label class="searchbox"><i data-ic="search"></i><input type="search" id="filter" placeholder="Rechercher (nom, titre, mot-clé, lieu)"></label>
       <select id="sort" title="Tri"><option value="name">Par nom</option><option value="date">Par date</option></select>
+      <button id="btn-filter" class="ghost" title="Filtrer les photos sans personnes, mots-clés, lieu, fuseau horaire… et les regrouper"><i data-ic="filter"></i><span class="fl-t">Filtres</span><span class="fcount"></span></button>
     </div>
     <div id="pickbar" class="hidden"></div>
+    <div id="facetbar" class="hidden"></div>
     <div id="grid"></div>
     <div id="viewer"></div>
   </div>
