@@ -117,6 +117,11 @@ plus the QuickTime fields read by phones, Windows and Google Photos:
 Reading a video's date: XMP dates first, then `Keys:CreationDate`, then `QuickTime:CreateDate` (UTC, shown in
 the computer's time zone, `meta.utcOnly`).
 
+Reading GPS: `GPS:` (EXIF) first, then `XMP-exif:`, then (videos) `Keys:`, `UserData:`, `ItemList:GPSCoordinates`.
+An empty value or the point 0,0 counts as no position and the next source is tried: Samsung phones leave empty
+placeholder GPS tags (ExifTool gives `""`, which `Number()` turns into 0), and without this the page showed
+0, 0 and proposed the time zone of the Gulf of Guinea.
+
 Reading follows digiKam's order (keywords from `TagsList`, then `HierarchicalSubject`, `LastKeywordXMP`,
 `dc:Subject`, IPTC, `XPKeywords`; title from `dc:Title`, then `ObjectName`, `XPTitle`; caption from `dc:Description`,
 then `ImageDescription`, IPTC; rating from `xmp:Rating`, then EXIF `Rating`, then the percentages; authors from `dc:Creator`, then `Artist`, `By-line`, `tiff:Artist`, `XPAuthor`). Only the groups you actually changed are rewritten.
@@ -280,7 +285,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Workers | `WorkerClient`, `startEngines()` | Starts the ExifTool and HEIC workers; `et.call({ type: 'read' \| 'write' \| 'geoReverse' \| … })`. |
 | Constants | `EXTS`, `VIDEO_EXTS`, `isVideo(it)`, `IPTC_EXTS`, `LOCAL_ZONE`, `FAVORITE_ZONES`, `RENAME_*` | Supported file types (videos included), IPTC-capable types, the computer's time zone, UI presets. |
 | State | `state`, `FIELDS`, `cur()`, `setEdit()`, `isDirty()`, `sel()` | See "Data model" below. |
-| Metadata parsing | `parseMeta(o)`, `parseFaces(o)` | ExifTool JSON (`-G1 -n -struct`) → `item.meta`. Videos are recognised by `File:FileType` (`meta.video`); they also get `meta.duration` and, when only the UTC QuickTime date exists, `meta.utcOnly`. |
+| Metadata parsing | `parseMeta(o)`, `parseFaces(o)` | ExifTool JSON (`-G1 -n -struct`) → `item.meta`. GPS: `gnum()` turns an empty value into NaN (never 0) and `gok()` rejects 0,0, so the next source is used. Videos are recognised by `File:FileType` (`meta.video`); they also get `meta.duration` and, when only the UTC QuickTime date exists, `meta.utcOnly`. |
 | Writing | `buildArgs(item)` | `item.edits` → ExifTool arguments: one `-Group:Tag=value` per line, one line per list value, empty value clears. Only edited field groups are written. For a video (`isVideo(item)`) no EXIF/IPTC/faces: XMP + QuickTime/Keys/ItemList/UserData (see "What is written where"). |
 | Dates and time zones | `dtParts`, `partsToMs`, `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` | Dates are `YYYY:MM:DD hh:mm:ss` strings, offsets `±hh:mm`; millisecond values are the wall-clock time treated as UTC. |
 | Renaming | `renderPattern`, `plannedNames` | Tokens → new names, collision-safe. |
