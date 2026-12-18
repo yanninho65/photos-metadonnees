@@ -51,11 +51,29 @@ const UTC = [0x0a01, 'Image_UTC_Data', enc('1764600030000')];
   const head = cat(box('ftyp', enc('heicmif1')), box('mdat', new Uint8Array(100)));
   const h = stripMotionHeicSef(cat(head, box('sefd', sef([[0x0a30, 'MotionPhoto_Data', cat(enc('mpv2'), be32(9), be32(9))], UTC]))));
   assert.deepEqual(h, cat(head, box('sefd', sef([UTC]))));
+  // Samsung MotionPhoto_Version and MotionPhoto_AutoPlay (second, short video) go with the motion
+  const AUTO = [0x0a33, 'MotionPhoto_AutoPlay', MP4], VER = [0x0a31, 'MotionPhoto_Version', enc('mpv3')];
+  assert.deepEqual(stripMotionJpeg(cat(JPEG, sef([[0x0a30, 'MotionPhoto_Data', MP4], VER, AUTO, UTC]))), cat(JPEG, sef([UTC])));
+  assert.deepEqual(stripMotionHeicSef(cat(head, box('sefd', sef([[0x0a30, 'MotionPhoto_Data', cat(enc('mpv2'), be32(9), be32(9))], VER, AUTO, UTC])))),
+    cat(head, box('sefd', sef([UTC]))));
+  // A HEIC whose video was already removed but still holds the AutoPlay clip
+  assert.deepEqual(stripMotionHeicSef(cat(head, box('sefd', sef([UTC, VER, AUTO])))), cat(head, box('sefd', sef([UTC]))));
   console.log('motion: byte-level checks ok');
 }
 
 // --- ExifTool round trip, as the page saves « Supprimer le mouvement »
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
+
+// Removing the motion keeps the GPS position (and the rest of the EXIF)
+{
+  const w = await run(['-m', '-GPS:GPSLatitude=38.911391', '-GPS:GPSLatitudeRef=N', '-GPS:GPSLongitude=77.073946', '-GPS:GPSLongitudeRef=W',
+    '-o', '/g.jpg', '/j.jpg'], [{ path: '/j.jpg', data: JPEG }], ['/g.jpg']);
+  const still = stripMotionJpeg(cat(new Uint8Array(w.outputs['/g.jpg']), sef([[0x0a30, 'MotionPhoto_Data', MP4], UTC])));
+  const r = await run(['-m', '-XMP-GCamera:MotionPhoto=', '-o', '/s.jpg', '/m.jpg'], [{ path: '/m.jpg', data: still }], ['/s.jpg']);
+  const m = JSON.parse((await run(['-json', '-n', '-G1', '-GPS:all', '/c.jpg'], [{ path: '/c.jpg', data: new Uint8Array(r.outputs['/s.jpg']) }])).stdout)[0];
+  assert.ok(Math.abs(m['GPS:GPSLatitude'] - 38.911391) < 1e-6 && m['GPS:GPSLongitudeRef'] === 'W', 'GPS kept after removing the motion');
+  console.log('motion: GPS kept');
+}
 const MOTION_ARGS = ['MotionPhoto', 'MotionPhotoVersion', 'MotionPhotoPresentationTimestampUs', 'MicroVideo', 'MicroVideoVersion',
   'MicroVideoOffset', 'MicroVideoPresentationTimestampUs'].map(t => `-XMP-GCamera:${t}=`).concat('-XMP-GContainer:ContainerDirectory=');
 const READ = ['-XMP-GCamera:all', '-XMP-GContainer:all', '-Samsung:all', '-Google:all', '-QuickTime:MotionPhotoVideo',

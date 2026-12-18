@@ -9,9 +9,12 @@
 // bytes and the Samsung block are cut, and the Samsung index is rebuilt for the blocks that remain
 // (other Samsung data such as Image_UTC_Data is kept).
 // HEIC: the video is a top-level 'mpvd' box, deleted by ExifTool (-QuickTime:MotionPhotoVideo=); this
-// file only removes the MotionPhoto_Data entry from the Samsung 'sefd' box when that box ends the file.
+// file only removes the MotionPhoto_* entries from the Samsung 'sefd' box when that box ends the file.
 
 const SEF_VIDEO = 0x0a30; // Samsung trailer block "MotionPhoto_Data"
+// Every Samsung block of the motion part: MotionPhoto_Data (video), MotionPhoto_Version, MotionPhoto_AutoPlay
+// (a second, short video). Removing the motion removes them all; other blocks (Image_UTC_Data…) stay.
+const isMotionBlock = (e) => e.type === SEF_VIDEO || /^MotionPhoto_/.test(e.name);
 
 const u32le = (b, p) => (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
 const u32be = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
@@ -135,6 +138,7 @@ export function stripMotionJpeg(b) {
   const cut = [];
   let video = null;
   const samsung = sef ? sef.entries.filter(e => e.type === SEF_VIDEO) : [];
+  for (const e of sef ? sef.entries.filter(x => isMotionBlock(x) && x.type !== SEF_VIDEO) : []) cut.push([e.pos, e.pos + e.size]);
   for (const e of samsung) {
     cut.push([e.pos, e.pos + e.size]);
     const r = mp4At(b, e.dataPos, e.pos + e.size);
@@ -153,7 +157,7 @@ export function stripMotionJpeg(b) {
   if (!video && !samsung.length) return null;
   if (!sef || !samsung.length) return cutRanges(b, cut).out;
   // Samsung: keep the other blocks, rewrite the index (which is rebuilt at the end of the file)
-  const kept = sef.entries.filter(e => e.type !== SEF_VIDEO);
+  const kept = sef.entries.filter(e => !isMotionBlock(e));
   const { out, map } = cutRanges(b, [...cut, [sef.dir, sef.end]]);
   if (!kept.length) {
     // Nothing else in the Samsung trailer: drop what is left of it
@@ -188,9 +192,9 @@ export function stripMotionHeicSef(b) {
   const last = boxes[boxes.length - 1];
   if (!last || last.type !== 'sefd' || last.pos + last.size !== b.length) return b;
   const sef = parseSef(b, b.length);
-  if (!sef || sef.start < last.pos + 8 || !sef.entries.some(e => e.type === SEF_VIDEO)) return b;
-  const kept = sef.entries.filter(e => e.type !== SEF_VIDEO);
-  const cut = sef.entries.filter(e => e.type === SEF_VIDEO).map(e => [e.pos, e.pos + e.size]);
+  if (!sef || sef.start < last.pos + 8 || !sef.entries.some(isMotionBlock)) return b;
+  const kept = sef.entries.filter(e => !isMotionBlock(e));
+  const cut = sef.entries.filter(isMotionBlock).map(e => [e.pos, e.pos + e.size]);
   if (!kept.length) return cutRanges(b, [[last.pos, b.length]]).out;
   const { out, map } = cutRanges(b, [...cut, [sef.dir, sef.end]]);
   const idx = sefIndex(sef, kept, map, map(sef.dir));
