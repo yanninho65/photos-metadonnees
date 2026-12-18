@@ -1981,7 +1981,8 @@ function removeTag(items, t) {
 }
 
 // --- Location
-let map = null, mapMarkers = [], tempMarker = null;
+let map = null, mapMarkers = [], tempMarker = null, mapTouched = false, mapRO = null;
+const MAP_ZOOM = 16; // one photo: street level
 function sectionPlace(items) {
   const cg = common(items, 'gps'), cp = common(items, 'place');
   const g = cg.same ? cg.value : null;
@@ -2011,7 +2012,7 @@ function sectionPlace(items) {
     const al = String(alt.value).trim() === '' ? null : parseFloat(String(alt.value).replace(',', '.'));
     return { lat: round6(la), lon: round6(lo), alt: al != null && isFinite(al) ? al : null };
   };
-  const moveTemp = () => { const gg = readGps(); if (gg && map) { setTemp(gg.lat, gg.lon); map.setView([gg.lat, gg.lon], Math.max(map.getZoom(), 12), { animate: false }); } };
+  const moveTemp = () => { const gg = readGps(); if (gg && map) { setTemp(gg.lat, gg.lon); map.setView([gg.lat, gg.lon], Math.max(map.getZoom(), MAP_ZOOM), { animate: false }); } };
   lat.addEventListener('change', moveTemp); lon.addEventListener('change', moveTemp);
 
   const apply = () => {
@@ -2187,6 +2188,21 @@ function initMap(box, items, onPick) {
     attribution: '© OpenStreetMap' }).addTo(map);
   map.on('click', (e) => { const la = round6(e.latlng.lat), lo = round6(e.latlng.lng); setTemp(la, lo); onPick(la, lo); });
   tempMarker = null;
+  // The map is often built while its box has no size (folded section, phone tab, panel still laying out):
+  // when the box gets (or changes) a size, re-measure and zoom on the photos again, unless the map was touched.
+  mapTouched = false;
+  for (const ev of ['pointerdown', 'wheel']) box.addEventListener(ev, () => { mapTouched = true; }, { passive: true });
+  if (mapRO) mapRO.disconnect();
+  let lastSize = '';
+  mapRO = new ResizeObserver(() => {
+    if (!map || map.getContainer() !== box) return;
+    const w = box.clientWidth, hh = box.clientHeight, key = w + 'x' + hh;
+    if (!w || !hh || key === lastSize) return;
+    lastSize = key;
+    map.invalidateSize({ pan: false });
+    if (!mapTouched) refreshMapMarkers(items);
+  });
+  mapRO.observe(box);
   refreshMapMarkers(items);
 }
 function setTemp(la, lo) {
@@ -2199,8 +2215,8 @@ function refreshMapMarkers(items = sel()) {
   mapMarkers.forEach(m => m.remove()); mapMarkers = [];
   const pts = [];
   for (const it of items) { const g = cur(it, 'gps'); if (g) { pts.push([g.lat, g.lon]); mapMarkers.push(L.circleMarker([g.lat, g.lon], { radius: 6, color: '#1d4ed8', weight: 2, fillOpacity: 0.7 }).bindTooltip(it.name).addTo(map)); } }
-  if (pts.length === 1) map.setView(pts[0], 13, { animate: false });
-  else if (pts.length > 1) map.fitBounds(pts, { padding: [20, 20], maxZoom: 14, animate: false });
+  if (pts.length === 1) map.setView(pts[0], MAP_ZOOM, { animate: false });
+  else if (pts.length > 1) map.fitBounds(pts, { padding: [24, 24], maxZoom: MAP_ZOOM, animate: false });
 }
 
 // --- Rename
@@ -3655,4 +3671,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel };
+window.__photoMeta = { facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map };
