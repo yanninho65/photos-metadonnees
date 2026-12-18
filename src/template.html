@@ -138,7 +138,12 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .fchip.on .cnt { color: inherit; opacity: .85; }
 @media (hover: hover) { .fchip:hover { filter: none; outline: 2px solid var(--line); } }
 .frow { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 6px 2px; flex-wrap: wrap; }
-#grid { flex: 1; overflow: auto; padding: 4px 22px 22px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-content: start; }
+/* grid-auto-rows: max-content — without it Chrome shrinks the rows to fit the grid's height (cards with overflow: hidden
+   have no minimum height), which crushed every card to a thin strip. Thumbnail size: <html data-thumbs="s|m|l"> (Réglages). */
+#grid { flex: 1; overflow: auto; padding: 4px 22px 22px; display: grid; --tmin: 170px; grid-template-columns: repeat(auto-fill, minmax(var(--tmin), 1fr));
+  grid-auto-rows: max-content; gap: 12px; align-content: start; }
+[data-thumbs="s"] #grid { --tmin: 125px; }
+[data-thumbs="l"] #grid { --tmin: 270px; }
 .card { background: var(--surface); border-radius: 20px; overflow: hidden; cursor: pointer; user-select: none; outline: none; box-shadow: var(--shadow);
   border: 3px solid transparent; transition: border-color .12s; }
 .card:hover { border-color: var(--line); }
@@ -159,7 +164,10 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .vid.motion.off { text-decoration: line-through; opacity: .75; }
 .pin { position: absolute; bottom: 6px; left: 8px; color: #fff; font-size: 15px; text-shadow: 0 0 4px rgba(0,0,0,.7); }
 .cap { padding: 8px 12px 10px; font-size: 12.5px; }
-.cap .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The file name wraps on two lines (any character can break, names often have no spaces); in full with large thumbnails. */
+.cap .nm { font-weight: 600; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.3; }
+[data-thumbs="l"] .cap .nm { -webkit-line-clamp: 4; line-clamp: 4; }
+[data-thumbs="l"] .cap { font-size: 14px; }
 .cap .nn { color: var(--dirty); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap .dt, .cap .tg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -404,7 +412,12 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
   #btn-filter .fl-t { display: none; }
   #btn-filter { padding: 8px 12px; }
   #facetbar .refresh span { display: none; }
-  #grid { padding: 2px 12px 90px; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  #grid { padding: 2px 12px 90px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-thumbs="s"] #grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  [data-thumbs="l"] #grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  [data-thumbs="s"] .cap { padding: 5px 7px 6px; font-size: 11.5px; }
+  [data-thumbs="s"] .card { border-radius: 16px; }
+  [data-thumbs="s"] .thumb { border-radius: 13px; }
   .cap { padding: 6px 10px 8px; }
   .chk { width: 30px; height: 30px; line-height: 26px; font-size: 16px; }
   #panel { width: 100%; padding: 4px 12px 110px; }
@@ -495,6 +508,10 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
   <div class="sheetsec">
     <div style="padding: 12px 4px 2px; font-weight: 600">Thème</div>
     <div class="seg" id="theme-seg"><button data-theme="auto">Automatique</button><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div>
+  </div>
+  <div class="sheetsec">
+    <div style="padding: 12px 4px 2px; font-weight: 600">Taille des vignettes</div>
+    <div class="seg" id="thumbs-seg"><button data-thumbs="s">Petites</button><button data-thumbs="m">Moyennes</button><button data-thumbs="l">Grandes</button></div>
   </div>
   <button class="sheetbtn cancel" data-act="close">Fermer</button>
 </dialog>

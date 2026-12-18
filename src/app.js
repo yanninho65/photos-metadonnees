@@ -2973,11 +2973,18 @@ function viewerStep(d) {
   syncSelection();
 }
 
+// Thumbnail size: 's' / 'm' / 'l' (pm.thumbs) → <html data-thumbs>; the CSS sets the grid columns.
+function applyThumbs(t = lsGet('pm.thumbs', 'm')) {
+  if (!['s', 'm', 'l'].includes(t)) t = 'm';
+  document.documentElement.dataset.thumbs = t;
+  for (const b of document.querySelectorAll('#thumbs-seg button')) b.classList.toggle('on', b.dataset.thumbs === t);
+}
+
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
 function boot() {
-  fillIcons(); applyTheme();
+  fillIcons(); applyTheme(); applyThumbs();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   $('#btn-open').onclick = openFolder;
   $('#btn-open-top').onclick = openFolder;
@@ -2990,6 +2997,7 @@ function boot() {
       ({ open: openFolder, all: selectAll, none: () => { state.selected.clear(); syncSelection(); }, big: () => setView('big'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
+    const tb = e.target.closest('#thumbs-seg button'); if (tb) { lsSet('pm.thumbs', tb.dataset.thumbs); applyThumbs(); }
   });
   $('#btn-dest').onclick = chooseDest;
   $('#btn-save').onclick = saveAll;

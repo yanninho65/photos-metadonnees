@@ -82,6 +82,20 @@ async def main():
         print('phone grid', gb, 'card', cb)
         assert gb['width'] > 350 and cb['width'] > 120
         assert await pg.is_visible('#mtabs') and await pg.is_hidden('#panel')
+        # Many cards (more than the screen holds) must keep their height: thumbnail + name, not squeezed to fit the grid
+        squeezed = await pg.evaluate("""() => { const g = document.querySelector('#grid'), c = g.querySelector('.card');
+            const extra = Array.from({ length: 40 }, () => g.appendChild(c.cloneNode(true)));
+            const r = [c.offsetHeight, c.querySelector('.thumb').offsetHeight, c.querySelector('.nm').offsetHeight];
+            extra.forEach(e => e.remove()); return r; }""")
+        print('card / thumb / name heights with 43 cards', squeezed)
+        assert squeezed[0] > squeezed[1] + squeezed[2], 'cards squeezed by the grid'
+        # Thumbnail size (Réglages): 3 columns, 2, 1
+        for size, cols in (('s', 3), ('m', 2), ('l', 1)):
+            await pg.click('#btn-more'); await pg.click(f'#thumbs-seg button[data-thumbs="{size}"]'); await pg.click('#moredlg [data-act=close]')
+            n = await pg.evaluate("getComputedStyle(document.querySelector('#grid')).gridTemplateColumns.split(' ').length")
+            assert n == cols, (size, n)
+        assert await pg.evaluate("localStorage.getItem('pm.thumbs')") == 'l'
+        await pg.click('#btn-more'); await pg.click('#thumbs-seg button[data-thumbs="m"]'); await pg.click('#moredlg [data-act=close]')
         await pg.screenshot(path='tests/output/layout_phone_grid.png')
         # Check box selects without leaving the grid
         await pg.tap('.card >> nth=1 >> .chk')
