@@ -1,0 +1,67 @@
+name: Android app (APK)
+
+# Builds the Android app (android/) around the page and publishes it as the release "apk":
+# https://github.com/yanninho65/photos-metadonnees/releases/download/apk/Photos-meta.apk
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'android/**', 'scripts/**', 'build.mjs', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/apk-assets.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      # Same debug key from one build to the next, so updates install over the previous version
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore
+      - name: Signing key from secrets (optional)
+        env:
+          APK_KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$APK_KEYSTORE_B64" ]; then
+            echo "$APK_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "APK_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        env:
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+      - run: cp android/app/build/outputs/apk/release/app-release.apk Photos-meta.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Photos-meta-apk
+          path: Photos-meta.apk
+      - name: Publish (release "apk")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk --cleanup-tag -y || true
+          gh release create apk Photos-meta.apk --target "$GITHUB_SHA" --title "Application Android" \
+            --notes "Version 1.0.${GITHUB_RUN_NUMBER} — $(git log -1 --format=%s)"

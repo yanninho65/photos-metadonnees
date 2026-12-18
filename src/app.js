@@ -1984,7 +1984,10 @@ function removeTag(items, t) {
 }
 
 // --- Location
+// Android hides the GPS position of photos handed to a browser. The Android app (android/, window.PhotosMetaApk)
+// reads the originals when the user granted it access to photo locations (PhotosMetaApk.original).
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const osHidesPosition = () => IS_ANDROID && !(window.PhotosMetaApk && window.PhotosMetaApk.original);
 let map = null, mapMarkers = [], tempMarker = null, mapTouched = false, mapRO = null;
 const MAP_ZOOM = 16; // one photo: street level
 function sectionPlace(items) {
@@ -2123,7 +2126,7 @@ function sectionPlace(items) {
   const blank = items.filter(it => it.meta.gpsBlank && !cur(it, 'gps')).length;
   const sec = section('Localisation',
     blank ? h('div', { class: 'warn' }, `${blank > 1 ? `${blank} photos n'ont` : 'Cette photo n\'a'} pas de position lisible : les champs GPS du fichier sont vides. `
-      + (IS_ANDROID ? 'Android retire la position des photos transmises au navigateur (la Galerie peut encore l\'afficher) ; enregistrer ici remplacerait l\'original sans sa position. Modifiez ces photos sur l\'ordinateur, ou saisissez la position avant d\'enregistrer.'
+      + (osHidesPosition() ? 'Android retire la position des photos transmises au navigateur (la Galerie peut encore l\'afficher) ; enregistrer ici remplacerait l\'original sans sa position. Modifiez ces photos sur l\'ordinateur, ou saisissez la position avant d\'enregistrer.'
         : 'Saisissez la position si vous la connaissez.')) : null,
     h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
@@ -2693,7 +2696,7 @@ const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' :
 async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
-  if (IS_ANDROID) {
+  if (osHidesPosition()) {
     const lost = items.filter(it => it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
     if (lost.length && !confirm(`${lost.length} photo(s) arrivent sans position : Android la retire des fichiers transmis au navigateur. `
       + 'Si l\'original avait une position, elle sera perdue en l\'enregistrant ici.\n\nEnregistrer quand même ?')) return;
@@ -2896,6 +2899,14 @@ const mobileMq = window.matchMedia('(max-width: 800px)');
 function isMobile() { return mobileMq.matches; }
 
 // Phone: one view at a time, "Photos" (grid or large view) or "Modifier" (the panel).
+// Android app back button: closes what is open (dialog, large view, edit tab); false when there is nothing to close.
+function appBack() {
+  const dlg = [...document.querySelectorAll('dialog[open]')].pop();
+  if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
+  if (state.view === 'big') { setView('grid'); return true; }
+  if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
+  return false;
+}
 function setMobileTab(edit) {
   document.body.classList.toggle('m-edit', !!edit);
   updateTabs();
@@ -3664,7 +3675,7 @@ function libSync(body) {
 // Online version (GitHub Pages): web app manifest + service worker make the page installable
 // and usable offline. A copy opened from a file (file://) skips this.
 function setupInstall() {
-  if (!/^https?:$/.test(location.protocol)) return;
+  if (!/^https?:$/.test(location.protocol) || window.PhotosMetaApk) return; // the Android app needs no web install
   document.head.append(h('link', { rel: 'manifest', href: 'manifest.webmanifest' }),
     h('link', { rel: 'icon', href: 'icon-192.png', type: 'image/png' }));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -3684,4 +3695,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map };
+window.__photoMeta = { facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

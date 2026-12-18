@@ -1,0 +1,132 @@
+// Android app only (android/): inserted at the top of the page by scripts/apk-assets.mjs.
+// The WebView has no File System Access API; this file provides window.showDirectoryPicker and the
+// FileSystemDirectoryHandle / FileSystemFileHandle methods the page uses, backed by the app's Java/Kotlin
+// side (MainActivity.kt) through the PhotosMetaNative message channel:
+//   requests  JSON {id, op, ...}            → replies JSON {id, ok, result | error, errName}
+//   writes    writeBegin, binary chunks (ArrayBuffer, or base64 'chunk' messages), writeEnd
+//   reads     GET /fs/read?u=<content uri>  (served by the app: the original file, GPS included)
+//   events    JSON {event: 'shared' | 'perm', ...} sent by the app
+(() => {
+  const N = window.PhotosMetaNative;
+  if (!N) return;
+  const apk = window.PhotosMetaApk = { original: false, arrayBuffer: false, version: '' };
+  let seq = 0;
+  const pending = new Map();
+  const fail = (m) => new DOMException(m.error || 'Erreur', m.errName || 'NotReadableError');
+
+  N.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.event) return onEvent(m);
+    const p = pending.get(m.id); if (!p) return;
+    pending.delete(m.id);
+    if (m.ok) p.res(m.result); else p.rej(fail(m));
+  };
+  const call = (op, args = {}) => new Promise((res, rej) => {
+    const id = ++seq; pending.set(id, { res, rej });
+    N.postMessage(JSON.stringify({ id, op, ...args }));
+  });
+
+  // Writes go one at a time (the chunks of a write follow its writeBegin on the channel).
+  let lock = Promise.resolve();
+  const CHUNK = 4 * 1024 * 1024;
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  function writeBlob(uri, blob) {
+    const job = lock.then(async () => {
+      await call('writeBegin', { uri, size: blob.size });
+      for (let o = 0; o < blob.size; o += CHUNK) {
+        const buf = await blob.slice(o, o + CHUNK).arrayBuffer();
+        if (apk.arrayBuffer) N.postMessage(buf);
+        else N.postMessage(JSON.stringify({ op: 'chunk', b64: b64(new Uint8Array(buf)) }));
+      }
+      return call('writeEnd', { uri });
+    });
+    lock = job.catch(() => {});
+    return job;
+  }
+
+  class FileHandle {
+    constructor(e) { this.kind = 'file'; this.name = e.name; this._e = e; }
+    async getFile() {
+      const r = await fetch('/fs/read?u=' + encodeURIComponent(this._e.uri) + '&t=' + Date.now());
+      if (!r.ok) throw new DOMException(await r.text().catch(() => '') || 'Lecture impossible', r.status === 404 ? 'NotFoundError' : 'NotReadableError');
+      const b = await r.blob();
+      const mtime = Number(r.headers.get('x-modified')) || this._e.mtime || Date.now();
+      return new File([b], this.name, { type: this._e.mime || b.type, lastModified: mtime });
+    }
+    async createWritable() {
+      const parts = []; const self = this;
+      return {
+        async write(d) {
+          if (d && typeof d === 'object' && d.type === 'write') d = d.data;
+          parts.push(d);
+        },
+        async close() { const r = await writeBlob(self._e.uri, new Blob(parts)); Object.assign(self._e, r || {}); },
+        async abort() { parts.length = 0; },
+      };
+    }
+    async move(name) { const e = await call('rename', { uri: this._e.uri, name }); this._e = e; this.name = e.name; }
+    async queryPermission() { return 'granted'; }
+    async requestPermission() { return 'granted'; }
+    async isSameEntry(o) { return !!(o && o._e && o._e.uri === this._e.uri); }
+  }
+
+  class DirHandle {
+    constructor(e) { this.kind = 'directory'; this.name = e.name; this._e = e; }
+    async *entries() {
+      for (const e of await call('list', { uri: this._e.uri })) yield [e.name, e.dir ? new DirHandle(e) : new FileHandle(e)];
+    }
+    async *values() { for await (const [, h] of this.entries()) yield h; }
+    async *keys() { for await (const [n] of this.entries()) yield n; }
+    [Symbol.asyncIterator]() { return this.entries(); }
+    async _child(name) {
+      try { return await call('child', { uri: this._e.uri, name }); }
+      catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+    }
+    async getFileHandle(name, opts = {}) {
+      const e = await this._child(name);
+      if (e) { if (e.dir) throw new DOMException(name + ' est un dossier', 'TypeMismatchError'); return new FileHandle(e); }
+      if (!opts.create) throw new DOMException(name + ' introuvable', 'NotFoundError');
+      return new FileHandle(await call('create', { uri: this._e.uri, name }));
+    }
+    async getDirectoryHandle(name, opts = {}) {
+      const e = await this._child(name);
+      if (e) { if (!e.dir) throw new DOMException(name + ' est un fichier', 'TypeMismatchError'); return new DirHandle(e); }
+      if (!opts.create) throw new DOMException(name + ' introuvable', 'NotFoundError');
+      return new DirHandle(await call('mkdir', { uri: this._e.uri, name }));
+    }
+    async removeEntry(name) {
+      const e = await this._child(name);
+      if (!e) throw new DOMException(name + ' introuvable', 'NotFoundError');
+      await call('remove', { uri: e.uri });
+    }
+    async queryPermission() { return 'granted'; }
+    async requestPermission() { return 'granted'; }
+    async isSameEntry(o) { return !!(o && o._e && o._e.uri === this._e.uri); }
+  }
+
+  window.showDirectoryPicker = async () => new DirHandle(await call('pickDir'));
+
+  // Photos shared to the app (Android Share menu): read the originals and open them in the page.
+  async function openShared() {
+    const list = await call('shared');
+    if (!list || !list.length) return;
+    while (!window.__photoMeta) await new Promise(r => setTimeout(r, 50));
+    const files = [];
+    for (const e of list) {
+      try { files.push(await new FileHandle(e).getFile()); } catch (err) { console.warn('shared', e.name, err); }
+    }
+    if (files.length) window.__photoMeta.loadShared(files);
+  }
+
+  function onEvent(m) {
+    if (m.event === 'shared') openShared();
+    if (m.event === 'perm') apk.original = !!m.original;
+  }
+
+  // Back button of the phone: the page closes what is open, otherwise the app goes to the background.
+  window.__photoMetaBack = () => !!(window.__photoMeta && window.__photoMeta.back && window.__photoMeta.back());
+
+  call('hello').then((r) => { Object.assign(apk, r || {}); }).catch(() => {});
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', openShared, { once: true });
+  else openShared();
+})();
