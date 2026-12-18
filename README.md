@@ -259,10 +259,12 @@ the pending edit `motion: false`; `saveAll()` / `saveShared()` then call the wor
 - JPEG: the primary image ends at its EOI (`jpegEnd`). The video is either inside the Samsung trailer block `0x0a30`
   "MotionPhoto_Data" (SEF: blocks, then `SEFH` index with each block's negative offset and size, its length, `SEFT`),
   or appended after the image (Google), with the Samsung block then holding only `mpv2` + offset + size. The video bytes
-  and the `0x0a30` block are cut and the SEF index is rebuilt for the remaining blocks (e.g. `Image_UTC_Data`), so the
-  rest of the Samsung trailer is kept. Samsung "Sound & shot" files (`QDIOBS` trailer) are refused.
-- HEIC: ExifTool deletes the `mpvd` box; `stripMotionHeicSef()` only drops the `0x0a30` entry of a Samsung `sefd` box
+  and every `MotionPhoto_*` block (`0x0a30` Data, `0x0a31` Version, `0x0a33` AutoPlay, a second short video) are cut and
+  the SEF index is rebuilt for the remaining blocks (e.g. `Image_UTC_Data`), so the rest of the Samsung trailer is kept. Samsung "Sound & shot" files (`QDIOBS` trailer) are refused.
+- HEIC: ExifTool deletes the `mpvd` box; `stripMotionHeicSef()` only drops the `MotionPhoto_*` entries of a Samsung `sefd` box
   when that box ends the file (resizing it then shifts nothing).
+- EXIF (GPS included) is not touched: `tests/motion.test.mjs` checks that the position survives. A position lost
+  on a phone comes from Android hiding it in the copy the browser receives (see `meta.gpsBlank`).
 
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
