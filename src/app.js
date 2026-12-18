@@ -1184,7 +1184,7 @@ function renderPanel() {
       : nv ? `${items.length} fichiers sélectionnés (${items.length - nv} photo${items.length - nv > 1 ? 's' : ''}, ${nv} vidéo${nv > 1 ? 's' : ''})` : `${items.length} photos sélectionnées`),
       h('div', { class: 'small muted' }, 'Modification groupée : chaque changement ci-dessous s\'applique à toutes les photos sélectionnées. Les champs aux valeurs différentes ne sont remplacés que si vous les modifiez.'));
   }
-  panel.append(pv);
+  panel.append(pv, sectionTools());
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
   const photos = items.filter(it => !isVideo(it));
@@ -1193,6 +1193,7 @@ function renderPanel() {
   if (photos.length) panel.append(multi ? sectionPeopleMulti(photos) : sectionPeople(photos[0]));
   panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionAuthor(items), sectionTags(items),
     sectionPlace(items), sectionRename(items));
+  updateSectionTools();
   const sameSel = panel.dataset.sel === items.map(i => i.id).join(',');
   panel.dataset.sel = items.map(i => i.id).join(',');
 
@@ -1258,7 +1259,52 @@ function sectionMotion(moving, total) {
     pending === n ? null : h('div', { class: 'small muted' }, 'La vidéo intégrée est retirée du fichier (photo fixe, fichier plus léger) ; la photo et ses métadonnées sont conservées. Activez « Copie des originaux » dans les réglages pour garder la version animée.'));
 }
 
-function section(title, ...kids) { return h('section', {}, h('h3', {}, title), ...kids); }
+// Panel sections can be collapsed (touch the title); the state is kept per section title in pm.collapsed.
+// A collapsed section shows a dot when the selection has pending changes in its fields.
+const SECTION_FIELDS = { 'Photo animée': ['motion'], 'Personnes': ['faces'], 'Date et heure de prise de vue': ['date'],
+  'Fuseau horaire': ['offset'], 'Titre et légende': ['title', 'desc', 'rating'], 'Auteur et droits': ['author', 'rights'],
+  'Mots-clés': ['tags'], 'Localisation': ['gps', 'place'], 'Renommer': ['rename'] };
+const collapsed = new Set((() => { try { return JSON.parse(lsGet('pm.collapsed', '[]')); } catch { return []; } })());
+function saveCollapsed() { lsSet('pm.collapsed', JSON.stringify([...collapsed])); }
+function sectionPending(title) {
+  const f = SECTION_FIELDS[title] || [];
+  return sel().filter(it => f.some(k => k === 'rename' ? it.rename != null : it.edits && k in it.edits)).length;
+}
+function setSectionOpen(sec, open) {
+  const title = sec.dataset.title;
+  if (open) collapsed.delete(title); else collapsed.add(title);
+  sec.classList.toggle('closed', !open);
+  $('h3', sec).setAttribute('aria-expanded', String(open));
+  if (open && title === 'Localisation' && map) setTimeout(() => { if (map) { map.invalidateSize(); refreshMapMarkers(); } }, 0);
+}
+function section(title, ...kids) {
+  const closed = collapsed.has(title);
+  const n = sectionPending(title);
+  const toggle = (e) => {
+    const sec = e.currentTarget.parentElement;
+    setSectionOpen(sec, sec.classList.contains('closed')); saveCollapsed(); updateSectionTools();
+  };
+  const head = h('h3', { class: 'shead', role: 'button', tabindex: '0', 'aria-expanded': String(!closed),
+    title: 'Toucher pour replier ou déplier', onclick: toggle,
+    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); } } },
+  title, h('span', { class: 'send' },
+    n ? h('span', { class: 'sdot', title: `Modifications en attente (${n} fichier${n > 1 ? 's' : ''})` }) : null,
+    icon('chevdown', 'schev')));
+  return h('section', { class: closed ? 'closed' : null, 'data-title': title }, head, h('div', { class: 'sbody' }, ...kids));
+}
+function sectionTools() {
+  const all = (open) => { $$('#panel section[data-title]').forEach(s => setSectionOpen(s, open)); saveCollapsed(); updateSectionTools(); };
+  return h('div', { class: 'secttools' },
+    h('button', { class: 'text', 'data-k': 'fold', onclick: () => all(false), title: 'Replier toutes les sections pour atteindre vite celle du bas' }, icon('chevron'), 'Tout replier'),
+    h('button', { class: 'text', 'data-k': 'unfold', onclick: () => all(true) }, icon('chevdown'), 'Tout déplier'));
+}
+function updateSectionTools() {
+  const secs = $$('#panel section[data-title]');
+  const nClosed = secs.filter(s => s.classList.contains('closed')).length;
+  const f = $('#panel .secttools [data-k=fold]'), u = $('#panel .secttools [data-k=unfold]');
+  if (f) f.disabled = nClosed === secs.length;
+  if (u) u.disabled = nClosed === 0;
+}
 function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'valeurs différentes'); }
 
 function afterEdit(items) {
@@ -1731,27 +1777,47 @@ function sectionPlace(items) {
   };
   const fillPlace = (o) => { for (const [k, v] of Object.entries(o)) if (fields[k] && v != null) { fields[k].value = v; fields[k].dataset.d = '1'; } };
 
-  // Offline place search (ExifTool geolocation database, cities > 2000 inhabitants)
-  const q = h('input', { type: 'search', placeholder: 'Rechercher une ville (ex. : Paris ou Paris,FR)', class: 'grow' });
+  // Place search: addresses and named places online (OpenStreetMap), cities offline (ExifTool geolocation
+  // database, cities > 2000 inhabitants). Both run at once; the offline list still works without Internet.
+  const q = h('input', { type: 'search', placeholder: 'Adresse, lieu ou ville (ex. : 12 rue de Rivoli, Paris)', class: 'grow' });
   const results = h('div', { class: 'results' });
+  let searchToken = 0;
+  const picked = (msg) => { results.textContent = ''; results.append(h('div', { class: 'small' }, msg)); moveTemp(); };
   const search = async () => {
     const query = q.value.trim(); if (!query) return;
+    const token = ++searchToken;
     results.textContent = 'Recherche…';
-    try {
-      const list = await et.call({ type: 'geoSearch', query });
-      results.textContent = '';
-      if (!list.length) { results.textContent = 'Aucun résultat.'; return; }
-      for (const r of list) {
+    const [online, offline] = await Promise.all([
+      geocodeOnline(query).then(list => ({ list }), e => ({ list: [], error: e })),
+      et.call({ type: 'geoSearch', query }).then(list => ({ list }), e => ({ list: [], error: e })),
+    ]);
+    if (token !== searchToken) return;
+    results.textContent = '';
+    if (online.list.length) {
+      results.append(h('div', { class: 'rhead' }, 'Adresses et lieux'));
+      for (const r of online.list) {
+        results.append(h('button', { class: 'res', onclick: async () => {
+          lat.value = r.lat; lon.value = r.lon; alt.value = ''; gpsDirty();
+          fillPlace(r.place);
+          picked(`${r.title} sélectionné. Cliquez sur « Appliquer la localisation ».`);
+          if (map) map.setView([r.lat, r.lon], r.zoom, { animate: false });
+          try { const [z] = await et.call({ type: 'geoZones', points: [[r.lat, r.lon]] }); if (z && z.zone) lastZone = z.zone; } catch { /* zone is optional */ }
+        } }, h('b', {}, r.title), r.sub ? ` — ${r.sub}` : ''));
+      }
+    }
+    if (offline.list.length) {
+      if (online.list.length) results.append(h('div', { class: 'rhead' }, 'Villes'));
+      for (const r of offline.list) {
         results.append(h('button', { class: 'res', onclick: () => {
           lat.value = r.lat; lon.value = r.lon; alt.value = ''; gpsDirty();
           fillPlace({ city: r.city, state: r.region, country: r.country, countryCode: r.countryCode });
           lastZone = r.timeZone;
-          results.textContent = '';
-          results.append(h('div', { class: 'small' }, `${r.city} sélectionné. Fuseau du lieu : ${r.timeZone}. Cliquez sur « Appliquer la localisation ».`));
-          moveTemp();
+          picked(`${r.city} sélectionné. Fuseau du lieu : ${r.timeZone}. Cliquez sur « Appliquer la localisation ».`);
         } }, h('b', {}, r.city), ` — ${[r.region, r.country].filter(Boolean).join(', ')}`));
       }
-    } catch (e) { results.textContent = 'Erreur : ' + e.message; }
+    }
+    if (!online.list.length && !offline.list.length) results.append(h('div', { class: 'small' }, 'Aucun résultat.'));
+    if (online.error) results.append(h('div', { class: 'small muted' }, 'Recherche d\'adresses indisponible (pas d\'accès à Internet ?) : seules les villes sont proposées.'));
   };
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
@@ -1784,6 +1850,7 @@ function sectionPlace(items) {
   const sec = section('Localisation',
     h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
+    h('div', { class: 'small muted' }, 'Les adresses sont cherchées sur OpenStreetMap (seul le texte tapé est envoyé, jamais les photos) ; les villes aussi hors ligne.'),
     mapBox,
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
@@ -1795,6 +1862,44 @@ function sectionPlace(items) {
       h('button', { class: 'ghost danger', onclick: clearGps }, 'Supprimer le GPS')));
   setTimeout(() => initMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); }), 0);
   return sec;
+}
+
+// Online geocoding: Nominatim (OpenStreetMap), then Photon (komoot, also OpenStreetMap data) if Nominatim fails.
+// Results are normalised to { lat, lon, title, sub, zoom, place: { sublocation, city, state, country, countryCode } }.
+async function fetchJson(url, ms = 8000) {
+  const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ac.signal, headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+function placeResult(lat, lon, a) {
+  // a: { name, number, street, district, city, state, country, cc, kind }
+  const street = [a.number, a.street].filter(Boolean).join(' ');
+  const name = a.name && a.name !== a.street && a.name !== a.city && a.name !== street ? a.name : '';
+  const sublocation = [name, street].filter(Boolean).join(', ') || (a.city && a.district !== a.city ? a.district || '' : '');
+  const title = sublocation || a.city || a.state || a.country || `${lat}, ${lon}`;
+  const sub = [a.city !== title ? a.city : '', a.state !== title ? a.state : '', a.country !== title ? a.country : ''].filter(Boolean).join(', ');
+  const zoom = street || name ? 18 : a.city ? 13 : a.state ? 7 : 5;
+  return { lat: round6(+lat), lon: round6(+lon), title, sub, zoom,
+    place: { sublocation, city: a.city || '', state: a.state || '', country: a.country || '', countryCode: (a.cc || '').toUpperCase() } };
+}
+async function geocodeOnline(query) {
+  if (navigator.onLine === false) throw new Error('hors ligne');
+  try {
+    const list = await fetchJson('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=fr&q=' + encodeURIComponent(query));
+    return list.map(r => { const ad = r.address || {};
+      return placeResult(r.lat, r.lon, { name: r.name, number: ad.house_number, street: ad.road || ad.pedestrian || ad.footway || ad.square,
+        district: ad.suburb || ad.neighbourhood || ad.quarter || ad.city_district,
+        city: ad.city || ad.town || ad.village || ad.municipality || ad.hamlet, state: ad.state || ad.region || ad.province,
+        country: ad.country, cc: ad.country_code }); });
+  } catch (e) {
+    const j = await fetchJson('https://photon.komoot.io/api/?limit=6&lang=fr&q=' + encodeURIComponent(query));
+    return (j.features || []).map(f => { const p = f.properties || {}, [lo, la] = f.geometry.coordinates;
+      return placeResult(la, lo, { name: p.name, number: p.housenumber, street: p.street, district: p.district || p.locality,
+        city: p.city || (p.type === 'city' ? p.name : ''), state: p.state, country: p.country, cc: p.countrycode }); });
+  }
 }
 
 function applyPlaceTemplate(items, e) {
