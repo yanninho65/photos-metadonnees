@@ -225,6 +225,9 @@ function parseMeta(o) {
       if (v.length >= 2 && gok(v[0], v[1])) { gps = { lat: v[0], lon: v[1], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null }; break; }
     }
   }
+  // GPS tags present but blank: what Android leaves when it hides a photo's position from an app (the browser)
+  // that received the file from the Gallery; the Gallery may still show the place, the file given to the page has none.
+  m.gpsBlank = !gps && 'GPS:GPSLatitude' in o && str(o['GPS:GPSLatitude']) === '';
   if (gps) { gps.lat = round6(gps.lat); gps.lon = round6(gps.lon); if (gps.alt != null) gps.alt = Math.round(gps.alt * 10) / 10; }
   m.gps = gps;
 
@@ -1981,6 +1984,7 @@ function removeTag(items, t) {
 }
 
 // --- Location
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 let map = null, mapMarkers = [], tempMarker = null, mapTouched = false, mapRO = null;
 const MAP_ZOOM = 16; // one photo: street level
 function sectionPlace(items) {
@@ -2116,7 +2120,11 @@ function sectionPlace(items) {
   };
 
   const mapBox = h('div', { id: 'map' });
+  const blank = items.filter(it => it.meta.gpsBlank && !cur(it, 'gps')).length;
   const sec = section('Localisation',
+    blank ? h('div', { class: 'warn' }, `${blank > 1 ? `${blank} photos n'ont` : 'Cette photo n\'a'} pas de position lisible : les champs GPS du fichier sont vides. `
+      + (IS_ANDROID ? 'Android retire la position des photos transmises au navigateur (la Galerie peut encore l\'afficher) ; enregistrer ici remplacerait l\'original sans sa position. Modifiez ces photos sur l\'ordinateur, ou saisissez la position avant d\'enregistrer.'
+        : 'Saisissez la position si vous la connaissez.')) : null,
     h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
     h('div', { class: 'small muted' }, 'Les adresses sont cherchées sur OpenStreetMap (seul le texte tapé est envoyé, jamais les photos) ; les villes aussi hors ligne.'),
@@ -2685,6 +2693,11 @@ const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' :
 async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
+  if (IS_ANDROID) {
+    const lost = items.filter(it => it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
+    if (lost.length && !confirm(`${lost.length} photo(s) arrivent sans position : Android la retire des fichiers transmis au navigateur. `
+      + 'Si l\'original avait une position, elle sera perdue en l\'enregistrant ici.\n\nEnregistrer quand même ?')) return;
+  }
   if (state.shared) return saveShared(items);
   state.saving = true; updateSaveButton();
   const backup = $('#opt-backup').checked;
