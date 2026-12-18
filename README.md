@@ -5,8 +5,9 @@ point it at a folder, edit dates, time zones, keywords, titles, captions, author
 and the people in your photos (and the same fields, faces excepted, in MP4/MOV videos) — one photo at a time or a whole selection at once — then press **Save**: the files are rewritten in place, in the same
 metadata fields that [digiKam](https://www.digikam.org/) uses.
 
-Nothing is installed and nothing leaves the computer: the page carries its own copy of
-[ExifTool](https://exiftool.org/) compiled to WebAssembly, a HEIC decoder and a face detector.
+Nothing is installed and no photo ever leaves the computer: the page carries its own copy of
+[ExifTool](https://exiftool.org/) compiled to WebAssembly, a HEIC decoder and a face detector. Only the map tiles,
+the address search (the typed text) and the optional online backup of the library use the Internet.
 
 The user interface is in French.
 
@@ -28,6 +29,7 @@ ExifTool-based tool later, without any conversion.
 | Large view | **Grande photo** (toolbar), **Agrandir** (panel) or double-click a thumbnail: the selected photo is shown large in place of the thumbnails, the edit panel stays on the right. Arrows / ← → browse the folder (or only the selection when several photos are selected), swipe on a phone; face regions can be drawn on the large photo; **← Vignettes** or Escape goes back. |
 | Look | Samsung One UI-inspired: large title, rounded cards, filled fields, pill buttons, switches, icons. A bottom bar with big icon buttons holds the actions (computer: Ouvrir, Tout sélectionner, Grande photo, Bibliothèque, Réglages, Annuler tout, Enregistrer). **Thème** (Réglages): automatic (follows the system), light or dark. |
 | Phone | Responsive layout below 800 px: thumbnails full width, the bottom bar becomes the navigation: **Photos**, **Modifier (n)**, **Bibliothèque**, **Plus** (open a folder, select all, large photo, settings, theme); **Enregistrer** / **Annuler tout** float above it when edits are pending. Tapping a photo opens its edit panel, the round check box adds it to the selection without leaving the grid. |
+| Edit panel | Every section (Date, Fuseau horaire, Titre et légende, Auteur, Mots-clés, Localisation, Renommer, Personnes, Photo animée) folds by touching its title (chevron; Enter/Space with the keyboard). **Tout replier** / **Tout déplier** above the sections. Folded sections stay folded for the next photos and after a reload; a folded section with unsaved changes shows an orange dot. |
 | Selection | Click, Ctrl+click, Shift+click, Ctrl+A, or the round check box on each thumbnail (adds/removes without Ctrl). Every section of the panel works on the whole selection ("Modification groupée"). |
 | Date & time | Set the same date and time on a selection, or only the time (each photo keeps its day), or only the day (each photo keeps its time); shift a selection by days/hours/minutes/seconds. |
 | Time zone | **Proposed from GPS and date:** when the selected photos have a GPS position, the section starts with the zone of that place (nearest city of ExifTool's database) and the offset each photo gets on its own date, e.g. "1 photo en UTC+2 (heure d'été), 1 en UTC+1 (heure d'hiver)"; one button applies to each photo the zone of its own place (local time kept), and that zone is also preselected at the top of the list. Every zone is labelled with its place, winter and summer offsets and French name ("Paris (France) — UTC+1 en hiver, UTC+2 en été"), grouped by continent; the current offset is shown with frequent zones that use it at the photo's date; a live "Résultat" line shows what applying the chosen zone will give. Pick an IANA zone (DST-aware for each photo's date) or a fixed offset. Either keep the displayed local time and only record the zone, or keep the same instant and recompute the local time. Can propose the zone of the photo's GPS position. A video that only holds UTC dates (Android) is shown in the computer's time zone, with a note in the panel. |
@@ -35,7 +37,7 @@ ExifTool-based tool later, without any conversion.
 | Author & copyright | One or several authors (separated by `;`), suggestions from the folder and the last author used; copyright text, or "© année + auteur" filled per photo from its shooting year; clear buttons. |
 | Rating | 1 to 5 stars under the caption (touch the current rating again, or **Effacer**, to remove it), on one photo or a whole selection. |
 | Keywords | Hierarchical keywords (`Lieux/France/Paris`), add/remove on a whole selection, partial keywords shown with their count, autocomplete from the folder. |
-| Location | GPS coordinates (map, paste from Google Maps, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
+| Location | GPS coordinates (map, paste from Google Maps, search by address or place name online, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
 | People | Draw face regions, name them, automatic face detection, name suggestions learned from faces already named (including faces named in digiKam). Naming a face adds the `Personnes/<Name>` keyword, as digiKam does. |
 | Renaming | Free pattern with your own text and tokens `[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`; counter `[n]` with a chosen start value, step 1, no leading zeros; collision-safe. |
 | Share from the gallery | On Android, once the online page is installed from Chrome, **Photos méta** appears in the Share menu of the Gallery (or any app sharing images). The shared photos open in the editor; **Enregistrer** writes the edited versions into a folder you choose once (button **Copies dans : …**, remembered); a file of the same name there can be replaced (pick the original folder, e.g. `DCIM/Camera`, to update the originals) or kept alongside (`_1`). Without folder access the edited photos are downloaded. |
@@ -255,6 +257,16 @@ the pending edit `motion: false`; `saveAll()` / `saveShared()` then call the wor
 **Map.** Leaflet is embedded; only the OpenStreetMap tiles need Internet. Without it, the map is
 hidden and coordinates can still be typed, pasted or found with the offline city search.
 
+**Address search.** The Localisation search box runs two searches at once: `geocodeOnline()` (addresses, buildings,
+monuments) and the worker's offline `geoSearch` (cities of ExifTool's database, > 2000 inhabitants). `geocodeOnline()`
+asks [Nominatim](https://nominatim.org/release-docs/latest/api/Search/) (`format=jsonv2&addressdetails=1&limit=6&accept-language=fr`,
+8 s timeout) and falls back to [Photon](https://photon.komoot.io/) (also OpenStreetMap data) if Nominatim fails; both allow
+browser requests (CORS). Only on Enter / **Chercher**, so Nominatim's one-request-per-second policy is respected.
+`placeResult()` normalises both answers: `sublocation` = place name + "number street" (e.g. "Musée du Louvre, 99 Rue de
+Rivoli"), else the district; `city` from city/town/village; `state`; `country`; `countryCode` upper-cased. Choosing a
+result fills every place field (clearing ones the result lacks), zooms the map (18 for an address), and preselects the
+time zone of the nearest city (`geoZones`). Offline, or when both services fail, only cities are listed, with a note.
+
 ## Working on the code
 
 This section is meant to be enough to start a change (by a person or an AI assistant) without
@@ -278,7 +290,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Icons, theme | `ICONS`, `icon(name)`, `fillIcons()`, `applyTheme()` | Inline SVG icons (`<i data-ic="…">` in the template is replaced at boot); theme in `pm.theme` (`auto` / `light` / `dark` → `<html data-theme>`). |
 | Time zone section | `ZONE_NAMES`, `zoneInfo()`, `zoneLabel()`, `seasonOf()`, `fmtOff()`, `zoneOptions(gpsZones)`, `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | Labels (place, winter/summer offsets), the GPS proposal block `.tzsugg` (filled asynchronously; its button must not contain "Appliquer le fuseau", which tests click), the "Résultat" preview `.tzprev`. `zoneResult(it, zone, convert, srcZone)` is the single computation used by the preview and by **Appliquer le fuseau**. |
 | Pending changes | `FIELD_LABELS`, `pendingOf(it, plan)`, `undoChange(it, ch)`, `showVal()`, `openPending()`, `renderPending()`, `pendingTotal()` | `pendingOf` turns `item.edits` (+ `item.rename`) into displayable changes, one per keyword added/removed. `undoChange` reverts one (a keyword list equal, as a set, to the original drops the edit). The dialog `#pendlg` re-renders from `updateSaveButton()` while open. |
-| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section…()`, `mediaEl()` | One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText` (title, caption and `ratingRow()` stars), `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
+| Edit panel | `renderPanel()`, `common()`, `afterEdit()`, `section()`, `section…()`, `mediaEl()`, `sectionTools()` | `section(title, ...kids)` builds a card: `<section data-title>` with an `h3.shead` (the title is a direct text node of the `h3`, which `h3:text-is()` in tests relies on; dot `.sdot` and chevron in `span.send`) and the content in `div.sbody`. Folding: `collapsed` (Set of titles, `pm.collapsed`), `setSectionOpen()` toggles the class `closed` in place without re-rendering (and calls `map.invalidateSize()` when Localisation opens); `SECTION_FIELDS` maps a title to its `FIELDS` for the pending dot (`sectionPending()`). A new section only needs an entry there. `sectionTools()` / `updateSectionTools()`: Tout replier / Tout déplier. One `section…(items)` function per panel block, always given the whole selection: `sectionDate`, `sectionZone`, `sectionText` (title, caption and `ratingRow()` stars), `sectionAuthor`, `sectionTags`, `sectionPlace`, `sectionRename`, `sectionPeople` / `sectionPeopleMulti` (photos of the selection only; hidden for videos). `mediaEl(it, url)` gives an `<img>` or a `<video controls>`; the viewer and `fitViewer()` handle both. `countText()` gives the "n photos · n vidéos" status. |
 | People | `faceLayer`, `setFaces`, `detectFacesFor`, `learnFromFolder` | Face regions, face-api.js, name library in `localStorage`. `faceLayer()` returns nothing for a video and `detectFacesFor()` skips videos. |
 | Library, online backup | `lib()`, `libPut()`, `libDel()`, `libChanged()`, `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary(tab)`, `renderLibrary()`, `libHome()`, `libTags()` … `libSync()`, `actionSheet()`, `tagUsage()`, `rewriteTags()`, `relocateTag()` | See "Library and online backup" above. `libPut(kind, key, data, revive)` / `libDel(kind, key)` are the only writers; they save (debounced) and schedule a sync. `addKnownTag(t, explicit)` / `addKnownAuthor()` feed it; `allKnownTags()` gives autocomplete. `rewriteTags(f)` renames/moves/removes keywords in the library and, if confirmed, in the open folder. `refreshLibrary()` re-renders the window unless the user is typing in it. `libTab` is `'home'` (tiles, `LIB_SECTIONS`) or a list. The library is a non-modal `<dialog>` placed above the bottom bar (`--bar-real`, measured by a ResizeObserver) with a `#libscrim` behind it on a computer, so the bar stays usable; `closeLibrary()` is called by the other bar buttons and Escape. `actionSheet(title, sub, actions)` shows a menu of large buttons (bottom sheet on a phone); its actions run after it closes. `tagUsage()` maps every keyword path (and parent level) to the photos of the open folder carrying it. Place templates: `applyPlaceTemplate()`. |
 | Motion photos | `sectionMotion(moving, total)`; `buildArgs()` (`e.motion === false`); `src/motion.js` (`stripMotionJpeg`, `stripMotionHeicSef`) | Badge `.vid.motion` on cards; section shown above « Personnes » when the selection holds motion photos. |
@@ -344,7 +356,7 @@ python3 tests/e2e/make_fixtures.py
 npm run build && HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/
 (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video t_motion t_pending; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_video t_motion t_pending t_sections; do python3 tests/e2e/$t.py; done
 # online version (as on GitHub Pages): index.html + web/*
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/
 cp -r tests/fixtures /tmp/site/
@@ -420,7 +432,9 @@ MP4 with UTC dates only, `IMG_0005.mov`, an iPhone-like MOV with `Keys:CreationD
 (Samsung HEIC, `mpvd` + `sefd` with `mpv2`)). `t_motion.py` checks the badge, the section, removal on one photo and on a
 selection, saving, and that the written files decode, hold no video and keep their other metadata. `t_pending.py` checks the
 time zone proposed from GPS (summer and winter photos), the zone labels and the pending changes list (undo one keyword,
-one kind of change, one field of one photo, then save from the list). `t_video.py` checks
+one kind of change, one field of one photo, then save from the list). `t_sections.py` checks folding (kept across selections
+and reloads, pending dot, keyboard, fold/unfold all) and the address search (Nominatim and Photon mocked with Playwright
+routes, then no Internet: offline cities only). `t_video.py` checks
 video listing, thumbnails, dates and time zones, saving, and reads the written videos back with ExifTool in
 Node; run it with `TZ=America/New_York`, as it expects that zone for the UTC-only video. `npm test` also
 round-trips the video tags when those fixtures exist (skipped otherwise, as on GitHub).
