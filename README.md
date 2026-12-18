@@ -383,6 +383,57 @@ cp -r tests/fixtures /tmp/site/
 OpenStreetMap tiles may be blocked in a sandbox; the tests do not need them. `t_faces.py` also needs
 portrait photos in `tests/fixtures/faces/`.
 
+## Android app
+
+**Why.** Android hides the GPS position of photos from apps that do not hold `ACCESS_MEDIA_LOCATION`, and a
+browser never does: the page in Chrome receives photos with blank GPS tags, and saving them from the phone
+replaced the originals without their position. The Android app runs the same page in a WebView and reads the
+originals itself.
+
+**Install.** Download <https://github.com/yanninho65/photos-metadonnees/releases/download/apk/Photos-meta.apk>
+on the phone and open it (allow installing from the browser or Files). At first launch, allow access to
+**all** photos and videos ("Toujours tout autoriser"): with "selected photos only" or a refusal, Android still
+hides the positions (the page then shows its blank-GPS warning). The app also appears in the Gallery's Share
+menu and in "Open with".
+
+**How it works.**
+- `android/app/src/main/java/com/yann/photosmeta/MainActivity.kt`: WebView on
+  `https://appassets.androidplatform.net/assets/index.html` (`WebViewAssetLoader`), permissions
+  `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `ACCESS_MEDIA_LOCATION`. Folders are chosen with the system folder picker
+  (`ACTION_OPEN_DOCUMENT_TREE`, starts in DCIM, persisted read/write grant). Reading: `GET /fs/read?u=<content uri>`
+  is served by `shouldInterceptRequest`, through `MediaStore.getMediaUri()` + `MediaStore.setRequireOriginal()` (the
+  original bytes, GPS included) and the document itself as a fallback. Writing: chunks into a temporary file, then
+  copied over the document (`openOutputStream(uri, "wt")`); create / mkdir / rename / delete with `DocumentsContract`.
+  Share and Open-with intents keep their URIs until the page asks for them (`shared`). The back key asks the page
+  (`__photoMetaBack()` → `__photoMeta.back()`: closes a dialog, the large view or the edit tab), else the app goes to
+  the background. Edge to edge: system bars and keyboard insets are applied as padding.
+- `android/shim.js`, inserted at the top of `<head>` by `scripts/apk-assets.mjs`: `window.showDirectoryPicker` and
+  the handle methods the page uses (`entries/values/keys`, `getFileHandle/getDirectoryHandle` with `create`,
+  `removeEntry`, `getFile`, `createWritable().write/close/abort`, `move`, `queryPermission/requestPermission`),
+  over the `PhotosMetaNative` channel (`WebViewCompat.addWebMessageListener`): JSON requests `{id, op, ...}` →
+  replies `{id, ok, result | error, errName}` (DOMException names, e.g. `NotFoundError` for a missing child); write
+  data as `ArrayBuffer` messages (base64 `chunk` messages on WebViews without ArrayBuffer support), one write at a
+  time; events `shared` and `perm`. It sets `window.PhotosMetaApk` (`original`: positions readable). In the page,
+  `osHidesPosition()` is false when `PhotosMetaApk.original`, so no blank-GPS confirmation; `setupInstall()` does
+  nothing in the app. Shared photos open with `__photoMeta.loadShared()`, as with the web share target.
+- `.github/workflows/android.yml`: on changes to the page or the app, builds the page, the assets and the APK
+  (`gradle -p android assembleRelease`, Gradle 8.10.2, AGP 8.7.3, Kotlin 2.0.21, `androidx.webkit` 1.12.1,
+  minSdk 29, target 35) and replaces the release `apk` (fixed download URL above; version 1.0.<run number>).
+- Signing: if the secrets `APK_KEYSTORE_B64` (base64 of a .jks), `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS`,
+  `APK_KEY_PASSWORD` exist, that key is used. Otherwise the debug key, kept between runs by `actions/cache`
+  (`~/.android/debug.keystore`): GitHub drops a cache unused for 7 days, and an APK signed with a new key does not
+  install over the old one (uninstall first; the library comes back from the online backup). Setting the secrets
+  once gives a permanent key.
+- Test without a phone: `tests/e2e/t_apk.py` runs the APK page in Chrome with `tests/e2e/mock_native.js` (an
+  in-memory stand-in for MainActivity): open a folder, read GPS, save with backups, read back.
+
+```bash
+npm run build && node scripts/apk-assets.mjs     # → android/app/src/main/assets/index.html
+gradle -p android assembleRelease                 # needs the Android SDK (or let GitHub Actions build it)
+cp android/app/src/main/assets/index.html tests/apk.html && (cd tests && python3 -m http.server 8765 &)
+python3 tests/e2e/t_apk.py http://localhost:8765/apk.html
+```
+
 ## Project layout
 
 ```
@@ -402,11 +453,13 @@ scripts/
   fetch-exiftool.mjs     downloads the pinned ExifTool version, packs script + library into .cache/
   zeroperl-patch.mjs     esbuild plugin: fast in-place growth of files written by ExifTool (large videos)
   make-icons.py          draws the icons in web/ (cairocffi)
+  apk-assets.mjs         copies the built page into the Android app's assets with android/shim.js
 tests/
   exiftool.test.mjs  Node test: writes every field group with buildArgs-like arguments and reads them back
   motion.test.mjs    Node test: motion-photo video removal (in-memory files; fixtures too when present)
   library.test.mjs   Node test: library merge, and the Apps Script run in a sandbox (apps-script-sandbox.mjs)
   e2e/               Playwright (Python) end-to-end scripts used during development
+android/             Android app (WebView + native file access), shim.js = page side of the bridge
 build.mjs            bundles everything into dist/Photos-metadonnees.html
 ```
 
@@ -477,7 +530,7 @@ round-trips the video tags when those fixtures exist (skipped otherwise, as on G
 - The online backup needs a Google account; edit the library in the page, not in the sheet (the
   sheets are rewritten). Two devices changing the same entry at the same time: the latest change wins.
 - If an IT policy disables the File System Access API in Edge, folders cannot be opened.
-- On Android, the system can hide the GPS position of photos handed to the browser (blank GPS tags). The page cannot get it back; edit such photos on a computer, or enter the position before saving.
+- On Android, the system hides the GPS position of photos handed to the browser (blank GPS tags). The page cannot get it back; use the Android app (see above), edit such photos on a computer, or enter the position before saving.
 
 ## Third-party components
 
