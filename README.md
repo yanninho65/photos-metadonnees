@@ -38,7 +38,7 @@ ExifTool-based tool later, without any conversion.
 | Author & copyright | One or several authors (separated by `;`), suggestions from the folder and the last author used; copyright text, or "© année + auteur" filled per photo from its shooting year; clear buttons. |
 | Rating | 1 to 5 stars under the caption (touch the current rating again, or **Effacer**, to remove it), on one photo or a whole selection. |
 | Keywords | Hierarchical keywords (`Lieux/France/Paris`), add/remove on a whole selection, partial keywords shown with their count, autocomplete from the folder. |
-| Location | GPS coordinates (map, paste from Google Maps, search by address or place name online, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
+| Location | GPS coordinates (map zoomed to street level on the photo's position, or framing all the photos of the selection, paste from Google Maps, search by address or place name online, or offline city search), altitude, place names (sub-location, city, region, country, country code), reverse geocoding from GPS. |
 | People | Draw face regions, name them, automatic face detection, name suggestions learned from faces already named (including faces named in digiKam). Naming a face adds the `Personnes/<Name>` keyword, as digiKam does. |
 | Renaming | Free pattern with your own text and tokens `[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`; counter `[n]` with a chosen start value, step 1, no leading zeros; collision-safe. |
 | Share from the gallery | On Android, once the online page is installed from Chrome, **Photos méta** appears in the Share menu of the Gallery (or any app sharing images). The shared photos open in the editor; **Enregistrer** writes the edited versions into a folder you choose once (button **Copies dans : …**, remembered); a file of the same name there can be replaced (pick the original folder, e.g. `DCIM/Camera`, to update the originals) or kept alongside (`_1`). Without folder access the edited photos are downloaded. |
@@ -310,6 +310,8 @@ Other files: `src/library.js` holds the library merge rules (shared with the App
 in `sw.js` if the cached file list changes); `src/worker-et.js` holds `READ_TAGS`, the tags read from every file (a tag missing from
 that list never reaches `parseMeta`); `src/template.html` holds the page skeleton and all the CSS (colours are CSS variables defined with
 `light-dark()`, so every new rule should use them, e.g. `var(--surface)`, `var(--surface2)`, `var(--accent)`, `var(--tonal)`).
+
+Map (`initMap()`, `refreshMapMarkers()`): one photo → `setView(…, MAP_ZOOM)` (16, street level); several → `fitBounds` with `maxZoom: MAP_ZOOM`. A `ResizeObserver` (`mapRO`) re-measures the map and zooms again each time its box gets a new non-zero size (folded section opened, phone tab, layout), unless the user touched the map (`mapTouched`, pointerdown/wheel). `__photoMeta.map()` returns the Leaflet map for tests.
 
 ### Data model
 
