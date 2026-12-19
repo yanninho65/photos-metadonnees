@@ -54,6 +54,11 @@ async def sheet_do(pg, row_selector, action):
     await pg.click(row_selector + ' .more')
     await pg.click(f'dialog.sheet[open] .sheetbtn:has-text("{action}")')
 
+async def answer_save(pg, save):
+    # "Enregistrer ce changement ?" asked after a keyword change in the library
+    await pg.click('dialog.sheet[open] .sheetbtn:has-text("Enregistrer ce changement")' if save else 'dialog.sheet[open] .sheetbtn.cancel')
+    await pg.wait_for_selector('dialog.sheet[open]', state='detached')
+
 async def synced(pg):
     await pg.wait_for_function("document.querySelector('#btn-lib').dataset.sync === 'ok'", timeout=20000)
 
@@ -158,6 +163,7 @@ async def main():
             await lib_go(bp, 'Mots-clés')
             bp.once('dialog', lambda d: asyncio.ensure_future(d.accept()))
             await sheet_do(bp, '#libdlg .node:has(> .lbl:text-matches("^Événements( [0-9]+)?$"))', 'Supprimer')
+            await answer_save(bp, True)  # the saved change is backed up with the library
             await bp.wait_for_function("!__photoMeta.lib().tags['Événements/Noël'] || __photoMeta.lib().tags['Événements/Noël'].del")
             await bp.wait_for_timeout(500)
             await synced(bp)
@@ -166,6 +172,7 @@ async def main():
             # Device A picks up the deletion; re-opening its folder does not bring the keyword back
             assert await a.evaluate("__photoMeta.syncNow()")
             assert await a.evaluate("__photoMeta.lib().tags['Événements/Noël'].del") == 1
+            assert await a.evaluate("JSON.stringify(__photoMeta.lib().tags['Événements'].rule)") == '{"to":null,"kids":null}'
 
             # ---- Library editor on device A (photos of the open folder have Lieux/France/Paris)
             a.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
@@ -176,21 +183,25 @@ async def main():
             # Group: put Lion under Animaux with the move button
             await sheet_do(a, node('Lion'), 'Déplacer')
             await a.fill('#libdlg .inline input', 'Animaux'); await a.press('#libdlg .inline input', 'Enter')
+            await answer_save(a, False)
             assert await a.evaluate("!!__photoMeta.lib().tags['Animaux/Lion'] && __photoMeta.lib().tags['Lion'].del === 1")
             await a.click('#libdlg button:has-text("Tout déplier")')
             await a.screenshot(path='tests/output/library_editor.png')
             # Rename a parent level: every keyword below follows, and the open photos too (confirmed)
             await sheet_do(a, node('Lieux'), 'Renommer')
             await a.fill('#libdlg .inline input', 'Endroits'); await a.press('#libdlg .inline input', 'Enter')
+            await answer_save(a, False)
             tags = await a.evaluate("Object.keys(__photoMeta.lib().tags).filter(k => !__photoMeta.lib().tags[k].del).sort()")
             assert 'Endroits/France/Paris' in tags and 'Lieux/France/Paris' not in tags, tags
             photo_tags = await a.evaluate("__photoMeta.state.items.map(i => i.edits.tags)")
             assert all('Endroits/France/Paris' in t and 'Lieux/France/Paris' not in t for t in photo_tags), photo_tags
             # Drag and drop: Tigre onto France
             await a.drag_and_drop(node('Tigre'), node('France'))
+            await answer_save(a, False)
             assert await a.evaluate("!!__photoMeta.lib().tags['Endroits/France/Tigre'] && __photoMeta.lib().tags['Animaux/Tigre'].del === 1")
             # Ungroup Animaux: Lion goes up one level
             await sheet_do(a, node('Animaux'), 'Dégrouper')
+            await answer_save(a, False)
             await a.wait_for_function("!!__photoMeta.lib().tags['Lion'] && !__photoMeta.lib().tags['Lion'].del && __photoMeta.lib().tags['Animaux/Lion'].del === 1", timeout=5000)
             # Collapse / expand
             await a.click('#libdlg button:has-text("Tout replier")')

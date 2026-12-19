@@ -93,6 +93,7 @@ const state = {
   knownTags: new Set(), knownAuthors: new Set(), sort: 'name', filter: '', loading: false, saving: false,
   pick: null,    // { label, ids }: only these photos are shown (library ▸ Voir les photos)
   view: 'grid', // 'grid' (thumbnails) or 'big' (one large photo in place of the thumbnails)
+  rulesSkipped: new Set(), // saved keyword changes the user chose not to apply in this folder ("Pas maintenant")
   shared: false, // true when the photos came from the phone's Share menu (copies, no folder handles)
   dest: null,    // shared mode: folder where the edited copies are written (FileSystemDirectoryHandle)
 };
@@ -607,7 +608,7 @@ async function openFolder() {
 async function loadFolder(dir) {
   startEngines();
   state.shared = false; document.body.classList.remove('shared');
-  state.root = dir; state.pick = null; facet.keep.clear(); facet.folded.clear(); state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  state.root = dir; state.pick = null; state.rulesSkipped.clear(); facet.keep.clear(); facet.folded.clear(); state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   $('#folder-name').textContent = dir.name;
   const recursive = $('#opt-recursive').checked;
   const found = [];
@@ -684,7 +685,7 @@ async function takeSharedFiles() {
 
 function loadShared(files) {
   startEngines();
-  state.shared = true; document.body.classList.add('shared');
+  state.shared = true; document.body.classList.add('shared'); state.rulesSkipped.clear();
   state.root = null; state.pick = null; facet.keep.clear(); facet.folded.clear(); state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   const used = new Set();
   for (const f of files) {
@@ -804,7 +805,7 @@ async function saveShared(items) {
   }
   state.saving = false;
   const saved = items.filter(it => !isDirty(it));
-  if (saved.length) await readAllMeta(saved);
+  if (saved.length) await readAllMeta(saved, { propose: false });
   renderGrid(); renderPanel(); updateSaveButton();
   if (errors.length) {
     toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
@@ -819,7 +820,7 @@ function countText() {
   return v ? (p ? `${part(p, 'photo')} · ${part(v, 'vidéo')}` : part(v, 'vidéo')) : part(p, 'photo');
 }
 
-async function readAllMeta(items) {
+async function readAllMeta(items, { propose = true } = {}) {
   state.loading = true;
   setStatus('Chargement du moteur ExifTool…');
   try { await etReady; }
@@ -838,7 +839,7 @@ async function readAllMeta(items) {
     for (const r of res) {
       const it = state.byId.get(r.key); if (!it) continue;
       it.meta = parseMeta(r.meta);
-      it.meta.tags.forEach(t => addKnownTag(t, false));
+      it.meta.tags.forEach(t => { if (!ruleFor(t)) addKnownTag(t, false); });
       it.meta.author.forEach(a => addKnownAuthor(a, false));
       if (it.thumbUrl && it.thumbState === 1) { /* keep */ }
       updateCard(it);
@@ -849,12 +850,14 @@ async function readAllMeta(items) {
   setStatus(countText());
   if (state.sort === 'date' || facetActive()) renderGrid();
   renderPanel();
+  if (propose) proposeTagRules(items);
 }
 
 // explicit = typed or chosen by the user (brings back a keyword deleted from the library);
 // otherwise only found in a folder (a keyword deleted from the library stays deleted).
 function addKnownTag(t, explicit = true) {
   const parts = t.split('/');
+  if (explicit) for (let i = 1; i < parts.length; i++) forgetTagRule(parts.slice(0, i).join('/'));
   for (let i = 1; i <= parts.length; i++) state.knownTags.add(parts.slice(0, i).join('/'));
   libPut('tags', t, {}, explicit);
 }
@@ -1975,7 +1978,7 @@ function addTags(items, tags) {
     for (const t of tags) if (!list.includes(t)) list.push(t);
     setEdit(it, 'tags', list);
   }
-  tags.forEach(addKnownTag);
+  tags.forEach(t => addKnownTag(t));
   afterEdit(items);
 }
 function removeTag(items, t) {
@@ -2752,7 +2755,7 @@ async function saveAll() {
   state.saving = false;
   // Read back what was written, so the display reflects the files on disk.
   const saved = items.filter(it => !isDirty(it));
-  if (saved.length) await readAllMeta(saved);
+  if (saved.length) await readAllMeta(saved, { propose: false });
   renderGrid(); renderPanel(); updateSaveButton();
   if (errors.length) {
     toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
@@ -3307,7 +3310,7 @@ function libHome(body) {
 }
 
 // --- Action sheet (large buttons, bottom of the screen on a phone)
-function actionSheet(title, sub, actions) {
+function actionSheet(title, sub, actions, { cancel = 'Annuler' } = {}) {
   const d = h('dialog', { class: 'sheet' });
   const close = () => { if (d.open) d.close(); };
   d.addEventListener('close', () => d.remove());
@@ -3315,7 +3318,7 @@ function actionSheet(title, sub, actions) {
   d.append(h('div', { class: 'sheethead' }, title, sub ? h('small', {}, sub) : null),
     ...actions.filter(Boolean).map(a => h('button', { class: 'sheetbtn' + (a.danger ? ' danger' : ''), disabled: a.disabled || null,
       onclick: () => { close(); setTimeout(a.run, 0); } }, icon(a.icon), h('span', {}, a.label), a.note ? h('span', { class: 'note' }, a.note) : null)),
-    h('button', { class: 'sheetbtn cancel', onclick: close }, 'Annuler'));
+    h('button', { class: 'sheetbtn cancel', onclick: close }, cancel));
   document.body.append(d);
   d.showModal();
   return d;
@@ -3363,7 +3366,7 @@ const startEdit = (kind, key, mode) => { libUi.edit = { kind, key, mode }; rende
 
 // Applies f (old keyword -> new keyword, or null to remove) to the library and, if the user
 // agrees, to the photos of the open folder. Every keyword below a changed one follows it.
-function rewriteTags(f, what) {
+function rewriteTags(f, what, rule) {
   const keys = new Set(libKeys(lib(), 'tags'));
   for (const it of state.items) for (const t of cur(it, 'tags') || []) keys.add(t);
   const changes = [...keys].map(t => [t, f(t)]).filter(([t, n]) => n !== t);
@@ -3382,14 +3385,116 @@ function rewriteTags(f, what) {
     if (n !== t) { state.knownTags.delete(t); if (n) { const p = n.split('/'); for (let i = 1; i <= p.length; i++) state.knownTags.add(p.slice(0, i).join('/')); } }
   }
   for (const p of [...libUi.open]) { const n = f(p); if (n && n !== p) libUi.open.add(n); }
+  if (rule) askSaveTagRule(rule);
 }
+// --- Saved keyword changes. A rename, move, ungroup or deletion made in the library can be saved
+// ("Enregistrer ce changement ?"); photos read later that still carry the old keyword then get the same
+// change proposed (proposeTagRules). The change is kept in the deletion marker of the old keyword:
+// tags[old] = { t, del: 1, rule: { to, kids } }, to = new path or null (removed), kids = where its
+// sub-keywords go (a path, '' = first level, null = removed with it). It is therefore backed up and merged
+// like any library entry (an Apps Script deployed before this feature keeps the extra field), and adding
+// the keyword again (libPut with revive) replaces the marker, which forgets the change.
+function tagRule(path) { const e = lib().tags[path]; return e && e.del && e.rule ? e.rule : null; }
+function tagRuleRoots() { const c = lib().tags; return Object.keys(c).filter(k => c[k].del && c[k].rule).sort((a, b) => a.localeCompare(b, 'fr')); }
+// The closest saved change at keyword t or above it: { root, rule }, or null.
+function ruleFor(t) {
+  const p = t.split('/');
+  for (let i = p.length; i >= 1; i--) { const k = p.slice(0, i).join('/'); const r = tagRule(k); if (r) return { root: k, rule: r }; }
+  return null;
+}
+function ruleStep(t, root, rule) {
+  if (t === root) return rule.to || null;
+  if (rule.kids == null) return null;
+  return (rule.kids ? rule.kids + '/' : '') + t.slice(root.length + 1);
+}
+// What keyword t becomes (null = removed), following chained changes (A → B, then B → C gives C).
+// only: Set of change roots allowed (all when omitted).
+function ruleTarget(t, only) {
+  let x = t; const seen = new Set();
+  while (x) {
+    const m = ruleFor(x);
+    if (!m || seen.has(m.root) || (only && !only.has(m.root))) break;
+    seen.add(m.root); x = ruleStep(x, m.root, m.rule);
+  }
+  return x;
+}
+function saveTagRule(path, rule) { lib().tags[path] = { t: libNow(), del: 1, rule }; libChanged(); }
+function forgetTagRule(path) { if (tagRule(path)) { lib().tags[path] = { t: libNow(), del: 1 }; libChanged(); } }
+function ruleText(root, rule) {
+  if (rule.to) return `Renommer « ${root} » en « ${rule.to} »`;
+  if (rule.kids != null) return `Retirer « ${root} » (ses sous-mots-clés remontent d'un niveau)`;
+  return `Supprimer « ${root} »`;
+}
+function askSaveTagRule({ path, to, kids }) {
+  const what = to ? `de le renommer en « ${to} »` : kids != null ? 'de le retirer (ses sous-mots-clés remontant d\'un niveau)' : 'de le supprimer';
+  actionSheet('Enregistrer ce changement ?',
+    `Si une photo ouverte plus tard porte encore « ${path} », je vous proposerai ${what}.`,
+    [{ icon: 'check', label: 'Enregistrer ce changement', run: () => saveTagRule(path, { to: to || null, kids: kids ?? null }) }],
+    { cancel: 'Ne pas enregistrer' });
+}
+// After reading photos: if some carry keywords covered by saved changes, offer to apply them (as pending edits).
+let rulesDlg = null;
+function proposeTagRules(items) {
+  if (rulesDlg || !tagRuleRoots().length) return;
+  const groups = new Map(); // root -> { rule, photos: Set, pairs: Map(old -> new) }
+  for (const it of items) for (const t of cur(it, 'tags') || []) {
+    const m = ruleFor(t);
+    if (!m || state.rulesSkipped.has(m.root)) continue;
+    if (!groups.has(m.root)) groups.set(m.root, { rule: m.rule, photos: new Set(), pairs: new Map() });
+    const g = groups.get(m.root); g.photos.add(it); g.pairs.set(t, ruleTarget(t));
+  }
+  if (!groups.size) return;
+  const checked = new Set(groups.keys());
+  const d = h('dialog', { class: 'sheet wide', id: 'rulesdlg' });
+  const skipRest = () => { for (const r of groups.keys()) if (!checked.has(r) || d.dataset.applied !== '1') state.rulesSkipped.add(r); };
+  d.addEventListener('close', () => { skipRest(); d.remove(); rulesDlg = null; });
+  const draw = () => {
+    d.textContent = '';
+    const n = new Set([...groups].filter(([r]) => checked.has(r)).flatMap(([, g]) => [...g.photos])).size;
+    d.append(h('div', { class: 'sheethead' }, 'Anciens mots-clés',
+      h('small', {}, 'Ces mots-clés ont été modifiés dans la bibliothèque, mais des photos les portent encore. Les changements cochés sont ajoutés aux modifications en attente : rien n\'est écrit avant « Enregistrer ».')));
+    const body = h('div', { class: 'pendbody' });
+    for (const [root, g] of groups) {
+      const cb = h('input', { type: 'checkbox', checked: checked.has(root) || null,
+        onchange: () => { if (cb.checked) checked.add(root); else checked.delete(root); draw(); } });
+      const pairs = [...g.pairs].sort((a, b) => a[0].localeCompare(b[0], 'fr'));
+      const k = g.photos.size;
+      body.append(h('div', { class: 'card2 rule', 'data-root': root },
+        h('div', { class: 'phead' },
+          h('label', { class: 'grow rulelbl' }, cb, h('span', {}, h('b', {}, ruleText(root, g.rule)), h('span', { class: 'cnt' }, ` · ${k} photo${k > 1 ? 's' : ''}`))),
+          h('button', { class: 'ghost small', onclick: () => { d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`); } }, 'Voir'),
+          h('button', { class: 'ghost small', title: 'Ne plus proposer ce changement', onclick: () => { forgetTagRule(root); groups.delete(root); checked.delete(root); if (groups.size) draw(); else d.close(); } }, 'Oublier')),
+        pairs.length > 1 || pairs[0][0] !== root ? h('ul', { class: 'flat small muted' }, pairs.slice(0, 4).map(([a, b]) => h('li', {}, `${a} → ${b || 'retiré'}`)),
+          pairs.length > 4 ? h('li', {}, `… et ${pairs.length - 4} autre(s)`) : null) : null));
+    }
+    d.append(body, h('div', { class: 'row end pfoot' },
+      h('button', { class: 'ghost', onclick: () => d.close() }, 'Pas maintenant'),
+      h('button', { class: 'save', disabled: !checked.size || null, onclick: () => applyTagRules(groups, checked, d) },
+        n ? `Appliquer (${n} photo${n > 1 ? 's' : ''})` : 'Appliquer')));
+  };
+  draw();
+  document.body.append(d); rulesDlg = d; d.showModal();
+}
+function applyTagRules(groups, checked, d) {
+  const only = new Set(checked);
+  const touched = new Set([...groups].filter(([r]) => only.has(r)).flatMap(([, g]) => [...g.photos]));
+  for (const it of touched) {
+    const list = [];
+    for (const t of cur(it, 'tags') || []) { const x = ruleTarget(t, only); if (x && !list.includes(x)) list.push(x); }
+    setEdit(it, 'tags', list);
+  }
+  d.dataset.applied = '1'; d.close();
+  afterEdit([...touched]);
+  toast(`Mots-clés changés sur ${touched.size} photo(s). Cliquez sur « Enregistrer » pour écrire les fichiers.`, 'ok');
+}
+
 const under = (t, path) => t === path || t.startsWith(path + '/');
 const cleanPath = (s) => s.split('/').map(x => x.trim()).filter(Boolean).join('/');
 function relocateTag(from, to) {
   to = cleanPath(to);
   if (!to || to === from) return;
   if (under(to, from)) return toast('Impossible de ranger un mot-clé sous lui-même.', 'error');
-  rewriteTags(t => under(t, from) ? to + t.slice(from.length) : t, `Renommer « ${from} » en « ${to} »`);
+  rewriteTags(t => under(t, from) ? to + t.slice(from.length) : t, `Renommer « ${from} » en « ${to} »`, { path: from, to, kids: to });
   const parent = to.includes('/') ? to.slice(0, to.lastIndexOf('/')) : '';
   if (parent) { const p = parent.split('/'); for (let i = 1; i <= p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }
 }
@@ -3432,12 +3537,13 @@ function libTags(body) {
   const ungroup = (n) => {
     if (!confirm(`Dégrouper « ${n.path} » : ses sous-mots-clés remontent d'un niveau${exact.has(n.path) ? ' et « ' + leafOf(n.path) + ' » est supprimé' : ''} ?`)) return;
     const par = parentOf(n.path);
-    rewriteTags(t => t === n.path ? null : t.startsWith(n.path + '/') ? (par ? par + '/' : '') + t.slice(n.path.length + 1) : t, `Dégrouper « ${n.path} »`);
+    rewriteTags(t => t === n.path ? null : t.startsWith(n.path + '/') ? (par ? par + '/' : '') + t.slice(n.path.length + 1) : t, `Dégrouper « ${n.path} »`,
+      { path: n.path, to: null, kids: par });
   };
   const remove = (n) => {
     const kids = total(n);
     if (!confirm(kids ? `Supprimer « ${n.path} » et ses ${kids} sous-mot(s)-clé(s) de la bibliothèque ?` : `Supprimer « ${n.path} » de la bibliothèque ?`)) return;
-    rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`);
+    rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`, { path: n.path, to: null, kids: null });
   };
   const menu = (n) => {
     const used = nUsed(n.path), kids = n.kids.size > 0;
@@ -3494,6 +3600,12 @@ function libTags(body) {
       h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { libUi.open.clear(); renderLibrary(); } }, icon('chevron'), 'Tout replier')),
     tree, source.length ? rootZone : null,
     h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
+  const roots = tagRuleRoots();
+  if (roots.length) body.append(h('div', { class: 'card2 rules' },
+    h('div', { class: 'phead' }, h('b', { class: 'grow' }, `Changements enregistrés (${roots.length})`)),
+    h('p', { class: 'small muted', style: 'margin: 0 6px 4px' }, 'Proposés quand une photo porte encore l\'ancien mot-clé. Ajouter de nouveau un ancien mot-clé oublie son changement.'),
+    h('ul', { class: 'flat' }, roots.map(r => h('li', {}, h('span', { class: 'grow' }, ruleText(r, tagRule(r))),
+      h('button', { class: 'ghost small', onclick: () => forgetTagRule(r) }, 'Oublier'))))));
 }
 
 function libFaces(body) {
