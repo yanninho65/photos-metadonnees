@@ -1009,6 +1009,12 @@ const ICONS = {
   copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
   apply: '<path d="M4.5 12.5l5 5L20 7"/>',
   logout: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+  camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/>',
+  map: '<path d="M9 4.5L3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/>',
+  paste: '<rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/><path d="M9 11h6M9 15h4"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/>',
+  zone: '<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3"/>',
+  face: '<circle cx="12" cy="12" r="8.5"/><path d="M9 10h.01M15 10h.01M8.5 14.5a4.5 4.5 0 0 0 7 0"/>',
 };
 function icon(name, cls = '') {
   const s = document.createElement('span');
@@ -1039,8 +1045,8 @@ function filteredItems() {
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
   if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
-  if (facet.missing.size) list = list.filter(it => {
-    if (matchesMissing(it)) { facet.keep.add(it.id); return true; }
+  if (facet.missing.size || hasCount()) list = list.filter(it => {
+    if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
   });
   list = [...list];
@@ -1180,8 +1186,46 @@ const GROUPS = {
     return [{ key: k, label: l.charAt(0).toUpperCase() + l.slice(1), sort: k }]; } },
   year: { label: 'Année', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date'));
     return p ? [{ key: String(p[0]), label: String(p[0]), sort: String(p[0]) }] : []; } },
+  camera: { label: 'Appareil', icon: 'camera', none: 'Appareil inconnu', keys: it => camOf(it) ? [{ key: camOf(it), label: camOf(it) }] : [] },
   folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || '(dossier ouvert)', sort: it.rel || '' }] },
 };
+
+// "Afficher seulement": photos WITH a value (minimum rating, period, keyword or person, camera, around a place).
+const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', tags: [], camera: null, near: null });
+facet.has = HAS_EMPTY();
+function hasCount() {
+  const x = facet.has;
+  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.camera != null ? 1 : 0) + (x.near ? 1 : 0);
+}
+function kmBetween(a, b) {
+  const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad;
+  const s = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+function hasTag(it, t) {
+  const root = peopleRoot() + '/';
+  if (t.startsWith(root) && peopleOf(it).includes(t.slice(root.length))) return true;
+  const tags = cur(it, 'tags') || [];
+  if (tags.some(x => x === t || x.startsWith(t + '/'))) return true;
+  // A bare word: any level of a keyword, or a person
+  if (!t.includes('/')) { const l = t.toLowerCase(); return peopleOf(it).some(n => n.toLowerCase() === l) || tags.some(x => x.toLowerCase().split('/').includes(l)); }
+  return false;
+}
+function matchesHas(it) {
+  if (!hasCount()) return true;
+  if (!it.meta) return false;
+  const x = facet.has;
+  if (x.minRating && (Number(cur(it, 'rating')) || 0) < x.minRating) return false;
+  if (x.from || x.to) {
+    const d = (cur(it, 'date') || '').slice(0, 10).replace(/:/g, '-');
+    if (!d || (x.from && d < x.from) || (x.to && d > x.to)) return false;
+  }
+  for (const t of x.tags) if (!hasTag(it, t)) return false;
+  if (x.camera != null && camOf(it) !== x.camera) return false;
+  if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
+  return true;
+}
+const facetMatch = (it) => matchesMissing(it) && matchesHas(it);
 function groupKeysOf(it) {
   const def = GROUPS[facet.group];
   if (!def || !it.meta && facet.group !== 'folder') return [];
@@ -1205,17 +1249,18 @@ function gridGroups(list) {
   if (none.length) out.push({ key: '\u0000none', label: GROUPS[facet.group].none || 'Autres', items: none, none: true });
   return out;
 }
-function facetActive() { return facet.missing.size > 0 || !!facet.group; }
+function facetActive() { return facet.missing.size > 0 || hasCount() > 0 || !!facet.group; }
 // Photos shown although they no longer match (edited since), and photos whose groups changed.
 function facetStale() {
   let n = 0;
-  if (facet.missing.size) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !matchesMissing(it)) n++; }
+  if (facet.missing.size || hasCount()) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !facetMatch(it)) n++; }
   if (facet.group) for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && groupSig(it) !== sig) n++; }
   return n;
 }
 function setFacet(change) {
   if ('missing' in change) facet.missing = new Set(change.missing);
   if ('any' in change) facet.any = !!change.any;
+  if ('has' in change) facet.has = change.has ? { ...facet.has, ...change.has } : HAS_EMPTY();
   if ('group' in change) { facet.group = GROUPS[change.group] ? change.group : ''; lsSet('pm.group', facet.group); }
   facet.keep.clear();
   // Selected photos that are no longer shown leave the selection (edits never reach hidden photos by surprise).
@@ -1250,10 +1295,17 @@ function facetSummary() {
     const names = MISSING.filter(m => facet.missing.has(m.k)).map(m => m.label.toLowerCase());
     parts.push((facet.missing.size > 1 && facet.any ? 'Sans (au moins un) : ' : 'Sans : ') + names.join(', '));
   }
+  const x = facet.has, dfr = (d) => d.split('-').reverse().join('/');
+  if (x.minRating) parts.push(`Note ≥ ${x.minRating}`);
+  if (x.from && x.to) parts.push(`Du ${dfr(x.from)} au ${dfr(x.to)}`); else if (x.from) parts.push(`Depuis le ${dfr(x.from)}`); else if (x.to) parts.push(`Jusqu'au ${dfr(x.to)}`);
+  if (x.tags.length) parts.push('Avec : ' + x.tags.map(t => t.split('/').pop()).join(', '));
+  if (x.camera != null) parts.push('Appareil : ' + camLabel(x.camera));
+  if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
   if (facet.group) parts.push('Regroupées par ' + GROUPS[facet.group].label.toLowerCase());
   return parts.join(' · ');
 }
 function renderFacetbar() {
+  queueFolderMap();
   const bar = $('#facetbar'); if (!bar) return;
   bar.textContent = '';
   const on = facetActive() && state.items.length > 0;
@@ -1265,11 +1317,11 @@ function renderFacetbar() {
     h('button', { class: 't', title: 'Modifier les filtres', onclick: openFilters }, `${facetSummary()} · ${n} photo${n > 1 ? 's' : ''}`),
     stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
-    h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => setFacet({ missing: [], any: false, group: '' }) }, icon('close'))].filter(Boolean));
+    h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => setFacet({ missing: [], any: false, has: null, group: '' }) }, icon('close'))].filter(Boolean));
 }
 function updateFilterButton() {
   const b = $('#btn-filter'); if (!b) return;
-  const n = facet.missing.size + (facet.group ? 1 : 0);
+  const n = facet.missing.size + hasCount() + (facet.group ? 1 : 0);
   b.classList.toggle('on', n > 0);
   const c = $('.fcount', b); if (c) c.textContent = n ? String(n) : '';
 }
@@ -1306,15 +1358,87 @@ function renderFilters() {
       h('div', { class: 'seg', id: 'facet-any' },
         h('button', { class: facet.any ? '' : 'on', disabled: facet.missing.size < 2 || null, onclick: () => { setFacet({ any: false }); renderFilters(); } }, 'Tous ces critères'),
         h('button', { class: facet.any ? 'on' : '', disabled: facet.missing.size < 2 || null, onclick: () => { setFacet({ any: true }); renderFilters(); } }, 'Au moins un'))),
+    hasFilterSection(chip),
     h('div', { class: 'sheetsec fsec' },
       h('div', { class: 'flabel' }, 'Regrouper par'),
       h('div', { class: 'fchips', id: 'facet-group' },
         chip(!facet.group, 'Aucun', null, () => { setFacet({ group: '' }); renderFilters(); }),
         ...Object.entries(GROUPS).map(([k, g]) => chip(facet.group === k, g.label, null, () => { setFacet({ group: k }); renderFilters(); })))),
     h('div', { class: 'frow' },
-      h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { setFacet({ missing: [], any: false, group: '' }); renderFilters(); } }, icon('undo'), 'Tout effacer'),
+      h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { setFacet({ missing: [], any: false, has: null, group: '' }); renderFilters(); } }, icon('undo'), 'Tout effacer'),
       h('button', { onclick: () => d.close() }, icon('check'), `Voir ${n} photo${n > 1 ? 's' : ''}`)));
   d.scrollTop = y;
+}
+
+// "Afficher seulement les photos…": minimum rating, period, keywords / people, camera, around a place.
+let nearResults = null; // place search results shown in the sheet
+function hasFilterSection(chip) {
+  const x = facet.has;
+  const loaded = state.items.filter(it => it.meta);
+  const set = (c) => { setFacet({ has: c }); renderFilters(); };
+  const ratingN = (r) => loaded.filter(it => (Number(cur(it, 'rating')) || 0) >= r).length;
+  // Period
+  const from = h('input', { type: 'date', value: x.from, 'aria-label': 'Du' }), to = h('input', { type: 'date', value: x.to, 'aria-label': 'Au' });
+  from.onchange = () => set({ from: from.value }); to.onchange = () => set({ to: to.value });
+  // Keyword or person
+  const tagOpts = [...new Set([...allKnownTags(), ...knownPeople().map(personTag), ...loaded.flatMap(it => cur(it, 'tags') || [])])].sort((a, b) => a.localeCompare(b, 'fr'));
+  const tagIn = h('input', { type: 'text', list: 'dl-ftags', placeholder: 'Mot-clé ou personne (Entrée)', class: 'grow' });
+  const addTag = () => {
+    let v = tagIn.value.split('/').map(s => s.trim()).filter(Boolean).join('/'); if (!v) return;
+    // A bare name matching a person or the last level of a keyword
+    if (!tagOpts.includes(v)) v = tagOpts.find(t => t.split('/').pop().toLowerCase() === v.toLowerCase()) || v;
+    if (!x.tags.includes(v)) set({ tags: [...x.tags, v] });
+  };
+  tagIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
+  tagIn.addEventListener('change', () => { if (tagOpts.includes(tagIn.value.trim())) addTag(); });
+  // Camera
+  const cams = new Map();
+  for (const it of loaded) cams.set(camOf(it), (cams.get(camOf(it)) || 0) + 1);
+  // Around a place
+  const q = h('input', { type: 'search', placeholder: 'Ville, adresse ou lieu', class: 'grow' });
+  const results = h('div', { class: 'results' });
+  const showResults = () => {
+    results.textContent = '';
+    if (!nearResults) return;
+    if (nearResults === 'busy') { results.append(h('div', { class: 'small' }, 'Recherche…')); return; }
+    if (!nearResults.length) { results.append(h('div', { class: 'small' }, 'Aucun résultat.')); return; }
+    for (const r of nearResults) results.append(h('button', { class: 'res', onclick: () => { nearResults = null; set({ near: { lat: r.lat, lon: r.lon, label: r.label, km: x.near ? x.near.km : 5 } }); } },
+      h('b', {}, r.label), r.sub ? ` — ${r.sub}` : ''));
+  };
+  const search = async () => {
+    const query = q.value.trim(); if (!query) return;
+    nearResults = 'busy'; showResults();
+    const [on, off] = await Promise.all([geocodeOnline(query).catch(() => []), et ? et.call({ type: 'geoSearch', query }).catch(() => []) : []]);
+    nearResults = [...on.map(r => ({ lat: r.lat, lon: r.lon, label: r.title, sub: r.sub })),
+      ...off.map(r => ({ lat: r.lat, lon: r.lon, label: r.city, sub: [r.region, r.country].filter(Boolean).join(', ') }))].slice(0, 8);
+    showResults();
+  };
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+  showResults();
+  const anchor = sel().find(it => cur(it, 'gps'));
+  return h('div', { class: 'sheetsec fsec fhas' },
+    h('div', { class: 'flabel' }, 'Afficher seulement les photos…'),
+    h('div', { class: 'fsub' }, 'Avec une note d\'au moins'),
+    h('div', { class: 'fchips', id: 'facet-rating' }, chip(!x.minRating, 'Toutes', null, () => set({ minRating: 0 })),
+      ...[1, 2, 3, 4, 5].map(r => chip(x.minRating === r, '★'.repeat(r), ratingN(r), () => set({ minRating: x.minRating === r ? 0 : r }), `Note de ${r} étoile${r > 1 ? 's' : ''} ou plus`))),
+    h('div', { class: 'fsub' }, 'Prises entre'),
+    h('div', { class: 'row wrap', id: 'facet-dates' }, from, h('span', { class: 'small muted' }, 'et'), to,
+      x.from || x.to ? h('button', { class: 'icon', title: 'Toutes les dates', onclick: () => set({ from: '', to: '' }) }, icon('close')) : null),
+    h('div', { class: 'fsub' }, 'Avec le mot-clé ou la personne'),
+    x.tags.length ? h('div', { class: 'chips' }, ...x.tags.map(t => h('span', { class: 'chip' },
+      t.includes('/') ? h('span', { class: 'par' }, t.slice(0, t.lastIndexOf('/') + 1)) : null, t.split('/').pop(),
+      h('button', { class: 'x', title: 'Retirer', onclick: () => set({ tags: x.tags.filter(y => y !== t) }) }, '×')))) : null,
+    h('div', { class: 'row', id: 'facet-tags' }, tagIn, h('button', { class: 'ghost', onclick: addTag }, 'Ajouter')),
+    h('datalist', { id: 'dl-ftags' }, tagOpts.map(t => h('option', { value: t }))),
+    cams.size > 1 || x.camera != null ? h('div', { class: 'fsub' }, 'Prises avec') : null,
+    cams.size > 1 || x.camera != null ? h('div', { class: 'fchips', id: 'facet-camera' }, chip(x.camera == null, 'Tous les appareils', null, () => set({ camera: null })),
+      ...[...cams.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(x.camera === c, c || 'Appareil inconnu', n, () => set({ camera: x.camera === c ? null : c })))) : null,
+    h('div', { class: 'fsub' }, 'Autour d\'un lieu'),
+    x.near ? h('div', { class: 'row wrap', id: 'facet-near' }, h('span', { class: 'chip' }, x.near.label, h('button', { class: 'x', title: 'Retirer', onclick: () => set({ near: null }) }, '×')),
+      h('div', { class: 'seg' }, ...[1, 5, 25, 100].map(k => h('button', { class: x.near.km === k ? 'on' : '', onclick: () => set({ near: { ...x.near, km: k } }) }, `${k} km`)))) : null,
+    h('div', { class: 'row' }, q, h('button', { class: 'ghost', onclick: search }, 'Chercher')), results,
+    anchor && !x.near ? h('div', { class: 'row' }, h('button', { class: 'text', onclick: () => { const g = cur(anchor, 'gps'); set({ near: { lat: g.lat, lon: g.lon, label: anchor.name, km: 1 } }); } },
+      icon('place'), 'Autour de la photo sélectionnée')) : null);
 }
 
 // Photos picked from the library ("Voir les photos"): only they are shown until the filter is cleared.
@@ -1405,6 +1529,7 @@ function syncSelection() {
   });
   if (facet.group) syncGroupHeads();
   renderPanel();
+  queueFolderMap();
 }
 
 // ---------------------------------------------------------------------------
@@ -1567,7 +1692,11 @@ function section(title, ...kids) {
 }
 function sectionTools() {
   const all = (open) => { $$('#panel section[data-title]').forEach(s => setSectionOpen(s, open)); saveCollapsed(); updateSectionTools(); };
+  const items = sel();
   return h('div', { class: 'secttools' },
+    items.length === 1 ? h('button', { class: 'text', 'data-k': 'copy', onclick: () => copyMeta(items[0]), title: 'Copier les métadonnées de cette photo pour les coller sur d\'autres (Ctrl+Maj+C)' }, icon('copy'), 'Copier') : null,
+    clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Coller les métadonnées de ${clip.from} (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
+    h('span', { class: 'grow' }),
     h('button', { class: 'text', 'data-k': 'fold', onclick: () => all(false), title: 'Replier toutes les sections pour atteindre vite celle du bas' }, icon('chevron'), 'Tout replier'),
     h('button', { class: 'text', 'data-k': 'unfold', onclick: () => all(true) }, icon('chevdown'), 'Tout déplier'));
 }
@@ -1584,6 +1713,7 @@ function afterEdit(items) {
   refreshCards(state.items.filter(i => i.rename != null || items.includes(i)));
   if (facetActive()) renderFacetbar();
   renderPanel(); updateSaveButton(); if (map) refreshMapMarkers();
+  queueFolderMap();
 }
 
 // --- Date
@@ -1633,7 +1763,139 @@ function sectionDate(items) {
     h('div', { class: 'row' }, input, h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Appliquer'), mode),
     h('div', { class: 'row wrap' }, h('span', { class: 'lbl' }, 'Décaler de'), sign, dd, 'j', hh, 'h', mm, 'min', ss, 's',
-      h('button', { onclick: applyShift }, 'Décaler')));
+      h('button', { onclick: applyShift }, 'Décaler')),
+    dateSourceBlock(items),
+    cameraSyncBlock(items));
+}
+
+// Date written in a file name: IMG_20231225_143022, 20231225_143022, PXL_20231225_143022123, Screenshot_2023-12-25-14-30-22,
+// 2023-12-25 14.30.22, IMG-20231225-WA0001 (WhatsApp: the day only), 1703512345678 (time stamp in milliseconds).
+// → { date: 'YYYY:MM:DD hh:mm:ss', dayOnly, offset? } or null.
+function dateFromName(name) {
+  const b = baseName(String(name || ''));
+  const z = n => String(n).padStart(2, '0');
+  const ok = (y, mo, d, hh = 0, mi = 0, s = 0) => y >= 1990 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31
+    && hh < 24 && mi < 60 && s < 60 && new Date(Date.UTC(y, mo - 1, d)).getUTCDate() === d;
+  let m = /(?<!\d)((?:19|20)\d\d)([-_.]?)(\d\d)\2(\d\d)[ _T.-]{0,3}(\d\d)[-_.:h]?(\d\d)[-_.:m]?(\d\d)/.exec(b);
+  if (m) {
+    const [y, mo, d, hh, mi, s] = [m[1], m[3], m[4], m[5], m[6], m[7]].map(Number);
+    if (ok(y, mo, d, hh, mi, s)) return { date: `${y}:${z(mo)}:${z(d)} ${z(hh)}:${z(mi)}:${z(s)}`, dayOnly: false };
+  }
+  m = /(?<!\d)((?:19|20)\d\d)([-_.]?)(\d\d)\2(\d\d)(?!\d)/.exec(b);
+  if (m) {
+    const [y, mo, d] = [m[1], m[3], m[4]].map(Number);
+    if (ok(y, mo, d)) return { date: `${y}:${z(mo)}:${z(d)} 12:00:00`, dayOnly: true };
+  }
+  m = /(?<!\d)(1[0-9]{12})(?!\d)/.exec(b);
+  if (m) {
+    const ms = Number(m[1]);
+    if (ms >= Date.UTC(2005, 0, 1) && ms <= Date.UTC(2100, 0, 1)) {
+      const off = zoneOffsetAtInstant(LOCAL_ZONE, ms);
+      return { date: msToDt(ms + off * 60000), dayOnly: false, offset: minToOffset(off) };
+    }
+  }
+  return null;
+}
+// Local wall-clock time ('YYYY:MM:DD hh:mm:ss') of a JavaScript time, in this computer's time zone.
+function localDt(ms) { return msToDt(ms + zoneOffsetAtInstant(LOCAL_ZONE, ms) * 60000); }
+
+// Dates from another source: the file name, or the file's "modified" date (photos received by WhatsApp,
+// screenshots, downloaded images often carry no shooting date).
+let lastDateSource = 'name', lastOnlyMissing = true;
+function dateSourceBlock(items) {
+  const named = items.filter(it => dateFromName(it.origName));
+  const without = items.filter(it => !cur(it, 'date')).length;
+  const src = h('select', { class: 'grow', title: 'Source de la date' },
+    h('option', { value: 'name' }, 'D\'après le nom du fichier'),
+    h('option', { value: 'file' }, 'D\'après la date du fichier (modification)'));
+  src.value = lastDateSource;
+  const only = h('input', { type: 'checkbox' }); only.checked = lastOnlyMissing;
+  const note = h('div', { class: 'small muted' });
+  const upd = () => {
+    lastDateSource = src.value; lastOnlyMissing = only.checked;
+    if (src.value === 'name') {
+      const n = named.filter(it => !only.checked || !cur(it, 'date')).length;
+      note.textContent = named.length
+        ? `${named.length} fichier${named.length > 1 ? 's' : ''} sur ${items.length} ${named.length > 1 ? 'ont' : 'a'} une date dans le nom${only.checked ? ` ; ${n} sans date seront datés` : ''}. Nom sans heure (WhatsApp) : heure de la date du fichier si c'est le même jour, sinon 12:00.`
+        : 'Aucun nom de fichier de la sélection ne contient de date (ex. : IMG-20251225-WA0001, Screenshot_20251225-143022).';
+    } else note.textContent = 'Date de dernière modification du fichier, dans le fuseau de cet ordinateur (souvent la date de réception ou de copie, pas celle de la prise de vue).';
+  };
+  src.onchange = upd; only.onchange = upd; upd();
+  const apply = async () => {
+    const targets = items.filter(it => !only.checked || !cur(it, 'date'));
+    if (!targets.length) return toast('Toutes les photos sélectionnées ont déjà une date (décochez « Seulement les photos sans date »).');
+    let done = 0, none = 0;
+    for (const it of targets) {
+      let d = null;
+      if (src.value === 'name') {
+        const r = dateFromName(it.origName);
+        if (!r) { none++; continue; }
+        d = r.date;
+        if (r.dayOnly) {
+          let t = null;
+          try { const fm = localDt((await fileOf(it)).lastModified); if (fm.slice(0, 10) === d.slice(0, 10)) t = fm.slice(11); } catch { /* no file date */ }
+          const old = cur(it, 'date');
+          if (!t && old && old.slice(0, 10) === d.slice(0, 10)) t = old.slice(11);
+          if (t) d = d.slice(0, 11) + t;
+        }
+        if (r.offset && !cur(it, 'offset')) setEdit(it, 'offset', r.offset);
+      } else {
+        try { d = localDt((await fileOf(it)).lastModified); } catch { none++; continue; }
+      }
+      setEdit(it, 'date', d); done++;
+    }
+    afterEdit(items);
+    toast(done ? `${done} photo${done > 1 ? 's' : ''} datée${done > 1 ? 's' : ''}${none ? ` ; ${none} sans date dans le nom` : ''}. Vérifiez puis enregistrez.` : 'Aucune date trouvée.', done ? 'ok' : '');
+  };
+  return h('div', { class: 'subblock' },
+    h('div', { class: 'sublabel' }, 'Dater d\'après une autre source'),
+    h('div', { class: 'row' }, src, h('button', { class: 'ghost', onclick: apply }, 'Appliquer')),
+    without || items.length > 1 ? h('label', { class: 'row small' }, only, `Seulement les photos sans date${without ? ` (${without})` : ''}`) : null,
+    note);
+}
+
+// Two photos of the same instant taken with two cameras: shift every photo of one camera so its clock matches the other.
+const camOf = (it) => (it.meta && it.meta.camera) || '';
+const camLabel = (c) => c || 'appareil inconnu';
+function cameraSyncBlock(items) {
+  if (items.length !== 2) return null;
+  const [a, b] = items;
+  if (!dtParts(cur(a, 'date')) || !dtParts(cur(b, 'date')) || camOf(a) === camOf(b)) return null;
+  let ref = a;
+  const body = h('div', {});
+  const draw = () => {
+    const other = ref === a ? b : a;
+    const delta = partsToMs(dtParts(cur(ref, 'date'))) - partsToMs(dtParts(cur(other, 'date')));
+    const victims = state.items.filter(it => it.meta && camOf(it) === camOf(other) && dtParts(cur(it, 'date')));
+    const refOff = cur(ref, 'offset');
+    const zone = h('input', { type: 'checkbox' });
+    const radio = (it) => {
+      const r = h('input', { type: 'radio', name: 'camref' }); r.checked = it === ref;
+      r.onchange = () => { ref = it; draw(); };
+      return h('label', { class: 'radio' }, r, h('span', {}, h('b', {}, camLabel(camOf(it))), ` — ${it.name}, ${fmtDate(cur(it, 'date'))}`));
+    };
+    body.replaceChildren(
+      h('div', { class: 'small' }, 'Ces deux photos ont été prises au même moment avec deux appareils ? L\'heure juste est celle de :'),
+      radio(a), radio(b),
+      delta === 0 ? h('div', { class: 'small muted' }, 'Les deux photos sont déjà à la même heure.') : h('div', {},
+        h('div', { class: 'small' }, `${victims.length > 1 ? `Décaler les ${victims.length} photos du dossier prises` : 'Décaler la seule photo du dossier prise'} avec « ${camLabel(camOf(other))} » de ${fmtDelta(delta)}.`),
+        refOff && refOff !== cur(other, 'offset') ? h('label', { class: 'row small' }, zone, `Leur donner aussi le fuseau horaire ${refOff}`) : null,
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => {
+          for (const it of victims) {
+            setEdit(it, 'date', msToDt(partsToMs(dtParts(cur(it, 'date'))) + delta));
+            if (zone.checked) setEdit(it, 'offset', refOff);
+          }
+          afterEdit(victims);
+          toast(`${victims.length} photo${victims.length > 1 ? 's' : ''} de « ${camLabel(camOf(other))} » décalée${victims.length > 1 ? 's' : ''} de ${fmtDelta(delta)}.`, 'ok');
+        } }, 'Recaler cet appareil'))));
+  };
+  draw();
+  return h('div', { class: 'subblock' }, h('div', { class: 'sublabel' }, 'Recaler l\'heure d\'un appareil'), body);
+}
+function fmtDelta(ms) {
+  const s = Math.round(Math.abs(ms) / 1000), sign = ms < 0 ? '−' : '+';
+  const d = Math.floor(s / 86400), hh = Math.floor(s / 3600) % 24, mi = Math.floor(s / 60) % 60, ss = s % 60;
+  return sign + [d ? `${d} j` : '', hh ? `${hh} h` : '', mi ? `${mi} min` : '', ss ? `${ss} s` : ''].filter(Boolean).join(' ');
 }
 function multi(items) { return items.length > 1; }
 let lastDateMode = 'all';
@@ -1979,6 +2241,7 @@ function addTags(items, tags) {
     setEdit(it, 'tags', list);
   }
   tags.forEach(t => addKnownTag(t));
+  lastTags = [...tags];
   afterEdit(items);
 }
 function removeTag(items, t) {
@@ -2131,6 +2394,7 @@ function sectionPlace(items) {
     blank ? h('div', { class: 'warn' }, `${blank > 1 ? `${blank} photos n'ont` : 'Cette photo n\'a'} pas de position lisible : les champs GPS du fichier sont vides. `
       + (osHidesPosition() ? 'Android retire la position des photos transmises au navigateur (la Galerie peut encore l\'afficher) ; enregistrer ici remplacerait l\'original sans sa position. Modifiez ces photos sur l\'ordinateur, ou saisissez la position avant d\'enregistrer.'
         : 'Saisissez la position si vous la connaissez.')) : null,
+    gpsNeighborBlock(items),
     h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
     h('div', { class: 'small muted' }, 'Les adresses sont cherchées sur OpenStreetMap (seul le texte tapé est envoyé, jamais les photos) ; les villes aussi hors ligne.'),
@@ -2145,6 +2409,68 @@ function sectionPlace(items) {
       h('button', { class: 'ghost danger', onclick: clearGps }, 'Supprimer le GPS')));
   setTimeout(() => initMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); }), 0);
   return sec;
+}
+
+// Proposal: a photo without a position takes the one of the photo of the folder taken closest in time (within a
+// chosen gap). Nothing is changed until the user presses the button.
+// Time of a photo: the instant when it has a time zone, else its local time (compared with local times).
+function timeOf(it) {
+  const p = dtParts(cur(it, 'date')); if (!p) return null;
+  const local = partsToMs(p), o = offsetToMin(cur(it, 'offset'));
+  return { local, utc: o == null ? null : local - o * 60000 };
+}
+function timeGap(a, b) { return a.utc != null && b.utc != null ? Math.abs(a.utc - b.utc) : Math.abs(a.local - b.local); }
+function gpsNeighbors(items, maxMin) {
+  const refs = state.items.filter(it => it.meta && cur(it, 'gps') && timeOf(it)).map(it => ({ it, t: timeOf(it) }));
+  const out = [];
+  for (const it of items) {
+    if (!it.meta || cur(it, 'gps')) continue;
+    const t = timeOf(it); if (!t) continue;
+    let best = null;
+    for (const r of refs) { if (r.it === it) continue; const g = timeGap(t, r.t); if (!best || g < best.gap) best = { ref: r.it, gap: g, before: (r.t.utc ?? r.t.local) < (t.utc ?? t.local) }; }
+    if (best && best.gap <= maxMin * 60000) out.push({ it, ...best });
+  }
+  return out;
+}
+const GPS_GAPS = [[10, '10 min'], [30, '30 min'], [60, '1 h'], [180, '3 h'], [720, '12 h'], [1440, '24 h']];
+function fmtGap(ms) { const m = Math.round(ms / 60000); return m < 1 ? 'moins d\'1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`; }
+function gpsNeighborBlock(items) {
+  const without = items.filter(it => it.meta && !cur(it, 'gps'));
+  if (!without.length || !state.items.some(it => it.meta && cur(it, 'gps'))) return null;
+  const box = h('div', { class: 'tzsugg gpssugg' });
+  const draw = () => {
+    const gap = Number(lsGet('pm.gpsGap', '60')) || 60;
+    const sel = h('select', { title: 'Écart maximal entre les deux prises de vue' }, GPS_GAPS.map(([v, l]) => h('option', { value: v }, `à moins de ${l}`)));
+    sel.value = String(gap); sel.onchange = () => { lsSet('pm.gpsGap', sel.value); draw(); };
+    const props = gpsNeighbors(without, gap);
+    const withPlace = props.filter(p => Object.values(cur(p.ref, 'place') || {}).some(Boolean));
+    const places = h('input', { type: 'checkbox' }); places.checked = true;
+    const one = without.length === 1;
+    const line = (p) => {
+      const pl = cur(p.ref, 'place') || {};
+      const where = [pl.sublocation, pl.city, pl.country].filter(Boolean).join(', ') || `${cur(p.ref, 'gps').lat}, ${cur(p.ref, 'gps').lon}`;
+      return h('div', { class: 'small' }, one ? '' : h('b', {}, p.it.name + ' : '), `${where} — ${p.ref.name}, prise ${fmtGap(p.gap)} ${p.before ? 'avant' : 'après'}`);
+    };
+    box.replaceChildren(
+      h('div', { class: 'tzhead' }, 'Position d\'après les photos voisines'),
+      h('div', { class: 'row wrap' }, h('span', { class: 'small' }, 'Photo avec position prise'), sel),
+      props.length ? h('div', { class: 'tzline' },
+        one ? null : h('div', { class: 'small' }, `${props.length} photo${props.length > 1 ? 's' : ''} sur ${without.length} sans position peuvent reprendre celle d'une voisine :`),
+        ...props.slice(0, 6).map(line), props.length > 6 ? h('div', { class: 'small muted' }, `… et ${props.length - 6} autre(s)`) : null)
+        : h('div', { class: 'tzline small muted' }, `Aucune photo avec position prise à moins de ${GPS_GAPS.find(g => g[0] === gap)[1]}${one ? '' : ' de ces photos'}.`),
+      props.length && withPlace.length ? h('label', { class: 'row small' }, places, 'Reprendre aussi les noms de lieu (si la photo n\'en a pas)') : null,
+      props.length ? h('div', { class: 'row' }, h('button', { onclick: () => {
+        for (const p of props) {
+          const g = cur(p.ref, 'gps'); setEdit(p.it, 'gps', { lat: g.lat, lon: g.lon, alt: g.alt ?? null });
+          const pl = cur(p.ref, 'place') || {};
+          if (places.checked && Object.values(pl).some(Boolean) && !Object.values(cur(p.it, 'place') || {}).some(Boolean)) setEdit(p.it, 'place', { ...pl });
+        }
+        afterEdit(items);
+        toast(`Position reprise pour ${props.length} photo${props.length > 1 ? 's' : ''}. Vérifiez sur la carte puis enregistrez.`, 'ok');
+      } }, icon('apply'), one ? 'Reprendre cette position' : `Appliquer ces positions (${props.length})`)) : null);
+  };
+  draw();
+  return box;
 }
 
 // Online geocoding: Nominatim (OpenStreetMap), then Photon (komoot, also OpenStreetMap data) if Nominatim fails.
@@ -2454,7 +2780,8 @@ function sectionPeople(it) {
     unnamed ? h('div', { class: 'small multi' }, `${unnamed} visage(s) sans nom : ils ne seront pas enregistrés tant qu'ils n'ont pas de nom.`) : null,
     h('div', { class: 'row wrap' }, drawBtn,
       h('button', { class: 'ghost', onclick: () => detectFacesFor([it]) }, 'Détecter les visages'),
-      h('button', { class: 'ghost', onclick: learnFromFolder, title: 'Apprendre les visages déjà nommés (par exemple dans digiKam) pour proposer des noms' }, 'Apprendre du dossier')),
+      h('button', { class: 'ghost', onclick: learnFromFolder, title: 'Apprendre les visages déjà nommés (par exemple dans digiKam) pour proposer des noms' }, 'Apprendre du dossier'),
+      h('button', { class: 'ghost', onclick: openUnknownFaces, title: 'Tous les visages sans nom du dossier, regroupés par ressemblance, à nommer par groupe' }, 'Visages inconnus du dossier')),
     peopleSettings());
 }
 
@@ -2468,7 +2795,8 @@ function sectionPeopleMulti(items) {
     h('div', { class: 'small muted' }, 'Pour nommer les visages, sélectionnez une seule photo.'),
     h('div', { class: 'row wrap' },
       h('button', { class: 'ghost', onclick: () => detectFacesFor(items) }, `Détecter les visages (${items.length} photos)`),
-      h('button', { class: 'ghost', onclick: learnFromFolder }, 'Apprendre du dossier')),
+      h('button', { class: 'ghost', onclick: learnFromFolder }, 'Apprendre du dossier'),
+      h('button', { class: 'ghost', onclick: openUnknownFaces }, 'Visages inconnus du dossier')),
     peopleSettings());
 }
 
@@ -2906,7 +3234,7 @@ function isMobile() { return mobileMq.matches; }
 function appBack() {
   const dlg = [...document.querySelectorAll('dialog[open]')].pop();
   if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
-  if (state.view === 'big') { setView('grid'); return true; }
+  if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
   return false;
 }
@@ -2930,8 +3258,12 @@ function setView(v) {
     if (!first) return;
     state.selected.add(first.id); state.anchor = first.id; syncSelection();
   }
+  const wasMap = state.view === 'map';
   state.view = v;
   document.body.classList.toggle('big', v === 'big');
+  document.body.classList.toggle('mapv', v === 'map');
+  $('#btn-map').classList.toggle('on', v === 'map');
+  if (v === 'map' || wasMap) renderFolderMap();
   renderViewer(); renderPanel();
   if (v === 'grid') {
     const card = state.anchor != null && $(`.card[data-id="${state.anchor}"]`);
@@ -3030,6 +3362,464 @@ function applyThumbs(t = lsGet('pm.thumbs', 'm')) {
 }
 
 // ---------------------------------------------------------------------------
+// Copy and paste metadata from one photo to others
+// ---------------------------------------------------------------------------
+// clip: { from, v: { field: value } }. Keywords and people (person keywords) are separate entries.
+let clip = null;
+const CLIP_FIELDS = [
+  ['date', 'Date et heure'], ['offset', 'Fuseau horaire'], ['title', 'Titre'], ['desc', 'Légende'], ['rating', 'Note'],
+  ['author', 'Auteur(s)'], ['rights', 'Droits d\'auteur'], ['tags', 'Mots-clés'], ['people', 'Personnes (mots-clés)'],
+  ['gps', 'Coordonnées GPS'], ['place', 'Noms de lieu']];
+const CLIP_DEFAULT = ['title', 'desc', 'rating', 'author', 'rights', 'tags', 'people', 'gps', 'place'];
+const isPersonTag = (t) => under(t, peopleRoot());
+function clipHas(k, v) {
+  if (v == null || v === '' || v === 0) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (k === 'place') return Object.values(v).some(Boolean);
+  return true;
+}
+function clipText(k, v) {
+  switch (k) {
+    case 'date': return fmtDate(v);
+    case 'rating': return '★'.repeat(v) + '☆'.repeat(5 - v);
+    case 'author': return v.join(' ; ');
+    case 'tags': return v.map(t => t.split('/').join(' › ')).join(' · ');
+    case 'people': return v.map(t => t.split('/').pop()).join(', ');
+    case 'gps': return `${v.lat}, ${v.lon}`;
+    case 'place': return [v.sublocation, v.city, v.state, v.country].filter(Boolean).join(', ');
+    default: return String(v);
+  }
+}
+function copyMeta(it) {
+  if (!it || !it.meta) return;
+  const tags = cur(it, 'tags') || [];
+  clip = { from: it.name, v: { date: cur(it, 'date'), offset: cur(it, 'offset'), title: cur(it, 'title'), desc: cur(it, 'desc'),
+    rating: Number(cur(it, 'rating')) || 0, author: [...(cur(it, 'author') || [])], rights: cur(it, 'rights'),
+    tags: tags.filter(t => !isPersonTag(t)), people: tags.filter(isPersonTag),
+    gps: cur(it, 'gps') ? { ...cur(it, 'gps') } : null, place: { ...(cur(it, 'place') || {}) } } };
+  const n = CLIP_FIELDS.filter(([k]) => clipHas(k, clip.v[k])).length;
+  toast(`Métadonnées de ${it.name} copiées (${n} champ${n > 1 ? 's' : ''}). Sélectionnez d'autres photos puis « Coller ».`, 'ok');
+  renderPanel();
+}
+function pasteMeta(items) {
+  items = items.filter(it => it.meta);
+  if (!clip) return toast('Copiez d\'abord les métadonnées d\'une photo (bouton « Copier »).');
+  if (!items.length) return toast('Sélectionnez les photos sur lesquelles coller.');
+  const chosen = new Set((() => { try { return JSON.parse(lsGet('pm.pasteFields', '')); } catch { return CLIP_DEFAULT; } })());
+  const avail = CLIP_FIELDS.filter(([k]) => clipHas(k, clip.v[k]));
+  const d = h('dialog', { class: 'sheet', id: 'pastedlg' });
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  const boxes = avail.map(([k, label]) => {
+    const cb = h('input', { type: 'checkbox', 'data-k': k }); cb.checked = chosen.has(k);
+    return h('label', { class: 'rulelbl pasterow' }, cb, h('span', { class: 'grow' }, h('b', {}, label), h('div', { class: 'small muted' }, clipText(k, clip.v[k]))));
+  });
+  const replace = h('input', { type: 'checkbox' });
+  const go = () => {
+    const ks = $$('input[data-k]', d).filter(c => c.checked).map(c => c.dataset.k);
+    if (!ks.length) return toast('Cochez au moins un champ.');
+    lsSet('pm.pasteFields', JSON.stringify(ks));
+    for (const it of items) {
+      for (const k of ks) {
+        const v = clip.v[k];
+        if (k === 'tags' || k === 'people') {
+          const isP = k === 'people';
+          let list = [...(cur(it, 'tags') || [])];
+          if (replace.checked) list = list.filter(t => isPersonTag(t) !== isP);
+          for (const t of v) if (!list.includes(t)) list.push(t);
+          setEdit(it, 'tags', list);
+        } else setEdit(it, k, Array.isArray(v) ? [...v] : v && typeof v === 'object' ? { ...v } : v);
+      }
+    }
+    for (const k of ['tags', 'people']) if (ks.includes(k)) clip.v[k].forEach(t => addKnownTag(t));
+    d.close(); afterEdit(items);
+    toast(`${ks.length} champ${ks.length > 1 ? 's' : ''} collé${ks.length > 1 ? 's' : ''} sur ${items.length} photo${items.length > 1 ? 's' : ''}.`, 'ok');
+  };
+  d.append(h('div', { class: 'sheethead' }, 'Coller les métadonnées', h('small', {}, `De ${clip.from} sur ${items.length} photo${items.length > 1 ? 's' : ''} sélectionnée${items.length > 1 ? 's' : ''}`)),
+    h('div', { class: 'sheetsec pastebody' }, avail.length ? boxes : h('div', { class: 'small muted' }, 'La photo copiée n\'a aucune métadonnée à coller.')),
+    avail.some(([k]) => k === 'tags' || k === 'people') ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' },
+      h('span', { class: 't' }, 'Remplacer les mots-clés', h('small', {}, 'Sinon ils sont ajoutés à ceux de chaque photo')), replace)) : null,
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'),
+      h('button', { onclick: go, disabled: !avail.length || null }, icon('paste'), `Coller sur ${items.length} photo${items.length > 1 ? 's' : ''}`)));
+  document.body.append(d); d.showModal();
+}
+
+// ---------------------------------------------------------------------------
+// Unknown faces: every face of the folder without a name, grouped by likeness, named a group at a time
+// ---------------------------------------------------------------------------
+// it.faceScan: [{ x, y, w, h, desc, thumb }] faces found by "Analyser" that overlap no named face (stored rectangles,
+// thumb = small JPEG data URL of the face); it.faceScanned once analysed. Nothing is written until a group is named.
+const faceIgnored = new Set(); // `${id}:${index}` dismissed in this session
+async function scanFacesFor(items, onProgress) {
+  items = items.filter(it => !isVideo(it) && it.meta);
+  if (!items.length) return 0;
+  if (faceBusy) { toast('Une analyse est déjà en cours.'); return 0; }
+  faceBusy = true;
+  let found = 0, done = 0;
+  try {
+    setStatus('Chargement de la détection de visages…');
+    const fa = await ensureFaceApi();
+    const opts = new fa.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 60 });
+    for (const it of items) {
+      done++; setStatus(`Analyse des visages ${done} / ${items.length}…`); if (onProgress) onProgress(done, items.length);
+      try {
+        const cv = await photoCanvas(it);
+        const res = await fa.detectAllFaces(cv, opts).withFaceLandmarks().withFaceDescriptors();
+        const named = (cur(it, 'faces') || []).filter(f => f.name);
+        const o = dispOrient(it), scan = [];
+        for (const r of res) {
+          const b = r.detection.box;
+          const rect = clampRect(mapRect(dispToStored, o, { x: b.x / cv.width, y: b.y / cv.height, w: b.width / cv.width, h: b.height / cv.height }));
+          const desc = Array.from(r.descriptor, v => Math.round(v * 1e4) / 1e4);
+          const nf = named.find(f => iou(f, rect) > 0.3);
+          if (nf) { learnFace(nf.name, desc); continue; }
+          // Thumbnail of the face with a margin
+          const mx = b.width * 0.25, my = b.height * 0.25;
+          const sx = Math.max(0, b.x - mx), sy = Math.max(0, b.y - my);
+          const sw = Math.min(cv.width - sx, b.width + 2 * mx), sh = Math.min(cv.height - sy, b.height + 2 * my);
+          const t = document.createElement('canvas'); t.width = 96; t.height = 96;
+          const s = Math.max(sw, sh);
+          t.getContext('2d').drawImage(cv, sx + (sw - s) / 2, sy + (sh - s) / 2, s, s, 0, 0, 96, 96);
+          scan.push({ ...rect, desc, thumb: t.toDataURL('image/jpeg', 0.8) });
+          found++;
+        }
+        it.faceScan = scan; it.faceScanned = true;
+      } catch (e) { console.warn('scan', it.name, e); }
+    }
+  } catch (e) {
+    toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
+  } finally { faceBusy = false; setStatus(countText()); }
+  return found;
+}
+// Groups of unknown faces: [{ faces: [{ it, i, rect, desc, thumb }], centroid, suggest }], largest first.
+function unknownFaceGroups() {
+  const faces = [];
+  for (const it of state.items) {
+    if (!it.faceScan) continue;
+    const named = (cur(it, 'faces') || []).filter(f => f.name);
+    it.faceScan.forEach((f, i) => {
+      if (faceIgnored.has(`${it.id}:${i}`) || named.some(n => iou(n, f) > 0.3)) return;
+      faces.push({ it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, desc: f.desc, thumb: f.thumb });
+    });
+  }
+  const mean = (list) => { const c = new Array(list[0].desc.length).fill(0); for (const f of list) f.desc.forEach((v, j) => { c[j] += v / list.length; }); return c; };
+  let groups = [];
+  for (const f of faces) {
+    let best = null;
+    for (const g of groups) { const x = descDist(g.centroid, f.desc); if (x < 0.5 && (!best || x < best.d)) best = { g, d: x }; }
+    if (best) { best.g.faces.push(f); best.g.centroid = mean(best.g.faces); } else groups.push({ faces: [f], centroid: f.desc });
+  }
+  // Second pass: each face goes to its nearest centroid (the first pass depends on the order).
+  if (groups.length > 1) {
+    const cents = groups.map(g => g.centroid);
+    const next = cents.map(c => ({ faces: [], centroid: c }));
+    for (const f of faces) {
+      let bi = 0, bd = Infinity;
+      cents.forEach((c, j) => { const x = descDist(c, f.desc); if (x < bd) { bd = x; bi = j; } });
+      next[bi].faces.push(f);
+    }
+    groups = next.filter(g => g.faces.length).map(g => ({ faces: g.faces, centroid: mean(g.faces) }));
+  }
+  for (const g of groups) { const m = bestMatch(g.centroid); g.suggest = m ? m.name : ''; }
+  return groups.sort((a, b) => b.faces.length - a.faces.length);
+}
+function nameFaceGroup(faces, name) {
+  name = String(name || '').trim().replace(/\//g, '-');
+  if (!name || !faces.length) return;
+  const byItem = new Map();
+  for (const f of faces) { if (!byItem.has(f.it)) byItem.set(f.it, []); byItem.get(f.it).push(f); }
+  for (const [it, list] of byItem) {
+    const cf = (cur(it, 'faces') || []).map(x => ({ ...x }));
+    for (const f of list) {
+      const same = cf.findIndex(x => !x.name && iou(x, f.rect) > 0.3);
+      if (same >= 0) { cf[same].name = name; delete cf[same].suggest; } else cf.push({ name, ...f.rect });
+    }
+    setFaces(it, cf);
+  }
+  for (const f of faces.slice(0, 12)) learnFace(name, f.desc);
+  afterEdit([...byItem.keys()]);
+  toast(`${faces.length} visage${faces.length > 1 ? 's' : ''} nommé${faces.length > 1 ? 's' : ''} « ${name} » sur ${byItem.size} photo${byItem.size > 1 ? 's' : ''}.`, 'ok');
+}
+let facesDlg = null;
+function openUnknownFaces() {
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier.');
+  if (facesDlg && facesDlg.open) return;
+  const d = facesDlg = h('dialog', { class: 'sheet wide', id: 'facesdlg' });
+  d.addEventListener('close', () => { d.remove(); if (facesDlg === d) facesDlg = null; });
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  document.body.append(d);
+  renderUnknownFaces();
+  d.showModal();
+}
+function renderUnknownFaces() {
+  const d = facesDlg; if (!d) return;
+  const y = d.scrollTop;
+  const photos = state.items.filter(it => !isVideo(it) && it.meta);
+  const todo = photos.filter(it => !it.faceScanned);
+  const groups = unknownFaceGroups();
+  const total = groups.reduce((n, g) => n + g.faces.length, 0);
+  const dl = h('datalist', { id: 'dl-ufaces' }, knownPeople().map(n => h('option', { value: n })));
+  const scanBtn = h('button', { class: todo.length === photos.length ? '' : 'ghost', onclick: async () => {
+    scanBtn.disabled = true;
+    await scanFacesFor(todo, (i, n) => { $('span:not(.ic)', scanBtn).textContent = `Analyse ${i} / ${n}…`; });
+    renderUnknownFaces();
+  } }, icon('face'), h('span', {}, todo.length === photos.length ? `Analyser les ${todo.length} photos du dossier` : `Analyser les ${todo.length} photos restantes`));
+  const card = (g, gi) => {
+    const out = new Set();
+    const name = h('input', { type: 'text', list: 'dl-ufaces', value: '', placeholder: g.suggest ? `${g.suggest} ? (Entrée pour confirmer)` : 'Nom de la personne', class: 'grow' });
+    const btn = h('button', {}, '');
+    const count = () => { const n = g.faces.length - out.size; $('span', btn) ? null : null; btn.textContent = `Nommer (${n})`; btn.disabled = !n; };
+    const go = () => { const v = name.value.trim() || g.suggest; if (!v) { name.focus(); return toast('Indiquez un nom.'); } nameFaceGroup(g.faces.filter((_, j) => !out.has(j)), v); renderUnknownFaces(); };
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    btn.onclick = go; count();
+    const shown = g.faces.slice(0, 24);
+    return h('div', { class: 'card2 ufgroup', 'data-g': gi },
+      h('div', { class: 'ufaces' }, ...shown.map((f, j) => {
+        const im = h('button', { class: 'uface', title: `${f.it.name} — toucher pour exclure ce visage du groupe` }, h('img', { src: f.thumb, alt: '' }));
+        im.onclick = () => { out.has(j) ? out.delete(j) : out.add(j); im.classList.toggle('out', out.has(j)); count(); };
+        return im;
+      }), g.faces.length > shown.length ? h('span', { class: 'small muted' }, `+ ${g.faces.length - shown.length}`) : null),
+      h('div', { class: 'row wrap' }, h('span', { class: 'small muted' }, `${g.faces.length} visage${g.faces.length > 1 ? 's' : ''} · ${new Set(g.faces.map(f => f.it)).size} photo${new Set(g.faces.map(f => f.it)).size > 1 ? 's' : ''}`),
+        g.suggest ? h('span', { class: 'small' }, `Ressemble à ${g.suggest}`) : null),
+      h('div', { class: 'row' }, name, btn),
+      h('div', { class: 'row' },
+        h('button', { class: 'text', onclick: () => { d.close(); showPhotos([...new Set(g.faces.map(f => f.it))], 'Visages inconnus'); } }, icon('eye'), 'Voir les photos'),
+        h('button', { class: 'text', onclick: () => { for (const f of g.faces) faceIgnored.add(`${f.it.id}:${f.i}`); renderUnknownFaces(); } }, icon('close'), 'Ignorer ce groupe')));
+  };
+  d.replaceChildren(
+    h('div', { class: 'sheethead' }, 'Visages inconnus', h('small', {}, total
+      ? `${total} visage${total > 1 ? 's' : ''} sans nom en ${groups.length} groupe${groups.length > 1 ? 's' : ''} de visages qui se ressemblent. Touchez un visage pour l'exclure d'un groupe avant de le nommer.`
+      : todo.length ? 'Analysez les photos pour trouver les visages qui n\'ont pas encore de nom.' : 'Aucun visage sans nom dans le dossier.')),
+    todo.length ? h('div', { class: 'row', style: 'padding: 0 10px' }, scanBtn) : null,
+    h('div', { class: 'pendbody' }, ...groups.slice(0, 80).map(card)), dl,
+    groups.length > 80 ? h('div', { class: 'small muted', style: 'padding: 6px 14px' }, `${groups.length - 80} autres groupes : nommez d'abord ceux-ci.`) : null,
+    h('div', { class: 'small muted', style: 'padding: 6px 14px' }, 'Les noms sont des modifications en attente (régions de visage et mot-clé de la personne), écrites à l\'enregistrement.'),
+    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, 'Fermer')));
+  d.scrollTop = y;
+}
+
+// ---------------------------------------------------------------------------
+// Folder map: the photos of the (filtered) folder on a map; select by zone, place photos by dragging or tapping
+// ---------------------------------------------------------------------------
+let fmap = null, fmapLayer = null, fmapMode = '', fmapFitted = false, fmapQueued = false;
+function queueFolderMap() {
+  if (fmapQueued || state.view !== 'map') return;
+  fmapQueued = true;
+  queueMicrotask(() => { fmapQueued = false; refreshFolderMap(); });
+}
+function renderFolderMap() {
+  const box = $('#mapview');
+  if (fmap) { fmap.remove(); fmap = null; }
+  box.textContent = '';
+  if (state.view !== 'map') return;
+  fmapFitted = false; fmapMode = '';
+  box.append(h('div', { class: 'mvbar' },
+    h('button', { class: 'ghost', onclick: () => setView('grid') }, icon('grid'), 'Vignettes'),
+    h('span', { class: 'mvinfo grow' }),
+    h('button', { class: 'ghost', 'data-k': 'fit', onclick: () => { fmapFitted = false; refreshFolderMap(); }, title: 'Cadrer toutes les photos' }, icon('expand'), h('span', {}, 'Tout afficher')),
+    h('button', { class: 'ghost', 'data-k': 'zone', onclick: () => setMapMode(fmapMode === 'zone' ? '' : 'zone'), title: 'Tracer un rectangle sur la carte pour sélectionner les photos qui s\'y trouvent (Ctrl : ajouter à la sélection)' }, icon('zone'), h('span', {}, 'Sélectionner une zone')),
+    h('button', { class: 'ghost', 'data-k': 'place', onclick: () => setMapMode(fmapMode === 'place' ? '' : 'place'), title: 'Toucher la carte à l\'endroit où placer les photos sélectionnées' }, icon('place'), h('span', {}, 'Placer la sélection'))),
+    h('div', { class: 'mvhint hidden' }),
+    h('div', { id: 'fmap' }),
+    h('div', { class: 'mvstrip' }));
+  if (!window.L) { $('#fmap').append(h('div', { class: 'ph' }, 'Carte indisponible (pas d\'accès à Internet).')); return; }
+  const el = $('#fmap');
+  fmap = L.map(el, { zoomControl: true }).setView([20, 0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(fmap);
+  fmapLayer = L.layerGroup().addTo(fmap);
+  fmap.on('click', (e) => {
+    if (fmapMode !== 'place') return;
+    const items = sel(); if (!items.length) return toast('Sélectionnez d\'abord des photos.');
+    placeItems(items, e.latlng.lat, e.latlng.lng); setMapMode('');
+  });
+  // Zone: a rectangle drawn with the pointer (map dragging is off meanwhile)
+  let start = null, rect = null, add = false;
+  el.addEventListener('pointerdown', (e) => {
+    if (fmapMode !== 'zone' || e.button !== 0 || e.target.closest('.leaflet-control')) return;
+    e.preventDefault(); e.stopPropagation();
+    start = fmap.mouseEventToLatLng(e); add = e.ctrlKey || e.metaKey || e.shiftKey;
+    rect = L.rectangle([start, start], { color: '#2a6df4', weight: 2, dashArray: '4 4', fillOpacity: 0.12 }).addTo(fmap);
+    el.setPointerCapture(e.pointerId);
+  }, true);
+  el.addEventListener('pointermove', (e) => { if (start) rect.setBounds([start, fmap.mouseEventToLatLng(e)]); }, true);
+  el.addEventListener('pointerup', (e) => {
+    if (!start) return;
+    const b = L.latLngBounds(start, fmap.mouseEventToLatLng(e)); start = null; rect.remove();
+    const inside = visibleItems().filter(it => { const g = cur(it, 'gps'); return g && b.contains([g.lat, g.lon]); });
+    if (!add) state.selected.clear();
+    for (const it of inside) state.selected.add(it.id);
+    if (inside[0]) state.anchor = inside[0].id;
+    setMapMode(''); syncSelection();
+    toast(inside.length ? `${inside.length} photo${inside.length > 1 ? 's' : ''} sélectionnée${inside.length > 1 ? 's' : ''} dans la zone.` : 'Aucune photo dans cette zone.');
+  }, true);
+  // Photos dropped from the strip
+  el.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-photo')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  el.addEventListener('drop', (e) => {
+    const id = Number(e.dataTransfer.getData('text/x-photo')); if (!id) return;
+    e.preventDefault();
+    const it = state.byId.get(id); if (!it) return;
+    const ll = fmap.mouseEventToLatLng(e);
+    placeItems(state.selected.has(id) ? sel() : [it], ll.lat, ll.lng);
+  });
+  new ResizeObserver(() => { if (fmap && el.clientWidth) { fmap.invalidateSize({ pan: false }); if (!fmapFitted) refreshFolderMap(); } }).observe(el);
+  refreshFolderMap();
+}
+function placeItems(items, lat, lon) {
+  for (const it of items) setEdit(it, 'gps', { lat: round6(lat), lon: round6(lon), alt: null });
+  afterEdit(items);
+  toast(`Position donnée à ${items.length} photo${items.length > 1 ? 's' : ''}. « Noms d'après le GPS » dans Localisation complète la ville.`, 'ok');
+}
+function setMapMode(m) {
+  fmapMode = m;
+  const box = $('#mapview'); if (!box) return;
+  $$('.mvbar [data-k=zone], .mvbar [data-k=place]', box).forEach(b => b.classList.toggle('on', b.dataset.k === m));
+  if (fmap) { if (m === 'zone') fmap.dragging.disable(); else fmap.dragging.enable(); }
+  $('#fmap', box).classList.toggle('picking', !!m);
+  const hint = $('.mvhint', box);
+  const n = state.selected.size;
+  hint.textContent = m === 'zone' ? 'Tracez un rectangle sur la carte (Ctrl : ajouter à la sélection). Échap pour annuler.'
+    : m === 'place' ? (n ? `Touchez la carte à l'endroit où placer ${n > 1 ? `les ${n} photos sélectionnées` : 'la photo sélectionnée'}. Échap pour annuler.` : 'Sélectionnez d\'abord des photos (dans la bande du bas ou sur la carte).') : '';
+  hint.classList.toggle('hidden', !m);
+}
+function refreshFolderMap() {
+  const box = $('#mapview'); if (!box || state.view !== 'map') return;
+  if (!$('#fmap', box)) return renderFolderMap();
+  const list = visibleItems();
+  const placed = list.filter(it => cur(it, 'gps')), loose = list.filter(it => it.meta && !cur(it, 'gps'));
+  $('.mvinfo', box).textContent = `${placed.length} photo${placed.length > 1 ? 's' : ''} sur la carte · ${loose.length} sans position`;
+  if (fmap) {
+    fmapLayer.clearLayers();
+    for (const it of placed) {
+      const g = cur(it, 'gps'), on = state.selected.has(it.id);
+      const m = L.circleMarker([g.lat, g.lon], { radius: on ? 9 : 7, color: on ? '#c2410c' : '#1d4ed8', weight: 2, fillOpacity: on ? 0.85 : 0.6 })
+        .bindTooltip(`${it.thumbUrl ? `<img src="${it.thumbUrl}" style="width:120px;display:block;border-radius:8px;margin-bottom:4px">` : ''}${it.name.replace(/</g, '&lt;')}`, { direction: 'top' });
+      m.on('click', (e) => {
+        if (fmapMode) return;
+        L.DomEvent.stopPropagation(e);
+        const oe = e.originalEvent || {};
+        if (oe.ctrlKey || oe.metaKey) state.selected.has(it.id) ? state.selected.delete(it.id) : state.selected.add(it.id);
+        else { state.selected.clear(); state.selected.add(it.id); }
+        state.anchor = it.id; syncSelection();
+      });
+      m.addTo(fmapLayer);
+    }
+    if (!fmapFitted && $('#fmap', box).clientWidth) {
+      const pts = placed.map(it => [cur(it, 'gps').lat, cur(it, 'gps').lon]);
+      if (pts.length === 1) fmap.setView(pts[0], MAP_ZOOM, { animate: false });
+      else if (pts.length > 1) fmap.fitBounds(pts, { padding: [30, 30], maxZoom: MAP_ZOOM, animate: false });
+      fmapFitted = true;
+    }
+  }
+  const strip = $('.mvstrip', box);
+  strip.textContent = '';
+  strip.classList.toggle('hidden', !loose.length);
+  if (loose.length) {
+    strip.append(h('div', { class: 'mvlbl small' }, isMobile() ? 'Sans position : touchez des photos, puis « Placer la sélection »' : 'Sans position : glissez une photo sur la carte (avec la sélection si elle en fait partie)'));
+    const row = h('div', { class: 'mvthumbs' });
+    for (const it of loose.slice(0, 300)) {
+      const t = h('div', { class: 'mt' + (state.selected.has(it.id) ? ' sel' : ''), draggable: 'true', title: it.name, 'data-id': it.id },
+        it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' }) : h('span', { class: 'ph' }, '…'));
+      t.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-photo', String(it.id)); e.dataTransfer.effectAllowed = 'copy'; });
+      t.addEventListener('click', (e) => {
+        if (e.ctrlKey || e.metaKey || isMobile()) state.selected.has(it.id) ? state.selected.delete(it.id) : state.selected.add(it.id);
+        else { state.selected.clear(); state.selected.add(it.id); }
+        state.anchor = it.id; syncSelection();
+      });
+      row.append(t);
+      if (!it.thumbUrl && !it.thumbState) { it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); }
+    }
+    if (loose.length > 300) row.append(h('span', { class: 'small muted' }, `+ ${loose.length - 300}`));
+    strip.append(row);
+  }
+  if (fmapMode === 'place') setMapMode('place');
+}
+
+// ---------------------------------------------------------------------------
+// CSV export of the metadata (shown photos, or the selection)
+// ---------------------------------------------------------------------------
+function exportCsv() {
+  const selItems = sel();
+  const items = selItems.length > 1 ? visibleItems().filter(it => state.selected.has(it.id)) : visibleItems();
+  if (!items.length) return toast('Aucune photo à exporter.');
+  const cols = [
+    ['Dossier', it => it.rel || ''], ['Fichier', it => it.name], ['Date', it => { const p = dtParts(cur(it, 'date')); return p ? cur(it, 'date').replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3') : ''; }],
+    ['Fuseau horaire', it => cur(it, 'offset') || ''], ['Titre', it => cur(it, 'title') || ''], ['Légende', it => cur(it, 'desc') || ''],
+    ['Note', it => Number(cur(it, 'rating')) || ''], ['Auteurs', it => (cur(it, 'author') || []).join(' ; ')], ['Droits', it => cur(it, 'rights') || ''],
+    ['Mots-clés', it => keywordsOf(it).join(' ; ')], ['Personnes', it => peopleOf(it).join(' ; ')],
+    ['Latitude', it => cur(it, 'gps') ? cur(it, 'gps').lat : ''], ['Longitude', it => cur(it, 'gps') ? cur(it, 'gps').lon : ''],
+    ['Altitude', it => cur(it, 'gps') && cur(it, 'gps').alt != null ? cur(it, 'gps').alt : ''],
+    ['Lieu', it => placeOf(it, 'sublocation')], ['Ville', it => placeOf(it, 'city')], ['Région', it => placeOf(it, 'state')],
+    ['Pays', it => placeOf(it, 'country')], ['Code pays', it => placeOf(it, 'countryCode')], ['Appareil', it => camOf(it)],
+    ['Largeur', it => (it.meta && it.meta.width) || ''], ['Hauteur', it => (it.meta && it.meta.height) || ''],
+    ['Durée (s)', it => (it.meta && it.meta.duration) ? Math.round(it.meta.duration) : ''], ['Photo animée', it => it.meta && it.meta.motion ? 'oui' : ''],
+    ['Non enregistré', it => isDirty(it) ? 'oui' : '']];
+  const cell = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lines = [cols.map(c => c[0]).join(';'), ...items.map(it => cols.map(c => cell(it.meta ? c[1](it) : (c[0] === 'Fichier' || c[0] === 'Dossier' ? c[1](it) : ''))).join(';'))];
+  const folder = (state.root ? state.root.name : 'photos').normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'photos';
+  download(new Blob(['\uFEFF' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }), `${folder} - metadonnees.csv`);
+  toast(`${items.length} photo${items.length > 1 ? 's' : ''} exportée${items.length > 1 ? 's' : ''} en CSV${dirtyCount() ? ' (modifications en attente comprises)' : ''}.`, 'ok');
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts
+// ---------------------------------------------------------------------------
+let lastTags = []; // keywords added last, for R
+const SHORTCUTS = [
+  ['1 … 5', 'Note de 1 à 5 étoiles sur la sélection'], ['0', 'Retirer la note'],
+  ['← →', 'Photo précédente / suivante (vignettes et grande photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
+  ['K', 'Aller au champ des mots-clés'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'],
+  ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
+  ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['?', 'Cette liste']];
+function openShortcuts() {
+  const d = h('dialog', { class: 'sheet', id: 'keysdlg' });
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  d.append(h('div', { class: 'sheethead' }, 'Raccourcis clavier', h('small', {}, 'Quand le curseur n\'est pas dans un champ de saisie')),
+    h('div', { class: 'sheetsec' }, h('ul', { class: 'flat keys' }, ...SHORTCUTS.map(([k, t]) => h('li', {}, h('kbd', {}, k), h('span', { class: 'grow' }, t))))),
+    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, 'Fermer')));
+  document.body.append(d); d.showModal();
+}
+function setRating(items, r) {
+  items = items.filter(it => it.meta); if (!items.length) return;
+  for (const it of items) setEdit(it, 'rating', r);
+  afterEdit(items);
+  toast(r ? `Note ${'★'.repeat(r)}${'☆'.repeat(5 - r)} sur ${items.length} photo${items.length > 1 ? 's' : ''}` : `Note retirée sur ${items.length} photo${items.length > 1 ? 's' : ''}`);
+}
+// Moves the selection to the previous / next photo of the grid.
+function gridStep(d) {
+  const list = visibleItems(); if (!list.length) return;
+  const curIt = state.anchor != null ? state.byId.get(state.anchor) : null;
+  let i = curIt ? list.indexOf(curIt) : -1;
+  i = i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, i + d));
+  state.selected.clear(); state.selected.add(list[i].id); state.anchor = list[i].id; state.anchorPos = null;
+  syncSelection();
+  const card = $(`.card[data-id="${list[i].id}"]`); if (card) card.scrollIntoView({ block: 'nearest' });
+}
+function focusKeywords() {
+  if (!state.selected.size) return toast('Sélectionnez d\'abord des photos.');
+  if (isMobile()) setMobileTab(true);
+  const sec = $('#panel section[data-title="Mots-clés"]'); if (!sec) return;
+  if (sec.classList.contains('closed')) { setSectionOpen(sec, true); saveCollapsed(); updateSectionTools(); }
+  const inp = $('input', sec); sec.scrollIntoView({ block: 'nearest' }); if (inp) inp.focus();
+}
+// Returns true when the key was handled.
+function onShortcut(e) {
+  const k = e.key;
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && k.toLowerCase() === 'c') { const s = sel(); if (s.length === 1) copyMeta(s[0]); else toast('Sélectionnez une seule photo à copier.'); return true; }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && k.toLowerCase() === 'v') { pasteMeta(sel()); return true; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (/^[0-5]$/.test(k)) { if (!state.selected.size) return false; setRating(sel(), Number(k)); return true; }
+  if (k === '?') { openShortcuts(); return true; }
+  const l = k.toLowerCase();
+  if (l === 'k') { focusKeywords(); return true; }
+  if (l === 'r') { if (!lastTags.length) toast('Aucun mot-clé ajouté pour l\'instant.'); else if (!state.selected.size) toast('Sélectionnez d\'abord des photos.'); else { addTags(sel(), lastTags); toast(`Mot-clé ajouté : ${lastTags.map(t => t.split('/').pop()).join(', ')}`); } return true; }
+  if (l === 'm') { setView(state.view === 'map' ? 'grid' : 'map'); return true; }
+  if (state.view === 'grid' && (k === 'ArrowLeft' || k === 'ArrowRight') && state.selected.size <= 1) { gridStep(k === 'ArrowLeft' ? -1 : 1); return true; }
+  if (state.view === 'grid' && k === 'Enter' && !(e.target && e.target.closest && e.target.closest('button, a'))) { setView('big'); return true; }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
 function boot() {
@@ -3043,7 +3833,8 @@ function boot() {
     if (e.target === more) return more.close();
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
-      ({ open: openFolder, all: selectAll, none: () => { state.selected.clear(); syncSelection(); }, big: () => setView('big'), close: () => {} })[act.dataset.act]();
+      ({ open: openFolder, all: selectAll, none: () => { state.selected.clear(); syncSelection(); }, big: () => setView('big'),
+        map: () => setView('map'), faces: openUnknownFaces, csv: exportCsv, keys: openShortcuts, close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
     const tb = e.target.closest('#thumbs-seg button'); if (tb) { lsSet('pm.thumbs', tb.dataset.thumbs); applyThumbs(); }
@@ -3054,6 +3845,7 @@ function boot() {
   $('#btn-pending').onclick = openPending;
   $('#btn-all').onclick = selectAll;
   $('#btn-big').onclick = () => setView('big');
+  $('#btn-map').onclick = () => setView(state.view === 'map' ? 'grid' : 'map');
   $('#tab-photos').onclick = () => { closeLibrary(); setMobileTab(false); };
   $('#tab-edit').onclick = () => { closeLibrary(); setMobileTab(true); };
   // Any other button of the bottom bar (except Save / Undo) leaves the library.
@@ -3079,9 +3871,11 @@ function boot() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); setTimeout(saveAll, 0); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !typing) { e.preventDefault(); selectAll(); }
     else if (e.key === 'Escape' && !typing) {
-      if (state.view === 'big') setView('grid');
+      if (state.view === 'map' && fmapMode) setMapMode('');
+      else if (state.view === 'big' || state.view === 'map') setView('grid');
       else { state.selected.clear(); syncSelection(); }
     }
+    else if (!typing && state.items.length && onShortcut(e)) e.preventDefault();
     else if (state.view === 'big' && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault(); viewerStep(e.key === 'ArrowLeft' ? -1 : 1);
     }
@@ -3807,4 +4601,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

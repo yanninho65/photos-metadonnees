@@ -398,6 +398,48 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
 .tzsugg .ok { color: var(--ok); font-weight: 600; }
 .tzprev { margin: 6px 0; }
 
+/* Date sources, camera clock, GPS proposal */
+.sheetacts { display: flex; flex-direction: column; }
+.subblock { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.sublabel { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
+label.row.small { gap: 8px; cursor: pointer; }
+input[type=date] { font: inherit; padding: 8px 10px; border: 2px solid transparent; border-radius: var(--r-ctl); background: var(--surface2); color: var(--ink); outline: none; }
+input[type=date]:focus { border-color: var(--accent); }
+.gpssugg select { padding: 5px 10px; font-size: 14px; }
+#panel .secttools .grow { flex: 1; }
+/* Paste sheet */
+.pastebody { padding: 4px 14px; }
+.pasterow { padding: 8px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.pasterow:last-child { border-bottom: none; }
+.pasterow .small { overflow-wrap: anywhere; }
+/* Unknown faces */
+.ufgroup { padding: 10px 12px; }
+.ufaces { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.uface { padding: 0; width: 64px; height: 64px; min-height: 0; border-radius: 14px; overflow: hidden; background: var(--thumb); position: relative; }
+.uface img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.uface.out { opacity: .3; outline: 2px dashed var(--danger); }
+.uface.out::after { content: '×'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--danger); font-size: 34px; font-weight: 700; }
+/* Keyboard shortcuts */
+ul.keys li { min-height: 44px; }
+kbd { font: 600 13px/1 Consolas, "Roboto Mono", monospace; background: var(--surface2); border-radius: 8px; padding: 6px 8px; min-width: 96px; text-align: center; white-space: nowrap; }
+/* Folder map */
+#mapview { flex: 1; min-height: 0; display: none; flex-direction: column; background: var(--surface); border-radius: var(--r-card); margin: 0 6px 12px 22px; overflow: hidden; box-shadow: var(--shadow); }
+body.mapv #mapview { display: flex; }
+body.mapv #grid, body.mapv #viewer { display: none; }
+.mvbar { display: flex; gap: 8px; align-items: center; padding: 8px 10px; flex-wrap: wrap; }
+.mvbar button { padding: 7px 14px; min-height: 36px; font-size: 14px; }
+.mvbar button.on { background: var(--accent); color: var(--accent-ink); }
+.mvinfo { color: var(--muted); font-size: 13px; min-width: 120px; }
+.mvhint { background: var(--tonal); color: var(--accent); font-weight: 600; font-size: 13.5px; padding: 8px 14px; }
+#fmap { flex: 1; min-height: 200px; }
+#fmap.picking, #fmap.picking .leaflet-interactive { cursor: crosshair; }
+.mvstrip { border-top: 1px solid var(--line); padding: 6px 10px 10px; }
+.mvlbl { color: var(--muted); padding: 2px 2px 6px; }
+.mvthumbs { display: flex; gap: 6px; overflow-x: auto; align-items: center; }
+.mvthumbs .mt { flex: none; width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: var(--thumb); cursor: grab; border: 3px solid transparent; display: flex; align-items: center; justify-content: center; }
+.mvthumbs .mt.sel { border-color: var(--accent); }
+.mvthumbs .mt img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+
 /* Desktop: everything in the bottom bar */
 @media (min-width: 801px) {
   #mtabs .tab.d-hide { display: none; }
@@ -430,6 +472,10 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
   input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], select, textarea, .fl input, .fl textarea { font-size: 16px; }
   .preview .pimg img, .preview .pimg video { max-height: 55vh; }
   #viewer { margin: 0 0 8px; border-radius: 0; }
+  #mapview { margin: 0 0 8px; border-radius: 0; }
+  body.dirty #mapview .mvstrip { padding-bottom: 80px; }
+  .mvbar button span:not(.ic) { display: none; }
+  .mvbar [data-k=place] span:not(.ic) { display: inline; }
   .m-only { display: inherit !important; }
   .d-only { display: none !important; }
   #mtabs { padding: 4px 6px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); gap: 0; }
@@ -479,6 +525,7 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
     <div id="facetbar" class="hidden"></div>
     <div id="grid"></div>
     <div id="viewer"></div>
+    <div id="mapview"></div>
   </div>
   <aside id="panel"></aside>
 </main>
@@ -488,6 +535,7 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
   <button id="tab-edit" class="tab m-only"><i data-ic="edit"></i><span>Modifier</span></button>
   <button id="btn-all" class="tab d-only" title="Sélectionner toutes les photos affichées (Ctrl+A)"><i data-ic="selectall"></i><span>Tout sélectionner</span></button>
   <button id="btn-big" class="tab d-only" title="Afficher la photo sélectionnée en grand à la place des vignettes (double-clic sur une vignette)"><i data-ic="expand"></i><span>Grande photo</span></button>
+  <button id="btn-map" class="tab d-only" title="Carte des photos du dossier (M)"><i data-ic="map"></i><span>Carte</span></button>
   <button id="btn-lib" class="tab" title="Mots-clés, personnes, auteurs, modèles de renommage et de lieux, sauvegarde en ligne"><i data-ic="library"></i><span>Bibliothèque</span></button>
   <button id="btn-more" class="tab" title="Réglages et autres actions"><i data-ic="more"></i><span class="m-only">Plus</span><span class="d-only">Réglages</span></button>
   <div id="savegroup">
@@ -503,6 +551,12 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
     <button class="sheetbtn" data-act="all"><i data-ic="selectall"></i>Tout sélectionner</button>
     <button class="sheetbtn" data-act="none"><i data-ic="close"></i>Tout désélectionner</button>
     <button class="sheetbtn" data-act="big"><i data-ic="expand"></i>Grande photo</button>
+    <button class="sheetbtn" data-act="map"><i data-ic="map"></i>Carte du dossier</button>
+  </div>
+  <div class="sheetacts">
+    <button class="sheetbtn" data-act="faces"><i data-ic="face"></i>Visages inconnus</button>
+    <button class="sheetbtn" data-act="csv"><i data-ic="install"></i>Exporter en CSV<span class="note">photos affichées ou sélection</span></button>
+    <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
   </div>
   <div class="sheetsec">
     <label class="switch"><span class="t">Sous-dossiers<small>Inclure les photos des sous-dossiers (avant d'ouvrir le dossier)</small></span><input type="checkbox" id="opt-recursive"></label>

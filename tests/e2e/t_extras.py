@@ -1,0 +1,249 @@
+"""Date from the file name, GPS proposed from neighbouring photos, camera grouping and clock sync,
+"Afficher seulement" filters, copy/paste of metadata, keyboard shortcuts, folder map, CSV export,
+unknown faces grouped by likeness (synthetic descriptors: no face model needed)."""
+import asyncio, sys
+from playwright.async_api import async_playwright
+URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
+# (fixture, name in the test folder)
+FILES = [('IMG_0001.heic', 'A.heic'), ('IMG_0002.heic', 'B.heic'), ('PHOTO_0003.jpg', 'IMG-20251225-WA0001.jpg'),
+         ('PXL_0007.MP.jpg', 'D.jpg'), ('20261120_184512.heic', '20261120_184512.heic')]
+
+def sec(title):
+    return f'#panel section:has(h3:text-is("{title}"))'
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        ctx = await b.new_context(viewport={'width': 1400, 'height': 1000}, accept_downloads=True)
+        pg = await ctx.new_page()
+        errors = []
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        await pg.goto(URL)
+        await pg.wait_for_function('window.__photoMeta')
+        await pg.evaluate("localStorage.removeItem('pm.group'); localStorage.removeItem('pm.collapsed'); localStorage.removeItem('pm.pasteFields')")
+
+        # --- dateFromName (pure function)
+        cases = await pg.evaluate("""() => ['IMG_20231225_143022.jpg', 'PXL_20231225_143022123.MP.jpg', 'Screenshot_2023-12-25-14-30-22.png',
+            '2023-12-25 14.30.22.jpg', 'IMG-20231225-WA0001.jpg', 'IMG_1234.jpg', 'DSC_20231340_101010.jpg', 'signal-2023-12-25-143022.jpg']
+            .map(n => { const r = __photoMeta.dateFromName(n); return r ? r.date + (r.dayOnly ? ' D' : '') : null; })""")
+        print('dateFromName:', cases)
+        assert cases == ['2023:12:25 14:30:22', '2023:12:25 14:30:22', '2023:12:25 14:30:22', '2023:12:25 14:30:22',
+                         '2023:12:25 12:00:00 D', None, None, '2023:12:25 14:30:22'], cases
+        ts = await pg.evaluate("__photoMeta.dateFromName('1703512345678.jpg')")
+        assert ts and ts['offset'] and ts['date'].startswith('2023:12:25'), ts
+
+        await pg.evaluate("""async (files) => {
+            const root = await navigator.storage.getDirectory();
+            try { await root.removeEntry('extras', { recursive: true }); } catch {}
+            const d = await root.getDirectoryHandle('extras', { create: true });
+            for (const [src, name] of files) {
+                const buf = await (await fetch('fixtures/' + src)).arrayBuffer();
+                const fh = await d.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(buf); await w.close();
+            }
+            await __photoMeta.loadFolder(d); }""", FILES)
+        await pg.wait_for_function("document.querySelector('#status').textContent.includes('5 photos')", timeout=90000)
+        by = "n => __photoMeta.state.items.find(i => i.name === n)"
+
+        async def select(*names):
+            await pg.evaluate(f"""(names) => {{ const M = __photoMeta, by = {by};
+                M.state.selected.clear(); for (const n of names) M.state.selected.add(by(n).id); M.state.anchor = by(names[0]).id; M.renderPanel(); }}""", list(names))
+
+        # --- Date from the file name
+        await select('IMG-20251225-WA0001.jpg', '20261120_184512.heic')
+        blk = f'{sec("Date et heure de prise de vue")} .subblock:has-text("autre source")'
+        txt = await pg.inner_text(blk)
+        assert '2 fichiers sur 2 ont une date dans le nom' in txt, txt
+        await pg.uncheck(f'{blk} input[type=checkbox]')
+        await pg.click(f'{blk} button:text-is("Appliquer")')
+        await pg.wait_for_timeout(300)
+        dates = await pg.evaluate(f"() => {{ const by = {by}; return [by('IMG-20251225-WA0001.jpg').edits.date, by('20261120_184512.heic').edits.date ?? by('20261120_184512.heic').meta.date]; }}")
+        print('dates from names:', dates)
+        assert dates == ['2025:12:25 12:00:00', '2026:11:20 18:45:12'], dates
+
+        # Known values for the rest: dates, GPS, cameras, ratings, keywords
+        await pg.evaluate(f"""() => {{ const M = __photoMeta, by = {by};
+            const A = by('A.heic'), B = by('B.heic'), C = by('IMG-20251225-WA0001.jpg'), D = by('D.jpg'), E = by('20261120_184512.heic');
+            const all = [A, B, C, D, E];
+            for (const it of all) {{ M.setEdit(it, 'gps', null); M.setEdit(it, 'offset', ''); M.setEdit(it, 'rating', 0); M.setEdit(it, 'tags', []); M.setEdit(it, 'title', '');
+              M.setEdit(it, 'place', {{ sublocation: '', city: '', state: '', country: '', countryCode: '' }}); }}
+            M.setEdit(A, 'date', '2026:07:14 10:00:00'); M.setEdit(A, 'gps', {{ lat: 48.8584, lon: 2.2945, alt: null }});
+            M.setEdit(A, 'place', {{ sublocation: 'Tour Eiffel', city: 'Paris', state: 'Île-de-France', country: 'France', countryCode: 'FR' }});
+            M.setEdit(B, 'date', '2026:07:14 10:20:00');            // 20 min after A, no GPS
+            M.setEdit(D, 'date', '2026:07:14 15:00:00');            // 5 h after A, no GPS
+            A.meta.camera = 'Samsung SM-S931B'; B.meta.camera = 'Canon EOS 80D'; D.meta.camera = 'Canon EOS 80D'; C.meta.camera = ''; E.meta.camera = 'Samsung SM-S931B';
+            M.setEdit(A, 'rating', 4); M.setEdit(B, 'rating', 2); M.setEdit(D, 'rating', 5);
+            M.setEdit(A, 'tags', ['Lieux/France/Paris', 'Personnes/Marine']); M.setEdit(D, 'tags', ['Famille']);
+            M.setEdit(A, 'title', 'Tour Eiffel'); M.setEdit(A, 'author', ['Yann Blanché']);
+            M.afterEdit(all); }}""")
+
+        # --- GPS proposed from a neighbouring photo
+        await select('B.heic')
+        sug = f'{sec("Localisation")} .gpssugg'
+        txt = await pg.inner_text(sug)
+        print('gps proposal:', txt.replace('\n', ' | '))
+        assert 'Tour Eiffel, Paris, France — A.heic, prise 20 min avant' in txt, txt
+        await pg.click(f'{sug} button:has-text("Reprendre cette position")')
+        g = await pg.evaluate(f"() => {{ const it = ({by})('B.heic'); return [it.edits.gps, it.edits.place && it.edits.place.city]; }}")
+        assert g[0]['lat'] == 48.8584 and g[1] == 'Paris', g
+        # D is 5 h away: nothing within 1 h, found with 12 h
+        await select('D.jpg')
+        txt = await pg.inner_text(sug)
+        assert 'Aucune photo avec position prise à moins de 1 h' in txt, txt
+        await pg.select_option(f'{sug} select', '720')
+        txt = await pg.inner_text(sug)
+        assert 'B.heic, prise 4 h 40 avant' in txt, txt  # nearest is B (it has the GPS now), 4 h 40 earlier
+        print('gps proposal 12 h:', txt.replace('\n', ' | '))
+
+        # --- Camera clock sync: B (Canon) and A (Samsung) taken at the same moment → Canon photos shifted by -20 min
+        await select('A.heic', 'B.heic')
+        cam = f'{sec("Date et heure de prise de vue")} .subblock:has-text("Recaler")'
+        await pg.click(f'{cam} label.radio:has-text("A.heic") input')
+        txt = await pg.inner_text(cam)
+        assert 'Décaler les 2 photos du dossier prises avec « Canon EOS 80D » de −20 min' in txt, txt
+        await pg.click(f'{cam} button:has-text("Recaler cet appareil")')
+        d = await pg.evaluate(f"() => {{ const by = {by}; return [by('B.heic').edits.date, by('D.jpg').edits.date, by('A.heic').edits.date]; }}")
+        assert d == ['2026:07:14 10:00:00', '2026:07:14 14:40:00', '2026:07:14 10:00:00'], d
+
+        # --- Grouping by camera
+        await pg.evaluate("__photoMeta.setFacet({ group: 'camera' })")
+        heads = await pg.evaluate("[...document.querySelectorAll('#grid .ghead .gt > span:not(.ic)')].map(e => e.textContent)")
+        assert heads == ['Canon EOS 80D', 'Samsung SM-S931B', 'Appareil inconnu'], heads
+        await pg.evaluate("__photoMeta.setFacet({ group: '' })")
+
+        # --- "Afficher seulement": rating, keyword/person, camera, dates, around a photo
+        shown = "() => [...new Set([...document.querySelectorAll('#grid .card .nm')].map(e => e.title))].sort()"
+        await pg.click('#btn-filter')
+        await pg.wait_for_selector('#filterdlg[open]')
+        await pg.click('#facet-rating .fchip:has-text("★★★★")>> nth=0')
+        assert await pg.evaluate(shown) == ['A.heic', 'D.jpg'], await pg.evaluate(shown)
+        await pg.fill('#facet-tags input', 'Marine')
+        await pg.press('#facet-tags input', 'Enter')
+        assert await pg.evaluate(shown) == ['A.heic'], await pg.evaluate(shown)
+        assert 'Avec : Marine' in await pg.inner_text('#facetbar')
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#facet-camera .fchip:has-text("Canon EOS 80D")')
+        assert await pg.evaluate(shown) == ['B.heic', 'D.jpg'], await pg.evaluate(shown)
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.eval_on_selector('#facet-dates input >> nth=0', "e => { e.value = '2025-12-01'; e.dispatchEvent(new Event('change')); }")
+        await pg.eval_on_selector('#facet-dates input >> nth=1', "e => { e.value = '2025-12-31'; e.dispatchEvent(new Event('change')); }")
+        assert await pg.evaluate(shown) == ['IMG-20251225-WA0001.jpg'], await pg.evaluate(shown)
+        assert 'Du 01/12/2025 au 31/12/2025' in await pg.inner_text('#facetbar'), await pg.inner_text('#facetbar')
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.keyboard.press('Escape')
+        await select('A.heic')
+        await pg.click('#btn-filter')
+        await pg.click('#filterdlg button:has-text("Autour de la photo sélectionnée")')
+        assert await pg.evaluate(shown) == ['A.heic', 'B.heic'], await pg.evaluate(shown)
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.keyboard.press('Escape')
+
+        # --- Copy / paste
+        await select('A.heic')
+        await pg.click('#panel .secttools button[data-k=copy]')
+        await select('D.jpg', 'IMG-20251225-WA0001.jpg')
+        await pg.click('#panel .secttools button[data-k=paste]')
+        await pg.wait_for_selector('#pastedlg[open]')
+        labels = await pg.evaluate("[...document.querySelectorAll('#pastedlg .pasterow b')].map(e => e.textContent)")
+        print('paste fields:', labels)
+        for k in await pg.evaluate("[...document.querySelectorAll('#pastedlg input[data-k]')].map(e => e.dataset.k)"):
+            await pg.set_checked(f'#pastedlg input[data-k={k}]', k in ('title', 'tags', 'author'))
+        await pg.click('#pastedlg button:has-text("Coller sur 2 photos")')
+        r = await pg.evaluate(f"() => {{ const it = ({by})('D.jpg'); return [it.edits.title, it.edits.tags, it.edits.author, it.edits.rating]; }}")
+        assert r[0] == 'Tour Eiffel' and r[1] == ['Famille', 'Lieux/France/Paris'] and r[2] == ['Yann Blanché'] and r[3] == 5, r
+
+        # --- Keyboard shortcuts
+        await select('B.heic')
+        await pg.focus('#grid')
+        await pg.keyboard.press('3')
+        assert await pg.evaluate(f"() => ({by})('B.heic').edits.rating") == 3
+        await pg.keyboard.press('ArrowRight')
+        nxt = await pg.evaluate("[...__photoMeta.state.selected].map(id => __photoMeta.state.byId.get(id).name)")
+        print('after →:', nxt)
+        assert nxt == ['D.jpg'], nxt
+        await pg.keyboard.press('Enter')
+        assert await pg.evaluate("document.body.classList.contains('big')")
+        await pg.keyboard.press('Escape')
+        await pg.keyboard.press('?')
+        await pg.wait_for_selector('#keysdlg[open]')
+        await pg.keyboard.press('Escape')
+
+        # --- Folder map
+        await pg.keyboard.press('m')
+        await pg.wait_for_selector('#fmap')
+        assert await pg.evaluate("document.body.classList.contains('mapv')")
+        info = await pg.inner_text('#mapview .mvinfo')
+        print('map:', info)
+        assert info.startswith('2 photos sur la carte · 3 sans position'), info
+        # place the selected photo (D) by tapping the map
+        await select('D.jpg')
+        await pg.click('#mapview [data-k=place]')
+        box = await pg.locator('#fmap').bounding_box()
+        await pg.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+        gd = await pg.evaluate(f"() => ({by})('D.jpg').edits.gps")
+        assert gd and abs(gd['lat'] - 48.858) < 0.05, gd
+        assert (await pg.inner_text('#mapview .mvinfo')).startswith('3 photos sur la carte'), await pg.inner_text('#mapview .mvinfo')
+        # zone: a rectangle around the centre selects the three placed photos
+        await pg.evaluate("__photoMeta.state.selected.clear()")
+        await pg.click('#mapview [data-k=zone]')
+        cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+        await pg.mouse.move(cx - 150, cy - 120); await pg.mouse.down(); await pg.mouse.move(cx + 150, cy + 120, steps=5); await pg.mouse.up()
+        zsel = await pg.evaluate("[...__photoMeta.state.selected].map(id => __photoMeta.state.byId.get(id).name).sort()")
+        print('zone selection:', zsel)
+        assert zsel == ['A.heic', 'B.heic', 'D.jpg'], zsel
+        # drag a loose photo from the strip onto the map
+        await pg.evaluate("__photoMeta.state.selected.clear()")
+        await pg.evaluate("__photoMeta.refreshFolderMap()")
+        await pg.locator('#mapview .mvthumbs .mt').first.drag_to(pg.locator('#fmap'))
+        assert (await pg.inner_text('#mapview .mvinfo')).startswith('4 photos sur la carte'), await pg.inner_text('#mapview .mvinfo')
+        await pg.keyboard.press('Escape')
+        assert not await pg.evaluate("document.body.classList.contains('mapv')")
+
+        # --- CSV export
+        async with pg.expect_download() as dl:
+            await pg.evaluate("__photoMeta.state.selected.clear(); __photoMeta.exportCsv()")
+        path = await (await dl.value).path()
+        csv = open(path, encoding='utf-8-sig').read().splitlines()
+        print('csv:', (await dl.value).suggested_filename, csv[0][:80])
+        assert csv[0].startswith('Dossier;Fichier;Date;Fuseau horaire;Titre'), csv[0]
+        rowA = next(l for l in csv if ';A.heic;' in l)
+        assert '2026-07-14 10:00:00' in rowA and 'Lieux/France/Paris' in rowA and 'Marine' in rowA and 'Samsung SM-S931B' in rowA, rowA
+        assert len(csv) == 6, len(csv)
+
+        # --- Unknown faces: synthetic scans (two people), grouped, named a group at once
+        await pg.evaluate(f"""() => {{ const M = __photoMeta, by = {by};
+            const thumb = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
+            const vec = (base, j) => Array.from({{ length: 128 }}, (_, i) => (i % 2 ? base : -base) * 0.08 + Math.sin(i + j) * 0.004);
+            const P = (x, base, j) => ({{ x, y: 0.2, w: 0.1, h: 0.12, desc: vec(base, j), thumb }});
+            by('A.heic').faceScan = [P(0.1, 1, 1), P(0.5, -1, 2)];
+            by('B.heic').faceScan = [P(0.2, 1, 3)];
+            by('D.jpg').faceScan = [P(0.3, -1, 4), P(0.7, 1, 5)];
+            for (const n of ['A.heic', 'B.heic', 'D.jpg', 'IMG-20251225-WA0001.jpg', '20261120_184512.heic']) by(n).faceScanned = true; }}""")
+        await pg.evaluate("__photoMeta.openUnknownFaces()")
+        await pg.wait_for_selector('#facesdlg[open]')
+        sizes = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.querySelectorAll('.uface').length)")
+        print('face groups:', sizes)
+        assert sizes == [3, 2], sizes
+        # exclude one face of the first group, then name it
+        await pg.click('#facesdlg .ufgroup >> nth=0 >> .uface >> nth=2')
+        await pg.fill('#facesdlg .ufgroup >> nth=0 >> input', 'Céleste')
+        await pg.click('#facesdlg .ufgroup >> nth=0 >> button:has-text("Nommer (2)")')
+        named = await pg.evaluate(f"""() => {{ const by = {by}; return ['A.heic', 'B.heic', 'D.jpg'].map(n => [(by(n).edits.faces || []).filter(f => f.name).map(f => f.name), (by(n).edits.tags || by(n).meta.tags).filter(t => t.startsWith('Personnes/'))]); }}""")
+        print('named:', named)
+        assert sum(len(x[0]) for x in named) == 2 and all(('Personnes/Céleste' in x[1]) == ('Céleste' in x[0]) for x in named), named
+        sizes = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.querySelectorAll('.uface').length)")
+        assert sum(sizes) == 3, sizes
+        await pg.click('#facesdlg .frow button:has-text("Fermer")')
+
+        # --- Save everything and read back a couple of values
+        await pg.click('#btn-save')
+        await pg.wait_for_function("[...document.querySelectorAll('.toast')].some(t => /enregistrée|erreur/.test(t.textContent))", timeout=120000)
+        await pg.wait_for_function("!__photoMeta.state.loading", timeout=60000)
+        print('toasts:', await pg.evaluate("[...document.querySelectorAll('.toast')].map(t => t.textContent).slice(-2)"))
+        back = await pg.evaluate(f"() => {{ const by = {by}; return [by('IMG-20251225-WA0001.jpg').meta.date, by('D.jpg').meta.title, by('D.jpg').meta.rating, !!by('B.heic').meta.gps]; }}")
+        print('read back:', back)
+        assert back == ['2025:12:25 12:00:00', 'Tour Eiffel', 5, True], back
+        assert not [e for e in errors if 'fetching the script' not in e], errors
+        print('OK extras')
+        await b.close()
+
+asyncio.run(main())
