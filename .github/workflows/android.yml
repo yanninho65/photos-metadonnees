@@ -2,10 +2,8 @@ name: Android app (APK)
 
 # Builds the Android app (android/) around the page and publishes it as the release "apk":
 # https://github.com/yanninho65/photos-metadonnees/releases/download/apk/Photos-meta.apk
+# Run on request only (Actions ▸ Run workflow, or `gh workflow run android.yml`), not on every push.
 on:
-  push:
-    branches: [main]
-    paths: ['src/**', 'android/**', 'scripts/**', 'build.mjs', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,19 +32,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      # Same debug key from one build to the next, so updates install over the previous version
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore
-      - name: Signing key from secrets (optional)
+      - name: Signing key from secrets
         env:
           APK_KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
         run: |
-          if [ -n "$APK_KEYSTORE_B64" ]; then
-            echo "$APK_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "APK_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          if [ -z "$APK_KEYSTORE_B64" ]; then
+            echo "::error::Secret APK_KEYSTORE_B64 missing: an APK signed with another key would not install over the previous one."
+            exit 1
           fi
+          echo "$APK_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "APK_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - name: Build
         env:
           APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
@@ -54,10 +49,6 @@ jobs:
           APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
         run: gradle -p android assembleRelease --no-daemon --stacktrace
       - run: cp android/app/build/outputs/apk/release/app-release.apk Photos-meta.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Photos-meta-apk
-          path: Photos-meta.apk
       - name: Publish (release "apk")
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,3 +56,19 @@ jobs:
           gh release delete apk --cleanup-tag -y || true
           gh release create apk Photos-meta.apk --target "$GITHUB_SHA" --title "Application Android" \
             --notes "Version 1.0.${GITHUB_RUN_NUMBER} — $(git log -1 --format=%s)"
+
+  # Deletes workflow runs, artifacts and caches older than 48 hours (storage)
+  cleanup:
+    needs: apk
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - run: .github/scripts/cleanup.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
