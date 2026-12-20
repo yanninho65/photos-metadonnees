@@ -107,6 +107,14 @@ rating `xmp:Rating` + `MicrosoftPhoto:Rating` + EXIF `Rating` / `RatingPercent`)
 | Place names | `XMP-iptcCore:Location`, `CountryCode` · `XMP-photoshop:City`, `State`, `Country` · IPTC `Sub-location`, `City`, `Province-State`, `Country-PrimaryLocationName`, `Country-PrimaryLocationCode` (3 letters) |
 | Motion removed | `XMP-GCamera:MotionPhoto`, `MotionPhotoVersion`, `MotionPhotoPresentationTimestampUs`, `MicroVideo*` emptied · `XMP-GContainer:ContainerDirectory` emptied (rewritten without the video item when other items, e.g. an HDR gain map, exist) · HEIC: `QuickTime:MotionPhotoVideo` (`mpvd` box) deleted · video bytes cut by `src/motion.js` (see below) |
 | People | `XMP-mwg-rs:RegionInfo` (MWG regions, type Face, normalized, plus `AppliedToDimensions`) · `XMP-MP:RegionInfoMP` (Microsoft Photo regions) · keyword `Personnes/<Name>` in all keyword fields |
+| Any IPTC write (JPEG/TIFF) | `IPTC:CodedCharacterSet` = UTF8 · `Photoshop:IPTCDigest` = `new` (recomputed, created when missing, gone when the IPTC is emptied) · when the date and zone were not edited but are known: `IPTC:DateCreated/TimeCreated`, `DigitalCreationDate/Time` rewritten from them |
+
+**IPTC digest and IPTC time.** Adobe programs and MWG readers compare `Photoshop:IPTCDigest` with the IPTC
+block: a stale digest means "IPTC edited by a program unaware of XMP", and they then prefer IPTC to XMP.
+So every write that touches IPTC recomputes it. In the same write, the IPTC date and time are set again from the
+photo's date and zone: older programs (Microsoft Pro Photo Tools) left `TimeCreated` at `+00:00` while EXIF and
+XMP said `+01:00`, and with a stale digest Adobe would read the photo an hour late. Only when the zone is known
+(no IPTC time is written without one).
 
 **Videos (MP4, MOV, M4V, 3GP)** have no EXIF or IPTC. They get the XMP tags above (stored by ExifTool
 inside the video; digiKam 8 reads them there and writes the same way when its ExifTool backend is enabled),
@@ -120,6 +128,10 @@ plus the QuickTime fields read by phones, Windows and Google Photos:
 | Title · Caption · Rating | XMP as for photos · `ItemList:Title` · `ItemList:Comment` |
 | Author · Copyright | `XMP-dc:Creator`, `XMP-tiff:Artist` · `ItemList:Artist` · `XMP-dc:Rights` · `ItemList:Copyright` |
 | GPS | `UserData:GPSCoordinates` (Android `©xyz`) · `Keys:GPSCoordinates` (Apple) · `XMP-exif:GPSLatitude/Longitude/Altitude` |
+
+Reading a photo's time zone: EXIF `OffsetTimeOriginal`, `OffsetTime`, `OffsetTimeDigitized`, then the offset of
+the date found, then the first XMP date with an offset (`XMP-exif:DateTimeOriginal`, `XMP-photoshop:DateCreated`,
+`XMP-xmp:CreateDate`, then `XMP-exif:DateTimeDigitized`, the only one where Microsoft Pro Photo Tools wrote it).
 
 Reading a video's date: XMP dates first, then `Keys:CreationDate`, then `QuickTime:CreateDate` (UTC, shown in
 the computer's time zone, `meta.utcOnly`).
@@ -311,7 +323,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Constants | `EXTS`, `VIDEO_EXTS`, `isVideo(it)`, `IPTC_EXTS`, `LOCAL_ZONE`, `FAVORITE_ZONES`, `RENAME_*` | Supported file types (videos included), IPTC-capable types, the computer's time zone, UI presets. |
 | State | `state`, `FIELDS`, `cur()`, `setEdit()`, `isDirty()`, `sel()` | See "Data model" below. |
 | Metadata parsing | `parseMeta(o)`, `parseFaces(o)` | ExifTool JSON (`-G1 -n -struct`) → `item.meta`. GPS: `gnum()` turns an empty value into NaN (never 0) and `gok()` rejects 0,0, so the next source is used. Videos are recognised by `File:FileType` (`meta.video`); they also get `meta.duration` and, when only the UTC QuickTime date exists, `meta.utcOnly`. |
-| Writing | `buildArgs(item)` | `item.edits` → ExifTool arguments: one `-Group:Tag=value` per line, one line per list value, empty value clears. Only edited field groups are written. For a video (`isVideo(item)`) no EXIF/IPTC/faces: XMP + QuickTime/Keys/ItemList/UserData (see "What is written where"). |
+| Writing | `buildArgs(item)` | `item.edits` → ExifTool arguments: one `-Group:Tag=value` per line, one line per list value, empty value clears. Only edited field groups are written; any IPTC write adds `IPTCDigest=new` and the IPTC date/time from the known date and zone. For a video (`isVideo(item)`) no EXIF/IPTC/faces: XMP + QuickTime/Keys/ItemList/UserData (see "What is written where"). |
 | Dates and time zones | `dtParts`, `partsToMs`, `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` | Dates are `YYYY:MM:DD hh:mm:ss` strings, offsets `±hh:mm`; millisecond values are the wall-clock time treated as UTC. |
 | Renaming | `renderPattern`, `plannedNames` | Tokens → new names, collision-safe. |
 | DOM helpers | `h(tag, attrs, ...kids)`, `$`, `$$`, `toast()`, `openSheet()`, `sheetHead()`, `pad()`, `plural()` | `h()` builds elements; `on…` attributes become listeners. `openSheet({ cls, id, onClose, backdrop })` creates every bottom-sheet dialog (`dialog.sheet`, removed when closed, closed by a click on the backdrop unless `backdrop: false`); the caller fills it and calls `showModal()`. `sheetHead(title, sub)` is its header. `pad(n, l = 2)` zero-pads, `plural(n, 'photo')` gives "1 photo" / "3 photos". |
@@ -524,7 +536,7 @@ If a new zeroperl release changes the WASI file code, `scripts/zeroperl-patch.mj
 ## Tests
 
 ```bash
-npm test               # Node: library merge + Apps Script backend, ExifTool round-trip on generated fixtures, raw view rows and tabs, motion-photo removal
+npm test               # Node: library merge + Apps Script backend, ExifTool round-trip on generated fixtures, IPTC digest and IPTC time zone, raw view rows and tabs, motion-photo removal
 ```
 
 The end-to-end scripts in `tests/e2e/` drive headless Chrome with Playwright (Python). They copy
