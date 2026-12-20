@@ -25,6 +25,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 | `t_share.py` | online version: share target (form POST to `./partage` as Android sends it), shared photos opened, edited, saved to a chosen folder, replace / keep both, folder remembered (needs `fixtures/` next to index.html on port 8766) |
 | `t_motion.py` | motion photos (Samsung JPEG/HEIC, Pixel): badge, « Photo animée » section, « Supprimer le mouvement » on one photo and a selection, save, still image decodes, no video left, other metadata kept; saving a file that changes on disk after `getFile()` (stale snapshot) |
 | `t_draw.py` | drawing a face region by hand on a rotated JPEG, naming it, keyword added |
+| `t_same.py` | two builds side by side (reference and new): write arguments, parsing, panels, grid and dialogs must be identical (`EQUIVALENT`); see the main README, *Tests* |
 | `t_faces.py` | face detection, naming → `Personnes/…` keywords, learning and suggestions (needs portraits in `fixtures/faces/`; slow without a GPU) |
 
 Written files are copied to `tests/output/` and can be checked with ExifTool.

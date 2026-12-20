@@ -12,7 +12,7 @@ async def main():
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
         print('apk', await pg.evaluate('JSON.stringify(window.PhotosMetaApk)'), 'install hidden', await pg.evaluate("document.querySelector('#btn-install')?.classList.contains('hidden')"))
         await pg.evaluate("""async () => { await __photoMeta.engines(); const fs = __mockFs;
-          for (const n of ['A.jpg','C.heic','D.heic']) fs.set('Camera/'+n, { data: new Uint8Array(await (await fetch('fixtures/'+n)).arrayBuffer()), mtime: 1766000000000 });
+          for (const n of ['PHOTO_0003.jpg','IMG_0001.heic','IMG_0002.heic']) fs.set('Camera/'+n, { data: new Uint8Array(await (await fetch('fixtures/'+n)).arrayBuffer()), mtime: 1766000000000 });
           fs.set('Camera', { dir: true }); }""")
         await pg.evaluate("document.querySelector('#opt-recursive') && (document.querySelector('#opt-recursive').checked = true)"); await pg.click('#btn-open');
         await pg.wait_for_timeout(500)
@@ -29,10 +29,15 @@ async def main():
         files = await pg.evaluate("[...__mockFs.entries()].map(([k,v])=>[k, v.dir?'dir':v.data.length])")
         print(files)
         # read back D.heic title & GPS with ExifTool in page
-        r = await pg.evaluate("""async () => { const d = __mockFs.get('Camera/IMG_0001.heic').data; const f = new File([d], 'D.heic');
+        r = await pg.evaluate("""async () => { const d = __mockFs.get('Camera/IMG_0001.heic').data; const f = new File([d], 'IMG_0001.heic');
             const res = await __photoMeta.et().call({ type: 'read', files: [{ key: 1, ext: 'heic', file: f }] }).catch(e => 'ERR ' + e.message);
             const m = res[0].meta; return JSON.stringify(Object.fromEntries(Object.entries(m).filter(([k]) => /GPS|Title/.test(k)))); }""")
         print('readback', r)
         print('errs', errs[:3], 'log', (await pg.evaluate('__mockLog'))[:12])
+        sizes = dict(files)
+        assert all(sizes.get(f'Camera/_originaux/{n}', 0) > 400 for n in ['PHOTO_0003.jpg', 'IMG_0001.heic', 'IMG_0002.heic']), 'backups missing'
+        assert '"XMP-dc:Title":"Test APK"' in r, 'title not written'
+        assert not errs, errs
+        print('t_apk OK')
         await b.close()
 asyncio.run(main())

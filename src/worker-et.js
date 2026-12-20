@@ -181,6 +181,14 @@ function parseCsvLine(line) {
 }
 
 // Calls are serialised: the Perl interpreter handles one command at a time.
+const HANDLERS = {
+  read: (m) => readBatch(m.files),
+  readRaw: (m) => readRaw(m.file, m.ext, m.name, m.modified),
+  write: (m) => write(m.file, m.ext, m.args, m.stripMotion),
+  geoReverse: (m) => geoReverse(m.lat, m.lon),
+  geoZones: (m) => geoZones(m.points),
+  geoSearch: (m) => geoSearch(m.query),
+};
 let chain = Promise.resolve();
 self.onmessage = (ev) => {
   const msg = ev.data;
@@ -188,21 +196,10 @@ self.onmessage = (ev) => {
     try {
       if (msg.type === 'init') { await ensure(msg.gz, msg.lib); self.postMessage({ id: msg.id, ok: true }); return; }
       await ready;
-      if (msg.type === 'read') {
-        const res = await readBatch(msg.files);
-        self.postMessage({ id: msg.id, ok: true, result: res });
-      } else if (msg.type === 'readRaw') {
-        self.postMessage({ id: msg.id, ok: true, result: await readRaw(msg.file, msg.ext, msg.name, msg.modified) });
-      } else if (msg.type === 'write') {
-        const res = await write(msg.file, msg.ext, msg.args, msg.stripMotion);
-        self.postMessage({ id: msg.id, ok: true, result: res }, [res.buf]);
-      } else if (msg.type === 'geoReverse') {
-        self.postMessage({ id: msg.id, ok: true, result: await geoReverse(msg.lat, msg.lon) });
-      } else if (msg.type === 'geoZones') {
-        self.postMessage({ id: msg.id, ok: true, result: await geoZones(msg.points) });
-      } else if (msg.type === 'geoSearch') {
-        self.postMessage({ id: msg.id, ok: true, result: await geoSearch(msg.query) });
-      }
+      const fn = HANDLERS[msg.type]; if (!fn) return;
+      const result = await fn(msg);
+      // A written file is handed over without a copy.
+      self.postMessage({ id: msg.id, ok: true, result }, msg.type === 'write' ? [result.buf] : []);
     } catch (e) {
       let error = String(e && e.message || e);
       if (/allocation failed|out of memory|invalid (typed )?array length/i.test(error))

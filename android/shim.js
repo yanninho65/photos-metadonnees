@@ -44,8 +44,16 @@
     return job;
   }
 
-  class FileHandle {
-    constructor(e) { this.kind = 'file'; this.name = e.name; this._e = e; }
+  // What both kinds of handle share: the document entry (_e: uri, name, mime, mtime…), permissions and identity.
+  class Handle {
+    constructor(kind, e) { this.kind = kind; this.name = e.name; this._e = e; }
+    async queryPermission() { return 'granted'; }
+    async requestPermission() { return 'granted'; }
+    async isSameEntry(o) { return !!(o && o._e && o._e.uri === this._e.uri); }
+  }
+
+  class FileHandle extends Handle {
+    constructor(e) { super('file', e); }
     async getFile() {
       const r = await fetch('/fs/read?u=' + encodeURIComponent(this._e.uri) + '&t=' + Date.now());
       if (!r.ok) throw new DOMException(await r.text().catch(() => '') || 'Lecture impossible', r.status === 404 ? 'NotFoundError' : 'NotReadableError');
@@ -65,13 +73,10 @@
       };
     }
     async move(name) { const e = await call('rename', { uri: this._e.uri, name }); this._e = e; this.name = e.name; }
-    async queryPermission() { return 'granted'; }
-    async requestPermission() { return 'granted'; }
-    async isSameEntry(o) { return !!(o && o._e && o._e.uri === this._e.uri); }
   }
 
-  class DirHandle {
-    constructor(e) { this.kind = 'directory'; this.name = e.name; this._e = e; }
+  class DirHandle extends Handle {
+    constructor(e) { super('directory', e); }
     async *entries() {
       for (const e of await call('list', { uri: this._e.uri })) yield [e.name, e.dir ? new DirHandle(e) : new FileHandle(e)];
     }
@@ -99,9 +104,6 @@
       if (!e) throw new DOMException(name + ' introuvable', 'NotFoundError');
       await call('remove', { uri: e.uri });
     }
-    async queryPermission() { return 'granted'; }
-    async requestPermission() { return 'granted'; }
-    async isSameEntry(o) { return !!(o && o._e && o._e.uri === this._e.uri); }
   }
 
   window.showDirectoryPicker = async () => new DirHandle(await call('pickDir'));

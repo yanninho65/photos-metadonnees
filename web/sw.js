@@ -43,7 +43,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(receiveShare(req));
     return;
   }
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith((async () => {
     try {
       const res = await fetch(req);
