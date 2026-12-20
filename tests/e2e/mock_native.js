@@ -20,7 +20,33 @@
         const p = j.uri ? path(j.uri) : '';
         log.push(j.op + ' ' + (j.uri || '') + ' ' + (j.name || ''));
         switch (j.op) {
-          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true }; break;
+          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex }; break;
+          // Phone index (window.__mockIndex = { rows: [[id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta]], gone: [[id, seq]], excl: [], seq })
+          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, bg: I.bg !== false, last: Date.now(), seq: I.seq }; break; }
+          case 'idxRows': {
+            const I = window.__mockIndex;
+            const rows = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]).slice(0, j.limit);
+            const gone = I.gone.filter(g => g[1] > j.after);
+            res = { rows, gone: gone.map(g => g[0]), seq: Math.max(j.after, ...rows.map(r => r[11]), ...gone.map(g => g[1])), more: false }; break;
+          }
+          case 'idxFolders': {
+            const I = window.__mockIndex, c = {};
+            for (const r of I.rows.concat(I.hidden || [])) c[r[2]] = (c[r[2]] || 0) + 1;
+            for (const [rel, n] of I.extraFolders || []) c[rel] = n;
+            res = { folders: Object.entries(c), excluded: I.excl }; break;
+          }
+          case 'idxExclude': {
+            const I = window.__mockIndex, rel = j.rel.replace(/\/?$/, '/');
+            if (j.on) { I.excl.push(rel); for (const r of I.rows.filter(r => r[2].startsWith(rel))) { I.gone.push([r[0], ++I.seq]); I.rows.splice(I.rows.indexOf(r), 1); (I.hidden = I.hidden || []).push(r); } }
+            else I.excl = I.excl.filter(e => e !== rel);
+            res = true; break;
+          }
+          case 'idxReindex': {
+            const I = window.__mockIndex;
+            for (const u of j.uris) { const r = I.rows.find(r => r[1] === u); if (r) { r[11] = ++I.seq; r[6] = Math.floor(Date.now() / 1000); } }
+            window.__mockReindexed = (window.__mockReindexed || []).concat(j.uris); res = I.seq; break;
+          }
+          case 'idxSync': case 'idxBackground': case 'idxReset': case 'askPerm': case 'appSettings': res = true; break;
           case 'pickDir': res = ent(''); break;
           case 'list': res = kids(p).map(ent); break;
           case 'child': { const k = kids(p).find(k => name(k) === j.name); if (!k) throw { errName: 'NotFoundError', error: j.name }; res = ent(k); break; }

@@ -8,6 +8,8 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -21,6 +23,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Log
+import android.util.Size
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -39,6 +42,7 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -62,6 +66,21 @@ class MainActivity : Activity() {
     private var writeTmp: File? = null
     private var writeOut: FileOutputStream? = null
     private var writeUri: Uri? = null
+
+    private val index by lazy { PhotoIndex.get(this) }
+    private val onIndex: (JSONObject) -> Unit = { o -> event(o) }
+    // Photos added, changed or deleted while the app is open (camera, gallery, another app): the index follows.
+    private val mediaObserver by lazy {
+        object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) {
+                main.removeCallbacks(syncSoon); main.postDelayed(syncSoon, 3000)
+            }
+        }
+    }
+    private val syncSoon = Runnable { if (index.canRead()) index.requestSync() }
+
+    /** A result already in JSON text (index rows: thousands of them, the metadata inlined as is). */
+    class RawJson(val text: String)
 
     private val assets by lazy {
         WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
@@ -109,6 +128,7 @@ class MainActivity : Activity() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
                 if (u.host == HOST && u.path == "/fs/read") return serve(u.getQueryParameter("u"))
+                if (u.host == HOST && u.path == "/fs/thumb") return thumb(u.getQueryParameter("u"), u.getQueryParameter("s")?.toIntOrNull() ?: 320)
                 return assets.shouldInterceptRequest(u)
             }
 
@@ -123,7 +143,21 @@ class MainActivity : Activity() {
 
         handleIntent(intent)
         askPermissions()
+        index.addListener(onIndex)
+        try { index.scheduleBackground() } catch (e: Exception) { Log.w(TAG, "background", e) }
         web.loadUrl("$ORIGIN/assets/index.html")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        contentResolver.registerContentObserver(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true, mediaObserver)
+        if (index.canRead()) index.requestSync()
+    }
+
+    override fun onStop() {
+        contentResolver.unregisterContentObserver(mediaObserver)
+        main.removeCallbacks(syncSoon)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -139,6 +173,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        index.removeListener(onIndex)
         io.shutdown()
         web.destroy()
         super.onDestroy()
@@ -160,6 +195,7 @@ class MainActivity : Activity() {
             "Sans l'accès à toutes les photos et à leur position, Android retire la position GPS des fichiers.",
             Toast.LENGTH_LONG).show()
         event(JSONObject().put("event", "perm").put("original", hasOriginal()))
+        if (index.canRead()) index.requestSync()
     }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -206,7 +242,7 @@ class MainActivity : Activity() {
         if (op == "pickDir") { pickDir(id); return }
         if (op == "writeAccess") { writeAccess(id, j.optJSONArray("uris") ?: JSONArray()); return }
         io.execute {
-            try { send(id, handle(op, j)) }
+            try { handle(op, j).let { r -> if (r is RawJson) sendRaw(id, r.text) else send(id, r) } }
             catch (e: FsError) { sendError(id, e.message ?: "Erreur", e.domName) }
             catch (e: FileNotFoundException) { sendError(id, e.message ?: "Introuvable", "NotFoundError") }
             catch (e: SecurityException) { sendError(id, "Accès refusé : ${e.message}", "NotAllowedError") }
@@ -221,6 +257,7 @@ class MainActivity : Activity() {
                 .put("arrayBuffer", WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER))
                 .put("version", BuildConfig.VERSION_NAME)
                 .put("inPlace", Build.VERSION.SDK_INT >= 30)
+                .put("index", true)
             "list" -> JSONArray(children(uri!!))
             "child" -> findChild(uri!!, j.getString("name")) ?: throw FsError(j.getString("name") + " introuvable", "NotFoundError")
             "create" -> entry(DocumentsContract.createDocument(contentResolver, uri!!, "application/octet-stream", j.getString("name"))
@@ -245,8 +282,30 @@ class MainActivity : Activity() {
             }
             "renameMedia" -> renameMedia(uri!!, j.getString("name"))
             "backupMedia" -> backupMedia(uri!!, j.optString("dir", "_originaux"))
+            // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
+            "askPerm" -> { main.post { askPermissions() }; true }
+            "appSettings" -> {
+                main.post { try { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (e: Exception) { Log.w(TAG, "settings", e) } }
+                true
+            }
+            "idxStatus" -> index.status()
+            "idxSync" -> { index.requestSync(); true }
+            "idxRows" -> RawJson(index.rows(j.optLong("after"), j.optInt("limit", 1000).coerceIn(1, 5000)))
+            "idxFolders" -> index.folders()
+            "idxExclude" -> { index.setExcluded(j.getString("rel"), j.optBoolean("on", true)); true }
+            "idxBackground" -> { index.setBackground(j.optBoolean("on", true)); true }
+            "idxReset" -> { index.reset(); true }
+            "idxReindex" -> {
+                val list = j.optJSONArray("uris") ?: JSONArray()
+                index.reindex((0 until list.length()).map { Uri.parse(list.getString(it)) })
+            }
             else -> throw FsError("Opération inconnue : $op", "NotSupportedError")
         }
+    }
+
+    private fun sendRaw(id: Int, json: String) {
+        val s = "{\"id\":$id,\"ok\":true,\"result\":$json}"
+        main.post { reply?.postMessage(s) }
     }
 
     private fun send(id: Int, result: Any?) =
@@ -367,6 +426,20 @@ class MainActivity : Activity() {
             WebResourceResponse(mime, null, 200, "OK", headers, openOriginal(u))
         } catch (x: FileNotFoundException) { error(404, x.message ?: "Introuvable") }
         catch (x: Exception) { Log.w(TAG, "read", x); error(500, x.toString()) }
+    }
+
+    /** Android's own thumbnail of a photo or video (cached by the system), as JPEG; the URL carries the file's date. */
+    private fun thumb(param: String?, size: Int): WebResourceResponse {
+        if (param == null) return error(400, "Paramètre manquant")
+        return try {
+            val bmp = contentResolver.loadThumbnail(Uri.parse(param), Size(size, size), null)
+            val bo = ByteArrayOutputStream(32768)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, bo)
+            bmp.recycle()
+            WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "max-age=31536000, immutable"),
+                ByteArrayInputStream(bo.toByteArray()))
+        } catch (x: FileNotFoundException) { error(404, x.message ?: "Introuvable") }
+        catch (x: Exception) { Log.w(TAG, "thumb", x); error(500, x.toString()) }
     }
 
     private fun error(code: Int, msg: String) = WebResourceResponse("text/plain", "utf-8", code,

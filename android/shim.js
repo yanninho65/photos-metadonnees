@@ -5,7 +5,8 @@
 //   requests  JSON {id, op, ...}            → replies JSON {id, ok, result | error, errName}
 //   writes    writeBegin, binary chunks (ArrayBuffer, or base64 'chunk' messages), writeEnd
 //   reads     GET /fs/read?u=<content uri>  (served by the app: the original file, GPS included)
-//   events    JSON {event: 'shared' | 'perm', ...} sent by the app
+//   events    JSON {event: 'shared' | 'perm' | 'idx', ...} sent by the app
+//   index     idx* requests (phone index, PhotoIndex.kt); thumbnails GET /fs/thumb?u=<content uri>&v=<date>
 (() => {
   const N = window.PhotosMetaNative;
   if (!N) return;
@@ -113,6 +114,10 @@
   apk.writeMedia = (uri, blob) => writeBlob(uri, blob);
   apk.renameMedia = (uri, name) => call('renameMedia', { uri, name });
   apk.backupMedia = (uri, dir) => call('backupMedia', { uri, dir });
+  // Phone index: requests (idxStatus, idxRows, idxFolders, idxExclude…), handle of an indexed file, events.
+  apk.idx = (op, args) => call(op, args || {});
+  apk.mediaHandle = (e) => new FileHandle(e);
+  apk.onIndex = null;
   // A folder handle kept in IndexedDB comes back as a plain object: make it a handle again.
   apk.revive = (o) => (o && o._e && o.kind === 'directory' && !(o instanceof DirHandle)) ? new DirHandle(o._e) : o;
 
@@ -135,12 +140,13 @@
   function onEvent(m) {
     if (m.event === 'shared') openShared();
     if (m.event === 'perm') apk.original = !!m.original;
+    if (m.event === 'idx' && apk.onIndex) apk.onIndex(m);
   }
 
   // Back button of the phone: the page closes what is open, otherwise the app goes to the background.
   window.__photoMetaBack = () => !!(window.__photoMeta && window.__photoMeta.back && window.__photoMeta.back());
 
-  call('hello').then((r) => { Object.assign(apk, r || {}); }).catch(() => {});
+  apk.ready = call('hello').then((r) => { Object.assign(apk, r || {}); }).catch(() => {});
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', openShared, { once: true });
   else openShared();
 })();

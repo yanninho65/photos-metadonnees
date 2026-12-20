@@ -538,7 +538,45 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 }
 
 /* Phone layout: one view at a time (photos or edit panel), switched by the bottom bar */
+/* Phone index (Android app): Galerie / Albums / Dossiers */
+#phonebar { display: flex; align-items: center; gap: 8px; margin: 0 22px 8px; }
+#phonebar .seg { flex: 1; margin: 0; max-width: 460px; }
+#phonebar .pstat { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#phonebar .pstat.busy { color: var(--accent); }
+#phonebar button.icon { flex: none; }
+body.big #phonebar, body.mapv #phonebar { display: none; }
+.ptitle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; }
+.ptitle .t { font-weight: 700; font-size: 17px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptitle .gn, .frow2 .gn { background: var(--surface2); color: var(--muted); border-radius: 999px; font-size: 12.5px; padding: 2px 9px; font-weight: 600; flex: none; }
+.albums { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tmin), 1fr)); gap: 14px 10px; }
+.album { display: flex; flex-direction: column; align-items: stretch; gap: 2px; background: transparent; color: var(--ink); padding: 0; text-align: left; border-radius: 17px; }
+.album .thumb img { object-fit: cover; }
+.album .an { padding: 6px 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.album .ac { color: var(--muted); font-size: 13px; font-weight: 500; padding: 0 4px; }
+.pfolders { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
+.crumbs button { background: transparent; color: var(--ink); padding: 6px 8px; min-height: 34px; font-weight: 500; gap: 6px; }
+.crumbs button.on { color: var(--accent); font-weight: 700; }
+.crumbs > .ic { color: var(--muted); }
+.frows { display: flex; flex-direction: column; background: var(--surface); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); }
+.frows:empty { display: none; }
+.frow2 { display: flex; align-items: center; gap: 2px; padding: 2px 4px; border-bottom: 1px solid var(--line); }
+.frow2:last-child { border-bottom: 0; }
+.frow2 .fchk { display: flex; padding: 10px; cursor: pointer; }
+.frow2 .fchk input { width: 20px; height: 20px; accent-color: var(--accent); }
+.frow2 .fname { flex: 1; min-width: 0; justify-content: flex-start; gap: 10px; font-weight: 500; background: transparent; color: var(--ink); padding: 10px 6px; }
+.frow2 .fname .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.frow2 .fname .ic { color: var(--accent); }
+.frow2.excl .fname { color: var(--muted); }
+.xchip { font-size: 12px; background: var(--surface2); border-radius: 999px; padding: 2px 8px; color: var(--muted); font-weight: 600; }
+.checkedbar { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; background: var(--tonal); color: var(--accent); border-radius: 999px; font-weight: 600; }
+.checkedbar .t { flex: 1; min-width: 0; }
+.checkedbar button { padding: 6px 14px; min-height: 34px; }
+.xrow { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.xrow .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gridend { grid-column: 1 / -1; height: 1px; }
 @media (max-width: 800px) {
+  #phonebar { margin: 0 12px 8px; }
   .vbar .rawlbl { display: none; }
   dialog.sheet.raw { height: 92vh; }
   .rawtools input[type=search] { flex: 1 1 100%; }
@@ -617,6 +655,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 <div id="compat" class="hidden"></div>
 <main>
   <div id="left">
+    <div id="phonebar" class="hidden"></div>
     <div id="pickbar" class="hidden"></div>
     <div id="facetbar" class="hidden"></div>
     <div id="grid"></div>

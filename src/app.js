@@ -4,6 +4,7 @@
 'use strict';
 import { libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
 import { rawTabs } from './raw.js';
+import { READ_TAGS } from './readtags.js';
 
 // ---------------------------------------------------------------------------
 // Workers
@@ -120,6 +121,7 @@ const state = {
   view: 'grid', // 'grid' (thumbnails) or 'big' (one large photo in place of the thumbnails)
   rulesSkipped: new Set(), // saved keyword changes the user chose not to apply in this folder ("Pas maintenant")
   shared: false, // true when the photos came from the phone's Share menu (copies, no folder handles)
+  phone: false,  // Android app: the photos of the whole phone, from the app's index (see Phone index)
   dest: null,    // shared mode: folder where the edited copies are written (FileSystemDirectoryHandle)
 };
 let nextId = 1;
@@ -578,6 +580,7 @@ function renameOrder(items) {
 // Proposed new names for every item that has a rename pattern, without collisions
 function plannedNames() {
   const plan = new Map();
+  if (!state.items.some(i => i.rename != null)) return plan;
   const byDir = new Map();
   for (const it of state.items) {
     const k = it.dirKey; if (!byDir.has(k)) byDir.set(k, []); byDir.get(k).push(it);
@@ -661,6 +664,7 @@ function resetItems(root, shared) {
   loadGen++;
   startEngines();
   state.shared = shared; document.body.classList.toggle('shared', shared);
+  state.phone = false; document.body.classList.remove('phone');
   state.root = root; state.pick = null; state.rulesSkipped.clear(); facet.keep.clear(); facet.folded.clear();
   state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
 }
@@ -881,6 +885,7 @@ async function saveShared(items) {
       errors.push(`${it.name} : ${e.message}`);
     }
   }
+  if (state.phone) await phoneAfterSave(here.filter(it => !isDirty(it)));
   const where = !copies.length ? (backup ? ` (originaux copiés dans « ${BACKUP_DIR} »)` : ' sur les originaux')
     : dest === 'download' ? ' (copies téléchargées)' : ` dans « ${dest.name} »`;
   await endSave(items, ok, errors, `${ok} ${savedWord(items)}${where}.`);
@@ -901,7 +906,9 @@ async function saveInPlace(it, plan, backup) {
     await apk.writeMedia(media, new Blob([data]));
   }
   if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
-  it.file = new File([data || file], it.src.name || cur, { type: file.type, lastModified: Date.now() });
+  // A photo of the phone index is read from the phone each time (not kept in memory)
+  if (it.mid == null) it.file = new File([data || file], it.src.name || cur, { type: file.type, lastModified: Date.now() });
+  else it.fileHandle = apk.mediaHandle({ ...it.fileHandle._e, name: it.src.name || cur, size: (data || file).size, mtime: Date.now() });
   it.name = it.origName = it.src.name || cur;
   savedItem(it);
   return true;
@@ -913,11 +920,80 @@ function countText() {
   return v ? (p ? `${plural(p, 'photo')} · ${plural(v, 'vidéo')}` : plural(v, 'vidéo')) : plural(p, 'photo');
 }
 
+// Metadata already read, kept per file in IndexedDB ('photos-meta-cache'): a folder opened again is read with ExifTool
+// only for the files added or changed since (same path in the folder, size and date). Folders only (not the phone
+// index, which has its own, nor shared photos). The key of every entry changes with READ_TAGS.
+const META_CACHE_V = (() => { let x = 7; for (const c of READ_TAGS.join(',')) x = (Math.imul(x, 31) + c.charCodeAt(0)) | 0; return 'm1.' + (x >>> 0).toString(36); })();
+let metaDb = null;
+function metaStore(mode) {
+  if (!metaDb) metaDb = new Promise((res, rej) => {
+    const rq = indexedDB.open('photos-meta-cache', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('meta');
+    rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+  });
+  return metaDb.then(db => db.transaction('meta', mode).objectStore('meta'));
+}
+const cacheKeyOf = (it) => `${state.root.name}/${it.rel ? it.rel + '/' : ''}${it.name}`;
+async function cacheGetAll(keys) {
+  const st = await metaStore('readonly');
+  return Promise.all(keys.map(k => new Promise(r => { const q = st.get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(null); })));
+}
+async function cachePut(list) {
+  try { const st = await metaStore('readwrite'); for (const [k, v] of list) st.put(v, k); } catch (e) { /* cache only */ }
+}
+// Size and date of a file without reading it (Android app folders: from the folder listing).
+async function statOf(it) {
+  const e = it.fileHandle && it.fileHandle._e;
+  if (e && e.size != null && e.mtime) return { size: e.size, mtime: e.mtime };
+  const f = await fileOf(it); return { size: f.size, mtime: f.lastModified };
+}
+// Thumbnails kept only where the page cannot draw one from the file itself
+const cacheMeta = (it, m) => {
+  if (!m || !m['IFD1:ThumbnailImage'] || !BROWSER_IMG.includes(it.ext)) return m;
+  const { ['IFD1:ThumbnailImage']: _, ...rest } = m; return rest;
+};
+// Entries not written for 180 days are dropped, once a week.
+async function pruneMetaCache() {
+  if (Date.now() - Number(lsGet('pm.cachePrune', '0')) < 7 * 864e5) return;
+  lsSet('pm.cachePrune', String(Date.now()));
+  try {
+    const st = await metaStore('readwrite'); const old = Date.now() - 180 * 864e5;
+    const q = st.openCursor();
+    q.onsuccess = () => { const c = q.result; if (!c) return; if (!c.value || c.value.v !== META_CACHE_V || c.value.t < old) c.delete(); c.continue(); };
+  } catch (e) { /* cache only */ }
+}
+
+function takeMeta(it, raw) {
+  it.meta = parseMeta(raw);
+  it.meta.tags.forEach(t => { if (!ruleFor(t)) addKnownTag(t, false); });
+  it.meta.author.forEach(a => addKnownAuthor(a, false));
+  updateCard(it);
+}
+
 async function readAllMeta(items, { propose = true } = {}) {
   const gen = loadGen;
+  const all = items;
   state.loading = true;
+  // Unchanged files of a folder: from the cache
+  const useCache = !!(state.root && !state.shared && !state.phone && window.indexedDB);
+  const stats = new Map();
+  if (useCache) {
+    setStatus('Lecture du dossier…');
+    try {
+      for (const it of items) { try { stats.set(it.id, await statOf(it)); } catch (e) { /* file vanished */ } }
+      const hits = await cacheGetAll(items.map(cacheKeyOf));
+      if (gen !== loadGen) return;
+      const miss = [];
+      items.forEach((it, i) => {
+        const c = hits[i], st = stats.get(it.id);
+        if (c && st && c.v === META_CACHE_V && c.size === st.size && c.mtime === st.mtime && c.meta) takeMeta(it, c.meta);
+        else miss.push(it);
+      });
+      items = miss;
+    } catch (e) { console.warn('cache', e); }
+  }
   setStatus('Chargement du moteur ExifTool…');
-  try { await etReady; }
+  try { if (items.length) await etReady; }
   catch (e) { toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'); state.loading = false; return; }
   // Several files per ExifTool run (Perl's start-up is most of the cost of a small file), but at most
   // READ_BYTES in all, so that a phone's memory holds the batch: large files (videos) still go one or a few at a time.
@@ -934,20 +1010,21 @@ async function readAllMeta(items, { propose = true } = {}) {
     try { res = await etCall({ type: 'read', files }); }
     catch (e) { toast('Erreur de lecture : ' + e.message, 'error'); }
     if (gen !== loadGen) return; // another folder (or the same one, with or without sub-folders) is being read
+    const put = [];
     for (const r of res) {
       const it = state.byId.get(r.key); if (!it) continue;
-      it.meta = parseMeta(r.meta);
-      it.meta.tags.forEach(t => { if (!ruleFor(t)) addKnownTag(t, false); });
-      it.meta.author.forEach(a => addKnownAuthor(a, false));
-      updateCard(it);
+      takeMeta(it, r.meta);
+      const st = stats.get(it.id);
+      if (useCache && st && r.meta) put.push([cacheKeyOf(it), { v: META_CACHE_V, size: st.size, mtime: st.mtime, t: Date.now(), meta: cacheMeta(it, r.meta) }]);
     }
+    if (put.length) cachePut(put);
     if (chunk.some(it => state.selected.has(it.id))) renderPanel();
   }
   state.loading = false;
   setStatus(countText());
-  if (state.sort === 'date' || facetActive()) renderGrid();
+  if (state.sort !== 'name' || facetActive()) renderGrid();
   renderPanel();
-  if (propose) proposeTagRules(items);
+  if (propose) proposeTagRules(all);
 }
 
 // explicit = typed or chosen by the user (brings back a keyword deleted from the library);
@@ -1137,9 +1214,11 @@ function applyTheme(t = lsGet('pm.theme', 'auto')) {
 // Grid
 // ---------------------------------------------------------------------------
 // Search box, library pick and "Filtres" (missing values), then the sort: one entry per photo.
+const NAME_ORDER = new Intl.Collator('fr', { numeric: true });
+const dateKey = (it) => cur(it, 'date') || it.fileDate || '';
 function filteredItems() {
   const f = state.filter.trim().toLowerCase();
-  let list = state.items;
+  let list = state.phone ? phoneScope() : state.items;
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
   if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
@@ -1148,8 +1227,10 @@ function filteredItems() {
     return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
   });
   list = [...list];
-  if (state.sort === 'date') list.sort((a, b) => (cur(a, 'date') || '9999').localeCompare(cur(b, 'date') || '9999') || a.name.localeCompare(b.name));
-  else list.sort((a, b) => (a.rel + '/' + a.name).localeCompare(b.rel + '/' + b.name, 'fr', { numeric: true }));
+  const key = new Map(list.map(it => [it, it.rel + '/' + it.name]));
+  if (state.sort === 'date') list.sort((a, b) => (dateKey(a) || '9999').localeCompare(dateKey(b) || '9999') || a.name.localeCompare(b.name));
+  else if (state.sort === 'recent') list.sort((a, b) => (dateKey(b) || '').localeCompare(dateKey(a) || '') || b.name.localeCompare(a.name));
+  else list.sort((a, b) => NAME_ORDER.compare(key.get(a), key.get(b)));
   return list;
 }
 // Photos in display order (grouped: order of first appearance in the groups), each once.
@@ -1161,12 +1242,36 @@ function visibleItems() {
   return out;
 }
 
+// The grid is drawn as it is scrolled: the cards (and group headers) are built in order, GRID_CHUNK at a time, when
+// the end of what is drawn comes near (thousands of photos of the phone would otherwise take seconds to draw).
+const GRID_CHUNK = 240;
+let gridQueue = [], gridAt = 0, gridEnd = null, gridMore = null;
+function drainGrid(n = GRID_CHUNK) {
+  const grid = $('#grid');
+  const frag = document.createDocumentFragment();
+  while (n-- > 0 && gridAt < gridQueue.length) frag.append(gridQueue[gridAt++]());
+  grid.insertBefore(frag, gridEnd);
+  if (gridAt >= gridQueue.length && gridEnd) { gridMore.unobserve(gridEnd); gridEnd.remove(); gridEnd = null; }
+}
+// The card of a photo, drawing the grid down to it if needed.
+function cardOf(id) {
+  let c = $(`.card[data-id="${id}"]`);
+  while (!c && gridAt < gridQueue.length) { drainGrid(); c = $(`.card[data-id="${id}"]`); }
+  return c;
+}
+
 function renderGrid() {
-  const grid = $('#grid'); grid.textContent = '';
+  const grid = $('#grid');
+  const keepY = grid.scrollTop;
+  grid.textContent = '';
   io.disconnect();
+  gridQueue = []; gridAt = 0; gridEnd = null;
+  if (!gridMore) gridMore = new IntersectionObserver((en) => { if (en.some(e => e.isIntersecting)) drainGrid(); }, { root: grid, rootMargin: '1500px 0px' });
+  gridMore.disconnect();
   renderPickbar();
+  if (state.phone && phoneGridTop(grid)) { updateFloatbar(); renderFacetbar(); return; }
   if (!state.items.length) {
-    grid.append(h('div', { class: 'empty' }, icon('photos', 'hero'),
+    grid.append(state.phone ? phoneEmpty() : h('div', { class: 'empty' }, icon('photos', 'hero'),
       h('div', { class: 'big' }, state.root ? 'Aucune photo ni vidéo prise en charge dans ce dossier.' : 'Ouvrez un dossier de photos pour commencer.'),
       h('div', {}, 'Les fichiers restent sur votre appareil : rien n\'est envoyé sur Internet.'),
       state.shared ? null : h('button', { onclick: openFolder }, icon('folder'), 'Ouvrir un dossier')));
@@ -1179,39 +1284,55 @@ function renderGrid() {
   gridOrder = [];
   facet.sig.clear();
   const addCard = (it) => {
-    const card = h('div', { class: 'card', 'data-id': it.id, 'data-pos': gridOrder.length, tabindex: 0, onclick: (e) => onCardClick(e, it, Number(card.dataset.pos)),
-      ondblclick: (e) => { if (!e.target.closest('.chk')) setView('big'); } });
+    const pos = gridOrder.length;
     gridOrder.push(it);
-    fillCard(card, it, plan);
-    grid.append(card); io.observe(card);
+    gridQueue.push(() => {
+      const card = h('div', { class: 'card', 'data-id': it.id, 'data-pos': pos, tabindex: 0, onclick: (e) => onCardClick(e, it, Number(card.dataset.pos)),
+        ondblclick: (e) => { if (!e.target.closest('.chk')) setView('big'); } });
+      fillCard(card, it, plan);
+      io.observe(card);
+      return card;
+    });
+  };
+  const finish = () => {
+    gridEnd = h('div', { class: 'gridend' });
+    grid.append(gridEnd);
+    drainGrid();
+    // Drawn far enough to come back to where the grid was scrolled
+    while (gridEnd && grid.scrollHeight < keepY + grid.clientHeight * 2) drainGrid();
+    if (gridEnd) gridMore.observe(gridEnd);
+    renderFacetbar();
   };
   const list = filteredItems();
   if (!list.length) {
-    grid.append(h('div', { class: 'empty' }, icon('search', 'hero'), h('div', { class: 'big' }, 'Aucune photo ne correspond aux filtres.')));
+    if (!(state.phone && phoneQuietEmpty())) grid.append(h('div', { class: 'empty' }, icon('search', 'hero'), h('div', { class: 'big' }, 'Aucune photo ne correspond aux filtres.')));
+    else if (!phoneScope().length) grid.append(phoneEmptyFolder());
     renderFacetbar();
     return;
   }
-  if (!facet.group) { for (const it of list) addCard(it); renderFacetbar(); return; }
+  if (!facet.group) { for (const it of list) addCard(it); finish(); return; }
   const def = GROUPS[facet.group];
   for (const it of list) facet.sig.set(it.id, groupSig(it));
   for (const g of gridGroups(list)) {
     const fkey = facet.group + '\u0001' + g.key;
     const folded = facet.folded.has(fkey);
-    const ids = g.items.map(i => i.id);
-    const allSel = ids.every(id => state.selected.has(id));
-    grid.append(h('div', { class: 'ghead' + (folded ? ' folded' : '') + (g.none ? ' none' : ''), tabindex: 0, role: 'button', 'aria-expanded': String(!folded),
-      title: folded ? 'Déplier ce groupe' : 'Replier ce groupe',
-      onclick: () => { folded ? facet.folded.delete(fkey) : facet.folded.add(fkey); const y = grid.scrollTop; renderGrid(); grid.scrollTop = y; },
-      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
-      h('span', { class: 'gchev' }, icon('chevdown')),
-      h('span', { class: 'gt', title: g.label }, def.icon ? icon(def.icon) : null, h('span', {}, g.label)),
-      h('span', { class: 'gn' }, String(g.items.length)),
-      h('button', { class: 'gsel ghost' + (allSel ? ' on' : ''), title: 'Sélectionner les photos de ce groupe (Ctrl+clic : les ajouter à la sélection)',
-        onclick: (e) => { e.stopPropagation(); selectGroup(g.items, e.ctrlKey || e.metaKey); } },
-        icon(allSel ? 'check' : 'selectall'), h('span', {}, allSel ? 'Sélectionnées' : 'Sélectionner'))));
+    gridQueue.push(() => {
+      const ids = g.items.map(i => i.id);
+      const allSel = ids.every(id => state.selected.has(id));
+      return h('div', { class: 'ghead' + (folded ? ' folded' : '') + (g.none ? ' none' : ''), tabindex: 0, role: 'button', 'aria-expanded': String(!folded),
+        title: folded ? 'Déplier ce groupe' : 'Replier ce groupe',
+        onclick: () => { folded ? facet.folded.delete(fkey) : facet.folded.add(fkey); const y = grid.scrollTop; renderGrid(); grid.scrollTop = y; },
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+        h('span', { class: 'gchev' }, icon('chevdown')),
+        h('span', { class: 'gt', title: g.label }, def.icon ? icon(def.icon) : null, h('span', {}, g.label)),
+        h('span', { class: 'gn' }, String(g.items.length)),
+        h('button', { class: 'gsel ghost' + (allSel ? ' on' : ''), title: 'Sélectionner les photos de ce groupe (Ctrl+clic : les ajouter à la sélection)',
+          onclick: (e) => { e.stopPropagation(); selectGroup(g.items, e.ctrlKey || e.metaKey); } },
+          icon(allSel ? 'check' : 'selectall'), h('span', {}, allSel ? 'Sélectionnées' : 'Sélectionner')));
+    });
     if (!folded) for (const it of g.items) addCard(it);
   }
-  renderFacetbar();
+  finish();
 }
 
 // ---------------------------------------------------------------------------
@@ -1435,6 +1556,7 @@ function groupKeysOf(it) {
 }
 const groupSig = (it) => groupKeysOf(it).map(g => g.key).sort().join('\u0002');
 // [{ key, label, items, none }] in order; photos without a value last ("Sans …").
+const GROUP_ORDER = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
 function gridGroups(list) {
   const map = new Map(), none = [];
   for (const it of list) {
@@ -1446,7 +1568,8 @@ function gridGroups(list) {
     }
   }
   const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
-    : String(a.sort).localeCompare(String(b.sort), 'fr', { numeric: true, sensitivity: 'base' }));
+    : GROUP_ORDER.compare(String(a.sort), String(b.sort)));
+  if (state.sort === 'recent' && (facet.group === 'month' || facet.group === 'year')) out.reverse();
   if (none.length) out.push({ key: '\u0000none', label: GROUPS[facet.group].none || 'Autres', items: none, none: true });
   return out;
 }
@@ -1514,7 +1637,8 @@ function renderFacetbar() {
   queueFolderMap();
   const bar = $('#facetbar'); if (!bar) return;
   bar.textContent = '';
-  const on = facetActive() && state.items.length > 0;
+  // Phone mode: not over a list of albums, nor in a folder with no photo of its own
+  const on = facetActive() && state.items.length > 0 && !(state.phone && ((phone.view === 'albums' && phone.album == null) || !phoneScope().length));
   bar.classList.toggle('hidden', !on);
   updateFilterButton();
   if (!on) return;
@@ -1536,7 +1660,7 @@ function updateFilterButton() {
 let searchOpen = false;
 function updateFloatbar() {
   const bar = $('#fbar'); if (!bar) return;
-  bar.classList.toggle('hidden', !state.items.length);
+  bar.classList.toggle('hidden', !state.items.length || (state.phone && phone.view === 'albums' && phone.album == null));
   const open = searchOpen || !!state.filter;
   $('#fsearch').classList.toggle('hidden', !open);
   $('#btn-search').classList.toggle('on', !!state.filter);
@@ -1581,7 +1705,8 @@ function openGroups() {
         h('div', { class: 'flabel' }, 'Trier par'),
         h('div', { class: 'seg', id: 'sort-seg' },
           h('button', { class: state.sort === 'name' ? 'on' : '', onclick: () => setSort('name') }, 'Nom'),
-          h('button', { class: state.sort === 'date' ? 'on' : '', onclick: () => setSort('date') }, 'Date'))),
+          h('button', { class: state.sort === 'date' ? 'on' : '', onclick: () => setSort('date') }, 'Date'),
+          h('button', { class: state.sort === 'recent' ? 'on' : '', onclick: () => setSort('recent') }, 'Récentes'))),
       h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer')));
   };
   draw();
@@ -1591,6 +1716,7 @@ function openGroups() {
 async function onRecursiveChange(e) {
   const box = e.target;
   lsSet('pm.recursive', box.checked ? '1' : '0');
+  if (state.phone) { renderGrid(); return; }
   if (!state.root || state.shared) return;
   if (dirtyCount() && !confirm('Des modifications ne sont pas enregistrées et seront perdues. Relire le dossier quand même ?')) {
     box.checked = !box.checked; lsSet('pm.recursive', box.checked ? '1' : '0'); return;
@@ -1814,7 +1940,10 @@ function fillCard(card, it, plan) {
   card.textContent = '';
   card.classList.toggle('sel', state.selected.has(it.id));
   card.classList.toggle('dirty', isDirty(it));
-  const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' })
+  // Phone index: Android's thumbnail; if the app cannot give one, the page makes it from the file
+  const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', onerror: () => {
+    if (it.mid == null || !String(it.thumbUrl).startsWith('/fs/thumb')) return;
+    it.thumbUrl = null; it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); } })
     : h('div', { class: 'ph' }, it.thumbState === 3 ? (isVideo(it) ? 'Vidéo (aperçu indisponible)' : 'Aperçu indisponible') : '…');
   const newName = it.rename != null ? (plan || plannedNames()).get(it.id) : null;
   const tags = cur(it, 'tags') || [];
@@ -1883,6 +2012,7 @@ function syncSelection() {
   updateFloatbar();
   renderPanel();
   queueFolderMap();
+  hydrateSelection();
 }
 
 // ---------------------------------------------------------------------------
@@ -3573,7 +3703,12 @@ async function saveAll() {
     if (lost.length && !confirm(`${lost.length} photo(s) arrivent sans position : Android la retire des fichiers transmis au navigateur. `
       + 'Si l\'original avait une position, elle sera perdue en l\'enregistrant ici.\n\nEnregistrer quand même ?')) return;
   }
-  if (state.shared) return saveShared(items);
+  if (state.phone) {
+    // Index photos are read in full (ExifTool) before being written
+    state.saving = true; updateSaveButton();
+    try { await hydrate(items); } finally { state.saving = false; }
+  }
+  if (state.shared || state.phone) return saveShared(items);
   state.saving = true; updateSaveButton();
   const backup = $('#opt-backup').checked;
   const plan = plannedNames();
@@ -3765,7 +3900,7 @@ function appBack() {
   if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
-  return false;
+  return phoneBack();
 }
 function setMobileTab(edit) {
   document.body.classList.toggle('m-edit', !!edit);
@@ -3795,7 +3930,7 @@ function setView(v) {
   if (v === 'map' || wasMap) renderFolderMap();
   renderViewer(); renderPanel();
   if (v === 'grid') {
-    const card = state.anchor != null && $(`.card[data-id="${state.anchor}"]`);
+    const card = state.anchor != null && cardOf(state.anchor);
     if (card) card.scrollIntoView({ block: 'nearest' });
   }
 }
@@ -4577,7 +4712,7 @@ function gridStep(d) {
   i = i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, i + d));
   state.selected.clear(); state.selected.add(list[i].id); state.anchor = list[i].id; state.anchorPos = null;
   syncSelection();
-  const card = $(`.card[data-id="${list[i].id}"]`); if (card) card.scrollIntoView({ block: 'nearest' });
+  const card = cardOf(list[i].id); if (card) card.scrollIntoView({ block: 'nearest' });
 }
 function focusKeywords() {
   if (!state.selected.size) return toast('Sélectionnez d\'abord des photos.');
@@ -4603,6 +4738,354 @@ function onShortcut(e) {
   if (l === 'v') { openSimple(); return true; }
   if (state.view === 'grid' && (k === 'ArrowLeft' || k === 'ArrowRight') && state.selected.size <= 1) { gridStep(k === 'ArrowLeft' ? -1 : 1); return true; }
   if (state.view === 'grid' && k === 'Enter' && !(e.target && e.target.closest && e.target.closest('button, a'))) { setView('big'); return true; }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Phone index (Android app): every photo and video of the phone, from the app's index (android/…/PhotoIndex.kt)
+// ---------------------------------------------------------------------------
+// The app reads the phone's photos into an index (SQLite) with their metadata under ExifTool's names; parseMeta()
+// reads them here (meta.light: without what only ExifTool reads). The page asks for the rows changed since its last
+// sequence number (idxRows), at start and each time the app reports that the index changed. Views: Galerie (every
+// photo), Albums (one per folder), Dossiers (folder tree; folders can be checked, to see and search them together, or
+// excluded from the index). A photo is read again with ExifTool (hydrate) when selected, and always before saving.
+const apkIndex = () => !!(window.PhotosMetaApk && window.PhotosMetaApk.index);
+const idx = (op, args) => window.PhotosMetaApk.idx(op, args);
+const lsJson = (k, d) => { try { const v = JSON.parse(lsGet(k, 'null')); return v ?? d; } catch { return d; } };
+const phone = {
+  seq: 0, byMid: new Map(), pulling: false, again: false, lastPull: 0, status: null,
+  view: lsGet('pm.phone.view', 'gallery'), album: lsJson('pm.phone.album', null), path: lsGet('pm.phone.path', ''),
+  checked: new Set(lsJson('pm.phone.checked', [])), folders: null, excluded: [], foldersAt: 0,
+};
+const PHONE_VIEWS = { gallery: 'Galerie', albums: 'Albums', folders: 'Dossiers' };
+const folderLabel = (rel) => rel ? rel.split('/').pop() : 'Stockage interne';
+
+function phoneProps(r) {
+  const [mid, uri, rel, name, mime, size, mtime, taken, w, hh, dur, , raw] = r;
+  const meta = parseMeta(raw || {}); meta.light = true;
+  if (!meta.width && w) { meta.width = w; meta.height = hh || null; }
+  if (meta.video && !meta.duration && dur) meta.duration = dur / 1000;
+  const relp = String(rel || '').replace(/\/$/, '');
+  const ms = mtime * 1000;
+  return { mid, name, origName: name, ext: extOf(name).toLowerCase(), rel: relp, dirKey: relp || '.', file: null,
+    fileDate: localDt(taken || ms), fileHandle: window.PhotosMetaApk.mediaHandle({ uri, name, mime, mtime: ms, size }),
+    dirHandle: null, src: { media: uri, name }, meta, thumbUrl: `/fs/thumb?u=${encodeURIComponent(uri)}&v=${mtime}`, thumbState: 2 };
+}
+function phoneUpsert(r) {
+  const p = phoneProps(r);
+  const it = phone.byMid.get(p.mid);
+  if (!it) { const n = addItem(p); phone.byMid.set(p.mid, n); return n; }
+  // Changed on the phone (or just saved here): pending edits are kept
+  if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; it.bigSrc = null; }
+  Object.assign(it, p);
+  return it;
+}
+function phoneRemove(mids) {
+  const ids = new Set();
+  for (const mid of mids) {
+    const it = phone.byMid.get(mid); if (!it) continue;
+    phone.byMid.delete(mid); state.byId.delete(it.id); state.selected.delete(it.id); ids.add(it.id);
+  }
+  if (ids.size) state.items = state.items.filter(i => !ids.has(i.id));
+  return ids.size;
+}
+
+// Phone mode: the photos of the whole phone (index), in the last view used.
+async function phoneOpen(view) {
+  if (!apkIndex()) return;
+  if (!state.phone) {
+    if (dirtyCount() && !confirm('Des modifications ne sont pas enregistrées et seront perdues. Continuer ?')) return;
+    resetItems(null, false);
+    state.phone = true; document.body.classList.add('phone');
+    phone.seq = 0; phone.byMid.clear();
+    $('#folder-name').textContent = 'Téléphone';
+    if (lsGet('pm.sort', '') === '') { state.sort = 'recent'; lsSet('pm.sort', 'recent'); }
+    if (lsGet('pm.group', null) == null) { facet.group = 'month'; lsSet('pm.group', 'month'); }
+  }
+  if (view) phoneSetView(view);
+  renderPhonebar(); renderGrid(); renderPanel(); updateSaveButton();
+  setStatus('Lecture de l\'index…');
+  phone.status = await idx('idxStatus').catch(() => null);
+  renderPhonebar();
+  await phonePull();
+  setStatus(phoneCount());
+  if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
+}
+function phoneSetView(v) {
+  phone.view = v; lsSet('pm.phone.view', v);
+  if (v !== 'albums') { phone.album = null; lsSet('pm.phone.album', 'null'); }
+}
+function phoneGo(change) {
+  Object.assign(phone, change);
+  lsSet('pm.phone.view', phone.view); lsSet('pm.phone.album', JSON.stringify(phone.album)); lsSet('pm.phone.path', phone.path);
+  state.selected.clear();
+  const grid = $('#grid');
+  renderPhonebar(); renderGrid(); grid.scrollTop = 0; renderPanel();
+}
+const phoneCount = () => countText() + (phone.status && phone.status.running ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
+
+// Rows changed since phone.seq (all of them the first time), by pages.
+async function phonePull() {
+  if (!state.phone) return;
+  if (phone.pulling) { phone.again = true; return; }
+  phone.pulling = true; phone.lastPull = Date.now();
+  const gen = loadGen;
+  try {
+    do {
+      phone.again = false;
+      const fresh = []; let removed = 0, more = true;
+      while (more) {
+        const r = await idx('idxRows', { after: phone.seq, limit: 2000 });
+        if (gen !== loadGen || !state.phone) return;
+        for (const row of r.rows) fresh.push(phoneUpsert(row));
+        removed += phoneRemove(r.gone || []);
+        phone.seq = Math.max(phone.seq, r.seq); more = r.more;
+        if (more) setStatus(`Lecture de l'index… ${plural(state.items.length, 'photo')}`);
+      }
+      if (fresh.length || removed) phoneUpdated(fresh);
+    } while (phone.again);
+  } catch (e) { toast('Index du téléphone illisible : ' + e.message, 'error'); }
+  finally { phone.pulling = false; }
+}
+function phoneUpdated(fresh) {
+  const tags = new Set(), authors = new Set();
+  for (const it of fresh) { it.meta.tags.forEach(t => tags.add(t)); it.meta.author.forEach(a => authors.add(a)); }
+  for (const t of tags) if (!ruleFor(t)) addKnownTag(t, false);
+  for (const a of authors) addKnownAuthor(a, false);
+  const grid = $('#grid'), y = grid.scrollTop;
+  renderGrid(); grid.scrollTop = y;
+  if (fresh.some(it => state.selected.has(it.id))) renderPanel();
+  updateSaveButton(); setStatus(phoneCount());
+  if (phone.view === 'folders') refreshFolders();
+}
+
+// Events of the app's index: progress, end of a sync (then the page asks for the changes).
+function onIndexEvent(m) {
+  const perm = phone.status && phone.status.perm;
+  phone.status = { ...(phone.status || {}), ...m };
+  if (!state.phone) return;
+  renderPhonebar();
+  if ('perm' in m && m.perm !== perm) renderGrid();
+  if (!m.running || Date.now() - phone.lastPull > 5000) phonePull();
+  else setStatus(phoneCount());
+}
+
+// The photos of the current view (before search, filters and sorting).
+function phoneScope() {
+  const sub = $('#opt-recursive').checked;
+  const inDir = (rel, d) => d === '' ? (sub || rel === '') : (rel === d || (sub && rel.startsWith(d + '/')));
+  switch (phone.view) {
+    case 'albums': return phone.album == null ? [] : state.items.filter(it => inDir(it.rel, phone.album));
+    case 'folders': return state.items.filter(it => inDir(it.rel, phone.path));
+    case 'checked': {
+      const dirs = [...phone.checked];
+      return state.items.filter(it => dirs.some(d => it.rel === d || d === '' || it.rel.startsWith(d + '/')));
+    }
+    default: return state.items;
+  }
+}
+
+// Bar above the photos: Galerie / Albums / Dossiers, state of the index, settings.
+function renderPhonebar() {
+  const bar = $('#phonebar'); if (!bar) return;
+  bar.classList.toggle('hidden', !apkIndex());
+  if (!apkIndex()) return;
+  const cur = state.phone ? (phone.view === 'checked' ? 'folders' : phone.view) : '';
+  const st = phone.status;
+  const info = !st ? '' : !st.perm ? 'Accès aux photos refusé' : st.running ? `Lecture ${st.done} / ${st.total}` : '';
+  bar.replaceChildren(...[
+    h('div', { class: 'seg' }, ...Object.entries(PHONE_VIEWS).map(([k, label]) => h('button', { class: cur === k ? 'on' : '',
+      onclick: () => { if (!state.phone) phoneOpen(k); else phoneGo({ view: k, album: null }); } }, label))),
+    info ? h('span', { class: 'pstat' + (st.running ? ' busy' : '') }, info) : null,
+    h('button', { class: 'icon', title: 'Index du téléphone', onclick: openPhoneSettings }, icon('more'))].filter(Boolean));
+}
+
+// Top of the grid in phone mode: title of an album or of checked folders, folder path and sub-folders,
+// album tiles. Returns true when nothing else is drawn (list of albums).
+function phoneGridTop(grid) {
+  if (phone.view === 'albums' && phone.album == null) { grid.append(albumTiles()); return true; }
+  if (phone.view === 'albums') grid.append(phoneTitle(folderLabel(phone.album), () => phoneGo({ album: null }), 'Albums'));
+  if (phone.view === 'checked') grid.append(phoneTitle(`Dossiers cochés (${phone.checked.size})`, () => phoneGo({ view: 'folders' }), 'Dossiers'));
+  if (phone.view === 'folders') grid.append(folderBlock());
+  return false;
+}
+function phoneTitle(label, back, backLabel) {
+  return h('div', { class: 'ptitle' }, h('button', { class: 'ghost', title: 'Retour', onclick: back }, icon('back'), h('span', {}, backLabel)),
+    h('span', { class: 't' }, label), h('span', { class: 'gn' }, String(phoneScope().length)));
+}
+function phoneEmpty() {
+  const st = phone.status;
+  if (st && !st.perm) return h('div', { class: 'empty' }, icon('photos', 'hero'), h('div', { class: 'big' }, 'Accès aux photos refusé'),
+    h('button', { onclick: () => idx('askPerm').catch(() => {}) }, 'Autoriser'),
+    h('button', { class: 'ghost', onclick: () => idx('appSettings').catch(() => {}) }, 'Réglages de l\'application'));
+  return h('div', { class: 'empty' }, icon('photos', 'hero'),
+    h('div', { class: 'big' }, st && st.running ? 'Lecture des photos du téléphone…' : 'Aucune photo'));
+}
+function phoneEmptyFolder() {
+  return subFolders(phone.path).length ? document.createTextNode('') : h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Aucune photo'));
+}
+// Nothing to say when a folder has only sub-folders.
+const phoneQuietEmpty = () => phone.view === 'folders' && !state.filter && !facetFiltering();
+
+// Albums: one per folder holding photos, the most recent first, with the latest photo as cover.
+function albumTiles() {
+  const by = new Map();
+  for (const it of state.items) {
+    let a = by.get(it.rel);
+    if (!a) by.set(it.rel, a = { rel: it.rel, n: 0, cover: it, last: '' });
+    a.n++;
+    const d = dateKey(it);
+    if (d > a.last) { a.last = d; a.cover = it; }
+  }
+  const list = [...by.values()].sort((a, b) => b.last.localeCompare(a.last));
+  const box = h('div', { class: 'albums' });
+  if (!list.length) box.append(phoneEmpty());
+  for (const a of list) box.append(h('button', { class: 'album', title: a.rel || folderLabel(''), onclick: () => phoneGo({ album: a.rel }) },
+    h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
+    h('div', { class: 'an' }, folderLabel(a.rel)), h('div', { class: 'ac' }, String(a.n))));
+  return box;
+}
+
+// Dossiers: path of the folder, its sub-folders (check box: see and search them together; menu: exclude from
+// the index), then its photos below (with those of its sub-folders when "Sous-dossiers" is on).
+async function refreshFolders(force) {
+  if (!force && phone.folders && Date.now() - phone.foldersAt < 30000) return;
+  try {
+    const r = await idx('idxFolders');
+    phone.folders = new Map((r.folders || []).map(([rel, n]) => [String(rel).replace(/\/$/, ''), n]));
+    phone.excluded = (r.excluded || []).map(e => String(e).replace(/\/$/, ''));
+    phone.foldersAt = Date.now();
+  } catch (e) { phone.folders = phone.folders || new Map(); }
+  if (state.phone && phone.view === 'folders') { const blk = $('#grid .pfolders'); if (blk) blk.replaceWith(folderBlock()); }
+}
+function subFolders(path) {
+  const kids = new Map();
+  const pre = path ? path + '/' : '';
+  for (const [rel, n] of phone.folders || []) {
+    if (path && !rel.startsWith(pre)) continue;
+    if (!rel || rel === path) continue;
+    const name = rel.slice(pre.length).split('/')[0];
+    const full = pre + name;
+    const k = kids.get(full) || { rel: full, name, n: 0 };
+    k.n += n; kids.set(full, k);
+  }
+  return [...kids.values()].sort((a, b) => NAME_ORDER.compare(a.name, b.name));
+}
+const isExcluded = (rel) => phone.excluded.some(e => rel === e || rel.startsWith(e + '/'));
+function folderBlock() {
+  if (!phone.folders) refreshFolders(true);
+  const path = phone.path;
+  const parts = path ? path.split('/') : [];
+  const crumbs = h('div', { class: 'crumbs' }, h('button', { class: 'ghost' + (path ? '' : ' on'), onclick: () => phoneGo({ path: '' }) }, icon('folder'), 'Téléphone'),
+    ...parts.map((p, i) => [icon('chevron'), h('button', { class: 'ghost' + (i === parts.length - 1 ? ' on' : ''), onclick: () => phoneGo({ path: parts.slice(0, i + 1).join('/') }) }, p)]).flat());
+  const rows = h('div', { class: 'frows' });
+  for (const f of subFolders(path)) {
+    const ex = isExcluded(f.rel), on = phone.checked.has(f.rel);
+    rows.append(h('div', { class: 'frow2' + (ex ? ' excl' : '') },
+      h('label', { class: 'fchk', title: 'Cocher ce dossier' }, h('input', { type: 'checkbox', checked: on, disabled: ex, onchange: (e) => {
+        if (e.target.checked) phone.checked.add(f.rel); else phone.checked.delete(f.rel);
+        lsSet('pm.phone.checked', JSON.stringify([...phone.checked])); renderCheckedBar(); } })),
+      h('button', { class: 'fname ghost', onclick: () => phoneGo({ path: f.rel }) }, icon('folder'), h('span', { class: 't' }, f.name),
+        ex ? h('span', { class: 'xchip' }, 'exclu') : null, h('span', { class: 'gn' }, String(f.n))),
+      h('button', { class: 'icon', title: 'Options du dossier', onclick: () => folderMenu(f.rel, ex) }, icon('more'))));
+  }
+  const blk = h('div', { class: 'pfolders' }, crumbs, rows, h('div', { class: 'checkedbar hidden' }));
+  if (path && isExcluded(path)) blk.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Dossier exclu de l\'index'),
+    h('button', { onclick: () => setExcluded(phone.excluded.find(e => path === e || path.startsWith(e + '/')), false) }, 'Inclure')));
+  setTimeout(renderCheckedBar, 0);
+  return blk;
+}
+function renderCheckedBar() {
+  const bar = $('#grid .checkedbar'); if (!bar) return;
+  const n = phone.checked.size;
+  bar.classList.toggle('hidden', !n);
+  bar.replaceChildren(h('span', { class: 't' }, `${plural(n, 'dossier')} coché${n > 1 ? 's' : ''}`),
+    h('button', { onclick: () => phoneGo({ view: 'checked' }) }, icon('eye'), 'Afficher'),
+    h('button', { class: 'ghost', onclick: () => { phone.checked.clear(); lsSet('pm.phone.checked', '[]'); phoneGo({}); } }, 'Décocher'));
+}
+function folderMenu(rel, ex) {
+  actionSheet(folderLabel(rel), rel, [
+    ex ? { label: 'Inclure dans l\'index', icon: 'plus', run: () => setExcluded(phone.excluded.find(e => rel === e || rel.startsWith(e + '/')) || rel, false) }
+      : { label: 'Exclure de l\'index', icon: 'close', run: () => setExcluded(rel, true) },
+  ]);
+}
+async function setExcluded(rel, on) {
+  try { await idx('idxExclude', { rel, on }); } catch (e) { toast(e.message, 'error'); return; }
+  if (on) { phone.checked.delete(rel); lsSet('pm.phone.checked', JSON.stringify([...phone.checked])); }
+  await refreshFolders(true);
+  phoneGo({});
+  phonePull();
+}
+
+// Settings of the index: state, nightly update, excluded folders, read everything again.
+async function openPhoneSettings() {
+  const d = openSheet({ id: 'phonedlg' });
+  const draw = async () => {
+    const st = phone.status = await idx('idxStatus').catch(() => phone.status) || {};
+    await refreshFolders(true);
+    const when = st.last ? new Date(st.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+    d.replaceChildren(sheetHead('Index du téléphone', st.running ? `Lecture ${st.done} / ${st.total}` : `${plural(st.count || 0, 'fichier')} · ${when}`),
+      h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Mise à jour la nuit', h('small', {}, 'téléphone en charge')),
+        h('input', { type: 'checkbox', checked: !!st.bg, onchange: (e) => idx('idxBackground', { on: e.target.checked }).catch(err => toast(err.message, 'error')) }))),
+      h('div', { class: 'sheetsec' }, h('div', { class: 'flabel' }, 'Dossiers exclus'),
+        phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
+          h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure'))))
+          : h('div', { class: 'note' }, 'Aucun')),
+      h('div', { class: 'sheetacts' },
+        h('button', { class: 'sheetbtn', onclick: () => { idx('idxSync').catch(() => {}); d.close(); } }, icon('sync'), 'Mettre à jour'),
+        h('button', { class: 'sheetbtn', onclick: () => {
+          if (!confirm('Relire toutes les photos du téléphone ?')) return;
+          idx('idxReset').catch(e => toast(e.message, 'error')); d.close(); } }, icon('undo'), 'Tout relire')),
+      h('button', { class: 'sheetbtn cancel', onclick: () => d.close() }, 'Fermer'));
+  };
+  d.showModal();
+  draw();
+}
+
+// Full metadata (ExifTool) of index photos, read when they are selected and before they are saved.
+async function hydrate(items, { quiet = false } = {}) {
+  const todo = items.filter(it => it.meta && it.meta.light && !it.hydrating);
+  if (!todo.length) return;
+  for (const it of todo) it.hydrating = true;
+  try {
+    await etReady;
+    for (let i = 0; i < todo.length;) {
+      const chunk = []; let bytes = 0;
+      while (i < todo.length && chunk.length < 24 && bytes < 64 * 1048576) {
+        const it = todo[i++];
+        try { chunk.push({ key: it.id, ext: it.ext, file: await fileOf(it) }); bytes += it.fileHandle._e.size || 0; } catch (e) { it.hydrating = false; }
+      }
+      if (!quiet && todo.length > 24) setStatus(`Lecture des métadonnées ${i} / ${todo.length}…`);
+      const res = await etCall({ type: 'read', files: chunk });
+      for (const r of res) {
+        const it = state.byId.get(r.key); if (!it || !r.meta) continue;
+        it.meta = parseMeta(r.meta); it.hydrating = false;
+        updateCard(it);
+      }
+      if (chunk.some(c => state.selected.has(c.key))) renderPanel();
+    }
+  } catch (e) { if (!quiet) toast('Erreur de lecture : ' + e.message, 'error'); }
+  finally { for (const it of todo) it.hydrating = false; if (!quiet && todo.length > 24) setStatus(phoneCount()); }
+}
+let hydrateTimer = null;
+function hydrateSelection() {
+  if (!state.phone) return;
+  clearTimeout(hydrateTimer);
+  hydrateTimer = setTimeout(() => { const s = sel(); if (s.length <= 400) hydrate(s, { quiet: true }); }, 250);
+}
+// After saving: the app reads the saved files again, the page takes the new rows.
+async function phoneAfterSave(items) {
+  const uris = items.map(it => it.src && it.src.media).filter(Boolean);
+  if (!uris.length) return;
+  try { await idx('idxReindex', { uris }); } catch (e) { console.warn('reindex', e); }
+  phonePull();
+}
+// Phone's Back key in phone mode: up one folder, out of an album or of the checked folders.
+function phoneBack() {
+  if (!state.phone) return false;
+  if (phone.view === 'albums' && phone.album != null) { phoneGo({ album: null }); return true; }
+  if (phone.view === 'checked') { phoneGo({ view: 'folders' }); return true; }
+  if (phone.view === 'folders' && phone.path) { phoneGo({ path: phone.path.split('/').slice(0, -1).join('/') }); return true; }
   return false;
 }
 
@@ -4645,7 +5128,7 @@ function boot() {
   new ResizeObserver(() => document.documentElement.style.setProperty('--bar-real', $('#mtabs').getBoundingClientRect().height + 'px')).observe($('#mtabs'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
   mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
-  state.sort = lsGet('pm.sort', 'name') === 'date' ? 'date' : 'name';
+  state.sort = ['date', 'recent'].includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   $('#filter').onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSearchOpen(false); } };
   $('#btn-search').onclick = () => setSearchOpen(true);
@@ -4684,6 +5167,13 @@ function boot() {
   lib(); setupSync();
   renderGrid(); renderPanel(); updateSaveButton();
   receiveShare();
+  setTimeout(pruneMetaCache, 8000);
+  // Android app: the photos of the whole phone (index) when nothing else was opened
+  const apk = window.PhotosMetaApk;
+  if (apk && apk.ready) {
+    apk.onIndex = onIndexEvent;
+    apk.ready.then(() => { renderPhonebar(); if (apkIndex() && !state.items.length && !state.shared) phoneOpen(); });
+  }
   // Start the engines early so the first folder opens faster.
   setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
 }
@@ -5418,4 +5908,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { restartEt, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { restartEt, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
