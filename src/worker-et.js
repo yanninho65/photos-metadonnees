@@ -27,7 +27,10 @@ async function ensure(gz, libGz) {
   if (!ready) {
     ready = (async () => {
       const [wasm, lib] = await Promise.all([gunzip(gz), gunzip(libGz)]);
-      await init(async () => new Response(wasm.slice(0), { headers: { 'Content-Type': 'application/wasm' } }), new Uint8Array(lib));
+      // A phone's browser gives a worker less memory: recreate the interpreter sooner there.
+      const phone = /Android|iPhone|iPad|Mobile/i.test(self.navigator && self.navigator.userAgent || '');
+      await init(async () => new Response(wasm.slice(0), { headers: { 'Content-Type': 'application/wasm' } }), new Uint8Array(lib),
+        (phone ? 384 : 768) * 1024 * 1024);
     })();
   }
   return ready;

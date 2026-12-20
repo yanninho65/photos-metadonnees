@@ -189,3 +189,18 @@ console.log('ok  geolocation');
   assert.ok(grown >= 0 && grown < 40 && mb < 160, `WebAssembly memory ${mb.toFixed(0)} MB (${grown.toFixed(0)} MB more) after 40 runs`);
   console.log(`ok  memory over 40 runs (${mb.toFixed(0)} MB, +${grown.toFixed(0)} MB)`);
 }
+
+// A WebAssembly trap ("memory access out of bounds", as on a phone short of memory) breaks the interpreter:
+// run() recreates it and tries once more, so the next files still save.
+{
+  const core = await import('../src/etcore.mjs');
+  const jpeg = b64(JPEG_B64);
+  core.breakForTest();
+  const r = await run(['-m', '-XMP-dc:Title=Après panne', '-o', '/out_trap.jpg', '/trap.jpg'], [{ path: '/trap.jpg', data: jpeg }], ['/out_trap.jpg']);
+  assert.ok(r.outputs['/out_trap.jpg'] && r.outputs['/out_trap.jpg'].byteLength, 'no output after a trap');
+  assert.equal(core.trapRecoveries, 1);
+  const rr = await run(['-json', '-XMP-dc:Title', '/c.jpg'], [{ path: '/c.jpg', data: new Uint8Array(r.outputs['/out_trap.jpg']) }]);
+  assert.equal(JSON.parse(rr.stdout)[0].Title, 'Après panne');
+  assert.ok(core.isTrap(new WebAssembly.RuntimeError('memory access out of bounds')) && !core.isTrap(new Error('File not found')));
+  console.log('trap: interpreter recreated, file written');
+}

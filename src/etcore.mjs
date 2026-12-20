@@ -8,11 +8,18 @@ const dec = new TextDecoder();
 // Safety net: the interpreter is recreated (fresh WebAssembly memory) once its memory passes this size.
 // WebAssembly pointers above 2 GB reach JavaScript as negative numbers, which breaks every run
 // ("offset is out of bounds"); recreating it well before that keeps a long session working.
-const MEM_RECYCLE = 768 * 1024 * 1024;
+let memRecycle = 768 * 1024 * 1024;
+// A WebAssembly trap ("memory access out of bounds", "unreachable"…) leaves the interpreter unusable: every
+// later run fails the same way. The interpreter is then recreated and the run tried once more.
+const TRAP = /memory access out of bounds|out of bounds|unreachable|RuntimeError|call stack|null function|table index/i;
+export const isTrap = (e) => (typeof WebAssembly !== 'undefined' && WebAssembly.RuntimeError && e instanceof WebAssembly.RuntimeError)
+  || (e instanceof RangeError && /out of bounds/i.test(e.message)) || TRAP.test(String(e && (e.message || e)));
 
 // lib: the unpacked .cache/exiftool_lib.gz (see scripts/fetch-exiftool.mjs). Its files go under
 // /lib, which the exiftool script puts first in @INC, ahead of the older copy inside zeroperl.wasm.
-export async function init(fetchFn, lib) {
+// memLimit: recycle size (a phone gets a lower one: its browser gives a worker less memory).
+export async function init(fetchFn, lib, memLimit) {
+  if (memLimit) memRecycle = memLimit;
   if (perl) return;
   fs = new MemoryFileSystem({ '/': '' });
   fs.addFile('/exiftool', EXIFTOOL);
@@ -29,13 +36,20 @@ export async function init(fetchFn, lib) {
   perl = await ZeroPerl.create(perlOpts);
 }
 
-async function recycleIfLarge() {
-  const mem = perl.exports && perl.exports.memory;
-  if (!mem || mem.buffer.byteLength < MEM_RECYCLE) return;
+async function recreate() {
   try { perl.dispose(); } catch {}
   perl = null;
   perl = await ZeroPerl.create(perlOpts);
 }
+async function recycleIfLarge() {
+  const mem = perl && perl.exports && perl.exports.memory;
+  if (perl && (!mem || mem.buffer.byteLength < memRecycle)) return;
+  await recreate();
+}
+// Number of interpreters recreated after a trap (tests).
+export let trapRecoveries = 0;
+// Tests: the next run of the current interpreter traps, as on a phone short of memory.
+export function breakForTest() { perl.runFile = async () => { throw new WebAssembly.RuntimeError('memory access out of bounds'); }; }
 
 // Size of the interpreter's WebAssembly memory (tests).
 export function memoryBytes() { return perl && perl.exports && perl.exports.memory ? perl.exports.memory.buffer.byteLength : 0; }
@@ -50,6 +64,16 @@ export function unpackLib(bytes) {
 
 // files: [{path, data(Blob|Uint8Array)}]; outputs: paths to collect after the run
 export async function run(args, files = [], outputs = []) {
+  try { return await runOnce(args, files, outputs); }
+  catch (e) {
+    if (!isTrap(e)) throw e;
+    trapRecoveries++;
+    await recreate();
+    return runOnce(args, files, outputs);
+  }
+}
+
+async function runOnce(args, files, outputs) {
   out.length = 0; err.length = 0;
   await recycleIfLarge();
   await perl.reset();

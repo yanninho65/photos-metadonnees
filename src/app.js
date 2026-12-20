@@ -47,13 +47,36 @@ function b64ToBytes(b64) {
 
 function startEngines() {
   if (etReady) return etReady;
-  et = new WorkerClient(makeWorker('worker-et'));
   heif = new WorkerClient(makeWorker('worker-heif'));
+  return startEt();
+}
+function startEt() {
+  et = new WorkerClient(makeWorker('worker-et'));
   const gz = b64ToBytes(document.getElementById('wasm-perl').textContent);
   const lib = b64ToBytes(document.getElementById('exiftool-lib').textContent);
   etReady = et.call({ type: 'init', gz, lib }, [gz.buffer, lib.buffer]);
   return etReady;
 }
+// The ExifTool engine out of memory (WebAssembly trap) after the worker's own retry: a new worker, with all its memory free.
+const ENGINE_BROKEN = /memory access out of bounds|out of bounds|unreachable|RuntimeError|Erreur du module|trop volumineux pour la mémoire/i;
+async function restartEt() {
+  const old = et;
+  try { old.w.terminate(); } catch {}
+  for (const p of old.pending.values()) p.reject(new Error('moteur ExifTool redémarré'));
+  old.pending.clear();
+  rawCache.clear();
+  await startEt();
+}
+// An ExifTool call (read, write); a broken engine is restarted and the call tried once more.
+async function etCall(msg) {
+  try { return await et.call(msg); }
+  catch (e) {
+    if (!ENGINE_BROKEN.test(e && e.message || '')) throw e;
+    await restartEt();
+    return et.call(msg);
+  }
+}
+const etWrite = (msg) => etCall({ type: 'write', ...msg });
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -843,7 +866,7 @@ async function saveShared(items) {
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
       let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       let data = file;
-      if (metaArgs.length) data = (await et.call({ type: 'write', file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+      if (metaArgs.length) data = (await etWrite({ file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
       const out = new File([data], target, { type: file.type, lastModified: Date.now() });
       if (dest === 'download') download(out, target);
       else {
@@ -872,7 +895,7 @@ async function saveInPlace(it, plan, backup) {
   if (backup) await apk.backupMedia(media, BACKUP_DIR);
   let data = null;
   if (metaArgs.length) {
-    data = (await et.call({ type: 'write', file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+    data = (await etWrite({ file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
     await apk.writeMedia(media, new Blob([data]));
   }
   if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
@@ -905,7 +928,7 @@ async function readAllMeta(items, { propose = true } = {}) {
     }
     setStatus(`Lecture des métadonnées ${i} / ${items.length}…`);
     let res = [];
-    try { res = await et.call({ type: 'read', files }); }
+    try { res = await etCall({ type: 'read', files }); }
     catch (e) { toast('Erreur de lecture : ' + e.message, 'error'); }
     for (const r of res) {
       const it = state.byId.get(r.key); if (!it) continue;
@@ -3461,7 +3484,7 @@ async function saveAll() {
 
       let data = null;
       if (metaArgs.length) {
-        const res = await et.call({ type: 'write', file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false });
+        const res = await etWrite({ file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false });
         data = res.buf;
       }
 
@@ -5229,4 +5252,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { openRaw, openSimple, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { restartEt, openRaw, openSimple, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
