@@ -3,6 +3,7 @@
    File System Access API. */
 'use strict';
 import { libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
+import { rawTabs } from './raw.js';
 
 // ---------------------------------------------------------------------------
 // Workers
@@ -972,6 +973,7 @@ async function bitmapToUrl(bmp, orientation = 1) {
 // Icons (24×24 line drawings, stroke = currentColor) and theme
 // ---------------------------------------------------------------------------
 const ICONS = {
+  raw: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
   photos: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.8"/><path d="M21 15.5l-4.5-4.5L6 21"/>',
   edit: '<path d="M4 20h4.5L19.3 9.2a2.1 2.1 0 0 0 0-3l-1.5-1.5a2.1 2.1 0 0 0-3 0L4 15.5z"/><path d="M13.5 6l4.5 4.5"/>',
@@ -1695,6 +1697,7 @@ function sectionTools() {
   const items = sel();
   return h('div', { class: 'secttools' },
     items.length === 1 ? h('button', { class: 'text', 'data-k': 'copy', onclick: () => copyMeta(items[0]), title: 'Copier les métadonnées de cette photo pour les coller sur d\'autres (Ctrl+Maj+C)' }, icon('copy'), 'Copier') : null,
+    items.length === 1 ? h('button', { class: 'text', 'data-k': 'raw', onclick: () => openRaw(items[0]), title: 'Afficher toutes les métadonnées du fichier, onglet par onglet (EXIF, IPTC, XMP…), sans les modifier (I)' }, icon('raw'), 'Brut') : null,
     clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Coller les métadonnées de ${clip.from} (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
     h('span', { class: 'grow' }),
     h('button', { class: 'text', 'data-k': 'fold', onclick: () => all(false), title: 'Replier toutes les sections pour atteindre vite celle du bas' }, icon('chevron'), 'Tout replier'),
@@ -3297,7 +3300,8 @@ function renderViewer() {
   v.append(h('div', { class: 'vbar' },
     h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, icon('grid'), 'Vignettes'),
     h('span', { class: 'vname', title: it ? it.name : '' }, it ? it.name : ''),
-    h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : '')));
+    h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : ''),
+    it ? h('button', { class: 'ghost', 'data-k': 'raw', onclick: () => openRaw(it), title: 'Toutes les métadonnées du fichier, onglet par onglet (I)' }, icon('raw'), h('span', { class: 'rawlbl' }, 'Métadonnées brutes')) : null));
   const stage = h('div', { class: 'stage' });
   v.append(stage);
   if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); return; }
@@ -3761,13 +3765,158 @@ function exportCsv() {
 }
 
 // ---------------------------------------------------------------------------
+// Raw metadata: every tag of the file, as ExifTool lists it (read only)
+// ---------------------------------------------------------------------------
+const rawCache = new Map(); // `${id}|${size}|${lastModified}` → promise of { rows, warnings }
+const rawUi = { dlg: null, it: null, data: null, err: null, tab: lsGet('pm.rawTab', 'EXIF'), q: '', num: false };
+const RAW_ALL = '*';
+function rawOf(it) {
+  return (async () => {
+    const f = await fileOf(it);
+    const key = `${it.id}|${f.size}|${f.lastModified}`;
+    if (!rawCache.has(key)) {
+      const p = (async () => { await startEngines(); return et.call({ type: 'readRaw', file: f, ext: it.ext, name: it.name, modified: f.lastModified }); })();
+      p.catch(() => rawCache.delete(key));
+      rawCache.set(key, p);
+    }
+    return rawCache.get(key);
+  })();
+}
+function rawTarget() {
+  if (state.view === 'big') return viewerItem();
+  const items = sel();
+  return items.length === 1 ? items[0] : null;
+}
+function openRaw(it) {
+  it = it || rawTarget();
+  if (!it) return toast('Sélectionnez une seule photo.');
+  if (!rawUi.dlg) {
+    const d = h('dialog', { class: 'sheet raw', id: 'rawdlg' });
+    d.addEventListener('close', () => { d.remove(); rawUi.dlg = null; rawUi.it = null; });
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    d.addEventListener('keydown', (e) => {
+      const typing = /^(input|textarea|select)$/i.test(e.target.tagName || '');
+      if (!typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); rawStep(e.key === 'ArrowLeft' ? -1 : 1); }
+    });
+    document.body.append(d); rawUi.dlg = d; d.showModal();
+  }
+  loadRaw(it);
+}
+function loadRaw(it) {
+  rawUi.it = it; rawUi.data = null; rawUi.err = null;
+  renderRaw();
+  rawOf(it).then(r => { if (rawUi.it === it) { rawUi.data = r; renderRaw(); } })
+    .catch(e => { if (rawUi.it === it) { rawUi.err = e.message || String(e); renderRaw(); } });
+}
+// Previous / next photo, as the arrows of the large view or of the grid would do (the selection follows).
+function rawList() {
+  if (state.view === 'big' && state.selected.size > 1) return visibleItems().filter(x => state.selected.has(x.id));
+  return visibleItems();
+}
+function rawStep(d) {
+  const list = rawList(), i = list.indexOf(rawUi.it) + d;
+  if (!list[i]) return;
+  if (state.view === 'big') viewerStep(d); else gridStep(d);
+  loadRaw(list[i]);
+}
+function rawRowsShown() {
+  const rows = rawUi.data ? rawUi.data.rows : [];
+  const q = rawUi.q.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter(r => [r.tag, r.desc, r.val, r.num, r.g1].some(x => x && x.toLowerCase().includes(q)));
+}
+function rawTabsOf(rows) {
+  const tabs = rawTabs(rows);
+  if (!rawUi.data) return tabs;
+  // Keep every tab of the file visible while searching, with 0 matches.
+  const all = rawTabs(rawUi.data.rows).map(t => t.g0);
+  const by = new Map(tabs.map(t => [t.g0, t]));
+  return all.map(g0 => by.get(g0) || { g0, rows: [] });
+}
+function rawMark(text) {
+  const q = rawUi.q.trim();
+  if (!q || !text) return text;
+  const lo = text.toLowerCase(), ql = q.toLowerCase(), out = [];
+  let at = 0, i;
+  while ((i = lo.indexOf(ql, at)) >= 0) { out.push(text.slice(at, i), h('mark', {}, text.slice(i, i + q.length))); at = i + q.length; }
+  out.push(text.slice(at));
+  return out;
+}
+function rawText(rows) {
+  return rows.map(r => `[${r.g0}${r.g1 !== r.g0 ? ':' + r.g1 : ''}] ${r.tag} : ${rawUi.num && r.num ? r.num : r.val}`).join('\n');
+}
+function renderRaw() {
+  const d = rawUi.dlg; if (!d) return;
+  const it = rawUi.it;
+  const list = rawList(), idx = list.indexOf(it);
+  d.textContent = '';
+  d.append(h('div', { class: 'rawhead' },
+    h('div', { class: 'sheethead grow' }, 'Métadonnées brutes', h('small', { class: 'rawname' }, it ? it.name : '')),
+    h('button', { class: 'more', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => rawStep(-1) }, '‹'),
+    h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => rawStep(1) }, '›'),
+    h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))));
+  if (it && isDirty(it)) d.append(h('div', { class: 'warn rawnote' }, 'Valeurs actuellement dans le fichier : les modifications en attente n\'y seront écrites qu\'avec « Enregistrer ».'));
+  const search = h('input', { type: 'search', class: 'grow', value: rawUi.q, placeholder: 'Chercher un nom de donnée ou une valeur (ex. date, animal)…', 'aria-label': 'Chercher dans les métadonnées' });
+  search.addEventListener('input', () => {
+    const was = rawUi.q.trim();
+    rawUi.q = search.value;
+    if (!was && rawUi.q.trim()) rawUi.tab = RAW_ALL; // a search looks in every tab at once
+    renderRawBody();
+  });
+  const num = h('input', { type: 'checkbox', checked: rawUi.num, onchange: (e) => { rawUi.num = e.target.checked; renderRawBody(); } });
+  d.append(h('div', { class: 'rawtools' }, search,
+    h('label', { class: 'rawnum', title: 'Valeurs numériques, sans conversion (comme exiftool -n)' }, num, 'Valeurs numériques'),
+    h('button', { class: 'ghost small', title: 'Copier les lignes affichées', onclick: () => { const rows = rawVisible(); if (rows.length) copyText(rawText(rows), 'Texte'); } }, icon('copy'), 'Copier')));
+  d.append(h('div', { class: 'rawtabs', role: 'tablist' }), h('div', { class: 'rawlist' }));
+  renderRawBody();
+}
+function rawVisible() {
+  const rows = rawRowsShown();
+  return rawUi.tab === RAW_ALL ? rawTabs(rows).flatMap(t => t.rows) : rows.filter(r => r.g0 === rawUi.tab);
+}
+function renderRawBody() {
+  const d = rawUi.dlg; if (!d) return;
+  const tabsEl = $('.rawtabs', d), listEl = $('.rawlist', d);
+  tabsEl.textContent = ''; listEl.textContent = ''; listEl.scrollTop = 0;
+  if (rawUi.err) { listEl.append(h('div', { class: 'rawempty' }, 'Lecture impossible : ' + rawUi.err)); return; }
+  if (!rawUi.data) { listEl.append(h('div', { class: 'rawempty' }, 'Lecture des métadonnées…')); return; }
+  const shown = rawRowsShown(), tabs = rawTabsOf(shown);
+  if (rawUi.tab !== RAW_ALL && !tabs.some(t => t.g0 === rawUi.tab)) rawUi.tab = 'EXIF';
+  const tabBtn = (key, label, n) => h('button', { role: 'tab', class: (rawUi.tab === key ? 'on' : '') + (n ? '' : ' empty'), 'data-tab': key, 'aria-selected': String(rawUi.tab === key),
+    onclick: () => { rawUi.tab = key; if (key !== RAW_ALL) lsSet('pm.rawTab', key); renderRawBody(); } }, label, h('span', { class: 'n' }, String(n)));
+  tabsEl.append(tabBtn(RAW_ALL, 'Tout', shown.length), ...tabs.map(t => tabBtn(t.g0, t.g0, t.rows.length)));
+  const rows = rawVisible();
+  if (!rows.length) {
+    listEl.append(h('div', { class: 'rawempty' }, rawUi.q.trim() ? `Rien ne correspond à « ${rawUi.q.trim()} »${rawUi.tab === RAW_ALL ? '' : ' dans cet onglet'}.` : `Aucune donnée ${rawUi.tab} dans ce fichier.`));
+    return;
+  }
+  // One card per group (IFD0, ExifIFD, GPS, XMP-dc…), in ExifTool's order.
+  const groups = new Map();
+  for (const r of rows) {
+    const k = r.g0 + ':' + r.g1;
+    if (!groups.has(k)) groups.set(k, { g0: r.g0, g1: r.g1, rows: [] });
+    groups.get(k).rows.push(r);
+  }
+  for (const g of groups.values()) {
+    const title = rawUi.tab === RAW_ALL && g.g1 !== g.g0 ? `${g.g0} · ${g.g1}` : g.g1;
+    listEl.append(h('div', { class: 'rawgrp' }, h('h4', {}, title, h('span', { class: 'n' }, String(g.rows.length))),
+      ...g.rows.map(r => {
+        const v = rawUi.num && r.num ? r.num : r.val;
+        return h('div', { class: 'rawrow' },
+          h('div', { class: 'k' }, h('span', { class: 'd' }, rawMark(r.desc || r.tag)), r.desc && r.desc.replace(/\W/g, '') !== r.tag ? h('code', {}, rawMark(r.tag)) : null),
+          h('div', { class: 'v' }, rawMark(v), !rawUi.num && r.num ? h('span', { class: 'num', title: 'Valeur numérique' }, rawMark(r.num)) : null));
+      })));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Keyboard shortcuts
 // ---------------------------------------------------------------------------
 let lastTags = []; // keywords added last, for R
 const SHORTCUTS = [
   ['1 … 5', 'Note de 1 à 5 étoiles sur la sélection'], ['0', 'Retirer la note'],
   ['← →', 'Photo précédente / suivante (vignettes et grande photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
-  ['K', 'Aller au champ des mots-clés'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'],
+  ['K', 'Aller au champ des mots-clés'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Métadonnées brutes de la photo (EXIF, IPTC, XMP…)'],
   ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
   ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['?', 'Cette liste']];
 function openShortcuts() {
@@ -3814,6 +3963,7 @@ function onShortcut(e) {
   if (l === 'k') { focusKeywords(); return true; }
   if (l === 'r') { if (!lastTags.length) toast('Aucun mot-clé ajouté pour l\'instant.'); else if (!state.selected.size) toast('Sélectionnez d\'abord des photos.'); else { addTags(sel(), lastTags); toast(`Mot-clé ajouté : ${lastTags.map(t => t.split('/').pop()).join(', ')}`); } return true; }
   if (l === 'm') { setView(state.view === 'map' ? 'grid' : 'map'); return true; }
+  if (l === 'i') { openRaw(); return true; }
   if (state.view === 'grid' && (k === 'ArrowLeft' || k === 'ArrowRight') && state.selected.size <= 1) { gridStep(k === 'ArrowLeft' ? -1 : 1); return true; }
   if (state.view === 'grid' && k === 'Enter' && !(e.target && e.target.closest && e.target.closest('button, a'))) { setView('big'); return true; }
   return false;
@@ -4601,4 +4751,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openRaw, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

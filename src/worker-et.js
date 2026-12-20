@@ -6,6 +6,7 @@ self.document = self.document || {};
 
 import { init, run } from './etcore.mjs';
 import { stripMotionJpeg, stripMotionHeicSef } from './motion.js';
+import { RAW_ARGS, rawRows } from './raw.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
 const TINY_JPEG_B64 =
@@ -72,6 +73,16 @@ async function readBatch(files) {
   try { parsed = JSON.parse(r.stdout || '[]'); } catch (e) { parsed = []; }
   const byPath = new Map(parsed.map(o => [o.SourceFile, o]));
   return files.map((f, i) => ({ key: f.key, meta: byPath.get(inputs[i].path) || null }));
+}
+
+// Every tag of one file, for the raw metadata view (src/raw.js).
+async function readRaw(file, ext, name, modified) {
+  const p = `/raw.${ext}`;
+  const r = await run([...RAW_ARGS, p], [{ path: p, data: file }]);
+  let o = null;
+  try { o = JSON.parse(r.stdout || '[]')[0] || null; } catch (e) { o = null; }
+  if (!o) throw new Error((r.stderr || 'ExifTool n\'a rien renvoyé').trim());
+  return { rows: rawRows(o, { name, modified }), warnings: (r.stderr || '').trim() };
 }
 
 // stripMotion: remove the video of a motion photo first (see motion.js); ExifTool then removes the XMP flags.
@@ -180,6 +191,8 @@ self.onmessage = (ev) => {
       if (msg.type === 'read') {
         const res = await readBatch(msg.files);
         self.postMessage({ id: msg.id, ok: true, result: res });
+      } else if (msg.type === 'readRaw') {
+        self.postMessage({ id: msg.id, ok: true, result: await readRaw(msg.file, msg.ext, msg.name, msg.modified) });
       } else if (msg.type === 'write') {
         const res = await write(msg.file, msg.ext, msg.args, msg.stripMotion);
         self.postMessage({ id: msg.id, ok: true, result: res }, [res.buf]);
