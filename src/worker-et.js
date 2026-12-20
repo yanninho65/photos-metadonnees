@@ -37,7 +37,7 @@ export const READ_TAGS = [
   '-File:FileType', '-File:ImageWidth', '-File:ImageHeight', '-EXIF:Orientation', '-EXIF:Make', '-EXIF:Model',
   '-EXIF:DateTimeOriginal', '-EXIF:CreateDate', '-EXIF:ModifyDate',
   '-EXIF:OffsetTimeOriginal', '-EXIF:OffsetTime', '-EXIF:OffsetTimeDigitized',
-  '-XMP-exif:DateTimeOriginal', '-XMP-photoshop:DateCreated', '-XMP-xmp:CreateDate',
+  '-XMP-exif:DateTimeOriginal', '-XMP-exif:DateTimeDigitized', '-XMP-photoshop:DateCreated', '-XMP-xmp:CreateDate',
   '-IPTC:DateCreated', '-IPTC:TimeCreated',
   '-XMP-digiKam:TagsList', '-XMP-lr:HierarchicalSubject', '-XMP-microsoft:LastKeywordXMP', '-XMP-dc:Subject',
   '-IPTC:Keywords', '-EXIF:XPKeywords',

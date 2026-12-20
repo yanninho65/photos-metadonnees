@@ -162,8 +162,10 @@ function parseMeta(o) {
   }
   if (!d && !video && o['IPTC:DateCreated']) d = parseDateStr(`${str(o['IPTC:DateCreated'])} ${str(o['IPTC:TimeCreated']) || '00:00:00'}`);
   if (!d && !video) d = parseDateStr(str(o['IFD0:ModifyDate']));
+  // Time zone from the XMP dates when EXIF has none. DateTimeDigitized is last: older programs
+  // (Microsoft Pro Photo Tools) wrote the zone there only.
   let xmpOff = '';
-  for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate']) {
+  for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate', 'XMP-exif:DateTimeDigitized']) {
     const p = parseDateStr(str(o[k])); if (p && p.offset) { xmpOff = p.offset; break; }
   }
   m.date = d ? d.date : null;
@@ -467,8 +469,23 @@ function buildArgs(item) {
     }
   }
 
-  // IPTC text in UTF-8 (accents), as digiKam does
-  if (iptc && a.some(x => x.startsWith('-IPTC:'))) a.push('-IPTC:CodedCharacterSet=UTF8');
+  if (iptc && a.some(x => x.startsWith('-IPTC:'))) {
+    // Whenever IPTC is rewritten, its date and time follow the photo's date and time zone (MWG: the same
+    // value everywhere), so that a zone left by an older program (e.g. +00:00) does not contradict EXIF and XMP.
+    if (!('date' in e || 'offset' in e)) {
+      const dt = cur(item, 'date'), off = cur(item, 'offset') || '';
+      if (dt && off) {
+        const [dpart, tpart] = dt.split(' ');
+        set('IPTC:DateCreated', dpart); set('IPTC:TimeCreated', tpart + off);
+        set('IPTC:DigitalCreationDate', dpart); set('IPTC:DigitalCreationTime', tpart + off);
+      }
+    }
+    // IPTC text in UTF-8 (accents), as digiKam does
+    a.push('-IPTC:CodedCharacterSet=UTF8');
+    // Digest of the IPTC block (Photoshop): kept current, otherwise Adobe programs and MWG readers take
+    // the IPTC as edited by a program unaware of XMP and prefer it to XMP. Created when missing.
+    a.push('-Photoshop:IPTCDigest=new');
+  }
 
   // ExifTool argfile: one argument per line; C-style escapes for line breaks
   return a.map(x => (/[\r\n\\]/.test(x) ? '#[CSTR]' + x.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/\r/g, '') : x));

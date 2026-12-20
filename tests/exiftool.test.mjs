@@ -130,6 +130,24 @@ for (const [name, data] of files) {
   }
 }
 
+// IPTC digest and IPTC time zone (what buildArgs adds whenever it writes IPTC): a file whose IPTC says
+// +00:00 and whose digest is stale gets the photo's zone and a current digest.
+{
+  const stale = await run(['-m', '-IPTC:DateCreated=2016:01:07', '-IPTC:TimeCreated=13:30:17+00:00', '-IPTC:Keywords=Ancien',
+    '-Photoshop:IPTCDigest=new', '-o', '/d1.jpg', '/d0.jpg'], [{ path: '/d0.jpg', data: b64(JPEG_B64) }], ['/d1.jpg']);
+  const edit = await run(['-m', '-IPTC:Keywords=Cergy', '-IPTC:DateCreated=2016:01:07', '-IPTC:TimeCreated=13:30:17+01:00',
+    '-IPTC:DigitalCreationDate=2016:01:07', '-IPTC:DigitalCreationTime=13:30:17+01:00', '-IPTC:CodedCharacterSet=UTF8',
+    '-Photoshop:IPTCDigest=new', '-o', '/d2.jpg', '/d1.jpg'],
+    [{ path: '/d1.jpg', data: new Uint8Array(stale.outputs['/d1.jpg']) }], ['/d2.jpg']);
+  const r = await run(['-json', '-G1', '-IPTC:TimeCreated', '-IPTC:DigitalCreationTime', '-Photoshop:IPTCDigest',
+    '-File:CurrentIPTCDigest', '/d.jpg'], [{ path: '/d.jpg', data: new Uint8Array(edit.outputs['/d2.jpg']) }]);
+  const m = JSON.parse(r.stdout)[0];
+  assert.equal(m['IPTC:TimeCreated'], '13:30:17+01:00');
+  assert.equal(m['IPTC:DigitalCreationTime'], '13:30:17+01:00');
+  assert.ok(m['Photoshop:IPTCDigest'] && m['Photoshop:IPTCDigest'] === m['File:CurrentIPTCDigest'], JSON.stringify(m));
+  console.log('ok  IPTC digest and time zone');
+}
+
 // Offline geolocation database
 const geo = await run(['-json', '-n', '-api', 'geolocation=38.9,-77.03', '-Geolocation*', '/g.jpg'], [{ path: '/g.jpg', data: b64(JPEG_B64) }]);
 const g = JSON.parse(geo.stdout)[0];
