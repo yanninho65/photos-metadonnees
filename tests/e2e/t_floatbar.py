@@ -62,8 +62,20 @@ async def main():
         await pg.keyboard.type('0003')
         assert await names(pg) == ['PHOTO_0003.jpg'], await names(pg)
         await pg.screenshot(path='output/floatbar_search.png')
+        # Fields to search in (chips above the field, several at once, "Tout" = all, remembered)
+        assert await pg.is_visible('#fscopes') and await pg.eval_on_selector('#fscopes [data-k=all]', 'e => e.classList.contains("on")')
+        await pg.click('#fscopes [data-k=tags]')
+        assert await names(pg) == [], await names(pg)
+        await pg.click('#fscopes [data-k=name]')
+        assert await names(pg) == ['PHOTO_0003.jpg'] and await pg.evaluate("JSON.parse(localStorage.getItem('pm.searchIn'))") == ['tags', 'name']
+        await pg.fill('#filter', 'sous'); assert await names(pg) == []
+        await pg.click('#fscopes [data-k=folder]'); assert await names(pg) == ['sous/IMG_0002.heic'], await names(pg)
+        await pg.screenshot(path='output/floatbar_search_fields.png')
+        await pg.click('#fscopes [data-k=all]')
+        assert await pg.evaluate("localStorage.getItem('pm.searchIn')") == '[]'
+        await pg.fill('#filter', '0003'); assert await names(pg) == ['PHOTO_0003.jpg']
         await pg.keyboard.press('Escape')
-        assert await pg.is_hidden('#fsearch') and await pg.input_value('#filter') == ''
+        assert await pg.is_hidden('#fsearch') and await pg.is_hidden('#fscopes') and await pg.input_value('#filter') == ''
         assert len(await names(pg)) == 3
 
         # --- Select all / deselect all
@@ -88,6 +100,32 @@ async def main():
         # grouping is not counted as a filter
         assert (await pg.inner_text('#btn-filter')).strip() == 'Filtrer'
         await pg.screenshot(path='output/floatbar_desktop.png')
+        # Tout replier / Tout déplier (groups)
+        await pg.click('#facetbar [data-k=foldall]')
+        assert await pg.evaluate("document.querySelectorAll('#grid .card').length") == 0 and await pg.evaluate("document.querySelectorAll('#grid .ghead.folded').length") == 2
+        assert 'Tout déplier' in await pg.inner_text('#facetbar [data-k=foldall]')
+        await pg.click('#facetbar [data-k=foldall]')
+        assert await pg.evaluate("document.querySelectorAll('#grid .card').length") == 3
+        assert 'Tout replier' in await pg.inner_text('#facetbar [data-k=foldall]')
+        # Filters: sections fold one by one (title) or all at once, remembered
+        await pg.click('#btn-filter'); await pg.wait_for_selector('dialog[open] .foldbar')
+        d = 'dialog[open]'
+        nsec = await pg.evaluate(f"document.querySelectorAll('{d} .fsec.foldable').length"); assert nsec >= 3, nsec
+        await pg.click(f'{d} #facet-rules > .flabel')
+        assert await pg.is_hidden(f'{d} #facet-rules .rule, {d} #facet-rules button:not(.flabel)') or await pg.evaluate(f"document.querySelector('{d} #facet-rules').classList.contains('closed')")
+        await pg.click(f'{d} .foldbar button')
+        assert await pg.evaluate(f"document.querySelectorAll('{d} .fsec.closed').length") == nsec
+        assert 'Tout déplier' in await pg.inner_text(f'{d} .foldbar button')
+        await pg.screenshot(path='output/filters_folded.png')
+        await pg.click(f'{d} .foldbar button')
+        assert await pg.evaluate(f"document.querySelectorAll('{d} .fsec.closed').length") == 0
+        await pg.keyboard.press('Escape')
+
+        # --- Carte: folder map from the floating bar, same button goes back to the thumbnails
+        await pg.click('#btn-map')
+        assert await pg.evaluate("document.body.classList.contains('mapv')") and await pg.eval_on_selector('#btn-map', 'e => e.classList.contains("on")')
+        await pg.click('#btn-map')
+        assert not await pg.evaluate("document.body.classList.contains('mapv')")
 
         # --- Hidden in the large view
         await pg.click('#grid .card >> nth=0')
@@ -101,9 +139,9 @@ async def main():
         await pg.wait_for_timeout(200)
         box = await pg.locator('#fbar').bounding_box()
         assert box['x'] >= 0 and box['x'] + box['width'] <= 380 and box['y'] + box['height'] <= 780, box
-        for bid in ['#btn-search', '#btn-filter', '#btn-group', '#btn-all']:
+        for bid in ['#btn-search', '#btn-filter', '#btn-group', '#btn-view', '#btn-map', '#btn-all']:
             bb = await pg.locator(bid).bounding_box()
-            assert bb['width'] >= 70 and bb['height'] >= 48, (bid, bb)
+            assert bb['width'] >= 52 and bb['height'] >= 48, (bid, bb)
         await pg.evaluate("() => { const M = __photoMeta, it = M.state.items[0]; M.setEdit(it, 'title', 'Essai'); M.afterEdit([it]); }")
         await pg.wait_for_timeout(100)
         fb, sg = await pg.locator('#fbar').bounding_box(), await pg.locator('#savegroup').bounding_box()

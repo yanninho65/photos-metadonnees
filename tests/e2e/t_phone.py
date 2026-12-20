@@ -51,6 +51,18 @@ async def main():
         await pg.click('#phonebar .seg button:has-text("Albums")')
         tiles = await pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)")
         print('albums', tiles); assert sorted(tiles) == ['Camera', 'Movies', 'Screenshots'], tiles
+        # Albums: the floating bar has only the search, which filters the albums; the keyboard's Search key closes the keyboard
+        assert await pg.is_visible('#fbar') and await pg.is_visible('#btn-search') and await pg.is_hidden('#btn-filter')
+        await pg.click('#btn-search'); await pg.fill('#filter', 'scr')
+        tiles = await pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)")
+        assert tiles == ['Screenshots'], tiles
+        await pg.press('#filter', 'Enter'); await pg.wait_for_timeout(100)
+        assert await pg.evaluate("document.activeElement !== document.querySelector('#filter')"), 'keyboard not closed'
+        await pg.screenshot(path='tests/output/phone_albums_search.png')
+        await pg.click('.album:has-text("Screenshots")')
+        assert await pg.evaluate(f"{P}.state.filter") == '' and await pg.evaluate("document.querySelectorAll('#grid .card').length") == 1
+        assert await pg.evaluate(f"{P}.back()")
+        assert await pg.evaluate("document.querySelectorAll('.album').length") == 3
         await pg.click('.album:has-text("Camera")')
         n = await pg.evaluate("document.querySelectorAll('#grid .card').length"); print('album Camera', n); assert n == 4
         assert await pg.evaluate(f"{P}.back()") and await pg.evaluate("document.querySelectorAll('.album').length") == 3
@@ -76,6 +88,14 @@ async def main():
         await pg.wait_for_function(f"{P}.state.items.length === 5")
         await pg.wait_for_selector('.frow2.excl:has-text("Movies")')
         print('excluded Movies:', await pg.evaluate("__mockIndex.excl"))
+        # The folder list folds (breadcrumb kept, choice remembered) and unfolds to check folders again
+        await pg.click('.pfolders .ftoggle')
+        assert await pg.is_hidden('.frows') and await pg.is_visible('.pfolders .crumbs')
+        assert await pg.evaluate("localStorage.getItem('pm.phone.fhide')") == '1'
+        await pg.screenshot(path='tests/output/phone_folders_folded.png')
+        await pg.click('#phonebar .seg button:has-text("Galerie")'); await pg.click('#phonebar .seg button:has-text("Dossiers")')
+        assert await pg.is_hidden('.frows')
+        await pg.click('.pfolders .ftoggle'); assert await pg.is_visible('.frow2:has-text("DCIM")')
         # Selection is read in full by ExifTool, then saved over the original; the app reads it again
         await pg.click('#phonebar .seg button:has-text("Galerie")')
         await pg.evaluate("__photoMeta.engines()")

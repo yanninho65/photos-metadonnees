@@ -89,13 +89,34 @@ async def main():
             extra.forEach(e => e.remove()); return r; }""")
         print('card / thumb / name heights with 43 cards', squeezed)
         assert squeezed[0] > squeezed[1] + squeezed[2], 'cards squeezed by the grid'
-        # Thumbnail size (Réglages): 3 columns, 2, 1
+        # Thumbnail size (Vue, floating bar): 3 columns, 2, 1
         for size, cols in (('s', 3), ('m', 2), ('l', 1)):
-            await pg.click('#btn-more'); await pg.click(f'#thumbs-seg button[data-thumbs="{size}"]'); await pg.click('#moredlg [data-act=close]')
+            await pg.click('#btn-view'); await pg.click(f'#thumbs-seg button[data-thumbs="{size}"]'); await pg.click('#viewdlg .frow button')
             n = await pg.evaluate("getComputedStyle(document.querySelector('#grid')).gridTemplateColumns.split(' ').length")
             assert n == cols, (size, n)
         assert await pg.evaluate("localStorage.getItem('pm.thumbs')") == 'l'
-        await pg.click('#btn-more'); await pg.click('#thumbs-seg button[data-thumbs="m"]'); await pg.click('#moredlg [data-act=close]')
+        # List: one column, small thumbnail on the left, text on its right; the size sets the thumbnail width
+        await pg.click('#btn-view'); await pg.click('#layout-seg button[data-layout="list"]')
+        widths = []
+        for size in ('s', 'm', 'l'):
+            await pg.click(f'#thumbs-seg button[data-thumbs="{size}"]')
+            n = await pg.evaluate("getComputedStyle(document.querySelector('#grid')).gridTemplateColumns.split(' ').length")
+            assert n == 1, (size, n)
+            tb = await pg.locator('.card >> nth=0 >> .thumb').bounding_box()
+            cp = await pg.locator('.card >> nth=0 >> .cap').bounding_box()
+            assert cp['x'] >= tb['x'] + tb['width'] - 1 and abs((cp['y'] + cp['height'] / 2) - (tb['y'] + tb['height'] / 2)) < tb['height'], (size, tb, cp)
+            widths.append(tb['width'])
+        assert widths[0] < widths[1] < widths[2] < 160, widths
+        await pg.click('#thumbs-seg button[data-thumbs="m"]')
+        await pg.screenshot(path='tests/output/layout_phone_list.png')
+        await pg.click('#viewdlg .frow button')
+        await pg.screenshot(path='tests/output/layout_phone_list_grid.png')
+        assert await pg.evaluate("localStorage.getItem('pm.layout')") == 'list'
+        await pg.click('#btn-view'); await pg.click('#layout-seg button[data-layout="grid"]'); await pg.click('#viewdlg .frow button')
+        # Menu ⋮: no Ouvrir un dossier (already at the top) nor Carte (floating bar)
+        await pg.click('#btn-more')
+        assert await pg.locator('#moredlg [data-act=open], #moredlg [data-act=map]').count() == 0
+        await pg.click('#moredlg [data-act=close]')
         await pg.screenshot(path='tests/output/layout_phone_grid.png')
         # Check box selects without leaving the grid
         await pg.tap('.card >> nth=1 >> .chk')

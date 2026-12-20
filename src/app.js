@@ -1216,12 +1216,27 @@ function applyTheme(t = lsGet('pm.theme', 'auto')) {
 // Search box, library pick and "Filtres" (missing values), then the sort: one entry per photo.
 const NAME_ORDER = new Intl.Collator('fr', { numeric: true });
 const dateKey = (it) => cur(it, 'date') || it.fileDate || '';
+// Fields searched by the search box (chips above it, several at once; none = all), remembered in pm.searchIn.
+const SEARCH_IN = {
+  name: { label: 'Nom', of: it => [it.name] },
+  title: { label: 'Titre et légende', of: it => [cur(it, 'title'), cur(it, 'desc')] },
+  tags: { label: 'Mots-clés', of: it => keywordsOf(it) },
+  people: { label: 'Personnes', of: it => peopleOf(it) },
+  author: { label: 'Auteur', of: it => cur(it, 'author') || [] },
+  place: { label: 'Lieu', of: it => Object.values(cur(it, 'place') || {}) },
+  folder: { label: 'Dossier', of: it => [it.rel] },
+};
+let searchIn = new Set(); // read in boot()
+function searchText(it) {
+  if (!searchIn.size) return [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
+    ...Object.values(cur(it, 'place') || {})].join(' ');
+  return [...searchIn].flatMap(k => SEARCH_IN[k].of(it)).join(' ');
+}
 function filteredItems() {
-  const f = state.filter.trim().toLowerCase();
+  const f = fold(state.filter.trim());
   let list = state.phone ? phoneScope() : state.items;
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
-  if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
-    ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
+  if (f) list = list.filter(it => fold(searchText(it)).includes(f));
   if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
@@ -1647,7 +1662,17 @@ function renderFacetbar() {
     h('button', { class: 't', title: 'Modifier les filtres', onclick: openFilters }, `${facetSummary()} · ${plural(n, 'photo')}`),
     stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
+    facet.group ? foldAllButton() : null,
     h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => clearFacet() }, icon('close'))].filter(Boolean));
+}
+// Grouped grid: fold or unfold every group at once.
+function foldAllButton() {
+  const keys = gridGroups(filteredItems()).map(g => facet.group + '\u0001' + g.key);
+  if (!keys.length) return null;
+  const allFolded = keys.every(k => facet.folded.has(k));
+  return h('button', { class: 'ghost gfold' + (allFolded ? ' folded' : ''), 'data-k': 'foldall', title: allFolded ? 'Déplier tous les groupes' : 'Replier tous les groupes',
+    onclick: () => { for (const k of keys) allFolded ? facet.folded.delete(k) : facet.folded.add(k); $('#grid').scrollTop = 0; renderGrid(); } },
+    icon('chevdown'), h('span', {}, allFolded ? 'Tout déplier' : 'Tout replier'));
 }
 function updateFilterButton() {
   const b = $('#btn-filter'); if (!b) return;
@@ -1656,24 +1681,46 @@ function updateFilterButton() {
   const c = $('.fcount', b); if (c) c.textContent = n ? String(n) : '';
   updateFloatbar();
 }
-// Floating bar over the thumbnails (#fbar): search, Filtrer, Regrouper (with the sort), select / deselect all.
+// Floating bar over the thumbnails (#fbar): search, Filtrer, Regrouper (with the sort), Vue, Carte, select / deselect all.
 let searchOpen = false;
 function updateFloatbar() {
   const bar = $('#fbar'); if (!bar) return;
-  bar.classList.toggle('hidden', !state.items.length || (state.phone && phone.view === 'albums' && phone.album == null));
+  requestAnimationFrame(() => fsUpdate(false));
+  // Albums (phone): only the search, which filters the albums by name.
+  const albums = !!(state.phone && phone.view === 'albums' && phone.album == null);
+  bar.classList.toggle('hidden', !state.items.length);
+  bar.classList.toggle('albums', albums);
   const open = searchOpen || !!state.filter;
   $('#fsearch').classList.toggle('hidden', !open);
+  renderSearchIn(open && !albums);
   $('#btn-search').classList.toggle('on', !!state.filter);
   $('#btn-search').classList.toggle('hidden', open);
   const g = $('#btn-group');
   g.classList.toggle('on', !!facet.group);
-  $('span:not(.ic)', g).textContent = facet.group && GROUPS[facet.group] ? GROUPS[facet.group].label : 'Regrouper';
+  $('span:not(.ic)', g).replaceChildren(...(facet.group && GROUPS[facet.group] ? [GROUPS[facet.group].label] : fbLabel('Regrouper', 'Grouper')));
   const vis = state.items.length ? visibleItems() : [];
   const all = vis.length > 0 && vis.every(it => state.selected.has(it.id));
   const b = $('#btn-all');
   b.classList.toggle('on', all);
   b.title = all ? 'Désélectionner toutes les photos' : 'Sélectionner toutes les photos affichées (Ctrl+A)';
-  b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, all ? 'Tout désélectionner' : 'Tout sélectionner'));
+  b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucune') : fbLabel('Tout sélectionner', 'Tout'))));
+}
+// Floating-bar label: long text, short text on a phone (CSS .lg / .sh).
+function fbLabel(lg, sh) { return [h('span', { class: 'lg' }, lg), h('span', { class: 'sh' }, sh)]; }
+function renderSearchIn(show) {
+  const box = $('#fscopes'); if (!box) return;
+  box.classList.toggle('hidden', !show);
+  if (!show) return;
+  const put = (set) => { searchIn = set; lsSet('pm.searchIn', JSON.stringify([...set])); renderSearchIn(true); if (state.filter) renderGrid(); $('#filter').focus(); };
+  const chip = (on, label, onclick, k) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-k': k, onclick },
+    on ? icon('check') : null, h('span', {}, label));
+  const x = box.scrollLeft;
+  box.replaceChildren(chip(!searchIn.size, 'Tout', () => put(new Set()), 'all'),
+    ...Object.entries(SEARCH_IN).map(([k, x]) => chip(searchIn.has(k), x.label, () => {
+      const n = new Set(searchIn); n.has(k) ? n.delete(k) : n.add(k);
+      put(n.size === Object.keys(SEARCH_IN).length ? new Set() : n);
+    }, k)));
+  box.scrollLeft = x;
 }
 function setSearchOpen(open) {
   searchOpen = open;
@@ -1685,6 +1732,77 @@ function toggleSelectAll() {
   const vis = visibleItems();
   if (vis.length && vis.every(it => state.selected.has(it.id))) { state.selected.clear(); syncSelection(); }
   else selectAll();
+}
+// Fast scroll (#fastscroll, right edge of a long grid): shown while scrolling; dragging the handle jumps by card
+// position (the grid is drawn down to it), the bubble shows the month, or the first letter when sorted by name.
+const FS_MIN = 40;
+const fs = { drag: false, timer: 0 };
+function fsLabel(it) {
+  if (!it) return '';
+  if (state.sort === 'name') return (it.name || '').charAt(0).toUpperCase();
+  const m = /^(\d{4}):(\d{2})/.exec(dateKey(it));
+  if (!m) return 'Sans date';
+  const l = MONTH_FMT.format(new Date(+m[1], +m[2] - 1, 1));
+  return l.charAt(0).toUpperCase() + l.slice(1);
+}
+function fsTopPos() {
+  const grid = $('#grid'), r = grid.getBoundingClientRect();
+  for (const dy of [12, 60, 120]) {
+    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('#grid .card');
+    if (c) return Number(c.dataset.pos);
+  }
+  return grid.scrollTop < 10 ? 0 : null;
+}
+function fsUpdate(show) {
+  const box = $('#fastscroll'), grid = $('#grid'); if (!box || !grid) return;
+  const on = gridOrder.length >= FS_MIN && state.view === 'grid' && grid.scrollHeight > grid.clientHeight * 2;
+  box.classList.toggle('hidden', !on);
+  if (!on) return;
+  // Track: the grid's height, above the floating bar
+  const fb = $('#fbar'), gr = grid.getBoundingClientRect();
+  const fbTop = fb && fb.offsetParent ? fb.getBoundingClientRect().top - 8 : gr.bottom;
+  const trackH = Math.max(120, Math.min(gr.bottom, fbTop) - gr.top - 4);
+  box.style.top = grid.offsetTop + 4 + 'px'; box.style.height = trackH + 'px';
+  if (!fs.drag) {
+    const pos = fsTopPos();
+    if (pos != null) {
+      const atEnd = grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 4 && gridAt >= gridQueue.length;
+      const r = atEnd ? 1 : pos / Math.max(1, gridOrder.length - 1);
+      const th = $('.fs-thumb', box);
+      th.style.top = $('.fs-label', box).style.top = r * (trackH - th.offsetHeight) + 'px';
+      $('.fs-label', box).textContent = fsLabel(gridOrder[pos]);
+    }
+  }
+  if (show) {
+    box.classList.add('show');
+    clearTimeout(fs.timer);
+    if (!fs.drag) fs.timer = setTimeout(() => box.classList.remove('show'), 1500);
+  }
+}
+function fsDrag(e) {
+  const box = $('#fastscroll'), grid = $('#grid'), th = $('.fs-thumb', box);
+  const r = box.getBoundingClientRect();
+  const y = Math.min(Math.max(e.clientY - r.top - th.offsetHeight / 2, 0), r.height - th.offsetHeight);
+  const ratio = y / Math.max(1, r.height - th.offsetHeight);
+  th.style.top = $('.fs-label', box).style.top = y + 'px';
+  const pos = Math.round(ratio * (gridOrder.length - 1));
+  let c = $(`#grid .card[data-pos="${pos}"]`);
+  while (!c && gridAt < gridQueue.length) { drainGrid(); c = $(`#grid .card[data-pos="${pos}"]`); }
+  if (ratio >= 1) grid.scrollTop = grid.scrollHeight;
+  else if (c) grid.scrollTop += c.getBoundingClientRect().top - grid.getBoundingClientRect().top - 4;
+  $('.fs-label', box).textContent = fsLabel(gridOrder[pos]);
+}
+function setupFastScroll() {
+  const box = $('#fastscroll'), th = $('.fs-thumb', box), grid = $('#grid');
+  grid.addEventListener('scroll', () => fsUpdate(true), { passive: true });
+  th.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); th.setPointerCapture(e.pointerId);
+    fs.drag = true; clearTimeout(fs.timer); box.classList.add('show', 'drag'); fsDrag(e);
+  });
+  th.addEventListener('pointermove', (e) => { if (fs.drag) fsDrag(e); });
+  const end = () => { if (!fs.drag) return; fs.drag = false; box.classList.remove('drag'); fsUpdate(true); };
+  th.addEventListener('pointerup', end); th.addEventListener('pointercancel', end);
+  addEventListener('resize', () => fsUpdate(false));
 }
 // "Regrouper": the grouping of the grid and the sort order, applied at once.
 let groupDialog = null;
@@ -1839,7 +1957,58 @@ function renderFilters() {
     h('div', { class: 'frow' },
       h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { clearFacet(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
       h('button', { onclick: () => d.close() }, icon('check'), `Voir ${plural(n, 'photo')}`)));
+  foldableSections(d, 'pm.filterFold', renderFilters);
   d.scrollTop = y;
+}
+// Sheet sections (.fsec whose first child is a .flabel title) folded by a click on the title, remembered by title
+// in localStorage[key]; a "Tout replier / Tout déplier" button is put under the sheet head.
+function foldableSections(d, key, redraw) {
+  const secs = [...d.querySelectorAll(':scope > .fsec')].filter(x => x.firstElementChild && x.firstElementChild.classList.contains('flabel'));
+  if (!secs.length) return;
+  const folded = new Set(lsJson(key, []));
+  const save = () => { lsSet(key, JSON.stringify([...folded])); redraw(); };
+  const titles = secs.map(x => x.firstElementChild.textContent);
+  secs.forEach((x, i) => {
+    const lab = x.firstElementChild, t = titles[i], closed = folded.has(t);
+    x.classList.add('foldable'); x.classList.toggle('closed', closed);
+    lab.prepend(icon('chevdown'));
+    Object.assign(lab, { tabIndex: 0, title: closed ? 'Déplier' : 'Replier', onclick: () => { closed ? folded.delete(t) : folded.add(t); save(); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lab.click(); } } });
+    lab.setAttribute('role', 'button'); lab.setAttribute('aria-expanded', String(!closed));
+  });
+  const all = titles.every(t => folded.has(t));
+  const head = d.querySelector('.sheethead');
+  const bar = h('div', { class: 'foldbar' }, h('button', { class: 'ghost gfold' + (all ? ' folded' : ''), 'data-k': 'foldall',
+    onclick: () => { for (const t of titles) all ? folded.delete(t) : folded.add(t); save(); } },
+    icon('chevdown'), h('span', {}, all ? 'Tout déplier' : 'Tout replier')));
+  if (head) head.after(bar); else d.prepend(bar);
+}
+// "Remonter" arrow: shown at the bottom right of any list scrolled down by more than its height (grid, sheets,
+// library, panel…); goes back to the top. Inside an open dialog it is put in the dialog (top layer).
+function setupToTop() {
+  const btn = h('button', { id: 'totop', class: 'hidden', title: 'Remonter en haut', 'aria-label': 'Remonter en haut' }, icon('chevdown'));
+  document.body.append(btn);
+  let target = null, watch = 0;
+  const hide = () => { btn.classList.add('hidden'); clearInterval(watch); watch = 0; };
+  btn.onclick = () => { if (target) target.scrollTo({ top: 0, behavior: 'smooth' }); hide(); };
+  const place = (el) => {
+    const host = el.closest('dialog[open]') || document.body;
+    if (btn.parentNode !== host) host.append(btn);
+    const r = el.getBoundingClientRect();
+    let bottom = r.bottom;
+    if (el.id === 'grid') { const fb = $('#fbar'); if (fb && fb.offsetParent) bottom = Math.min(bottom, fb.getBoundingClientRect().top - 4); }
+    btn.style.left = (r.right - 52 - (el.id === 'grid' ? 38 : 10)) + 'px';
+    btn.style.top = (bottom - 54) + 'px';
+  };
+  document.addEventListener('scroll', (e) => {
+    const el = e.target;
+    if (!(el instanceof Element) || el.matches('textarea, input, #fscopes') || el.scrollHeight < el.clientHeight * 1.5) return;
+    if (el.scrollTop > el.clientHeight * 0.8) {
+      target = el; place(el); btn.classList.remove('hidden');
+      if (!watch) watch = setInterval(() => { if (!target || !target.isConnected || !target.offsetParent && target.tagName !== 'DIALOG' || !btn.isConnected) hide(); }, 400);
+    } else if (target === el) hide();
+  }, true);
+  addEventListener('resize', hide);
 }
 
 // "Afficher seulement les photos…": minimum rating, period, keywords / people, camera, around a place.
@@ -3924,6 +4093,7 @@ function setView(v) {
   }
   const wasMap = state.view === 'map';
   state.view = v;
+  const tt = $('#totop'); if (tt) tt.classList.add('hidden');
   document.body.classList.toggle('big', v === 'big');
   document.body.classList.toggle('mapv', v === 'map');
   $('#btn-map').classList.toggle('on', v === 'map');
@@ -4020,11 +4190,34 @@ function viewerStep(d) {
   syncSelection();
 }
 
-// Thumbnail size: 's' / 'm' / 'l' (pm.thumbs) → <html data-thumbs>; the CSS sets the grid columns.
-function applyThumbs(t = lsGet('pm.thumbs', 'm')) {
+// Thumbnail size 's' / 'm' / 'l' (pm.thumbs) → <html data-thumbs>; layout 'grid' / 'list' (pm.layout) → <html data-layout>.
+// The CSS sets the grid columns / list rows. Both chosen in the Vue sheet of the floating bar.
+function applyThumbs() {
+  let t = lsGet('pm.thumbs', 'm'), l = lsGet('pm.layout', 'grid');
   if (!['s', 'm', 'l'].includes(t)) t = 'm';
-  document.documentElement.dataset.thumbs = t;
+  if (l !== 'list') l = 'grid';
+  const root = document.documentElement;
+  root.dataset.thumbs = t; root.dataset.layout = l;
   for (const b of document.querySelectorAll('#thumbs-seg button')) b.classList.toggle('on', b.dataset.thumbs === t);
+  for (const b of document.querySelectorAll('#layout-seg button')) b.classList.toggle('on', b.dataset.layout === l);
+  const vi = $('#btn-view .ic'); if (vi) vi.replaceWith(icon(l === 'list' ? 'list' : 'grid'));
+}
+// "Vue" (floating bar): grid or list, thumbnail size.
+function openViewSheet() {
+  if ($('#viewdlg')) return;
+  const d = openSheet({ id: 'viewdlg' });
+  const seg = (id, key, attr, opts) => h('div', { class: 'seg', id, onclick: (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    lsSet(key, b.dataset[attr]); applyThumbs();
+  } }, opts.map(([v, label]) => h('button', { ['data-' + attr]: v }, label)));
+  d.replaceChildren(sheetHead('Vue'),
+    h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, 'Affichage'),
+      seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste']])),
+    h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, 'Taille des vignettes'),
+      seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])),
+    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer')));
+  applyThumbs();
+  d.showModal();
 }
 
 // ---------------------------------------------------------------------------
@@ -4937,10 +5130,15 @@ function albumTiles() {
     const d = dateKey(it);
     if (d > a.last) { a.last = d; a.cover = it; }
   }
-  const list = [...by.values()].sort((a, b) => b.last.localeCompare(a.last));
+  const q = fold(state.filter.trim());
+  const list = [...by.values()].sort((a, b) => b.last.localeCompare(a.last))
+    .filter(a => !q || fold(folderLabel(a.rel)).includes(q) || fold(a.rel).includes(q));
   const box = h('div', { class: 'albums' });
-  if (!list.length) box.append(phoneEmpty());
-  for (const a of list) box.append(h('button', { class: 'album', title: a.rel || folderLabel(''), onclick: () => phoneGo({ album: a.rel }) },
+  if (!by.size) box.append(phoneEmpty());
+  else if (!list.length) box.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Aucun album')));
+  // Opening an album leaves the album search (it would filter the photos)
+  const open = (rel) => { if (state.filter || searchOpen) { state.filter = ''; $('#filter').value = ''; searchOpen = false; } phoneGo({ album: rel }); };
+  for (const a of list) box.append(h('button', { class: 'album', title: a.rel || folderLabel(''), onclick: () => open(a.rel) },
     h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
     h('div', { class: 'an' }, folderLabel(a.rel)), h('div', { class: 'ac' }, String(a.n))));
   return box;
@@ -4978,8 +5176,14 @@ function folderBlock() {
   const parts = path ? path.split('/') : [];
   const crumbs = h('div', { class: 'crumbs' }, h('button', { class: 'ghost' + (path ? '' : ' on'), onclick: () => phoneGo({ path: '' }) }, icon('folder'), 'Téléphone'),
     ...parts.map((p, i) => [icon('chevron'), h('button', { class: 'ghost' + (i === parts.length - 1 ? ' on' : ''), onclick: () => phoneGo({ path: parts.slice(0, i + 1).join('/') }) }, p)]).flat());
-  const rows = h('div', { class: 'frows' });
-  for (const f of subFolders(path)) {
+  // The list of sub-folders can be folded (pm.phone.fhide) to reach the photos; the breadcrumb stays.
+  const subs = subFolders(path), folded = lsGet('pm.phone.fhide', '0') === '1';
+  const toggle = subs.length ? h('button', { class: 'ftoggle' + (folded ? ' folded' : ''), 'aria-expanded': String(!folded),
+    title: folded ? 'Afficher la liste des dossiers' : 'Masquer la liste des dossiers',
+    onclick: () => { lsSet('pm.phone.fhide', folded ? '0' : '1'); blk.replaceWith(folderBlock()); } },
+    icon('chevdown'), h('span', {}, plural(subs.length, 'dossier'))) : null;
+  const rows = h('div', { class: 'frows' + (folded ? ' folded' : '') });
+  for (const f of subs) {
     const ex = isExcluded(f.rel), on = phone.checked.has(f.rel);
     rows.append(h('div', { class: 'frow2' + (ex ? ' excl' : '') },
       h('label', { class: 'fchk', title: 'Cocher ce dossier' }, h('input', { type: 'checkbox', checked: on, disabled: ex, onchange: (e) => {
@@ -4989,7 +5193,7 @@ function folderBlock() {
         ex ? h('span', { class: 'xchip' }, 'exclu') : null, h('span', { class: 'gn' }, String(f.n))),
       h('button', { class: 'icon', title: 'Options du dossier', onclick: () => folderMenu(f.rel, ex) }, icon('more'))));
   }
-  const blk = h('div', { class: 'pfolders' }, crumbs, rows, h('div', { class: 'checkedbar hidden' }));
+  const blk = h('div', { class: 'pfolders' }, h('div', { class: 'fhead' }, crumbs, toggle), rows, h('div', { class: 'checkedbar hidden' }));
   if (path && isExcluded(path)) blk.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Dossier exclu de l\'index'),
     h('button', { onclick: () => setExcluded(phone.excluded.find(e => path === e || path.startsWith(e + '/')), false) }, 'Inclure')));
   setTimeout(renderCheckedBar, 0);
@@ -5094,6 +5298,7 @@ function phoneBack() {
 // ---------------------------------------------------------------------------
 function boot() {
   fillIcons(); applyTheme(); applyThumbs();
+  searchIn = new Set(lsJson('pm.searchIn', []).filter(k => SEARCH_IN[k]));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   $('#btn-open').onclick = openFolder;
   $('#btn-open-top').onclick = openFolder;
@@ -5103,12 +5308,10 @@ function boot() {
     if (e.target === more) return more.close();
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
-      ({ open: openFolder, big: () => setView('big'),
-        map: () => setView('map'), faces: openUnknownFaces, csv: exportCsv, keys: openShortcuts,
+      ({ big: () => setView('big'), faces: openUnknownFaces, csv: exportCsv, keys: openShortcuts,
         'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
-    const tb = e.target.closest('#thumbs-seg button'); if (tb) { lsSet('pm.thumbs', tb.dataset.thumbs); applyThumbs(); }
   });
   $('#btn-dest').onclick = chooseDest;
   $('#btn-save').onclick = saveAll;
@@ -5116,7 +5319,14 @@ function boot() {
   $('#btn-pending').onclick = openPending;
   $('#btn-all').onclick = toggleSelectAll;
   $('#btn-big').onclick = () => setView('big');
-  $('#btn-map').onclick = () => setView(state.view === 'map' ? 'grid' : 'map');
+  $('#btn-map').onclick = () => { closeLibrary(); setView(state.view === 'map' ? 'grid' : 'map'); };
+  $('#btn-view').onclick = openViewSheet;
+  setupFastScroll(); setupToTop();
+  // Search fields: the keyboard's Search / Enter key closes the keyboard on a touch screen
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
+  });
   $('#tab-photos').onclick = () => { closeLibrary(); setMobileTab(false); };
   $('#tab-edit').onclick = () => { closeLibrary(); setMobileTab(true); };
   // Any other button of the bottom bar (except Save / Undo) leaves the library.

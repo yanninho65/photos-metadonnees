@@ -115,6 +115,23 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 #fbar.hidden, body.big #fbar, body.m-edit #fbar { display: none; }
 #fsearch { display: flex; align-items: center; gap: 4px; }
 #fsearch.hidden { display: none; }
+#fscopes { padding: 2px 4px 0; gap: 6px; flex-wrap: wrap; max-width: 640px; }
+#fscopes.hidden { display: none; }
+#fscopes .fchip { flex: none; min-height: 34px; padding: 5px 12px; font-size: 13.5px; }
+.gfold { flex: none; background: var(--surface2); color: var(--ink); padding: 6px 12px; min-height: 34px; gap: 4px; font-size: 13.5px; }
+#facetbar .gfold { background: var(--surface); }
+.gfold .ic { transition: transform .15s; }
+.gfold.folded .ic { transform: rotate(-90deg); }
+.foldbar { display: flex; justify-content: flex-end; padding: 0 12px 4px; }
+.fsec.foldable > .flabel { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; outline: none; border-radius: 10px; }
+.fsec.foldable > .flabel:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.fsec.foldable > .flabel .ic { color: var(--muted); transition: transform .15s; }
+.fsec.closed > .flabel .ic { transform: rotate(-90deg); }
+.fsec.closed > :not(.flabel) { display: none !important; }
+#totop { position: fixed; z-index: 60; width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 50%; background: var(--raised); color: var(--ink);
+  box-shadow: 0 4px 16px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
+#totop.hidden { display: none; }
+#totop .ic { transform: rotate(180deg); }
 #fsearch .searchbox { flex: 1; }
 .fbtns { display: flex; gap: 2px; }
 .fbtns .fb { flex: 1 1 auto; min-width: 0; background: transparent; color: var(--ink); border-radius: 22px; padding: 8px 10px; font-size: 14px; position: relative; }
@@ -123,6 +140,34 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .fbtns .fb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .fbtns .fb span:not(.ic):not(.fcount) { overflow: hidden; text-overflow: ellipsis; }
 .fcount:empty { display: none; }
+.fb .sh { display: none; }
+/* Narrow thumbnail column (phone, or computer with the panel): buttons with the icon above a short label */
+#left { container: left / inline-size; }
+@container left (max-width: 760px) {
+  #fbar { width: min(100% - 20px, 520px); }
+  #fscopes { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .fbtns .fb { flex: 1 1 0; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 11.5px; line-height: 1.15; font-weight: 600; min-height: 52px; border-radius: 20px; }
+  .fbtns .fb span:not(.ic):not(.fcount) { white-space: normal; text-align: center; max-width: 100%; }
+  .fbtns .fcount { position: absolute; top: 3px; left: calc(50% + 6px); }
+  .fb .lg { display: none; }
+  .fb .sh { display: inline; }
+  #fbar.albums .fbtns .fb { padding: 6px 18px; }
+}
+#fbar.albums .fbtns .fb:not(#btn-search), #fbar.albums #fsearch:not(.hidden) + .fbtns { display: none; }
+/* Fast scroll handle on the right of a long grid (shown while scrolling or dragging) */
+#fastscroll { position: absolute; right: 2px; width: 34px; z-index: 25; pointer-events: none; opacity: 0; transition: opacity .25s; }
+#fastscroll.hidden { display: none; }
+#fastscroll.show { opacity: 1; }
+#fastscroll.show .fs-thumb { pointer-events: auto; }
+.fs-thumb { position: absolute; right: 2px; width: 26px; height: 52px; border-radius: 13px; background: var(--raised); cursor: grab; touch-action: none;
+  box-shadow: 0 2px 10px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
+.fs-thumb::before, .fs-thumb::after { content: ""; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--muted); top: 21px; }
+.fs-thumb::after { top: 28px; }
+#fastscroll.drag .fs-thumb { background: var(--accent); cursor: grabbing; }
+#fastscroll.drag .fs-thumb::before, #fastscroll.drag .fs-thumb::after { background: var(--accent-ink); }
+.fs-label { display: none; position: absolute; right: 40px; white-space: nowrap; background: var(--accent); color: var(--accent-ink); font-weight: 700;
+  font-size: 15px; padding: 8px 14px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,.25); transform: translateY(6px); }
+#fastscroll.drag .fs-label:not(:empty) { display: block; }
 .fcount { background: var(--accent); color: var(--accent-ink); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11.5px; line-height: 18px; text-align: center; }
 body.mapv #mapview { margin-bottom: 84px; }
 #pickbar { display: flex; align-items: center; gap: 8px; margin: 0 22px 10px; padding: 8px 8px 8px 16px; background: var(--tonal); color: var(--accent); border-radius: 999px; font-weight: 600; }
@@ -162,7 +207,7 @@ body.mapv #mapview { margin-bottom: 84px; }
 @media (hover: hover) { .fchip:hover { filter: none; outline: 2px solid var(--line); } }
 .frow { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 6px 2px; flex-wrap: wrap; }
 /* grid-auto-rows: max-content — without it Chrome shrinks the rows to fit the grid's height (cards with overflow: hidden
-   have no minimum height), which crushed every card to a thin strip. Thumbnail size: <html data-thumbs="s|m|l"> (Réglages). */
+   have no minimum height), which crushed every card to a thin strip. Thumbnail size: <html data-thumbs="s|m|l"> (Vue). */
 #grid { flex: 1; overflow: auto; padding: 4px 22px 96px; display: grid; --tmin: 170px; grid-template-columns: repeat(auto-fill, minmax(var(--tmin), 1fr));
   grid-auto-rows: max-content; gap: 12px; align-content: start; }
 [data-thumbs="s"] #grid { --tmin: 125px; }
@@ -191,6 +236,22 @@ body.mapv #mapview { margin-bottom: 84px; }
 .cap .nm { font-weight: 600; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.3; }
 [data-thumbs="l"] .cap .nm { -webkit-line-clamp: 4; line-clamp: 4; }
 [data-thumbs="l"] .cap { font-size: 14px; }
+/* List view (<html data-layout="list">, Vue): small thumbnail on the left, title / name / date on the right; the size
+   (data-thumbs) sets the thumbnail width. html[…] beats the phone [data-thumbs] #grid rules. */
+html[data-layout="list"] #grid { grid-template-columns: minmax(0, 1fr); gap: 6px; --lt: 76px; }
+html[data-layout="list"][data-thumbs="s"] #grid { --lt: 54px; gap: 4px; }
+html[data-layout="list"][data-thumbs="l"] #grid { --lt: 120px; gap: 8px; }
+[data-layout="list"] .card { display: flex; align-items: center; gap: 4px; border-radius: 16px; }
+[data-layout="list"] .thumb { flex: none; width: var(--lt); border-radius: 13px; }
+[data-layout="list"] .cap { flex: 1; min-width: 0; padding: 4px 12px 4px 8px; font-size: 13px; display: flex; flex-direction: column; gap: 1px; }
+[data-layout="list"] .cap .tt { order: -1; font-weight: 600; font-size: 14.5px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+[data-layout="list"] .cap:has(.tt) .nm { font-weight: 400; color: var(--muted); -webkit-line-clamp: 1; line-clamp: 1; }
+[data-layout="list"] .cap .nm { -webkit-line-clamp: 2; line-clamp: 2; }
+[data-layout="list"][data-thumbs="s"] .cap .tg { display: none; }
+[data-layout="list"] .chk { left: 4px; top: 4px; width: 22px; height: 22px; line-height: 18px; font-size: 12px; }
+[data-layout="list"] .thumb .vid { font-size: 10px; padding: 1px 5px; right: 4px; bottom: 4px; }
+[data-layout="list"] .badge { top: 2px; right: 4px; font-size: 13px; }
+[data-layout="list"] .pin { left: 4px; bottom: 3px; font-size: 13px; }
 .cap .nn { color: var(--dirty); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap .dt, .cap .tg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -560,6 +621,12 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
 .crumbs > .ic { color: var(--muted); }
 .frows { display: flex; flex-direction: column; background: var(--surface); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); }
 .frows:empty { display: none; }
+.frows.folded { display: none; }
+.fhead { display: flex; align-items: flex-start; gap: 6px; }
+.fhead .crumbs { flex: 1; min-width: 0; }
+.ftoggle { flex: none; background: var(--surface2); color: var(--ink); padding: 6px 12px 6px 8px; min-height: 34px; gap: 4px; font-size: 13.5px; font-weight: 600; }
+.ftoggle .ic { transition: transform .15s; }
+.ftoggle.folded .ic { transform: rotate(-90deg); }
 .frow2 { display: flex; align-items: center; gap: 2px; padding: 2px 4px; border-bottom: 1px solid var(--line); }
 .frow2:last-child { border-bottom: 0; }
 .frow2 .fchk { display: flex; padding: 10px; cursor: pointer; }
@@ -585,9 +652,7 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
   header#appbar { padding: 22px 16px 8px; }
   #btn-open-top { display: inline-flex; }
   #fbar { width: calc(100% - 20px); bottom: 10px; border-radius: 26px; padding: 4px; }
-  .fbtns .fb { flex: 1 1 0; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 11.5px; line-height: 1.15; font-weight: 600; min-height: 52px; border-radius: 20px; }
-  .fbtns .fb span:not(.ic):not(.fcount) { white-space: normal; text-align: center; max-width: 100%; }
-  .fbtns .fcount { position: absolute; top: 3px; left: calc(50% + 6px); }
+  #fbar.albums:has(#fsearch.hidden) { width: auto; }
   body.dirty #fbar { bottom: 74px; }
   body.dirty #grid { padding-bottom: 152px; }
   body.mapv #mapview { margin-bottom: 76px; }
@@ -602,6 +667,8 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
   [data-thumbs="s"] .thumb { border-radius: 13px; }
   .cap { padding: 6px 10px 8px; }
   .chk { width: 30px; height: 30px; line-height: 26px; font-size: 16px; }
+  [data-layout="list"] .chk { width: 24px; height: 24px; line-height: 20px; font-size: 13px; }
+  [data-layout="list"] .cap { padding: 4px 10px 4px 6px; }
   #panel { width: 100%; padding: 4px 12px 110px; }
   body:not(.m-edit) #panel { display: none; }
   body.m-edit #left { display: none; }
@@ -661,16 +728,20 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
     <div id="grid"></div>
     <div id="viewer"></div>
     <div id="mapview"></div>
+    <div id="fastscroll" class="hidden"><div class="fs-label"></div><div class="fs-thumb" title="Défilement rapide"></div></div>
     <div id="fbar" class="hidden">
+      <div id="fscopes" class="fchips hidden" aria-label="Chercher dans"></div>
       <div id="fsearch" class="hidden">
         <label class="searchbox"><i data-ic="search"></i><input type="search" id="filter" placeholder="Rechercher" aria-label="Rechercher"></label>
         <button id="btn-search-close" class="icon" title="Fermer la recherche"><i data-ic="close"></i></button>
       </div>
       <div class="fbtns">
-        <button id="btn-search" class="fb" title="Rechercher par nom, titre, auteur, mot-clé ou lieu"><i data-ic="search"></i><span>Rechercher</span></button>
+        <button id="btn-search" class="fb" title="Rechercher par nom, titre, auteur, mot-clé ou lieu"><i data-ic="search"></i><span><span class="lg">Rechercher</span><span class="sh">Chercher</span></span></button>
         <button id="btn-filter" class="fb" title="Filtrer les photos (règles, valeurs manquantes, note, période, lieu…)"><i data-ic="filter"></i><span>Filtrer</span><span class="fcount"></span></button>
-        <button id="btn-group" class="fb" title="Regrouper et trier les photos"><i data-ic="group"></i><span>Regrouper</span></button>
-        <button id="btn-all" class="fb" title="Sélectionner toutes les photos affichées (Ctrl+A)"><i data-ic="selectall"></i><span>Tout sélectionner</span></button>
+        <button id="btn-group" class="fb" title="Regrouper et trier les photos"><i data-ic="group"></i><span><span class="lg">Regrouper</span><span class="sh">Grouper</span></span></button>
+        <button id="btn-view" class="fb" title="Affichage : grille ou liste, taille des vignettes"><i data-ic="grid"></i><span>Vue</span></button>
+        <button id="btn-map" class="fb" title="Carte des photos du dossier (M)"><i data-ic="map"></i><span>Carte</span></button>
+        <button id="btn-all" class="fb" title="Sélectionner toutes les photos affichées (Ctrl+A)"><i data-ic="selectall"></i><span><span class="lg">Tout sélectionner</span><span class="sh">Tout</span></span></button>
       </div>
     </div>
   </div>
@@ -681,7 +752,6 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
   <button id="tab-photos" class="tab m-only on"><i data-ic="photos"></i><span>Photos</span></button>
   <button id="tab-edit" class="tab m-only"><i data-ic="edit"></i><span>Modifier</span></button>
   <button id="btn-big" class="tab d-only" title="Afficher la photo sélectionnée en grand à la place des vignettes (double-clic sur une vignette)"><i data-ic="expand"></i><span>Grande photo</span></button>
-  <button id="btn-map" class="tab d-only" title="Carte des photos du dossier (M)"><i data-ic="map"></i><span>Carte</span></button>
   <button id="btn-lib" class="tab" title="Mots-clés, personnes, auteurs, modèles de renommage et de lieux, sauvegarde en ligne"><i data-ic="library"></i><span>Bibliothèque</span></button>
   <button id="btn-more" class="tab" title="Réglages et autres actions"><i data-ic="more"></i><span class="m-only">Plus</span><span class="d-only">Réglages</span></button>
   <div id="savegroup">
@@ -693,9 +763,7 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
 <dialog id="moredlg" class="sheet">
   <div class="sheethead">Réglages</div>
   <div class="m-only" style="flex-direction: column">
-    <button class="sheetbtn" data-act="open"><i data-ic="folder"></i>Ouvrir un dossier</button>
     <button class="sheetbtn" data-act="big"><i data-ic="expand"></i>Grande photo</button>
-    <button class="sheetbtn" data-act="map"><i data-ic="map"></i>Carte du dossier</button>
   </div>
   <div class="sheetacts">
     <button class="sheetbtn" data-act="faces"><i data-ic="face"></i>Visages inconnus</button>
@@ -712,10 +780,6 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
   <div class="sheetsec">
     <div style="padding: 12px 4px 2px; font-weight: 600">Thème</div>
     <div class="seg" id="theme-seg"><button data-theme="auto">Automatique</button><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div>
-  </div>
-  <div class="sheetsec">
-    <div style="padding: 12px 4px 2px; font-weight: 600">Taille des vignettes</div>
-    <div class="seg" id="thumbs-seg"><button data-thumbs="s">Petites</button><button data-thumbs="m">Moyennes</button><button data-thumbs="l">Grandes</button></div>
   </div>
   <button class="sheetbtn cancel" data-act="close">Fermer</button>
 </dialog>
