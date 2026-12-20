@@ -43,7 +43,7 @@ Yann's standing wishes:
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
-  Photo animée.
+  Photo animée. Order of panel sections and simple-view rows set in Réglages ▸ **Ordre des rubriques** (per device).
 - **Date**: set date/time, time only, day only, shift; date from file name (IMG_/PXL_/Screenshot_/WhatsApp/ms stamp) or
   file modified date; camera clock sync (2 photos from 2 cameras).
 - **Time zone**: IANA (DST per photo date) or fixed offset; keep local time or keep instant; proposal from GPS per photo;
@@ -57,7 +57,8 @@ Yann's standing wishes:
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, arrows, swipe), folder map (M; select zone, place photos by drag), raw
-  metadata (I; tabs per group, search, `-n`), simple view (V).
+  metadata (I; tabs per group, search, `-n`), simple view (V; click a row → edit window with that row's section,
+  for that photo only).
 - **Other**: copy/paste metadata (Ctrl+Shift+C/V, chosen fields), shortcuts (? list), CSV export, renaming pattern
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`, counter no zero-padding), pending-changes list (undo per
   line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, thumbnail size, installable PWA,
@@ -139,11 +140,11 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Date helpers | `dateFromName()`, `dateSourceBlock()`, `camOf()`, `cameraSyncBlock()` | |
 | GPS neighbours | `gpsNeighbors()`, `gpsNeighborBlock()` (`.gpssugg`, `pm.gpsGap`) | |
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
-| Panel | `renderPanel()`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()` | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` |
+| Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
 | Faces | `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()`, `findFaces()`, `detectFacesFor()`, `learnFromFolder()`, `scanFacesFor()`, `unknownFaceGroups()`, `nameFaceGroup()`, `openUnknownFaces()` | no faces on videos |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `askSaveTagRule()`, `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
-| Simple | `openSimple()`, `simpleRows()`, `renderSimple()` (`#simpledlg`) | |
+| Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
 | Copy/paste | `clip`, `CLIP_FIELDS`, `copyMeta()`, `pasteMeta()` (`#pastedlg`, `pm.pasteFields`) | |
 | Map | `initMap()`, `refreshMapMarkers()`, `MAP_ZOOM` (16), `mapRO`, `mapTouched`, `addTiles()`; folder map `renderFolderMap()`, `setMapMode()`, `placeItems()`, `fmap` | |
 | Search | `searchPlaces()`, `geocodeOnline()`, `placeResult()` | only on Enter (Nominatim 1 req/s) |
@@ -188,7 +189,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_floatbar t_extras t_raw t_rules t_savedfilters t_engine t_draw; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_floatbar t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit; do python3 tests/e2e/$t.py; done
 # online version: index.html + web/* + fixtures on 8766
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
