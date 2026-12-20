@@ -46,7 +46,7 @@ ExifTool-based tool later, without any conversion.
 | Keyboard | 1–5 rating, 0 no rating, ← → previous / next photo (thumbnails and large view), Enter large view, Escape back, K keyword field, L keyword picker, R adds again the last keyword added, M map, I raw metadata, Ctrl+Shift+C / V copy / paste, Ctrl+A, Ctrl+S, ? the list (also **Réglages ▸ Raccourcis clavier**). Not while typing in a field. |
 | CSV export | **Réglages ▸ Exporter en CSV**: one line per shown photo (or per selected photo when several are selected): folder, file, date, time zone, title, caption, rating, authors, copyright, keywords, people, GPS, place names, camera, size, duration, motion photo, unsaved. `;`-separated UTF-8 with BOM (opens directly in Excel); pending edits included. |
 | Renaming | Free pattern with your own text and tokens `[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`; counter `[n]` with a chosen start value, step 1, no leading zeros; collision-safe. |
-| Share from the gallery | On Android, once the online page is installed from Chrome, **Photos méta** appears in the Share menu of the Gallery (or any app sharing images). The shared photos open in the editor; **Enregistrer** writes the edited versions into a folder you choose once (button **Copies dans : …**, remembered); a file of the same name there can be replaced (pick the original folder, e.g. `DCIM/Camera`, to update the originals) or kept alongside (`_1`). Without folder access the edited photos are downloaded. |
+| Share from the gallery | On Android, once the online page is installed from Chrome, **Photos méta** appears in the Share menu of the Gallery (or any app sharing images). The shared photos open in the editor; **Enregistrer** writes the edited versions into a folder you choose once (button **Copies dans : …**, remembered); a file of the same name there can be replaced (pick the original folder, e.g. `DCIM/Camera`, to update the originals) or kept alongside (`_1`). Without folder access the edited photos are downloaded. **Android app:** a photo of the phone shared from the Gallery (or opened with *Open with*) is saved **over its original**, where it is: Android asks once per save ("Autoriser"), no folder to choose (the **Copies dans** button is hidden); a rename renames it in its folder, **Copie des originaux** copies it first to `_originaux/` next to it. Only a file that is not on the phone (cloud, converted copy) still goes to the copies folder. |
 | App | The online page can be installed as an application (own window, Start menu / desktop icon, works offline): **Installer l'application** button in the header, or the install icon in the Edge/Chrome address bar. |
 | Library | **Bibliothèque** (bottom bar) opens above the bottom bar, which stays visible, on large tiles, one per list. It keeps, across folders: every keyword met or added, the learned faces, the authors, rename templates and place templates. Keywords are shown as a collapsible tree (▸ / ▾, expand/collapse all, search) with, for each one, the number of photos of the open folder that carry it; **Dans le dossier ouvert** shows only those, including keywords that are on the photos but not in the library. Touching the count, or **Voir les photos** in the ⋮ menu, shows just those photos and selects them (a bar above the grid clears the filter); the same exists for people and authors. Every keyword (⋮ menu) can be renamed (its sub-keywords follow), moved under another one (button or drag and drop), given a sub-keyword, ungrouped (its children move up a level) or deleted; renames and deletions can also be applied to the photos of the open folder (as pending edits). After each rename, move, ungroup or deletion, **Enregistrer ce changement ?**: a saved change is proposed later on any photo that still carries the old keyword (see *Saved keyword changes*); the saved changes are listed under the keyword tree (**Changements enregistrés**, *Oublier* to drop one). People, authors and templates can be renamed, edited and deleted the same way. |
 | Saved keyword changes | When photos are read (folder opened, photos shared), those that still carry a keyword renamed, moved, ungrouped or deleted in the library with a saved change trigger **Anciens mots-clés**: one line per change ("Renommer « Animaux » en « Faune »", "Supprimer « Brouillon »") with the number of photos, examples (`Animaux/Chat → Faune/Chat`), *Voir* and *Oublier*. **Appliquer** adds the checked changes as pending edits (nothing is written before **Enregistrer**); **Pas maintenant** does not ask again for that folder. Adding an old keyword again (typed or chosen) forgets its saved change. Saved changes are backed up online with the library. |
@@ -350,7 +350,7 @@ reading all of `src/app.js` first. Keep it up to date when the structure changes
 | Unknown faces | `scanFacesFor()`, `unknownFaceGroups()`, `nameFaceGroup()`, `openUnknownFaces()` / `renderUnknownFaces()` (`#facesdlg`), `faceIgnored` | Analysis stores `it.faceScan` (`{ x, y, w, h, desc, thumb }`, stored rectangles, 96 px JPEG data URL) and `it.faceScanned`; faces overlapping a named face are learned, not listed. Grouping: greedy on centroids (distance < 0.5) then each face to its nearest centroid. Naming writes `faces` (+ person keyword) through `setFaces()`; nothing is pending before that. |
 | Folder map | `renderFolderMap()`, `refreshFolderMap()`, `queueFolderMap()`, `setMapMode('' \| 'zone' \| 'place')`, `placeItems()`; `fmap` | `state.view === 'map'` + `body.mapv` show `#mapview` (`.mvbar`, `#fmap`, `.mvstrip`) in place of the grid. Refreshed after `afterEdit()`, `syncSelection()` and every grid render (`renderFacetbar()`). Zone drawing uses pointer events in the capture phase with Leaflet dragging off; strip thumbnails drag with the `text/x-photo` type. |
 | CSV, shortcuts | `exportCsv()`, `SHORTCUTS`, `onShortcut(e)`, `setRating()`, `gridStep()`, `focusKeywords()`, `openTagPicker()` (L), `openShortcuts()` (`#keysdlg`), `lastTags` | `onShortcut` is called by the document `keydown` handler when no dialog is open and no field has the focus. |
-| Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf`, `ensureDest`, `chooseDest`, `saveShared` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
+| Shared photos | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf`, `ensureDest`, `chooseDest`, `saveShared`, `inPlaceOf`, `saveInPlace` | Share target: photos received from the service worker, destination folder (IndexedDB), saving the edited copies. |
 | Saving | `saveAll()`, `saveShared()`, `saveStatus()`, `savedItem()`, `endSave()`, `clearEdits()` | Backup to `_originaux/`, `et.call({ type: 'write' })`, rename, then re-read the saved files (shared photos: `saveShared()`). Both end with `endSave()` (read back, redraw, report); `clearEdits(it)` drops every pending edit of a photo (also used by the undo buttons). |
 | Boot | `boot()`, `setupInstall()`, `window.__photoMeta` | Event wiring; manifest + service worker + install button (online only); `__photoMeta` exposes internals to the end-to-end tests. |
 
@@ -451,7 +451,16 @@ menu and in "Open with".
   is served by `shouldInterceptRequest`, through `MediaStore.getMediaUri()` + `MediaStore.setRequireOriginal()` (the
   original bytes, GPS included) and the document itself as a fallback. Writing: chunks into a temporary file, then
   copied over the document (`openOutputStream(uri, "wt")`); create / mkdir / rename / delete with `DocumentsContract`.
-  Share and Open-with intents keep their URIs until the page asks for them (`shared`). The back key asks the page
+  Share and Open-with intents keep their URIs until the page asks for them (`shared`). Each shared entry gets
+  `media`, its MediaStore address (`content://media/<volume>/images|video/media/<id>`, `mediaUriOf()`): a media URI as
+  is, a document URI through `MediaStore.getMediaUri()`, a photo-picker URI of the local provider by its id, an address
+  embedded in another app's URI (Google Photos), else the one photo or video with the same name and size (exactly one,
+  so a converted copy never matches); `normalizeMedia()` maps it to the images or video collection. The shim reads the
+  shared photo through `media` (original bytes, GPS) and keeps the entry on the `File` (`__src` → `item.src`).
+  **Saving over the originals** (`inPlace`, Android 11+): `writeAccess` → `MediaStore.createWriteRequest()` for the URIs
+  without a write grant (one system confirmation, `REQ_WRITE`; true/false), then `writeBegin/writeEnd` on the media URI
+  (MediaScanner rescan), `renameMedia` (updates `DISPLAY_NAME`; a name taken in the same `RELATIVE_PATH` gets `_1`…),
+  `backupMedia` (inserts a copy of the original, GPS included, in `<RELATIVE_PATH>/_originaux/`, `IS_PENDING` while copying). The back key asks the page
   (`__photoMetaBack()` → `__photoMeta.back()`: closes a dialog, the large view or the edit tab), else the app goes to
   the background. Edge to edge: system bars and keyboard insets are applied as padding.
 - `android/shim.js`, inserted at the top of `<head>` by `scripts/apk-assets.mjs`: `window.showDirectoryPicker` and
@@ -460,9 +469,13 @@ menu and in "Open with".
   over the `PhotosMetaNative` channel (`WebViewCompat.addWebMessageListener`): JSON requests `{id, op, ...}` →
   replies `{id, ok, result | error, errName}` (DOMException names, e.g. `NotFoundError` for a missing child); write
   data as `ArrayBuffer` messages (base64 `chunk` messages on WebViews without ArrayBuffer support), one write at a
-  time; events `shared` and `perm`. It sets `window.PhotosMetaApk` (`original`: positions readable). In the page,
+  time; events `shared` and `perm`. It sets `window.PhotosMetaApk` (`original`: positions readable; `inPlace`; methods
+  `writeAccess`, `writeMedia`, `renameMedia`, `backupMedia`; `revive()` turns the copies folder kept in IndexedDB, which
+  comes back as a plain object, into a handle again). In the page,
   `osHidesPosition()` is false when `PhotosMetaApk.original`, so no blank-GPS confirmation; `setupInstall()` does
-  nothing in the app. Shared photos open with `__photoMeta.loadShared()`, as with the web share target.
+  nothing in the app. Shared photos open with `__photoMeta.loadShared()`, as with the web share target. In the page,
+  `inPlaceOf(it)` (app with `inPlace` and `it.src.media`) sends a shared photo to `saveInPlace()` from `saveShared()`;
+  the others go to the copies folder (`ensureDest()` only when there are some). Android refusing leaves every edit pending.
 - `.github/workflows/android.yml`: never on a push; run on request (*Run workflow*, or `gh workflow run android.yml`) and started automatically (`workflow_run`, type `requested`) each time `pages.yml` is run, so the APK always carries the published page; builds the page, the assets and the APK
   (`gradle -p android assembleRelease`, Gradle 8.10.2, AGP 8.7.3, Kotlin 2.0.21, `androidx.webkit` 1.12.1,
   minSdk 29, target 35) and replaces the release `apk` (fixed download URL above; version 1.0.<run number>).
@@ -476,7 +489,9 @@ menu and in "Open with".
   in-memory stand-in for MainActivity): open a folder, read GPS, save with backups, read back. `t_apk_share.py` shares one
   photo at start-up (`window.__mockShared`, paths of `__mockFs`) and checks it is read: a single shared photo is selected
   before its metadata exist, so every `section…()` must accept `it.meta === null` (`loadShared()` also reads on even if
-  drawing the panel fails).
+  drawing the panel fails). `t_apk_inplace.py` shares two photos with a media address (`window.__mockMedia`): no copies
+  button, refusal keeps the edits, then save with backup and a rename: written over the originals, `_originaux/` copies,
+  renamed in the folder, no folder picker.
 
 ```bash
 npm run build && node scripts/apk-assets.mjs     # → android/app/src/main/assets/index.html
@@ -484,6 +499,7 @@ gradle -p android assembleRelease                 # needs the Android SDK (or le
 cp android/app/src/main/assets/index.html tests/apk.html && (cd tests && python3 -m http.server 8765 &)
 python3 tests/e2e/t_apk.py http://localhost:8765/apk.html
 python3 tests/e2e/t_apk_share.py http://localhost:8765/apk.html
+python3 tests/e2e/t_apk_inplace.py http://localhost:8765/apk.html
 ```
 
 ## Project layout
@@ -579,7 +595,7 @@ the end-to-end scripts above (their output should only differ in timings), this 
 ## Known limitations
 
 - Editing a folder in place needs the File System Access API (Edge or Chrome on a computer, recent Chrome on Android).
-- Photos shared from the gallery are copies: the edited versions are saved as new files unless you pick the original folder and accept to replace them. The share menu entry needs the app installed from Chrome on Android.
+- Online version: photos shared from the gallery are copies: the edited versions are saved as new files unless you pick the original folder and accept to replace them. The share menu entry needs the app installed from Chrome on Android. The Android app saves them over the originals (Android 11 or later).
 - IPTC cannot be stored in HEIC files; HEIC gets EXIF + XMP only (digiKam does the same).
 - Videos: MP4, MOV, M4V and 3GP only (ExifTool cannot write AVI or MKV); no face regions. The thumbnail and
   playback depend on the browser's codecs (HEVC needs a hardware/OS decoder). A video is held in memory
