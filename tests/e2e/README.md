@@ -17,6 +17,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 |---|---|
 | `t_flow.py` | title, keywords, time-zone conversion, offline city search, place names, rename, save, backups |
 | `t_flow2.py` | full-size HEIC, preview decoding, summer time, multi-line caption |
+| `t_engine.py` | ExifTool engine broken while saving (WebAssembly trap): worker restarted, every photo still saved |
 | `t_rules.py` | filter rules (field + condition + value, all / any, saved) and the simple view |
 | `t_savedfilters.py` | a keyword rule, saved filters (save, apply, rename, delete), folder name in folder groups |
 | `t_rename.py` | custom rename pattern with counter starting at 5 |

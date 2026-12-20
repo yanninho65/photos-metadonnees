@@ -182,8 +182,14 @@ translations) packed and gzipped (`.cache/exiftool_lib.gz`, about 4.4 MB). The p
 - keep memory flat over a long session: the interpreter runs with `PERL_DESTRUCT_LEVEL=2` (full clean-up at
   each `reset()`; without it every run left about 13 MB behind, and past 2 GB WebAssembly pointers reach
   JavaScript as negative numbers, so every save failed with "offset is out of bounds"). As a safety net,
-  `run()` recreates the interpreter when its memory passes 768 MB (`recycleIfLarge()`); `memoryBytes()` is
-  checked by `tests/exiftool.test.mjs` (40 writes in a row stay below 160 MB);
+  `run()` recreates the interpreter when its memory passes 768 MB, 384 MB on a phone (`recycleIfLarge()`, limit given
+  by the worker to `init()`); `memoryBytes()` is checked by `tests/exiftool.test.mjs` (40 writes in a row stay below
+  160 MB);
+- survive a WebAssembly trap ("memory access out of bounds", seen on a phone saving 228 HEIC after reading about
+  1,000 files: once trapped, the interpreter failed every later file): `run()` recognizes it (`isTrap()`), recreates the
+  interpreter and runs once more (`trapRecoveries`, `breakForTest()` for the unit test). If a call still fails that way,
+  the page's `etCall()` (reads and writes; `etWrite()`) terminates the ExifTool worker, starts a new one (`restartEt()`,
+  `startEt()`, `ENGINE_BROKEN`) and tries again (`tests/e2e/t_engine.py`);
 - use ExifTool's built-in geolocation database (`-listgeo`, `-api geolocation=…`) for offline
   city search, reverse geocoding and time-zone lookup;
 - read and write large files (videos) in reasonable time. `scripts/zeroperl-patch.mjs`, an esbuild plugin
