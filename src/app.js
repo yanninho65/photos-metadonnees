@@ -1284,6 +1284,7 @@ function renderGrid() {
   if (!gridMore) gridMore = new IntersectionObserver((en) => { if (en.some(e => e.isIntersecting)) drainGrid(); }, { root: grid, rootMargin: '1500px 0px' });
   gridMore.disconnect();
   renderPickbar();
+  gridOrder = [];
   if (state.phone && phoneGridTop(grid)) { updateFloatbar(); renderFacetbar(); return; }
   if (!state.items.length) {
     grid.append(state.phone ? phoneEmpty() : h('div', { class: 'empty' }, icon('photos', 'hero'),
@@ -1745,17 +1746,25 @@ function fsLabel(it) {
   const l = MONTH_FMT.format(new Date(+m[1], +m[2] - 1, 1));
   return l.charAt(0).toUpperCase() + l.slice(1);
 }
-function fsTopPos() {
+// Two modes: by card position (long photo grid, drawn progressively), or by scroll ratio (albums, short grids drawn
+// at once). The bubble names what is at the top: month / letter for a photo, the album name for an album tile.
+const fsByCards = () => gridOrder.length >= FS_MIN;
+function fsTopEl() {
   const grid = $('#grid'), r = grid.getBoundingClientRect();
   for (const dy of [12, 60, 120]) {
-    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('#grid .card');
-    if (c) return Number(c.dataset.pos);
+    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('#grid .card, #grid .album');
+    if (c) return c;
   }
-  return grid.scrollTop < 10 ? 0 : null;
+  return null;
+}
+function fsTopLabel() {
+  const c = fsTopEl(); if (!c) return null;
+  if (c.classList.contains('album')) { const n = $('.an', c); return n ? n.textContent : ''; }
+  return fsLabel(gridOrder[Number(c.dataset.pos)]);
 }
 function fsUpdate(show) {
   const box = $('#fastscroll'), grid = $('#grid'); if (!box || !grid) return;
-  const on = gridOrder.length >= FS_MIN && state.view === 'grid' && grid.scrollHeight > grid.clientHeight * 2;
+  const on = state.view === 'grid' && grid.scrollHeight > grid.clientHeight * 2 && (fsByCards() || !!$('#grid .album, #grid .card'));
   box.classList.toggle('hidden', !on);
   if (!on) return;
   // Track: the grid's height, above the floating bar
@@ -1764,13 +1773,15 @@ function fsUpdate(show) {
   const trackH = Math.max(120, Math.min(gr.bottom, fbTop) - gr.top - 4);
   box.style.top = grid.offsetTop + 4 + 'px'; box.style.height = trackH + 'px';
   if (!fs.drag) {
-    const pos = fsTopPos();
-    if (pos != null) {
-      const atEnd = grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 4 && gridAt >= gridQueue.length;
-      const r = atEnd ? 1 : pos / Math.max(1, gridOrder.length - 1);
+    const atEnd = grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 4 && gridAt >= gridQueue.length;
+    let r = null;
+    if (!fsByCards()) r = grid.scrollTop / Math.max(1, grid.scrollHeight - grid.clientHeight);
+    else { const c = fsTopEl(); if (c && c.dataset.pos != null) r = Number(c.dataset.pos) / Math.max(1, gridOrder.length - 1); else if (grid.scrollTop < 10) r = 0; }
+    if (atEnd) r = 1;
+    if (r != null) {
       const th = $('.fs-thumb', box);
-      th.style.top = $('.fs-label', box).style.top = r * (trackH - th.offsetHeight) + 'px';
-      $('.fs-label', box).textContent = fsLabel(gridOrder[pos]);
+      th.style.top = $('.fs-label', box).style.top = Math.min(1, r) * (trackH - th.offsetHeight) + 'px';
+      const l = fsTopLabel(); if (l != null) $('.fs-label', box).textContent = l;
     }
   }
   if (show) {
@@ -1785,22 +1796,28 @@ function fsDrag(e) {
   const y = Math.min(Math.max(e.clientY - r.top - th.offsetHeight / 2, 0), r.height - th.offsetHeight);
   const ratio = y / Math.max(1, r.height - th.offsetHeight);
   th.style.top = $('.fs-label', box).style.top = y + 'px';
-  const pos = Math.round(ratio * (gridOrder.length - 1));
-  let c = $(`#grid .card[data-pos="${pos}"]`);
-  while (!c && gridAt < gridQueue.length) { drainGrid(); c = $(`#grid .card[data-pos="${pos}"]`); }
-  if (ratio >= 1) grid.scrollTop = grid.scrollHeight;
-  else if (c) grid.scrollTop += c.getBoundingClientRect().top - grid.getBoundingClientRect().top - 4;
-  $('.fs-label', box).textContent = fsLabel(gridOrder[pos]);
+  if (!fsByCards()) {
+    grid.scrollTop = ratio * (grid.scrollHeight - grid.clientHeight);
+  } else {
+    const pos = Math.round(ratio * (gridOrder.length - 1));
+    let c = $(`#grid .card[data-pos="${pos}"]`);
+    while (!c && gridAt < gridQueue.length) { drainGrid(); c = $(`#grid .card[data-pos="${pos}"]`); }
+    if (ratio >= 1) grid.scrollTop = grid.scrollHeight;
+    else if (c) grid.scrollTop += c.getBoundingClientRect().top - grid.getBoundingClientRect().top - 4;
+    $('.fs-label', box).textContent = fsLabel(gridOrder[pos]);
+    return;
+  }
+  const l = fsTopLabel(); if (l != null) $('.fs-label', box).textContent = l;
 }
 function setupFastScroll() {
   const box = $('#fastscroll'), th = $('.fs-thumb', box), grid = $('#grid');
   grid.addEventListener('scroll', () => fsUpdate(true), { passive: true });
   th.addEventListener('pointerdown', (e) => {
     e.preventDefault(); th.setPointerCapture(e.pointerId);
-    fs.drag = true; clearTimeout(fs.timer); box.classList.add('show', 'drag'); fsDrag(e);
+    fs.drag = true; clearTimeout(fs.timer); box.classList.add('show', 'drag'); document.body.classList.add('fsdrag'); fsDrag(e);
   });
   th.addEventListener('pointermove', (e) => { if (fs.drag) fsDrag(e); });
-  const end = () => { if (!fs.drag) return; fs.drag = false; box.classList.remove('drag'); fsUpdate(true); };
+  const end = () => { if (!fs.drag) return; fs.drag = false; box.classList.remove('drag'); document.body.classList.remove('fsdrag'); fsUpdate(true); };
   th.addEventListener('pointerup', end); th.addEventListener('pointercancel', end);
   addEventListener('resize', () => fsUpdate(false));
 }

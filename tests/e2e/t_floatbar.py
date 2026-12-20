@@ -148,6 +148,9 @@ async def main():
         assert fb['y'] + fb['height'] <= sg['y'] + 1, (fb, sg)
         await pg.screenshot(path='output/floatbar_phone.png')
         await pg.click('#btn-search')
+        # Field chips wrap on several lines (no sideways scrolling), all visible
+        sc = await pg.evaluate("(() => { const b = document.querySelector('#fscopes'), r = b.getBoundingClientRect(); return { sw: b.scrollWidth, cw: b.clientWidth, out: [...b.children].filter(c => { const q = c.getBoundingClientRect(); return q.right > r.right + 1 || q.left < r.left - 1; }).length, tops: new Set([...b.children].map(c => Math.round(c.getBoundingClientRect().top))).size }; })()")
+        assert sc['sw'] <= sc['cw'] + 1 and sc['out'] == 0 and 2 <= sc['tops'] <= 3, sc
         await pg.screenshot(path='output/floatbar_phone_search.png')
 
         print('logs:', logs)

@@ -63,6 +63,22 @@ async def main():
         assert await pg.evaluate(f"{P}.state.filter") == '' and await pg.evaluate("document.querySelectorAll('#grid .card').length") == 1
         assert await pg.evaluate(f"{P}.back()")
         assert await pg.evaluate("document.querySelectorAll('.album').length") == 3
+        # Fast scroll over the albums (no dates): by scroll ratio, bubble = album name at the top
+        await pg.evaluate("""() => { const box = document.querySelector('#grid .albums'), t = [...box.children];
+            for (let i = 0; i < 40; i++) for (const a of t) { const c = a.cloneNode(true); c.querySelector('.an').textContent = 'Album ' + String(i).padStart(2, '0'); box.append(c); } }""")
+        await pg.evaluate("() => { const g = document.querySelector('#grid'); g.scrollTop = 300; }"); await pg.wait_for_timeout(150)
+        assert await pg.evaluate("document.querySelector('#fastscroll').classList.contains('show')"), 'no fast scroll on albums'
+        th = await pg.locator('#fastscroll .fs-thumb').bounding_box(); bx = await pg.locator('#fastscroll').bounding_box()
+        await pg.mouse.move(th['x'] + 13, th['y'] + 26); await pg.mouse.down()
+        await pg.mouse.move(th['x'] + 13, bx['y'] + bx['height'] + 10, steps=6)
+        g = await pg.evaluate("(() => { const g = document.querySelector('#grid'); return [g.scrollTop + g.clientHeight, g.scrollHeight]; })()")
+        assert g[0] >= g[1] - 4, g
+        lab = (await pg.inner_text('#fastscroll .fs-label')).strip()
+        assert lab.startswith('Album 3') or lab.startswith('Album 39'), lab
+        assert await pg.is_hidden('#totop'), 'back-to-top arrow hides the bubble while dragging'
+        await pg.screenshot(path='tests/output/phone_albums_fastscroll.png')
+        await pg.mouse.up()
+        await pg.click('#phonebar .seg button:has-text("Galerie")'); await pg.click('#phonebar .seg button:has-text("Albums")')
         await pg.click('.album:has-text("Camera")')
         n = await pg.evaluate("document.querySelectorAll('#grid .card').length"); print('album Camera', n); assert n == 4
         assert await pg.evaluate(f"{P}.back()") and await pg.evaluate("document.querySelectorAll('.album').length") == 3
