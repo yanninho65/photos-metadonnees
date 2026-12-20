@@ -135,7 +135,12 @@ function sel() { return state.items.filter(i => state.selected.has(i.id)); }
 function setEdit(item, field, value) {
   const orig = item.meta ? item.meta[field] : undefined;
   if (same(orig, value)) delete item.edits[field]; else item.edits[field] = value;
+  touch(item);
 }
+// Version of the photos' data, bumped by every change (edit, metadata read, photo added or removed; it.v per photo).
+// The lists drawn from all the photos (filtered, sorted, grouped: viewMemo()) are kept until it or the view changes.
+let dataVer = 0;
+function touch(it) { dataVer++; if (it) it.v = (it.v || 0) + 1; }
 function same(a, b) { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); }
 
 // ---------------------------------------------------------------------------
@@ -573,8 +578,8 @@ function renderPattern(pattern, item, counter = item.renameN) {
 
 // Order used for the counter: shooting date, then file name
 function renameOrder(items) {
-  return [...items].sort((a, b) => (cur(a, 'date') || '9999').localeCompare(cur(b, 'date') || '9999')
-    || a.name.localeCompare(b.name, 'fr', { numeric: true }));
+  const key = new Map(items.map(it => [it, cur(it, 'date') || '9999']));
+  return [...items].sort((a, b) => PLAIN_ORDER.compare(key.get(a), key.get(b)) || NAME_ORDER.compare(a.name, b.name));
 }
 
 // Proposed new names for every item that has a rename pattern, without collisions
@@ -665,13 +670,14 @@ function resetItems(root, shared) {
   startEngines();
   state.shared = shared; document.body.classList.toggle('shared', shared);
   state.phone = false; document.body.classList.remove('phone');
-  state.root = root; state.pick = null; state.rulesSkipped.clear(); facet.keep.clear(); facet.folded.clear();
+  state.root = root; state.pick = null; state.rulesSkipped.clear(); clearKeep(); facet.folded.clear();
   state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
+  touch();
 }
 function addItem(props) {
   const it = { id: nextId++, origName: props.name, rel: '', dirKey: '.', fileHandle: null, dirHandle: null,
     meta: null, edits: {}, rename: null, thumbUrl: null, thumbState: 0, ...props };
-  state.items.push(it); state.byId.set(it.id, it);
+  state.items.push(it); state.byId.set(it.id, it); touch();
   return it;
 }
 
@@ -964,7 +970,7 @@ async function pruneMetaCache() {
 }
 
 function takeMeta(it, raw) {
-  it.meta = parseMeta(raw);
+  it.meta = parseMeta(raw); touch(it);
   it.meta.tags.forEach(t => { if (!ruleFor(t)) addKnownTag(t, false); });
   it.meta.author.forEach(a => addKnownAuthor(a, false));
   updateCard(it);
@@ -1227,39 +1233,78 @@ const SEARCH_IN = {
   folder: { label: 'Dossier', of: it => [it.rel] },
 };
 let searchIn = new Set(); // read in boot()
+// Folded search text of a photo, kept until the photo or the searched fields change.
+function searchFolded(it, scope) {
+  const k = (it.v || 0) + '|' + scope;
+  if (!it.sf || it.sf[0] !== k) it.sf = [k, fold(searchText(it))];
+  return it.sf[1];
+}
 function searchText(it) {
   if (!searchIn.size) return [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ');
   return [...searchIn].flatMap(k => SEARCH_IN[k].of(it)).join(' ');
 }
+// Lists drawn from all the photos for the current view, kept while nothing changes (a tap on a phone with tens of
+// thousands of photos would otherwise filter, sort and group them several times). Key: the view; dropped when dataVer moves.
+const viewMemos = new Map(); let viewMemosVer = -1;
+function viewMemo() {
+  if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
+  const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, [...facet.missing], facet.any, facet.has, facet.rules,
+    facet.keepVer, state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], $('#opt-recursive').checked] : 0, peopleRoot()]);
+  let m = viewMemos.get(sig);
+  if (!m || m.items !== state.items || m.pick !== state.pick) {
+    m = { items: state.items, pick: state.pick };
+    viewMemos.delete(sig); viewMemos.set(sig, m);
+    if (viewMemos.size > 6) viewMemos.delete(viewMemos.keys().next().value);
+  }
+  return m;
+}
+// Same order as String.prototype.localeCompare() without arguments, much faster.
+const PLAIN_ORDER = new Intl.Collator();
+const SORT_DATE_RE = /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/;
 function filteredItems() {
+  const m = viewMemo();
+  return m.list || (m.list = computeFiltered());
+}
+function computeFiltered() {
   const f = fold(state.filter.trim());
   let list = state.phone ? phoneScope() : state.items;
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
-  if (f) list = list.filter(it => fold(searchText(it)).includes(f));
+  if (f) { const scope = [...searchIn].join() + '|' + peopleRoot(); list = list.filter(it => searchFolded(it, scope).includes(f)); }
   if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
   });
+  const C = PLAIN_ORDER.compare;
+  if (state.sort === 'date' || state.sort === 'recent') {
+    // Dates "YYYY:MM:DD hh:mm:ss" (or '9999' / '') compare like the collator by plain string order (much faster)
+    const recent = state.sort === 'recent';
+    const rows = list.map(it => { const k = dateKey(it) || (recent ? '' : '9999'); return { it, k, plain: k === '' || k === '9999' || SORT_DATE_RE.test(k) }; });
+    const cmp = (x, y) => x.plain && y.plain ? (x.k < y.k ? -1 : x.k > y.k ? 1 : 0) : C(x.k, y.k);
+    rows.sort(recent ? (a, b) => cmp(b, a) || C(b.it.name, a.it.name) : (a, b) => cmp(a, b) || C(a.it.name, b.it.name));
+    return rows.map(r => r.it);
+  }
   list = [...list];
-  const key = new Map(list.map(it => [it, it.rel + '/' + it.name]));
-  if (state.sort === 'date') list.sort((a, b) => (dateKey(a) || '9999').localeCompare(dateKey(b) || '9999') || a.name.localeCompare(b.name));
-  else if (state.sort === 'recent') list.sort((a, b) => (dateKey(b) || '').localeCompare(dateKey(a) || '') || b.name.localeCompare(a.name));
-  else list.sort((a, b) => NAME_ORDER.compare(key.get(a), key.get(b)));
+  {
+    const key = new Map(list.map(it => [it, it.rel + '/' + it.name]));
+    list.sort((a, b) => NAME_ORDER.compare(key.get(a), key.get(b)));
+  }
   return list;
 }
 // Photos in display order (grouped: order of first appearance in the groups), each once.
 function visibleItems() {
   const list = filteredItems();
   if (!facet.group) return list;
+  const m = viewMemo();
+  if (m.visible) return m.visible;
   const seen = new Set(), out = [];
   for (const g of gridGroups(list)) for (const it of g.items) if (!seen.has(it.id)) { seen.add(it.id); out.push(it); }
-  return out;
+  return (m.visible = out);
 }
 
 // The grid is drawn as it is scrolled: the cards (and group headers) are built in order, GRID_CHUNK at a time, when
 // the end of what is drawn comes near (thousands of photos of the phone would otherwise take seconds to draw).
-const GRID_CHUNK = 240;
+const GRID_CHUNK = 240, GRID_FIRST = 60;
 let gridQueue = [], gridAt = 0, gridEnd = null, gridMore = null;
 function drainGrid(n = GRID_CHUNK) {
   const grid = $('#grid');
@@ -1298,7 +1343,6 @@ function renderGrid() {
   const plan = plannedNames();
   // gridOrder: every card in display order (a photo may appear in several groups), for Shift+click ranges.
   gridOrder = [];
-  facet.sig.clear();
   const addCard = (it) => {
     const pos = gridOrder.length;
     gridOrder.push(it);
@@ -1313,9 +1357,10 @@ function renderGrid() {
   const finish = () => {
     gridEnd = h('div', { class: 'gridend' });
     grid.append(gridEnd);
-    drainGrid();
+    // First what fills the screen (a tap redraws the grid), the rest as it comes near
+    drainGrid(GRID_FIRST);
     // Drawn far enough to come back to where the grid was scrolled
-    while (gridEnd && grid.scrollHeight < keepY + grid.clientHeight * 2) drainGrid();
+    while (gridEnd && grid.scrollHeight < keepY + grid.clientHeight * 2) drainGrid(GRID_FIRST);
     if (gridEnd) gridMore.observe(gridEnd);
     renderFacetbar();
   };
@@ -1326,9 +1371,14 @@ function renderGrid() {
     renderFacetbar();
     return;
   }
-  if (!facet.group) { for (const it of list) addCard(it); finish(); return; }
+  if (!facet.group) { facet.sig.clear(); facet.sigMemo = null; for (const it of list) addCard(it); finish(); return; }
   const def = GROUPS[facet.group];
-  for (const it of list) facet.sig.set(it.id, groupSig(it));
+  // Group keys of each photo as drawn (to tell later when a photo changed groups); kept while the list is the same
+  const memo = viewMemo();
+  if (facet.sigMemo !== memo) {
+    facet.sig = new Map(); facet.sigV = new Map(); facet.sigMemo = memo;
+    for (const it of list) { facet.sig.set(it.id, groupSig(it)); facet.sigV.set(it.id, it.v || 0); }
+  }
   for (const g of gridGroups(list)) {
     const fkey = facet.group + '\u0001' + g.key;
     const folded = facet.folded.has(fkey);
@@ -1358,7 +1408,8 @@ function renderGrid() {
 // keep: ids that matched once; an edited photo stays shown until "Actualiser" (so filling the
 // missing value on a selection does not make it vanish while it is being edited).
 // sig: group keys of each photo when the grid was drawn (to tell when a grouped grid is out of date).
-const facet = { missing: new Set(), any: false, group: '', keep: new Set(), folded: new Set(), sig: new Map() };
+const facet = { missing: new Set(), any: false, group: '', keep: new Set(), keepVer: 0, folded: new Set(), sig: new Map(), sigV: new Map(), sigMemo: null };
+function clearKeep() { facet.keep.clear(); facet.keepVer++; }
 let gridOrder = [];
 const placeOf = (it, k) => String((cur(it, 'place') || {})[k] || '').trim();
 const keywordsOf = (it) => (cur(it, 'tags') || []).filter(t => !under(t, peopleRoot()));
@@ -1393,6 +1444,12 @@ function matchesMissing(it) {
 }
 
 const MONTH_FMT = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
+const monthLabels = new Map();
+function monthLabel(y, mo) {
+  const k = y * 100 + mo; let l = monthLabels.get(k);
+  if (!l) { l = MONTH_FMT.format(new Date(y, mo - 1, 1)); l = l.charAt(0).toUpperCase() + l.slice(1); monthLabels.set(k, l); }
+  return l;
+}
 const placeGroup = (k, withCountry) => (it) => {
   const v = placeOf(it, k); if (!v) return [];
   const c = withCountry ? placeOf(it, 'country') : '';
@@ -1419,8 +1476,8 @@ const GROUPS = {
   rating: { label: 'Note', icon: 'star', none: 'Sans note', keys: it => { const r = Number(cur(it, 'rating')) || 0;
     return r ? [{ key: String(r), label: '★'.repeat(r) + '☆'.repeat(5 - r), sort: -r }] : []; } },
   month: { label: 'Mois', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date')); if (!p) return [];
-    const k = `${p[0]}-${pad(p[1])}`; const l = MONTH_FMT.format(new Date(p[0], p[1] - 1, 1));
-    return [{ key: k, label: l.charAt(0).toUpperCase() + l.slice(1), sort: k }]; } },
+    const k = `${p[0]}-${pad(p[1])}`;
+    return [{ key: k, label: monthLabel(p[0], p[1]), sort: k }]; } },
   year: { label: 'Année', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date'));
     return p ? [{ key: String(p[0]), label: String(p[0]), sort: String(p[0]) }] : []; } },
   camera: { label: 'Appareil', icon: 'camera', none: 'Appareil inconnu', keys: it => camOf(it) ? [{ key: camOf(it), label: camOf(it) }] : [] },
@@ -1564,16 +1621,30 @@ function ruleSuggestions(f) {
   if (f === 'tags') for (const t of allKnownTags()) out.add(t);
   return [...out].sort((a, b) => a.localeCompare(b, 'fr'));
 }
+// Kept per photo until it or the grouping changes.
 function groupKeysOf(it) {
   const def = GROUPS[facet.group];
   if (!def || !it.meta && facet.group !== 'folder') return [];
+  const k = facet.group + '|' + (it.v || 0) + '|' + peopleRoot() + '|' + rootName();
+  if (it.gk && it.gk[0] === k) return it.gk[1];
   const seen = new Set();
-  return def.keys(it).filter(g => !seen.has(g.key) && seen.add(g.key));
+  const keys = def.keys(it).filter(g => !seen.has(g.key) && seen.add(g.key));
+  it.gk = [k, keys, null];
+  return keys;
 }
-const groupSig = (it) => groupKeysOf(it).map(g => g.key).sort().join('\u0002');
+function groupSig(it) {
+  const keys = groupKeysOf(it);
+  if (it.gk && it.gk[1] === keys) return it.gk[2] ?? (it.gk[2] = keys.map(g => g.key).sort().join('\u0002'));
+  return keys.map(g => g.key).sort().join('\u0002');
+}
 // [{ key, label, items, none }] in order; photos without a value last ("Sans …").
 const GROUP_ORDER = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
 function gridGroups(list) {
+  const m = viewMemo();
+  if (list === m.list) return m.groups || (m.groups = computeGroups(list));
+  return computeGroups(list);
+}
+function computeGroups(list) {
   const map = new Map(), none = [];
   for (const it of list) {
     const ks = groupKeysOf(it);
@@ -1591,10 +1662,18 @@ function gridGroups(list) {
 }
 function facetActive() { return facetFiltering() || !!facet.group; }
 // Photos shown although they no longer match (edited since), and photos whose groups changed.
+let staleMemo = null;
 function facetStale() {
+  const k = dataVer + '|' + facet.keepVer + '|' + facet.group;
+  if (staleMemo && staleMemo.k === k && staleMemo.sig === facet.sigMemo) return staleMemo.n;
+  staleMemo = { k, sig: facet.sigMemo, n: countStale() };
+  return staleMemo.n;
+}
+function countStale() {
   let n = 0;
   if (facetFiltering()) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !facetMatch(it)) n++; }
-  if (facet.group) for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && groupSig(it) !== sig) n++; }
+  // Groups: only photos changed since the grid was drawn
+  if (facet.group && facet.sigMemo !== viewMemo()) for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && (it.v || 0) !== facet.sigV.get(id) && groupSig(it) !== sig) n++; }
   return n;
 }
 function setFacet(change) {
@@ -1603,7 +1682,7 @@ function setFacet(change) {
   if ('has' in change) facet.has = change.has ? { ...facet.has, ...change.has } : HAS_EMPTY();
   if ('rules' in change) facet.rules = change.rules ? { ...facet.rules, ...change.rules } : RULES_EMPTY();
   if ('group' in change) { facet.group = GROUPS[change.group] ? change.group : ''; lsSet('pm.group', facet.group); }
-  facet.keep.clear();
+  clearKeep();
   // Selected photos that are no longer shown leave the selection (edits never reach hidden photos by surprise).
   const shown = new Set(filteredItems().map(i => i.id));
   let dropped = false;
@@ -1611,7 +1690,7 @@ function setFacet(change) {
   renderGrid(); if (dropped) renderPanel();
   updateFilterButton();
 }
-function refreshFacet() { const y = $('#grid').scrollTop; facet.keep.clear(); renderGrid(); $('#grid').scrollTop = y; }
+function refreshFacet() { const y = $('#grid').scrollTop; clearKeep(); renderGrid(); $('#grid').scrollTop = y; }
 function selectGroup(items, add) {
   const all = items.every(i => state.selected.has(i.id));
   if (!add) state.selected.clear();
@@ -1743,8 +1822,7 @@ function fsLabel(it) {
   if (state.sort === 'name') return (it.name || '').charAt(0).toUpperCase();
   const m = /^(\d{4}):(\d{2})/.exec(dateKey(it));
   if (!m) return 'Sans date';
-  const l = MONTH_FMT.format(new Date(+m[1], +m[2] - 1, 1));
-  return l.charAt(0).toUpperCase() + l.slice(1);
+  return monthLabel(+m[1], +m[2]);
 }
 // Two modes: by card position (long photo grid, drawn progressively), or by scroll ratio (albums, short grids drawn
 // at once). The bubble names what is at the top: month / letter for a photo, the album name for an album tile.
@@ -2209,10 +2287,14 @@ function common(items, f) {
   return vals.every(v => v === vals[0]) ? { same: true, value: cur(items[0], f) } : { same: false };
 }
 
-let previewToken = 0;
+let previewToken = 0, panelStale = false;
+// Phone, photos shown (not the edit view): the panel is hidden, it is drawn when the edit view opens.
+const panelHidden = () => isMobile() && !document.body.classList.contains('m-edit');
 function renderPanel() {
   // The edit window of the simple view is open: refresh it; the panel is rebuilt when it closes.
   if (editUi.dlg) { renderRowEdit(); return; }
+  if (panelHidden()) { panelStale = true; queueViewer(); updateTabs(); return; }
+  panelStale = false;
   const panel = $('#panel');
   const items = sel();
   dropMap();
@@ -2423,6 +2505,7 @@ function updateSectionTools() {
 function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'valeurs différentes'); }
 
 function afterEdit(items) {
+  for (const it of items) touch(it);
   const edited = new Set(items);
   refreshCards(state.items.filter(i => i.rename != null || edited.has(i)));
   if (facetActive()) renderFacetbar();
@@ -3469,7 +3552,8 @@ function sectionRename(items) {
 // ---------------------------------------------------------------------------
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
-function peopleRoot() { return lsGet('pm.peopleRoot', 'Personnes') || 'Personnes'; }
+let peopleRootV = null; // read once (called for every photo when filtering)
+function peopleRoot() { return peopleRootV || (peopleRootV = lsGet('pm.peopleRoot', 'Personnes') || 'Personnes'); }
 function personTag(name) { return `${peopleRoot()}/${name}`; }
 
 const faceUi = { draw: false, sel: -1, itemId: null };
@@ -3636,7 +3720,7 @@ function sectionPeopleMulti(items) {
 
 function peopleSettings() {
   const root = h('input', { type: 'text', value: peopleRoot(), class: 'n2' });
-  root.addEventListener('change', () => { const v = root.value.trim().replace(/^\/+|\/+$/g, ''); if (v) { lsSet('pm.peopleRoot', v); toast(`Les personnes seront rangées sous « ${v}/… » dans les mots-clés.`); } });
+  root.addEventListener('change', () => { const v = root.value.trim().replace(/^\/+|\/+$/g, ''); if (v) { lsSet('pm.peopleRoot', v); peopleRootV = v; touch(); toast(`Les personnes seront rangées sous « ${v}/… » dans les mots-clés.`); } });
   const n = Object.keys(faceLib()).length;
   return h('details', { class: 'small muted' }, h('summary', {}, 'Réglages'),
     h('div', { class: 'row' }, 'Mot-clé parent des personnes :', root),
@@ -3944,7 +4028,7 @@ async function saveAll() {
   setStatus(countText());
 }
 
-function clearEdits(it) { it.edits = {}; it.rename = null; it.renameN = null; }
+function clearEdits(it) { it.edits = {}; it.rename = null; it.renameN = null; touch(it); }
 function revertAll() {
   if (!confirm('Annuler toutes les modifications non enregistrées ?')) return;
   for (const it of state.items) clearEdits(it);
@@ -4077,6 +4161,7 @@ function renderPending() {
 // Large view and phone layout
 // ---------------------------------------------------------------------------
 const mobileMq = window.matchMedia('(max-width: 800px)');
+mobileMq.addEventListener('change', () => { if (panelStale && !panelHidden()) renderPanel(); });
 function isMobile() { return mobileMq.matches; }
 
 // Phone: one view at a time, "Photos" (grid or large view) or "Modifier" (the panel).
@@ -4090,6 +4175,7 @@ function appBack() {
 }
 function setMobileTab(edit) {
   document.body.classList.toggle('m-edit', !!edit);
+  if (edit && panelStale) renderPanel();
   updateTabs();
   if (edit && map) setTimeout(() => map && map.invalidateSize(), 0);
   if (!edit) queueViewer();
@@ -4987,7 +5073,7 @@ function phoneUpsert(r) {
   if (!it) { const n = addItem(p); phone.byMid.set(p.mid, n); return n; }
   // Changed on the phone (or just saved here): pending edits are kept
   if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; it.bigSrc = null; }
-  Object.assign(it, p);
+  Object.assign(it, p); touch(it);
   return it;
 }
 function phoneRemove(mids) {
@@ -4996,7 +5082,7 @@ function phoneRemove(mids) {
     const it = phone.byMid.get(mid); if (!it) continue;
     phone.byMid.delete(mid); state.byId.delete(it.id); state.selected.delete(it.id); ids.add(it.id);
   }
-  if (ids.size) state.items = state.items.filter(i => !ids.has(i.id));
+  if (ids.size) { state.items = state.items.filter(i => !ids.has(i.id)); touch(); }
   return ids.size;
 }
 
@@ -5280,13 +5366,19 @@ async function hydrate(items, { quiet = false } = {}) {
       const res = await etCall({ type: 'read', files: chunk });
       for (const r of res) {
         const it = state.byId.get(r.key); if (!it || !r.meta) continue;
-        it.meta = parseMeta(r.meta); it.hydrating = false;
+        // Same values as the index gave (the usual case): the lists drawn from all the photos stay valid
+        const full = parseMeta(r.meta), changed = !sameMeta(it.meta, full);
+        it.meta = full; it.hydrating = false; if (changed) touch(it);
         updateCard(it);
       }
       if (chunk.some(c => state.selected.has(c.key))) renderPanel();
     }
   } catch (e) { if (!quiet) toast('Erreur de lecture : ' + e.message, 'error'); }
   finally { for (const it of todo) it.hydrating = false; if (!quiet && todo.length > 24) setStatus(phoneCount()); }
+}
+function sameMeta(a, b) {
+  for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) if (k !== 'light' && !same(a[k], b[k])) return false;
+  return true;
 }
 let hydrateTimer = null;
 function hydrateSelection() {
@@ -5395,6 +5487,8 @@ function boot() {
   renderGrid(); renderPanel(); updateSaveButton();
   receiveShare();
   setTimeout(pruneMetaCache, 8000);
+  // The list of time zones (about 600 labels) is built while nothing happens, not at the first tap on a photo
+  setTimeout(() => (window.requestIdleCallback || setTimeout)(() => zoneOptions()), 2500);
   // Android app: the photos of the whole phone (index) when nothing else was opened
   const apk = window.PhotosMetaApk;
   if (apk && apk.ready) {

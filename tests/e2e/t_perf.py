@@ -1,0 +1,86 @@
+# Speed of the phone mode with a large index (40,000 photos by default), CPU slowed down like a phone.
+# Prints the time of each tap (handler + layout + paint) and fails if one is far too slow.
+# Usage: python3 tests/e2e/t_perf.py http://localhost:8765/apk.html [count] [cpu slowdown]
+import asyncio, json, sys, random
+from playwright.async_api import async_playwright
+URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
+N = int(sys.argv[2]) if len(sys.argv) > 2 else 40000
+CPU = float(sys.argv[3]) if len(sys.argv) > 3 else 4
+LIMIT = float(sys.argv[4]) if len(sys.argv) > 4 else 1500  # ms, per tap, at that slowdown (before: up to 7 s)
+
+random.seed(1)
+FOLDERS = ['DCIM/Camera/', 'Pictures/Screenshots/', 'Pictures/WhatsApp/', 'DCIM/Camera/Vacances/', 'Download/', 'Movies/'] + [f'Pictures/Album {i}/' for i in range(40)]
+TAGS = ['Lieux/France/Paris', 'Lieux/France/Lyon', 'Lieux/Chili/Santiago', 'Famille', 'Travail/OEA', 'Fêtes/Noël', 'Personnes/Marine', 'Personnes/Céleste'] + [f'Divers/Sujet {i}' for i in range(60)]
+rows = []
+for i in range(N):
+    y, mo, d = 2015 + i % 11, 1 + i % 12, 1 + i % 28
+    dt = f'{y}:{mo:02d}:{d:02d} {i % 24:02d}:{i % 60:02d}:00'
+    meta = {'ExifIFD:DateTimeOriginal': dt, 'ExifIFD:OffsetTimeOriginal': '+01:00', 'IFD0:Model': 'SM-S948B', 'IFD0:Make': 'samsung'}
+    if i % 3: meta['XMP-digiKam:TagsList'] = random.sample(TAGS, 1 + i % 3)
+    if i % 7 == 0: meta['XMP-dc:Title'] = f'Titre {i}'
+    rel = FOLDERS[i % len(FOLDERS)]
+    rows.append([i + 1, f'mock:{rel}IMG_{i:05d}.jpg', rel, f'IMG_{i:05d}.jpg', 'image/jpeg', 2000000, 1700000000 + i, 0, 4000, 3000, 0, i + 1, meta])
+INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ';'
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        ctx = await b.new_context(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True,
+            user_agent='Mozilla/5.0 (Linux; Android 16; SM-S948B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Mobile Safari/537.36 PhotosMetaApk/1.0.0')
+        await ctx.add_init_script(path='tests/e2e/mock_native.js')
+        await ctx.add_init_script(script=INIT)
+        # No thumbnails (the mock has no /fs/thumb): an empty image, so that only the page's work is measured
+        await ctx.route('**/fs/thumb*', lambda r: r.fulfill(status=200, content_type='image/gif', body=b'GIF89a\x01\x00\x01\x00\x00\x00\x00;'))
+        pg = await ctx.new_page(); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
+        await pg.wait_for_function(f'__photoMeta.state.phone && __photoMeta.state.items.length === {N} && document.querySelector("#grid .card")', timeout=120000)
+        await pg.wait_for_timeout(500)
+        cdp = await ctx.new_cdp_session(pg)
+        await cdp.send('Emulation.setCPUThrottlingRate', {'rate': CPU})
+        res = {}
+
+        async def tap(label, js):
+            # js: synchronous code that taps (handlers run at once); then two frames (layout + paint)
+            ms = await pg.evaluate("""async (js) => { const t = performance.now(); (0, eval)(js);
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return performance.now() - t; }""", js)
+            res[label] = round(ms)
+            await pg.wait_for_timeout(350)
+
+        await tap('tap photo (edit view)', "document.querySelectorAll('#grid .card')[3].click()")
+        await tap('back to photos', "__photoMeta.back() || document.querySelector('#tab-photos, .tab-photos, [data-tab=photos]')?.click()")
+        await pg.evaluate("document.querySelector('body').classList.remove('m-edit')")
+        await tap('check box', "document.querySelectorAll('#grid .card .chk')[5].click()")
+        await tap('check box 2', "document.querySelectorAll('#grid .card .chk')[6].click()")
+        await tap('select all', "document.querySelector('#btn-all').click()")
+        await tap('deselect all', "document.querySelector('#btn-all').click()")
+        await tap('open Regrouper', "document.querySelector('#btn-group').click()")
+        await pg.evaluate("document.querySelector('dialog[open]')?.close()")
+        await tap('open Filtrer', "document.querySelector('#btn-filter').click()")
+        await pg.evaluate("document.querySelector('dialog[open]')?.close()")
+        await tap('open Vue', "document.querySelector('#btn-view')?.click()")
+        await pg.evaluate("document.querySelector('dialog[open]')?.close()")
+        await tap('fold a group', "document.querySelector('#grid .ghead').click()")
+        await tap('unfold it', "document.querySelector('#grid .ghead').click()")
+        await tap('search open', "document.querySelector('#btn-search').click()")
+        await tap('type a letter', "const f = document.querySelector('#filter'); f.value = 'p'; f.dispatchEvent(new Event('input'))")
+        await tap('clear search', "const f = document.querySelector('#filter'); f.value = ''; f.dispatchEvent(new Event('input'))")
+        await tap('close search', "document.querySelector('#btn-search-close').click()")
+        await tap('Albums', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Albums').click()")
+        await tap('open album', "document.querySelector('.album').click()")
+        await tap('Galerie', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Galerie').click()")
+        await tap('Dossiers', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Dossiers').click()")
+        await tap('Galerie again', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Galerie').click()")
+        # A photo read in full (as when opened): the next taps recompute the lists once
+        hyd = "const P = __photoMeta, it = P.state.items[7]; P.setEdit(it, 'rating', it.meta.rating);"
+        await tap('tap photo after a read', hyd + "document.querySelectorAll('#grid .card')[8].click()")
+        await tap('back after a read', hyd + "__photoMeta.back()")
+        await tap('check box after a read', hyd + "document.querySelectorAll('#grid .card .chk')[9].click()")
+        await tap('scroll', "const g = document.querySelector('#grid'); g.scrollTop += 4000; g.dispatchEvent(new Event('scroll'))")
+        for k, v in res.items(): print(f'{v:6d} ms  {k}')
+        print('errors', errs)
+        assert not errs, errs
+        slow = {k: v for k, v in res.items() if v > LIMIT}
+        assert not slow, f'too slow (> {LIMIT} ms): {slow}'
+        await b.close()
+asyncio.run(main())

@@ -25,9 +25,9 @@
           case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, bg: I.bg !== false, last: Date.now(), seq: I.seq }; break; }
           case 'idxRows': {
             const I = window.__mockIndex;
-            const rows = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]).slice(0, j.limit);
-            const gone = I.gone.filter(g => g[1] > j.after);
-            res = { rows, gone: gone.map(g => g[0]), seq: Math.max(j.after, ...rows.map(r => r[11]), ...gone.map(g => g[1])), more: false }; break;
+            const all = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]), rows = all.slice(0, j.limit), more = all.length > rows.length;
+            const gone = more ? [] : I.gone.filter(g => g[1] > j.after);
+            res = { rows, gone: gone.map(g => g[0]), seq: Math.max(j.after, ...gone.map(g => g[1]), rows.reduce((m, r) => Math.max(m, r[11]), 0)), more }; break;
           }
           case 'idxFolders': {
             const I = window.__mockIndex, c = {};

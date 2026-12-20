@@ -12,7 +12,7 @@ const pkgFile = (spec) => fileURLToPath(import.meta.resolve(spec));
 const nm = (rel) => join(dirname(fileURLToPath(import.meta.url)), 'node_modules', rel);
 
 const common = {
-  bundle: true, format: 'iife', platform: 'browser', write: false, minify: true,
+  bundle: true, format: 'iife', platform: 'browser', write: false, minify: !process.env.NOMIN,
   external: ['node:*'], logLevel: 'warning', target: 'es2022',
 };
 
