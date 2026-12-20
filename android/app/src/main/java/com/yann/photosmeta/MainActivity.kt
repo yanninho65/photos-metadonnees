@@ -3,14 +3,18 @@ package com.yann.photosmeta
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
@@ -53,6 +57,7 @@ class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pickId = 0
+    private var writeAccessId = 0
     private val shared = mutableListOf<Uri>()
     private var writeTmp: File? = null
     private var writeOut: FileOutputStream? = null
@@ -199,6 +204,7 @@ class MainActivity : Activity() {
         }
         val id = j.optInt("id")
         if (op == "pickDir") { pickDir(id); return }
+        if (op == "writeAccess") { writeAccess(id, j.optJSONArray("uris") ?: JSONArray()); return }
         io.execute {
             try { send(id, handle(op, j)) }
             catch (e: FsError) { sendError(id, e.message ?: "Erreur", e.domName) }
@@ -214,6 +220,7 @@ class MainActivity : Activity() {
             "hello" -> JSONObject().put("original", hasOriginal())
                 .put("arrayBuffer", WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER))
                 .put("version", BuildConfig.VERSION_NAME)
+                .put("inPlace", Build.VERSION.SDK_INT >= 30)
             "list" -> JSONArray(children(uri!!))
             "child" -> findChild(uri!!, j.getString("name")) ?: throw FsError(j.getString("name") + " introuvable", "NotFoundError")
             "create" -> entry(DocumentsContract.createDocument(contentResolver, uri!!, "application/octet-stream", j.getString("name"))
@@ -231,8 +238,13 @@ class MainActivity : Activity() {
             "writeEnd" -> finishWrite(uri!!)
             "shared" -> {
                 val list = synchronized(shared) { val l = shared.toList(); shared.clear(); l }
-                JSONArray(list.mapNotNull { u -> try { entry(u) } catch (e: Exception) { Log.w(TAG, "shared", e); null } })
+                JSONArray(list.mapNotNull { u ->
+                    try { entry(u).also { e -> mediaUriOf(u)?.let { e.put("media", it.toString()) } } }
+                    catch (e: Exception) { Log.w(TAG, "shared", e); null }
+                })
             }
+            "renameMedia" -> renameMedia(uri!!, j.getString("name"))
+            "backupMedia" -> backupMedia(uri!!, j.optString("dir", "_originaux"))
             else -> throw FsError("Opération inconnue : $op", "NotSupportedError")
         }
     }
@@ -261,9 +273,10 @@ class MainActivity : Activity() {
         catch (e: Exception) { sendError(id, "Sélecteur de dossier indisponible", "NotSupportedError") }
     }
 
-    @Deprecated("Folder picker result")
+    @Deprecated("Folder picker and write permission results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_WRITE) { send(writeAccessId, resultCode == RESULT_OK); return }
         if (requestCode != REQ_DIR) return
         val tree = data?.data
         val id = pickId
@@ -382,7 +395,147 @@ class MainActivity : Activity() {
         } finally {
             tmp.delete(); writeOut = null; writeTmp = null; writeUri = null
         }
+        if (u.authority == MediaStore.AUTHORITY) rescan(u)
         return entry(u)
+    }
+
+    // --- Saving a shared photo over the original (Gallery Share menu / Open with)
+
+    /** The MediaStore address (images or videos collection) of a shared file, or null when it is not a file of this phone. */
+    private fun mediaUriOf(u: Uri): Uri? = try {
+        val raw = when {
+            u.authority == MediaStore.AUTHORITY -> pickerToMedia(u) ?: u
+            DocumentsContract.isDocumentUri(this, u) -> MediaStore.getMediaUri(this, u)
+            else -> embeddedMedia(u) ?: byNameAndSize(u)
+        }
+        raw?.let { normalizeMedia(it) }
+    } catch (e: Exception) { Log.w(TAG, "media of $u", e); null }
+
+    /** Photo picker address of a photo of the phone (not a cloud one): content://media/picker/0/<local provider>/media/<id>. */
+    private fun pickerToMedia(u: Uri): Uri? {
+        val s = u.pathSegments
+        if (s.isEmpty() || !s[0].startsWith("picker") || !s.contains(LOCAL_PICKER)) return null
+        val id = s.last().toLongOrNull() ?: return null
+        return MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, id)
+    }
+
+    /** Some apps (Google Photos…) share their own address with the MediaStore one inside. */
+    private fun embeddedMedia(u: Uri): Uri? {
+        var t = u.toString()
+        repeat(3) { t = Uri.decode(t) }
+        val m = Regex("content://media/[^/]+/(?:(?:images|video)/media|file)/\\d+").find(t) ?: return null
+        return Uri.parse(m.value)
+    }
+
+    /** Another app's copy of a file of the phone: the one photo or video with the same name and size, if there is exactly one. */
+    private fun byNameAndSize(u: Uri): Uri? {
+        var name: String? = null
+        var size = -1L
+        contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) { name = c.getString(0); if (!c.isNull(1)) size = c.getLong(1) }
+        }
+        if (name.isNullOrEmpty() || size <= 0) return null
+        val found = mutableListOf<Uri>()
+        for (coll in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+            contentResolver.query(coll, arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ?", arrayOf(name, size.toString()), null)?.use { c ->
+                while (c.moveToNext()) found.add(ContentUris.withAppendedId(coll, c.getLong(0)))
+            }
+        }
+        return found.singleOrNull()
+    }
+
+    /** content://media/<volume>/images/media/<id> or …/video/media/<id> (the form MediaStore.createWriteRequest accepts). */
+    private fun normalizeMedia(u: Uri): Uri? {
+        if (u.authority != MediaStore.AUTHORITY) return null
+        val id = try { ContentUris.parseId(u) } catch (e: Exception) { -1L }
+        if (id < 0) return null
+        val vol = try { MediaStore.getVolumeName(u) } catch (e: Exception) { MediaStore.VOLUME_EXTERNAL }
+        val mime = contentResolver.query(MediaStore.Files.getContentUri(vol, id), arrayOf(MediaStore.MediaColumns.MIME_TYPE), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: return null
+        return when {
+            mime.startsWith("image/") -> ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(vol), id)
+            mime.startsWith("video/") -> ContentUris.withAppendedId(MediaStore.Video.Media.getContentUri(vol), id)
+            else -> null
+        }
+    }
+
+    /** Write access to the originals: one system confirmation for all the photos that do not have it yet. */
+    private fun writeAccess(id: Int, list: JSONArray) {
+        val uris = (0 until list.length()).map { Uri.parse(list.getString(it)) }
+        val missing = uris.filter {
+            checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) { send(id, true); return }
+        if (Build.VERSION.SDK_INT < 30) { send(id, false); return }
+        writeAccessId = id
+        try {
+            val pi = MediaStore.createWriteRequest(contentResolver, missing)
+            @Suppress("DEPRECATION")
+            startIntentSenderForResult(pi.intentSender, REQ_WRITE, null, 0, 0, 0)
+        } catch (e: Exception) { Log.w(TAG, "write request", e); sendError(id, e.toString(), "NotAllowedError") }
+    }
+
+    private class MediaInfo(val name: String, val mime: String, val rel: String?, val data: String?)
+
+    private fun mediaInfo(u: Uri): MediaInfo? = contentResolver.query(u, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATA), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) MediaInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2), c.getString(3)) else null }
+
+    /** Lets the Gallery see the new contents (date, place…) at once. */
+    private fun rescan(u: Uri) {
+        try { mediaInfo(u)?.data?.let { MediaScannerConnection.scanFile(this, arrayOf(it), null, null) } }
+        catch (e: Exception) { Log.w(TAG, "scan", e) }
+    }
+
+    /** Renames a photo of the phone in its folder; a name already taken there gets _1, _2… */
+    private fun renameMedia(u: Uri, wanted: String): JSONObject {
+        val info = mediaInfo(u) ?: throw FsError("Photo introuvable", "NotFoundError")
+        if (wanted.equals(info.name, ignoreCase = true)) return entry(u)
+        val taken = mutableSetOf<String>()
+        if (info.rel != null) {
+            val vol = MediaStore.getVolumeName(u)
+            contentResolver.query(MediaStore.Files.getContentUri(vol), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(info.rel), null)?.use { c ->
+                while (c.moveToNext()) c.getString(0)?.let { taken.add(it.lowercase()) }
+            }
+        }
+        val dot = wanted.lastIndexOf('.')
+        val base = if (dot > 0) wanted.substring(0, dot) else wanted
+        val ext = if (dot > 0) wanted.substring(dot) else ""
+        var name = wanted
+        var n = 1
+        while (name.lowercase() in taken && !name.equals(info.name, ignoreCase = true)) name = "${base}_${n++}$ext"
+        val cv = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
+        if (contentResolver.update(u, cv, null, null) < 1) throw FsError("Impossible de renommer ${info.name}", "NotAllowedError")
+        rescan(u)
+        return entry(u)
+    }
+
+    /** Copy of the original (GPS included) into the _originaux subfolder of its folder, before it is replaced. */
+    private fun backupMedia(u: Uri, dir: String): JSONObject {
+        val info = mediaInfo(u) ?: throw FsError("Photo introuvable", "NotFoundError")
+        val rel = info.rel ?: throw FsError("Dossier de ${info.name} inconnu", "NotFoundError")
+        val vol = MediaStore.getVolumeName(u)
+        val coll = if (info.mime.startsWith("video/")) MediaStore.Video.Media.getContentUri(vol) else MediaStore.Images.Media.getContentUri(vol)
+        val cv = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, info.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, info.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, rel.trimEnd('/') + "/" + dir + "/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val dst = contentResolver.insert(coll, cv) ?: throw FsError("Copie de ${info.name} impossible", "NotAllowedError")
+        try {
+            openOriginal(u).use { inp ->
+                (contentResolver.openOutputStream(dst, "w") ?: throw FsError("Copie de ${info.name} impossible", "NotAllowedError"))
+                    .use { inp.copyTo(it, 1 shl 20) }
+            }
+            contentResolver.update(dst, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            try { contentResolver.delete(dst, null, null) } catch (_: Exception) {}
+            throw e
+        }
+        return entry(dst)
     }
 
     companion object {
@@ -392,5 +545,7 @@ class MainActivity : Activity() {
         const val EXTERNAL = "com.android.externalstorage.documents"
         const val REQ_DIR = 1
         const val REQ_PERM = 2
+        const val REQ_WRITE = 3
+        const val LOCAL_PICKER = "com.android.providers.media.photopicker"
     }
 }

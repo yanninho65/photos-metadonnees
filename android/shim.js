@@ -108,6 +108,14 @@
 
   window.showDirectoryPicker = async () => new DirHandle(await call('pickDir'));
 
+  // Photos shared from the Gallery are saved over the originals (src.media: their MediaStore address).
+  apk.writeAccess = (uris) => call('writeAccess', { uris });   // one system confirmation; true if allowed
+  apk.writeMedia = (uri, blob) => writeBlob(uri, blob);
+  apk.renameMedia = (uri, name) => call('renameMedia', { uri, name });
+  apk.backupMedia = (uri, dir) => call('backupMedia', { uri, dir });
+  // A folder handle kept in IndexedDB comes back as a plain object: make it a handle again.
+  apk.revive = (o) => (o && o._e && o.kind === 'directory' && !(o instanceof DirHandle)) ? new DirHandle(o._e) : o;
+
   // Photos shared to the app (Android Share menu): read the originals and open them in the page.
   async function openShared() {
     const list = await call('shared');
@@ -115,7 +123,11 @@
     while (!window.__photoMeta) await new Promise(r => setTimeout(r, 50));
     const files = [];
     for (const e of list) {
-      try { files.push(await new FileHandle(e).getFile()); } catch (err) { console.warn('shared', e.name, err); }
+      // Read through the MediaStore address when there is one: the original bytes, GPS included.
+      let f = null;
+      if (e.media) { try { f = await new FileHandle({ ...e, uri: e.media }).getFile(); } catch (err) { console.warn('shared media', e.name, err); } }
+      if (!f) { try { f = await new FileHandle(e).getFile(); } catch (err) { console.warn('shared', e.name, err); } }
+      if (f) { f.__src = e; files.push(f); }
     }
     if (files.length) window.__photoMeta.loadShared(files);
   }

@@ -20,7 +20,7 @@
         const p = j.uri ? path(j.uri) : '';
         log.push(j.op + ' ' + (j.uri || '') + ' ' + (j.name || ''));
         switch (j.op) {
-          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock' }; break;
+          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true }; break;
           case 'pickDir': res = ent(''); break;
           case 'list': res = kids(p).map(ent); break;
           case 'child': { const k = kids(p).find(k => name(k) === j.name); if (!k) throw { errName: 'NotFoundError', error: j.name }; res = ent(k); break; }
@@ -30,7 +30,17 @@
           case 'rename': { const k = p.split('/').slice(0, -1).concat(j.name).join('/'); fs.set(k, fs.get(p)); fs.delete(p); res = ent(k); break; }
           case 'writeBegin': w = { p, parts: [] }; res = true; break;
           case 'writeEnd': { const n = w.parts.reduce((s, x) => s + x.length, 0); const d = new Uint8Array(n); let o = 0; for (const x of w.parts) { d.set(x, o); o += x.length; } fs.set(w.p, { data: d, mtime: Date.now() }); res = ent(w.p); w = null; break; }
-          case 'shared': res = (window.__mockShared || []).splice(0).map(ent); break;
+          case 'shared': res = (window.__mockShared || []).splice(0).map(p => window.__mockMedia ? { ...ent(p), media: uri(p) } : ent(p)); break;
+          // Saving over the originals (MediaStore): the system confirmation, rename in the folder, backup copy
+          case 'writeAccess': window.__mockWriteAsked = (window.__mockWriteAsked || 0) + 1; res = window.__mockWriteOk !== false; break;
+          case 'renameMedia': {
+            const dir = p.split('/').slice(0, -1).join('/'), ext = j.name.includes('.') ? j.name.slice(j.name.lastIndexOf('.')) : '', base = j.name.slice(0, j.name.length - ext.length);
+            let n = 1, k = (dir ? dir + '/' : '') + j.name;
+            while (fs.has(k) && k !== p) k = (dir ? dir + '/' : '') + `${base}_${n++}${ext}`;
+            fs.set(k, fs.get(p)); if (k !== p) fs.delete(p);
+            res = { ...ent(k), uri: j.uri }; window.__mockRenamed = k; break;
+          }
+          case 'backupMedia': { const dir = p.split('/').slice(0, -1).join('/'), b = (dir ? dir + '/' : '') + j.dir; fs.set(b, { dir: true }); fs.set(b + '/' + name(p), { data: fs.get(p).data.slice(), mtime: Date.now() }); res = ent(b + '/' + name(p)); break; }
           default: throw { errName: 'NotSupportedError', error: j.op };
         }
       } catch (e) { err = e; }

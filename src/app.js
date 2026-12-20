@@ -729,7 +729,7 @@ function loadShared(files) {
     let n = 1; const base = baseName(name);
     while (used.has(name.toLowerCase())) name = `${base}_${n++}.${ext}`;
     used.add(name.toLowerCase());
-    addItem({ name, ext, file: f });
+    addItem({ name, ext, file: f, src: f.__src || null });
   }
   $('#folder-name').textContent = `Photos partagées (${state.items.length})`;
   updateDest();
@@ -765,9 +765,13 @@ function idb(mode, fn) {
 const idbGet = (k) => idb('readonly', s => s.get(k)).catch(() => null);
 const idbSet = (k, v) => idb('readwrite', s => s.put(v, k)).catch(() => {});
 
+// Android app: a photo shared from the Gallery (or opened with the app) is saved over its original.
+const inPlaceOf = (it) => !!(window.PhotosMetaApk && window.PhotosMetaApk.inPlace && it.src && it.src.media);
 function updateDest() {
   const b = $('#btn-dest');
   b.textContent = state.dest ? `Copies dans : ${state.dest.name}` : 'Dossier des copies…';
+  // No copies folder to choose when every shared photo goes back to its original.
+  b.classList.toggle('inplace', state.items.length > 0 && state.items.every(inPlaceOf));
 }
 async function chooseDest() {
   if (!window.showDirectoryPicker) return null;
@@ -779,7 +783,11 @@ async function chooseDest() {
 // Must run first in a click handler: requestPermission and the folder picker need the user's gesture.
 async function ensureDest() {
   if (!window.showDirectoryPicker) return 'download';
-  if (!state.dest) { state.dest = await idbGet('dest'); updateDest(); }
+  if (!state.dest) {
+    state.dest = await idbGet('dest');
+    if (state.dest && window.PhotosMetaApk && window.PhotosMetaApk.revive) state.dest = window.PhotosMetaApk.revive(state.dest);
+    updateDest();
+  }
   if (state.dest) {
     try {
       if (await state.dest.queryPermission({ mode: 'readwrite' }) === 'granted' ||
@@ -796,17 +804,27 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-// Saves the edited shared photos as new files (the originals in the gallery are not touched).
+// Saves the edited shared photos: over the originals in the Android app (photos of the phone), otherwise as
+// new files in the copies folder (the originals in the gallery are not touched).
 async function saveShared(items) {
-  const dest = await ensureDest();
-  if (!dest) { toast('Choisissez le dossier où enregistrer les photos modifiées.', 'error'); return; }
+  const here = items.filter(inPlaceOf), copies = items.filter(it => !inPlaceOf(it));
+  // Web: ensureDest() first (the folder picker needs the click). App: Android asks once to modify the originals.
+  const dest = copies.length ? await ensureDest() : null;
+  if (copies.length && !dest) { toast('Choisissez le dossier où enregistrer les photos modifiées.', 'error'); return; }
+  if (here.length) {
+    let allowed = false;
+    try { allowed = await window.PhotosMetaApk.writeAccess(here.map(it => it.src.media)); }
+    catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return; }
+    if (!allowed) { toast('Android n\'a pas autorisé la modification des photos : rien n\'a été enregistré.', 'error'); return; }
+  }
   state.saving = true; updateSaveButton();
   const plan = plannedNames();
+  const backup = $('#opt-backup').checked;
   // A file of the same name in the destination (e.g. the original in DCIM/Camera): replace it or keep both.
   let replace = false;
-  if (dest !== 'download') {
+  if (dest && dest !== 'download') {
     const clash = [];
-    for (const it of items) {
+    for (const it of copies) {
       const t = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       try { await dest.getFileHandle(t); clash.push(t); } catch (e) { /* free */ }
     }
@@ -816,6 +834,10 @@ async function saveShared(items) {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     await saveStatus(items, i);
+    if (inPlaceOf(it)) {
+      try { if (await saveInPlace(it, plan, backup)) ok++; } catch (e) { errors.push(`${it.name} : ${e.message}`); }
+      continue;
+    }
     try {
       const file = await snapshotOf(it);
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
@@ -834,7 +856,30 @@ async function saveShared(items) {
       errors.push(`${it.name} : ${e.message}`);
     }
   }
-  await endSave(items, ok, errors, dest === 'download' ? `${ok} photo(s) téléchargée(s).` : `${ok} ${savedWord(items)} dans « ${dest.name} ».`);
+  const where = !copies.length ? (backup ? ` (originaux copiés dans « ${BACKUP_DIR} »)` : ' sur les originaux')
+    : dest === 'download' ? ' (copies téléchargées)' : ` dans « ${dest.name} »`;
+  await endSave(items, ok, errors, `${ok} ${savedWord(items)}${where}.`);
+}
+
+// One shared photo of the phone, written over its original (MediaStore), renamed in its folder if asked.
+async function saveInPlace(it, plan, backup) {
+  const apk = window.PhotosMetaApk, media = it.src.media, cur = it.src.name || it.name;
+  const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
+  let target = it.rename != null ? (plan.get(it.id) || cur) : cur;
+  if (target.toLowerCase() === cur.toLowerCase()) target = cur;
+  if (!metaArgs.length && target === cur) { it.rename = null; return false; }
+  const file = await snapshotOf(it);
+  if (backup) await apk.backupMedia(media, BACKUP_DIR);
+  let data = null;
+  if (metaArgs.length) {
+    data = (await et.call({ type: 'write', file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+    await apk.writeMedia(media, new Blob([data]));
+  }
+  if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
+  it.file = new File([data || file], it.src.name || cur, { type: file.type, lastModified: Date.now() });
+  it.name = it.origName = it.src.name || cur;
+  savedItem(it);
+  return true;
 }
 
 function setStatus(s) { $('#status').textContent = s || ''; }
