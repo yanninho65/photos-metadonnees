@@ -144,7 +144,9 @@ console.log('ok  geolocation');
   const r = await run([...RAW_ARGS, '/raw.jpg'], [{ path: '/raw.jpg', data: new Uint8Array(w.outputs['/raw_out.jpg']) }]);
   const rows = rawRows(JSON.parse(r.stdout)[0], { name: 'Été 2026.jpg', modified: Date.UTC(2026, 6, 14, 12) });
   const tabs = rawTabs(rows);
-  assert.deepEqual(tabs.slice(0, 3).map(t => t.g0), ['EXIF', 'IPTC', 'XMP']);
+  // Only the groups the file holds (no IPTC written here: no IPTC tab), EXIF and XMP first
+  assert.deepEqual(tabs.slice(0, 2).map(t => t.g0), ['EXIF', 'XMP']);
+  assert.ok(!tabs.some(t => t.g0 === 'IPTC'));
   assert.equal(tabs[tabs.length - 1].g0, 'ExifTool');
   const find = (g1, tag) => rows.find(x => x.g1 === g1 && x.tag === tag);
   assert.equal(find('ExifIFD', 'DateTimeOriginal').val, '2026:07:14 21:30:00');

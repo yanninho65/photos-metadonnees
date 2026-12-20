@@ -30,7 +30,7 @@
           case 'rename': { const k = p.split('/').slice(0, -1).concat(j.name).join('/'); fs.set(k, fs.get(p)); fs.delete(p); res = ent(k); break; }
           case 'writeBegin': w = { p, parts: [] }; res = true; break;
           case 'writeEnd': { const n = w.parts.reduce((s, x) => s + x.length, 0); const d = new Uint8Array(n); let o = 0; for (const x of w.parts) { d.set(x, o); o += x.length; } fs.set(w.p, { data: d, mtime: Date.now() }); res = ent(w.p); w = null; break; }
-          case 'shared': res = []; break;
+          case 'shared': res = (window.__mockShared || []).splice(0).map(ent); break;
           default: throw { errName: 'NotSupportedError', error: j.op };
         }
       } catch (e) { err = e; }

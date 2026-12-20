@@ -43,10 +43,9 @@ export function rawRows(o, info = {}) {
   return rows;
 }
 
-// Groups rows into tabs: [{ g0, rows }] with RAW_FIRST first (EXIF, IPTC, XMP always present, possibly empty).
+// Groups rows into tabs: [{ g0, rows }], RAW_FIRST first; only groups the file holds.
 export function rawTabs(rows) {
   const by = new Map();
-  for (const k of ['EXIF', 'IPTC', 'XMP']) by.set(k, []);
   for (const r of rows) { if (!by.has(r.g0)) by.set(r.g0, []); by.get(r.g0).push(r); }
   const rank = (g) => { const i = RAW_FIRST.indexOf(g); return i >= 0 ? i : g === 'ExifTool' ? 999 : 100; };
   return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))

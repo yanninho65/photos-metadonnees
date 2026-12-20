@@ -76,6 +76,8 @@ async def main():
         await pg.fill(f'{d} input[type=search]', 'modify date')
         txt = await pg.locator(f'{d} .rawlist').inner_text()
         assert 'Modify Date' in txt and 'Chat' not in txt, txt
+        shown = [t.split('\n')[0].strip() for t in await pg.locator(f'{d} .rawtabs button').all_inner_texts()]
+        print('tabs with matches:', shown); assert 'EXIF' in shown and 'IPTC' not in shown, shown
         await pg.screenshot(path='tests/output/raw_search.png')
         await pg.fill(f'{d} input[type=search]', 'zzzz-rien')
         assert 'Rien ne correspond' in await pg.locator(f'{d} .rawlist').inner_text()
@@ -117,7 +119,7 @@ async def main():
         await pg.wait_for_selector(f'{d} .rawrow', timeout=60000)
         assert await pg.locator(f'{d} .rawname').inner_text() == 'IMG_0001.heic'
         tabs = [t.split('\n')[0].strip() for t in await pg.locator(f'{d} .rawtabs button').all_inner_texts()]
-        print('heic tabs:', tabs); assert 'File' in tabs
+        print('heic tabs:', tabs); assert 'File' in tabs and 'IPTC' not in tabs, tabs  # HEIC holds no IPTC: no empty tab
         await pg.keyboard.press('Escape')
         await pg.evaluate("__photoMeta.setView('grid')")
 
@@ -130,6 +132,17 @@ async def main():
         sw = await pg.eval_on_selector(f'{d} .rawlist', 'e => e.scrollWidth <= e.clientWidth + 1')
         assert sw, 'horizontal overflow in the list'
         await pg.screenshot(path='tests/output/raw_phone.png')
+        # Choosing a tab keeps the strip where it is (no jump back to the left)
+        strip = f'{d} .rawtabs'
+        await pg.eval_on_selector(strip, 'e => { e.scrollLeft = e.scrollWidth; }')
+        x0 = await pg.eval_on_selector(strip, 'e => e.scrollLeft')
+        last = pg.locator(f'{strip} button').last
+        name = (await last.inner_text()).split('\n')[0].strip()
+        await last.click()
+        x1 = await pg.eval_on_selector(strip, 'e => e.scrollLeft')
+        print('tab strip scroll:', x0, '→', x1, name)
+        assert x0 > 0 and abs(x1 - x0) < 2, (x0, x1)
+        assert 'on' in (await pg.get_attribute(f'{strip} [data-tab="{name}"]', 'class'))
 
         assert not errors, errors
         print('t_raw OK')

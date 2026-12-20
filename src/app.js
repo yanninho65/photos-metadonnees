@@ -705,7 +705,8 @@ function loadShared(files) {
   updateDest();
   // With a single photo, select it straight away.
   if (state.items.length === 1) state.selected.add(state.items[0].id);
-  renderGrid(); renderPanel(); updateSaveButton();
+  // The panel is drawn before the metadata are read (a single photo is selected): a drawing error must not stop the reading.
+  try { renderGrid(); renderPanel(); updateSaveButton(); } catch (e) { console.error(e); }
   if (!state.items.length) { setStatus('Aucune photo prise en charge parmi les fichiers partagés.'); return; }
   readAllMeta(state.items);
 }
@@ -2392,7 +2393,7 @@ function sectionPlace(items) {
   };
 
   const mapBox = h('div', { id: 'map' });
-  const blank = items.filter(it => it.meta.gpsBlank && !cur(it, 'gps')).length;
+  const blank = items.filter(it => it.meta && it.meta.gpsBlank && !cur(it, 'gps')).length;
   const sec = section('Localisation',
     blank ? h('div', { class: 'warn' }, `${blank > 1 ? `${blank} photos n'ont` : 'Cette photo n\'a'} pas de position lisible : les champs GPS du fichier sont vides. `
       + (osHidesPosition() ? 'Android retire la position des photos transmises au navigateur (la Galerie peut encore l\'afficher) ; enregistrer ici remplacerait l\'original sans sa position. Modifiez ces photos sur l\'ordinateur, ou saisissez la position avant d\'enregistrer.'
@@ -3031,7 +3032,7 @@ async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
   if (osHidesPosition()) {
-    const lost = items.filter(it => it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
+    const lost = items.filter(it => it.meta && it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
     if (lost.length && !confirm(`${lost.length} photo(s) arrivent sans position : Android la retire des fichiers transmis au navigateur. `
       + 'Si l\'original avait une position, elle sera perdue en l\'enregistrant ici.\n\nEnregistrer quand même ?')) return;
   }
@@ -3825,13 +3826,13 @@ function rawRowsShown() {
   if (!q) return rows;
   return rows.filter(r => [r.tag, r.desc, r.val, r.num, r.g1].some(x => x && x.toLowerCase().includes(q)));
 }
+// Tabs of the groups the file holds; while searching, only those with matches, plus the open tab (0 matches)
+// so the view does not jump.
 function rawTabsOf(rows) {
   const tabs = rawTabs(rows);
-  if (!rawUi.data) return tabs;
-  // Keep every tab of the file visible while searching, with 0 matches.
-  const all = rawTabs(rawUi.data.rows).map(t => t.g0);
-  const by = new Map(tabs.map(t => [t.g0, t]));
-  return all.map(g0 => by.get(g0) || { g0, rows: [] });
+  const keep = rawUi.q.trim() && rawUi.tab !== RAW_ALL && !tabs.some(t => t.g0 === rawUi.tab) && rawUi.data.rows.some(r => r.g0 === rawUi.tab);
+  if (!keep) return tabs;
+  return rawTabs([...rows, { g0: rawUi.tab, ghost: true }]).map(t => ({ g0: t.g0, rows: t.rows.filter(r => !r.ghost) }));
 }
 function rawMark(text) {
   const q = rawUi.q.trim();
@@ -3877,14 +3878,22 @@ function rawVisible() {
 function renderRawBody() {
   const d = rawUi.dlg; if (!d) return;
   const tabsEl = $('.rawtabs', d), listEl = $('.rawlist', d);
+  const scrollX = tabsEl.scrollLeft; // choosing a tab keeps the strip where it is
   tabsEl.textContent = ''; listEl.textContent = ''; listEl.scrollTop = 0;
   if (rawUi.err) { listEl.append(h('div', { class: 'rawempty' }, 'Lecture impossible : ' + rawUi.err)); return; }
   if (!rawUi.data) { listEl.append(h('div', { class: 'rawempty' }, 'Lecture des métadonnées…')); return; }
   const shown = rawRowsShown(), tabs = rawTabsOf(shown);
-  if (rawUi.tab !== RAW_ALL && !tabs.some(t => t.g0 === rawUi.tab)) rawUi.tab = 'EXIF';
+  if (rawUi.tab !== RAW_ALL && !tabs.some(t => t.g0 === rawUi.tab)) {
+    const fileTabs = rawTabs(rawUi.data.rows);
+    rawUi.tab = fileTabs.length ? fileTabs[0].g0 : RAW_ALL;
+  }
   const tabBtn = (key, label, n) => h('button', { role: 'tab', class: (rawUi.tab === key ? 'on' : '') + (n ? '' : ' empty'), 'data-tab': key, 'aria-selected': String(rawUi.tab === key),
     onclick: () => { rawUi.tab = key; if (key !== RAW_ALL) lsSet('pm.rawTab', key); renderRawBody(); } }, label, h('span', { class: 'n' }, String(n)));
   tabsEl.append(tabBtn(RAW_ALL, 'Tout', shown.length), ...tabs.map(t => tabBtn(t.g0, t.g0, t.rows.length)));
+  tabsEl.scrollLeft = scrollX;
+  const on = $('button.on', tabsEl);
+  if (on && (on.offsetLeft < tabsEl.scrollLeft || on.offsetLeft + on.offsetWidth > tabsEl.scrollLeft + tabsEl.clientWidth))
+    on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   const rows = rawVisible();
   if (!rows.length) {
     listEl.append(h('div', { class: 'rawempty' }, rawUi.q.trim() ? `Rien ne correspond à « ${rawUi.q.trim()} »${rawUi.tab === RAW_ALL ? '' : ' dans cet onglet'}.` : `Aucune donnée ${rawUi.tab} dans ce fichier.`));
