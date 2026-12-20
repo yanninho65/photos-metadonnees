@@ -43,7 +43,7 @@ Yann's standing wishes:
   name; opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), breadcrumb stays.
   Search/filters/groups apply to the current view. ⋮ sheet: state, nightly update switch, excluded folders, Mettre à
   jour, Tout relire.
-- **Grid** drawn progressively (`GRID_CHUNK` cards when the end comes near); sort Nom / Date / Récentes. Layout grille /
+- **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date / Récentes. Layout grille /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by card
   position when ≥ 40 cards (`fsByCards()`, bubble = month or first letter), else by scroll ratio (albums: bubble = album
@@ -154,13 +154,14 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Rename | `renderPattern`, `plannedNames` | collision-safe |
 | DOM | `h()`, `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
-| Grid | `makeThumb`, `videoFrame`, `filteredItems()` (`NAME_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
+| Grid | `makeThumb`, `videoFrame`, `viewMemo()`, `filteredItems()`/`computeFiltered()` (`NAME_ORDER`, `PLAIN_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
 | Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()`, `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate()`/`fsDrag()`/`setupFastScroll()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters` |
 | Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()` (800 px, same in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`/`.m-only`; `#moredlg` |
 | Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`, `pm.layout`), `openViewSheet()` (`#viewdlg`) | |
 | Zone section | `zoneInfo()`, `zoneLabel()`, `zoneOptions()` (built once, copied), `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | `.tzsugg` button text must not contain "Appliquer le fuseau" (tests) |
 | Date helpers | `dateFromName()`, `dateSourceBlock()`, `camOf()`, `cameraSyncBlock()` | |
 | GPS neighbours | `gpsNeighbors()`, `gpsNeighborBlock()` (`.gpssugg`, `pm.gpsGap`) | |
+| Speed | `dataVer`, `touch(it)`, `viewMemos`, `searchFolded()` (`it.sf`), `groupKeysOf()` (`it.gk`), `monthLabel()`, `facetStale()` (`staleMemo`, `facet.sigMemo/sigV`), `panelStale`/`panelHidden()`, `peopleRootV` | see Data model |
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
 | Faces | `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()`, `findFaces()`, `detectFacesFor()`, `learnFromFolder()`, `scanFacesFor()`, `unknownFaceGroups()`, `nameFaceGroup()`, `openUnknownFaces()` | no faces on videos |
@@ -181,7 +182,13 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 - `item`: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`; shared photo has `file`, no handles → always `fileOf(item)`.
   Phone item: `mid` (MediaStore id), `src.media`, `fileDate` (taken or modified, local), `meta.light`.
 - `item.edits` keys = `FIELDS`: `date`, `offset`, `title`, `desc`, `rating`, `author` (array), `rights`, `tags` (array), `gps`, `place`, `faces`, `motion` (only `false`).
-- Read `cur(item, f)`, write `setEdit(item, f, v)` (dropped if equal to original), then `afterEdit(items)`. Mixed values: `common()` → "valeurs différentes", written only if typed.
+- Read `cur(item, f)`, write `setEdit(item, f, v)` (dropped if equal to original), then `afterEdit(items)`.
+- Speed (40,000 photos on the phone): lists derived from all photos (filtered, sorted, groups, visible) are kept per view
+  in `viewMemos` (key = view, filters, sort, `facet.keepVer`, phone scope) and dropped when `dataVer` moves. **Any change
+  of a photo's data must call `touch(it)`** (done by `setEdit`, `afterEdit`, `clearEdits`, `takeMeta`, `addItem`,
+  `resetItems`, `phoneUpsert/Remove`, `hydrate` when values differ); per-photo caches key on `it.v`. Clear `facet.keep`
+  only via `clearKeep()`. Returned lists are shared: never sort/splice them. On phone the hidden panel is drawn when the
+  edit view opens. Mixed values: `common()` → "valeurs différentes", written only if typed.
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
 - Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.`; library `pm.lib`; backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
 - Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
@@ -210,7 +217,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 
 ```bash
 npm install
-npm run build                       # fetch-exiftool (git) + build.mjs → dist/Photos-metadonnees.html
+npm run build                       # fetch-exiftool (git) + build.mjs → dist/Photos-metadonnees.html (NOMIN=1 node build.mjs: readable names for profiling)
 pip install playwright pillow pillow-heif numpy --break-system-packages   # Chrome at /usr/bin/google-chrome; ffmpeg for videos
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
@@ -225,9 +232,10 @@ node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/a
 for t in t_apk t_apk_share t_apk_inplace t_cache; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
+python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,000 photos, CPU ×4 (args: count, slowdown, limit ms)
 ```
 
-- `mock_native.js`: phone index served when `window.__mockIndex` is set (rows, gone, excl, `hidden`, `extraFolders`).
+- `mock_native.js`: phone index served when `window.__mockIndex` is set (rows, gone, excl, `hidden`, `extraFolders`), by pages (`more`).
 - `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` needs portraits in `tests/fixtures/faces/`. OSM tiles may be blocked in the sandbox (not needed).
 - Refactoring check: `t_same.py` compares `base.html` (published page) and `new.html` served with `fixtures/` → must print `EQUIVALENT`.
 - ExifTool update: change `config.exiftool`, build (checks version), tests, push, run `pages.yml`.
