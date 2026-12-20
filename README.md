@@ -45,11 +45,12 @@ Yann's standing wishes:
   jour, Tout relire.
 - **Grid** drawn progressively (`GRID_CHUNK` cards when the end comes near); sort Nom / Date / Récentes. Layout grille /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
-  (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`, ≥ 40
-  cards, jumps by card position, bubble = month or first letter). Back-to-top arrow (`#totop`) for any list scrolled
-  down (grid, sheets, panel; put inside the open dialog).
+  (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by card
+  position when ≥ 40 cards (`fsByCards()`, bubble = month or first letter), else by scroll ratio (albums: bubble = album
+  name). Back-to-top arrow (`#totop`, hidden while dragging the handle) for any list scrolled down (grid, sheets,
+  panel; put inside the open dialog).
 - **Floating bar** over thumbnails (`#fbar`, hidden in large view/no folder): Rechercher (field chips `#fscopes`: Tout or
-  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count),
+  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier, wrapping on lines; `pm.searchIn`), Filtrer (count),
   Regrouper (+ Trier par), Vue (layout + size), Carte, Tout sélectionner/désélectionner. Labels `.lg` / short `.sh`
   when `#left` is narrow (`@container left`, ≤ 760 px). On phone, above the floating Save group. Search key on a
   touch keyboard blurs any `input[type=search]`.
