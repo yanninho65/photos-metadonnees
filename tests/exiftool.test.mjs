@@ -2,7 +2,7 @@
 // and a JPEG, then reads everything back and checks the values.
 // Run: npm test   (fixtures are generated in memory; no files needed)
 import assert from 'node:assert/strict';
-import { init, run } from '../src/etcore.mjs';
+import { init, run, memoryBytes } from '../src/etcore.mjs';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 
@@ -176,4 +176,16 @@ console.log('ok  geolocation');
   const lat = find('GPS', 'GPSLatitude');
   assert.ok(lat.val.includes('deg') && Number(lat.num) > 48.8, JSON.stringify(lat));
   console.log(`ok  raw view (${rows.length} tags, tabs ${tabs.map(t => t.g0).join(' ')})`);
+}
+
+// Memory over a long session: without a full clean-up between runs, each run left about 13 MB behind,
+// and past 2 GB every run failed ("offset is out of bounds"). 40 writes must stay well below that.
+{
+  const before = memoryBytes();
+  for (let i = 0; i < 40; i++)
+    await run(['-m', '-XMP-dc:Subject=x' + i, '-IPTC:Keywords=x', '-Photoshop:IPTCDigest=new', '-o', '/mem_out.jpg', '/mem_in.jpg'],
+      [{ path: '/mem_in.jpg', data: b64(JPEG_B64) }], ['/mem_out.jpg']);
+  const mb = memoryBytes() / 1048576, grown = mb - before / 1048576;
+  assert.ok(grown >= 0 && grown < 40 && mb < 160, `WebAssembly memory ${mb.toFixed(0)} MB (${grown.toFixed(0)} MB more) after 40 runs`);
+  console.log(`ok  memory over 40 runs (${mb.toFixed(0)} MB, +${grown.toFixed(0)} MB)`);
 }

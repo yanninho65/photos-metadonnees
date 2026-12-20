@@ -2,9 +2,13 @@
 import { MemoryFileSystem, ZeroPerl } from '@6over3/zeroperl-ts';
 import EXIFTOOL from '../.cache/exiftool_script.js';
 
-let perl = null, fs = null;
+let perl = null, fs = null, perlOpts = null;
 const out = [], err = [];
 const dec = new TextDecoder();
+// Safety net: the interpreter is recreated (fresh WebAssembly memory) once its memory passes this size.
+// WebAssembly pointers above 2 GB reach JavaScript as negative numbers, which breaks every run
+// ("offset is out of bounds"); recreating it well before that keeps a long session working.
+const MEM_RECYCLE = 768 * 1024 * 1024;
 
 // lib: the unpacked .cache/exiftool_lib.gz (see scripts/fetch-exiftool.mjs). Its files go under
 // /lib, which the exiftool script puts first in @INC, ahead of the older copy inside zeroperl.wasm.
@@ -13,13 +17,28 @@ export async function init(fetchFn, lib) {
   fs = new MemoryFileSystem({ '/': '' });
   fs.addFile('/exiftool', EXIFTOOL);
   for (const [path, data] of unpackLib(lib)) fs.addFile('/lib/' + path, data);
-  perl = await ZeroPerl.create({
+  perlOpts = {
     fileSystem: fs,
+    // Full clean-up of the interpreter between runs: without it, each ExifTool run leaves about 13 MB
+    // of WebAssembly memory behind (the compiled ExifTool code), and memory only grows during a session.
+    env: { PERL_DESTRUCT_LEVEL: '2' },
     stdout: d => out.push(typeof d === 'string' ? d : dec.decode(d)),
     stderr: d => err.push(typeof d === 'string' ? d : dec.decode(d)),
     fetch: fetchFn,
-  });
+  };
+  perl = await ZeroPerl.create(perlOpts);
 }
+
+async function recycleIfLarge() {
+  const mem = perl.exports && perl.exports.memory;
+  if (!mem || mem.buffer.byteLength < MEM_RECYCLE) return;
+  try { perl.dispose(); } catch {}
+  perl = null;
+  perl = await ZeroPerl.create(perlOpts);
+}
+
+// Size of the interpreter's WebAssembly memory (tests).
+export function memoryBytes() { return perl && perl.exports && perl.exports.memory ? perl.exports.memory.buffer.byteLength : 0; }
 
 export function unpackLib(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -32,6 +51,7 @@ export function unpackLib(bytes) {
 // files: [{path, data(Blob|Uint8Array)}]; outputs: paths to collect after the run
 export async function run(args, files = [], outputs = []) {
   out.length = 0; err.length = 0;
+  await recycleIfLarge();
   await perl.reset();
   const temp = [];
   for (const f of files) { fs.addFile(f.path, f.data); temp.push(f.path); }
