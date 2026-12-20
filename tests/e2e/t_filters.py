@@ -13,9 +13,9 @@ async def shown(pg):
     return await pg.evaluate("[...new Set([...document.querySelectorAll('#grid .card .nm')].map(e => e.title))].sort()")
 
 async def chip(pg, box, label):
-    # chips of the Filtres sheet, by their label (box: '#facet-group' for the grouping, else the missing values)
-    scope = '#facet-group' if box == '#facet-group' else '.fsec:not(:has(#facet-group))'
-    await pg.locator(f'#filterdlg {scope} .fchip').filter(has=pg.locator(f'span:text-is("{label}")')).first.click()
+    # chips by their label (box: '#facet-group' for the grouping sheet, else the missing values of the Filtres sheet)
+    scope = '#groupdlg #facet-group' if box == '#facet-group' else '#filterdlg .fsec'
+    await pg.locator(f'{scope} .fchip').filter(has=pg.locator(f'span:text-is("{label}")')).first.click()
 
 async def main():
     async with async_playwright() as p:
@@ -46,7 +46,7 @@ async def main():
             M.setEdit(b, 'place', { sublocation: '', city: 'Washington', state: '', country: 'États-Unis', countryCode: 'US' });
             M.setEdit(c, 'tags', ['Famille']);
             M.afterEdit([a, b, c, d]); }""")
-        assert await pg.inner_text('#btn-filter') == 'Filtres'
+        assert await pg.inner_text('#btn-filter') == 'Filtrer'
 
         # --- Missing people
         await pg.click('#btn-filter')
@@ -76,7 +76,7 @@ async def main():
         assert await shown(pg) == ['PHOTO_0003.jpg', 'PXL_0007.MP.jpg'], await shown(pg)
         await pg.click('#filterdlg .frow button:has-text("Voir")')
         assert 'Sans : fuseau horaire · 2 photos' in await pg.inner_text('#facetbar'), await pg.inner_text('#facetbar')
-        assert (await pg.inner_text('#btn-filter')).replace('\n', '') == 'Filtres1'
+        assert (await pg.inner_text('#btn-filter')).replace('\n', '') == 'Filtrer1'
 
         # Select all, set a time zone: the photos stay shown, "Actualiser" appears, then they go
         await pg.keyboard.press('Control+a')
@@ -92,9 +92,10 @@ async def main():
         assert len(await shown(pg)) == 4 and await pg.is_hidden('#facetbar')
 
         # --- Grouping by keyword: A in two groups, D in "Sans mot-clé"; people keywords are not keywords
-        await pg.click('#btn-filter')
+        await pg.click('#btn-group')
         await chip(pg, '#facet-group', 'Mot-clé')
-        await pg.click('#filterdlg .frow button:has-text("Voir")')
+        assert 'Mot-clé' in await pg.inner_text('#btn-group')
+        await pg.click('#groupdlg .frow button:has-text("Fermer")')
         heads = await pg.eval_on_selector_all('#grid .ghead', "es => es.map(e => e.querySelector('.gt').textContent + '=' + e.querySelector('.gn').textContent)")
         print('keyword groups:', heads)
         assert heads == ['Famille=2', 'Lieux › Paris=1', 'Sans mot-clé=2'], heads
@@ -145,8 +146,8 @@ async def main():
         await pg.set_viewport_size({'width': 400, 'height': 800})
         await pg.wait_for_timeout(200)
         assert await pg.is_visible('#btn-filter') and await pg.is_visible('#facetbar')
-        box = await pg.locator('.toolbar').bounding_box()
-        assert box['width'] <= 400, box
+        box = await pg.locator('#fbar').bounding_box()
+        assert box['width'] <= 400 and box['y'] + box['height'] <= 800, box
         await pg.screenshot(path='output/filters_phone.png')
         await pg.set_viewport_size({'width': 1400, 'height': 1000})
         await pg.click('#btn-filter'); await pg.wait_for_timeout(150)

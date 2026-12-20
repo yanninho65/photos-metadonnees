@@ -58,8 +58,7 @@ async def main():
         assert await pg.is_visible('#btn-dest') and not await pg.is_visible('#opt-backup')
         await pg.evaluate("""() => { window.__picks = 0; window.showDirectoryPicker = async () => {
             window.__picks++; return (await navigator.storage.getDirectory()).getDirectoryHandle('copies'); }; }""")
-        await pg.click('#btn-more')                       # phone: "Tout sélectionner" is in the Plus menu
-        await pg.click('#moredlg [data-act=all]')
+        await pg.click('#btn-all')                        # floating bar over the thumbnails
         await pg.click('#tab-edit')
         sel = '#panel section:has(h3:text-is("Titre et légende")) input[type=text]'
         await pg.fill(sel, TITLE); await pg.press(sel, 'Tab')

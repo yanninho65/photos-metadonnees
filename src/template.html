@@ -84,7 +84,15 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 18
 header#appbar { display: flex; align-items: flex-end; gap: 10px; padding: 18px 22px 10px; }
 #appbar .titles { flex: 1; min-width: 0; }
 #appbar h1 { font-size: 30px; line-height: 1.15; margin: 0; font-weight: 700; letter-spacing: -.01em; }
-#appbar .sub { color: var(--muted); font-size: 14px; display: flex; gap: 8px; min-width: 0; }
+#appbar .sub { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+/* Sub-folders switch next to the folder name (changing it reads the folder again) */
+.minisw { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 5px; border-radius: 999px; background: var(--surface2); color: var(--ink);
+  font-size: 13px; font-weight: 600; cursor: pointer; user-select: none; }
+.minisw input { appearance: none; -webkit-appearance: none; margin: 0; width: 30px; height: 18px; border-radius: 9px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; flex: none; }
+.minisw input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+.minisw input:checked { background: var(--accent); }
+.minisw input:checked::after { left: 14px; }
+body.shared #subdirs { display: none; }
 #folder-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50vw; }
 #folder-name:empty { display: none; }
 #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -97,12 +105,26 @@ body.shared #row-backup { display: none; }
 
 /* Main area */
 main { flex: 1; display: flex; min-height: 0; gap: 0; }
-#left { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.toolbar { display: flex; gap: 8px; align-items: center; padding: 2px 22px 10px; }
+#left { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 .searchbox { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--surface2); border-radius: 999px; padding: 0 14px; color: var(--muted); min-width: 0; }
 .searchbox input { flex: 1; background: transparent; border: none; padding: 10px 0; }
 .searchbox input:focus { border: none; }
-.toolbar select { border-radius: 999px; }
+/* Floating bar over the thumbnails: search, filter, group / sort, select all */
+#fbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 30; max-width: calc(100% - 32px);
+  background: var(--raised); border-radius: 28px; box-shadow: 0 8px 28px rgba(0,0,0,.22), 0 0 0 1px var(--line); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+#fbar.hidden, body.big #fbar, body.m-edit #fbar { display: none; }
+#fsearch { display: flex; align-items: center; gap: 4px; }
+#fsearch.hidden { display: none; }
+#fsearch .searchbox { flex: 1; }
+.fbtns { display: flex; gap: 2px; }
+.fbtns .fb { flex: 1 1 auto; min-width: 0; background: transparent; color: var(--ink); border-radius: 22px; padding: 8px 10px; font-size: 14px; position: relative; }
+@media (hover: hover) { .fbtns .fb:hover { background: var(--surface2); filter: none; } }
+.fbtns .fb.on { background: var(--tonal); color: var(--accent); }
+.fbtns .fb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fbtns .fb span:not(.ic):not(.fcount) { overflow: hidden; text-overflow: ellipsis; }
+.fcount:empty { display: none; }
+.fcount { background: var(--accent); color: var(--accent-ink); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11.5px; line-height: 18px; text-align: center; }
+body.mapv #mapview { margin-bottom: 84px; }
 #pickbar { display: flex; align-items: center; gap: 8px; margin: 0 22px 10px; padding: 8px 8px 8px 16px; background: var(--tonal); color: var(--accent); border-radius: 999px; font-weight: 600; }
 #pickbar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pickbar button.icon { color: var(--accent); width: 34px; height: 34px; }
@@ -111,10 +133,6 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 #facetbar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: var(--ink); font-weight: 600; padding: 4px 6px; justify-content: flex-start; min-height: 0; }
 #facetbar .refresh { flex: none; background: var(--tonal); color: var(--accent); padding: 6px 12px; min-height: 34px; }
 #facetbar button.icon { width: 34px; height: 34px; flex: none; }
-#btn-filter { flex: none; position: relative; background: var(--surface2); color: var(--ink); }
-#btn-filter.on { background: var(--tonal); color: var(--accent); }
-#btn-filter .fcount:empty { display: none; }
-#btn-filter .fcount { background: var(--accent); color: var(--accent-ink); border-radius: 999px; font-size: 11.5px; min-width: 19px; height: 19px; line-height: 19px; padding: 0 5px; text-align: center; }
 .ghead { grid-column: 1 / -1; position: sticky; top: -4px; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 6px 8px; margin-top: 4px;
   background: var(--bg); cursor: pointer; user-select: none; outline: none; font-weight: 700; font-size: 16px; }
 .ghead:first-child { margin-top: 0; }
@@ -145,7 +163,7 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .frow { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 6px 2px; flex-wrap: wrap; }
 /* grid-auto-rows: max-content — without it Chrome shrinks the rows to fit the grid's height (cards with overflow: hidden
    have no minimum height), which crushed every card to a thin strip. Thumbnail size: <html data-thumbs="s|m|l"> (Réglages). */
-#grid { flex: 1; overflow: auto; padding: 4px 22px 22px; display: grid; --tmin: 170px; grid-template-columns: repeat(auto-fill, minmax(var(--tmin), 1fr));
+#grid { flex: 1; overflow: auto; padding: 4px 22px 96px; display: grid; --tmin: 170px; grid-template-columns: repeat(auto-fill, minmax(var(--tmin), 1fr));
   grid-auto-rows: max-content; gap: 12px; align-content: start; }
 [data-thumbs="s"] #grid { --tmin: 125px; }
 [data-thumbs="l"] #grid { --tmin: 270px; }
@@ -266,7 +284,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 600; paddi
 /* Large photo view (replaces the thumbnails on the left, the panel stays on the right) */
 #viewer { flex: 1; min-height: 0; display: none; flex-direction: column; background: #000; border-radius: var(--r-card); margin: 0 6px 12px 22px; overflow: hidden; }
 body.big #viewer { display: flex; }
-body.big #grid, body.big .toolbar, body.big #pickbar, body.big #facetbar { display: none; }
+body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 .vbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: rgba(20,20,22,.9); color: #f1f1f3; }
 .vbar button.ghost { background: rgba(255,255,255,.12); color: #fff; }
 .vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -515,13 +533,17 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   body { height: 100dvh; }
   header#appbar { padding: 22px 16px 8px; }
   #btn-open-top { display: inline-flex; }
-  .toolbar { padding: 2px 16px 10px; }
-  .toolbar select { max-width: 42vw; }
+  #fbar { width: calc(100% - 20px); bottom: 10px; border-radius: 26px; padding: 4px; }
+  .fbtns .fb { flex: 1 1 0; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 11.5px; line-height: 1.15; font-weight: 600; min-height: 52px; border-radius: 20px; }
+  .fbtns .fb span:not(.ic):not(.fcount) { white-space: normal; text-align: center; max-width: 100%; }
+  .fbtns .fcount { position: absolute; top: 3px; left: calc(50% + 6px); }
+  body.dirty #fbar { bottom: 74px; }
+  body.dirty #grid { padding-bottom: 152px; }
+  body.mapv #mapview { margin-bottom: 76px; }
+  body.dirty.mapv #mapview { margin-bottom: 140px; }
   #pickbar, #facetbar { margin: 0 16px 10px; }
-  #btn-filter .fl-t { display: none; }
-  #btn-filter { padding: 8px 12px; }
   #facetbar .refresh span { display: none; }
-  #grid { padding: 2px 12px 90px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #grid { padding: 2px 12px 88px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   [data-thumbs="s"] #grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   [data-thumbs="l"] #grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   [data-thumbs="s"] .cap { padding: 5px 7px 6px; font-size: 11.5px; }
@@ -537,7 +559,6 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   .preview .pimg img, .preview .pimg video { max-height: 55vh; }
   #viewer { margin: 0 0 8px; border-radius: 0; }
   #mapview { margin: 0 0 8px; border-radius: 0; }
-  body.dirty #mapview .mvstrip { padding-bottom: 80px; }
   .mvbar button span:not(.ic) { display: none; }
   .mvbar [data-k=place] span:not(.ic) { display: inline; }
   .m-only { display: inherit !important; }
@@ -574,7 +595,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 <header id="appbar">
   <div class="titles">
     <h1>Photos</h1>
-    <div class="sub"><span id="folder-name"></span><span id="status"></span></div>
+    <div class="sub"><span id="folder-name"></span><label id="subdirs" class="minisw" title="Inclure les photos des sous-dossiers"><input type="checkbox" id="opt-recursive"><span>Sous-dossiers</span></label><span id="status"></span></div>
   </div>
   <button id="btn-dest" class="ghost" title="Dossier des copies"></button>
   <button id="btn-install" class="ghost hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)"><i data-ic="install"></i>Installer</button>
@@ -583,16 +604,23 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 <div id="compat" class="hidden"></div>
 <main>
   <div id="left">
-    <div class="toolbar">
-      <label class="searchbox"><i data-ic="search"></i><input type="search" id="filter" placeholder="Rechercher"></label>
-      <select id="sort" title="Tri"><option value="name">Par nom</option><option value="date">Par date</option></select>
-      <button id="btn-filter" class="ghost" title="Filtrer les photos sans personnes, mots-clés, lieu, fuseau horaire… et les regrouper"><i data-ic="filter"></i><span class="fl-t">Filtres</span><span class="fcount"></span></button>
-    </div>
     <div id="pickbar" class="hidden"></div>
     <div id="facetbar" class="hidden"></div>
     <div id="grid"></div>
     <div id="viewer"></div>
     <div id="mapview"></div>
+    <div id="fbar" class="hidden">
+      <div id="fsearch" class="hidden">
+        <label class="searchbox"><i data-ic="search"></i><input type="search" id="filter" placeholder="Rechercher" aria-label="Rechercher"></label>
+        <button id="btn-search-close" class="icon" title="Fermer la recherche"><i data-ic="close"></i></button>
+      </div>
+      <div class="fbtns">
+        <button id="btn-search" class="fb" title="Rechercher par nom, titre, auteur, mot-clé ou lieu"><i data-ic="search"></i><span>Rechercher</span></button>
+        <button id="btn-filter" class="fb" title="Filtrer les photos (règles, valeurs manquantes, note, période, lieu…)"><i data-ic="filter"></i><span>Filtrer</span><span class="fcount"></span></button>
+        <button id="btn-group" class="fb" title="Regrouper et trier les photos"><i data-ic="group"></i><span>Regrouper</span></button>
+        <button id="btn-all" class="fb" title="Sélectionner toutes les photos affichées (Ctrl+A)"><i data-ic="selectall"></i><span>Tout sélectionner</span></button>
+      </div>
+    </div>
   </div>
   <aside id="panel"></aside>
 </main>
@@ -600,7 +628,6 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   <button id="btn-open" class="tab d-only" title="Ouvrir un dossier de photos"><i data-ic="folder"></i><span>Ouvrir</span></button>
   <button id="tab-photos" class="tab m-only on"><i data-ic="photos"></i><span>Photos</span></button>
   <button id="tab-edit" class="tab m-only"><i data-ic="edit"></i><span>Modifier</span></button>
-  <button id="btn-all" class="tab d-only" title="Sélectionner toutes les photos affichées (Ctrl+A)"><i data-ic="selectall"></i><span>Tout sélectionner</span></button>
   <button id="btn-big" class="tab d-only" title="Afficher la photo sélectionnée en grand à la place des vignettes (double-clic sur une vignette)"><i data-ic="expand"></i><span>Grande photo</span></button>
   <button id="btn-map" class="tab d-only" title="Carte des photos du dossier (M)"><i data-ic="map"></i><span>Carte</span></button>
   <button id="btn-lib" class="tab" title="Mots-clés, personnes, auteurs, modèles de renommage et de lieux, sauvegarde en ligne"><i data-ic="library"></i><span>Bibliothèque</span></button>
@@ -615,8 +642,6 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   <div class="sheethead">Réglages</div>
   <div class="m-only" style="flex-direction: column">
     <button class="sheetbtn" data-act="open"><i data-ic="folder"></i>Ouvrir un dossier</button>
-    <button class="sheetbtn" data-act="all"><i data-ic="selectall"></i>Tout sélectionner</button>
-    <button class="sheetbtn" data-act="none"><i data-ic="close"></i>Tout désélectionner</button>
     <button class="sheetbtn" data-act="big"><i data-ic="expand"></i>Grande photo</button>
     <button class="sheetbtn" data-act="map"><i data-ic="map"></i>Carte du dossier</button>
   </div>
@@ -626,7 +651,6 @@ body.mapv #grid, body.mapv #viewer { display: none; }
     <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
   </div>
   <div class="sheetsec">
-    <label class="switch"><span class="t">Sous-dossiers<small>Inclure les sous-dossiers</small></span><input type="checkbox" id="opt-recursive"></label>
     <label class="switch" id="row-backup"><span class="t">Copie des originaux<small>Garder une copie des fichiers d'origine</small></span><input type="checkbox" id="opt-backup"></label>
   </div>
   <div class="sheetsec">
