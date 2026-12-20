@@ -60,7 +60,7 @@ ExifTool-based tool later, without any conversion.
 
 **Online:** https://yanninho65.github.io/photos-metadonnees/ (published by the GitHub Actions workflow
 `pages.yml`, run on request only: Actions ▸ *Build and publish to GitHub Pages* ▸ *Run workflow*, or
-`gh workflow run pages.yml`; a push alone publishes nothing, so a README-only change starts no build). The page is static: photos are read and written on your own computer, nothing is
+`gh workflow run pages.yml`; a push alone publishes nothing, so a README-only change starts no build). Running it also starts the Android app build (`android.yml`), so the APK is rebuilt with the same page. The page is static: photos are read and written on your own computer, nothing is
 uploaded. To use it offline, either install it as an application (**Installer l'application** in the
 header, or the install icon in the address bar; in Edge also menu ▸ Apps ▸ Install this site as an app),
 or save it with the browser menu (Save page as…) and open the file.
@@ -442,7 +442,7 @@ menu and in "Open with".
   time; events `shared` and `perm`. It sets `window.PhotosMetaApk` (`original`: positions readable). In the page,
   `osHidesPosition()` is false when `PhotosMetaApk.original`, so no blank-GPS confirmation; `setupInstall()` does
   nothing in the app. Shared photos open with `__photoMeta.loadShared()`, as with the web share target.
-- `.github/workflows/android.yml`: run on request only (*Run workflow*, or `gh workflow run android.yml`), builds the page, the assets and the APK
+- `.github/workflows/android.yml`: never on a push; run on request (*Run workflow*, or `gh workflow run android.yml`) and started automatically (`workflow_run`, type `requested`) each time `pages.yml` is run, so the APK always carries the published page; builds the page, the assets and the APK
   (`gradle -p android assembleRelease`, Gradle 8.10.2, AGP 8.7.3, Kotlin 2.0.21, `androidx.webkit` 1.12.1,
   minSdk 29, target 35) and replaces the release `apk` (fixed download URL above; version 1.0.<run number>).
 - Signing: the secrets `APK_KEYSTORE_B64` (base64 of a .jks), `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS`,
@@ -509,7 +509,7 @@ npm run build          # runs scripts/fetch-exiftool.mjs (needs git and GitHub a
 3. `npm run build && npm test` (the build checks the downloaded script and library report that version; the test prints it).
    With the fixtures of `tests/e2e/make_fixtures.py`, also run `HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test`
    and the end-to-end scripts.
-4. Push to `main`, then run the `pages.yml` and `android.yml` workflows (they do not start on a push).
+4. Push to `main`, then run the `pages.yml` workflow (it does not start on a push); it starts `android.yml` by itself.
 
 If a new zeroperl release changes the WASI file code, `scripts/zeroperl-patch.mjs` stops the build with a message.
 

@@ -2,9 +2,13 @@ name: Android app (APK)
 
 # Builds the Android app (android/) around the page and publishes it as the release "apk":
 # https://github.com/yanninho65/photos-metadonnees/releases/download/apk/Photos-meta.apk
-# Run on request only (Actions ▸ Run workflow, or `gh workflow run android.yml`), not on every push.
+# Never on a push. Runs on request (Actions ▸ Run workflow, or `gh workflow run android.yml`), and also
+# starts by itself every time the GitHub Pages workflow is run, so the app always carries the published page.
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Build and publish to GitHub Pages"]
+    types: [requested]
 
 permissions:
   contents: write
