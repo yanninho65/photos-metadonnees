@@ -178,6 +178,11 @@ translations) packed and gzipped (`.cache/exiftool_lib.gz`, about 4.4 MB). The p
 - pass every argument through an argfile (`-@`), with `#[CSTR]` lines for values containing
   line breaks, so any character is safe;
 - treat warnings as warnings (the package wrapper fails on any stderr output);
+- keep memory flat over a long session: the interpreter runs with `PERL_DESTRUCT_LEVEL=2` (full clean-up at
+  each `reset()`; without it every run left about 13 MB behind, and past 2 GB WebAssembly pointers reach
+  JavaScript as negative numbers, so every save failed with "offset is out of bounds"). As a safety net,
+  `run()` recreates the interpreter when its memory passes 768 MB (`recycleIfLarge()`); `memoryBytes()` is
+  checked by `tests/exiftool.test.mjs` (40 writes in a row stay below 160 MB);
 - use ExifTool's built-in geolocation database (`-listgeo`, `-api geolocation=…`) for offline
   city search, reverse geocoding and time-zone lookup;
 - read and write large files (videos) in reasonable time. `scripts/zeroperl-patch.mjs`, an esbuild plugin
@@ -488,7 +493,7 @@ src/
   template.html      page skeleton and CSS (placeholders filled by the build)
   app.js             user interface, reading/writing logic, renaming, faces
   worker-et.js       ExifTool worker (read batches, write, geolocation)
-  etcore.mjs         minimal ExifTool runner on zeroperl (shared with Node tests)
+  etcore.mjs         minimal ExifTool runner on zeroperl (shared with Node tests; full clean-up between runs)
   worker-heif.js     HEIC preview worker (libheif)
   motion.js          removes the video of motion photos (JPEG trailer, Samsung SEF index, HEIC sefd)
   library.js         library merge rules (page + Apps Script)
