@@ -1,5 +1,4 @@
-"""Saved filters and "keyword containing": a text matched in any keyword level or person (case and accents
-ignored), with or without; the filters saved under a name in the library ('filters', synchronized online),
+"""Saved filters (a rule on keywords, case and accents ignored); the filters saved under a name in the library ('filters', synchronized online),
 applied again from the Filtres sheet or the library, renamed and deleted. Grouping by folder shows the folder's name."""
 import asyncio, sys
 from playwright.async_api import async_playwright
@@ -41,18 +40,20 @@ async def main():
         print('heads:', heads); assert any('Vacances 2026' in h for h in heads) and not any('dossier ouvert' in h for h in heads), heads
         await pg.evaluate("__photoMeta.setFacet({ group: '' })")
 
-        # Keyword containing « auteur » (case and accents ignored)
+        # Rule: keywords contain « AUTÉUR » (case and accents ignored)
         await pg.click('#btn-filter'); await pg.wait_for_selector('#filterdlg[open]')
         assert await pg.locator("#facet-saved").count() == 0 and "null" not in await pg.inner_text("#filterdlg")  # nothing saved, no filter: no section
-        await pg.fill('#facet-words input', 'AUTÉUR'); await pg.click('#facet-words button:text-is("Avec")')
+        await pg.click('#facet-rules button:has-text("Ajouter une règle")')
+        inp = pg.locator('#facet-rules .rule input')
+        await inp.fill('AUTÉUR'); await inp.press('Enter')
         assert await shown(pg) == ['IMG_0001.heic', 'PHOTO_0003.jpg'], await shown(pg)
         # Save it
         await pg.fill('#facet-saved input', 'Avec auteur'); await pg.click('#facet-saved button:has-text("Enregistrer ce filtre")')
         lib = await pg.evaluate("__photoMeta.lib().filters")
-        print('saved:', lib); assert lib['Avec auteur']['f']['has']['words'] == [{'q': 'AUTÉUR', 'not': False}] and 'contenant' in lib['Avec auteur']['s']
+        print('saved:', lib); assert lib['Avec auteur']['f']['rules']['list'] == [{'f': 'tags', 'op': 'has', 'v': 'AUTÉUR'}] and 'contient' in lib['Avec auteur']['s']
         assert await pg.locator('#facet-saved .fchip.on:has-text("Avec auteur")').count() == 1
-        # "Sans": replaces the same text
-        await pg.fill('#facet-words input', 'auteur'); await pg.click('#facet-words button:text-is("Sans")')
+        # "ne contient pas"
+        await pg.locator('#facet-rules .rule select').nth(1).select_option('not')
         assert await shown(pg) == ['IMG_0002.heic'], await shown(pg)
         await pg.fill('#facet-saved input', 'Sans auteur'); await pg.click('#facet-saved button:has-text("Enregistrer ce filtre")')
         # Clear, then apply the saved one from its chip

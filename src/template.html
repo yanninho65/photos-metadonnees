@@ -134,6 +134,11 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .fchips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
 .fchip { background: var(--surface2); color: var(--ink); font-weight: 500; padding: 7px 13px; min-height: 36px; gap: 6px; font-size: 14.5px; }
 .fchip .cnt { color: var(--muted); font-size: 12.5px; }
+.rule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.rule select { padding: 7px 10px; font-size: 14px; max-width: 46vw; }
+.rule .rval { display: flex; min-width: 140px; flex: 1 1 160px; }
+.rule .rval input, .rule > input { width: 100%; }
+.rule .cnt { color: var(--muted); font-size: 12.5px; min-width: 2ch; text-align: right; }
 .fchip.on { background: var(--accent); color: var(--accent-ink); }
 .fchip.on .cnt { color: inherit; opacity: .85; }
 @media (hover: hover) { .fchip:hover { filter: none; outline: 2px solid var(--line); } }
@@ -191,7 +196,7 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 #panel section.closed .schev { transform: rotate(-90deg); }
 #panel section.closed > .sbody { display: none; }
 @media (hover: hover) { #panel h3.shead:hover { background: var(--surface2); } }
-#panel .secttools { display: flex; justify-content: flex-end; gap: 2px; margin: -4px 0 8px; }
+#panel .secttools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin: -4px 0 8px; }
 #panel .secttools button { display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; padding: 6px 10px; }
 #panel .secttools .ic { width: 18px; height: 18px; }
 .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
@@ -398,6 +403,14 @@ dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hi
 /* Pending changes list */
 dialog.sheet.wide { width: min(760px, 96vw); }
 dialog.sheet.raw { width: min(860px, 96vw); height: min(88vh, 960px); padding-bottom: 8px; }
+dialog.sheet.raw.simple { width: min(620px, 96vw); height: auto; max-height: 88vh; }
+.simplelist .rawgrp { padding-top: 6px; }
+.simplelist .rawrow { display: grid; grid-template-columns: minmax(96px, 128px) 1fr; gap: 10px; align-items: baseline; padding: 7px 0; }
+.simplelist .rawrow:first-child { border-top: 0; }
+.simplelist .rawrow .v { overflow-wrap: anywhere; }
+.simplelist .rawrow .v.none { color: var(--muted); }
+.simplelist .rawrow .pend { color: #f2994a; }
+.simplelist .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 dialog.sheet.raw[open] { display: flex; flex-direction: column; overflow: hidden; }
 .rawhead { display: flex; align-items: center; gap: 2px; flex: none; padding-right: 4px; }
 .rawhead .sheethead { min-width: 0; }

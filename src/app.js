@@ -1115,7 +1115,7 @@ function filteredItems() {
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
   if (f) list = list.filter(it => [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ').toLowerCase().includes(f));
-  if (facet.missing.size || hasCount()) list = list.filter(it => {
+  if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
   });
@@ -1303,7 +1303,101 @@ function matchesHas(it) {
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
   return true;
 }
-const facetMatch = (it) => matchesMissing(it) && matchesHas(it);
+const facetMatch = (it) => matchesMissing(it) && matchesHas(it) && matchesRules(it);
+const facetFiltering = () => facet.missing.size > 0 || hasCount() > 0 || ruleCount() > 0;
+const clearFacet = () => setFacet({ missing: [], any: false, has: null, rules: null, group: '' });
+
+// Rules: field + condition + value, all of them or at least one (facet.rules = { any, list: [{ f, op, v }] }).
+// Text is compared without case or accents. A rule whose condition needs a value and has none is ignored.
+const RULE_KINDS = {
+  text: [['has', 'contient'], ['not', 'ne contient pas'], ['is', 'est'], ['isnot', 'n\'est pas'], ['empty', 'est vide'], ['filled', 'n\'est pas vide']],
+  list: [['has', 'contient'], ['not', 'ne contient pas'], ['is', 'a'], ['isnot', 'n\'a pas'], ['empty', 'aucun'], ['filled', 'au moins un']],
+  date: [['after', 'après le'], ['before', 'avant le'], ['on', 'le'], ['empty', 'absente'], ['filled', 'présente']],
+  num: [['gte', 'au moins'], ['lte', 'au plus'], ['eq', 'égale à'], ['empty', 'aucune'], ['filled', 'présente']],
+  enum: [['is', 'est'], ['isnot', 'n\'est pas']],
+  bool: [['filled', 'présente'], ['empty', 'absente']],
+};
+const RULE_NOVALUE = new Set(['empty', 'filled']);
+const RULE_FIELDS = {
+  camera: { label: 'Appareil', kind: 'text', get: it => camOf(it) },
+  tags: { label: 'Mots-clés', kind: 'list', get: it => keywordsOf(it) },
+  people: { label: 'Personnes', kind: 'list', get: it => peopleOf(it) },
+  author: { label: 'Auteur', kind: 'list', get: it => cur(it, 'author') || [] },
+  title: { label: 'Titre', kind: 'text', get: it => cur(it, 'title') || '' },
+  desc: { label: 'Légende', kind: 'text', get: it => cur(it, 'desc') || '' },
+  rights: { label: 'Copyright', kind: 'text', get: it => cur(it, 'rights') || '' },
+  sublocation: { label: 'Lieu', kind: 'text', get: it => placeOf(it, 'sublocation') },
+  city: { label: 'Ville', kind: 'text', get: it => placeOf(it, 'city') },
+  state: { label: 'Région', kind: 'text', get: it => placeOf(it, 'state') },
+  country: { label: 'Pays', kind: 'text', get: it => placeOf(it, 'country') },
+  gps: { label: 'Position GPS', kind: 'bool', get: it => cur(it, 'gps') ? 'oui' : '' },
+  date: { label: 'Date', kind: 'date', get: it => (cur(it, 'date') || '').slice(0, 10).replace(/:/g, '-') },
+  offset: { label: 'Fuseau horaire', kind: 'text', get: it => { const o = cur(it, 'offset'); const m = o ? offsetToMin(normOffset(o)) : null; return m != null ? fmtOff(m) : (o || ''); } },
+  rating: { label: 'Note', kind: 'num', get: it => Number(cur(it, 'rating')) || 0 },
+  type: { label: 'Type', kind: 'enum', values: ['Photo', 'Photo animée', 'Vidéo'], get: it => isVideo(it) ? 'Vidéo' : it.meta && it.meta.motion && cur(it, 'motion') !== false ? 'Photo animée' : 'Photo' },
+  name: { label: 'Nom du fichier', kind: 'text', get: it => it.name },
+  folder: { label: 'Dossier', kind: 'text', get: it => it.rel || rootName() },
+};
+const RULES_EMPTY = () => ({ any: false, list: [] });
+facet.rules = RULES_EMPTY();
+const ruleActive = (r) => !!(RULE_FIELDS[r.f] && (RULE_NOVALUE.has(r.op) || String(r.v ?? '').trim() !== ''));
+const ruleCount = () => facet.rules.list.filter(ruleActive).length;
+function ruleTest(it, r) {
+  const F = RULE_FIELDS[r.f], raw = F.get(it), v = fold(String(r.v ?? '').trim());
+  if (F.kind === 'list') {
+    const list = raw.map(fold);
+    switch (r.op) {
+      case 'empty': return !list.length;
+      case 'filled': return list.length > 0;
+      case 'has': return list.some(x => x.includes(v));
+      case 'not': return !list.some(x => x.includes(v));
+      // "a" / "n'a pas": the value itself, one of its children, or (a bare word) any level of a keyword
+      case 'is': case 'isnot': {
+        const hit = list.some(x => x === v || x.startsWith(v + '/') || (!v.includes('/') && x.split('/').includes(v)));
+        return r.op === 'is' ? hit : !hit;
+      }
+    }
+    return true;
+  }
+  if (F.kind === 'num') {
+    const n = Number(raw) || 0, w = Number(r.v);
+    return r.op === 'empty' ? !n : r.op === 'filled' ? n > 0 : r.op === 'gte' ? n >= w : r.op === 'lte' ? n <= w : n === w;
+  }
+  const t = fold(String(raw || ''));
+  switch (r.op) {
+    case 'empty': return !t;
+    case 'filled': return !!t;
+    case 'has': return t.includes(v);
+    case 'not': return !t.includes(v);
+    case 'is': return t === v;
+    case 'isnot': return t !== v;
+    case 'after': return !!t && t >= v;
+    case 'before': return !!t && t <= v;
+    case 'on': return t === v;
+  }
+  return true;
+}
+function matchesRules(it) {
+  const list = facet.rules.list.filter(ruleActive);
+  if (!list.length) return true;
+  if (!it.meta) return false;
+  return facet.rules.any ? list.some(r => ruleTest(it, r)) : list.every(r => ruleTest(it, r));
+}
+function filterRuleText(r) {
+  const F = RULE_FIELDS[r.f]; if (!F) return '';
+  const op = (RULE_KINDS[F.kind].find(o => o[0] === r.op) || ['', ''])[1];
+  if (RULE_NOVALUE.has(r.op)) return `${F.label} : ${op}`;
+  const v = F.kind === 'date' ? String(r.v).split('-').reverse().join('/') : F.kind === 'num' && r.f === 'rating' ? '★'.repeat(Number(r.v) || 0) : `« ${r.v} »`;
+  return `${F.label} ${op} ${v}`;
+}
+// Values met in the folder, proposed when typing a rule's value.
+function ruleSuggestions(f) {
+  const F = RULE_FIELDS[f], out = new Set();
+  if (F.values) return F.values;
+  for (const it of state.items) { if (!it.meta) continue; const x = F.get(it); for (const y of Array.isArray(x) ? x : [x]) if (y) out.add(String(y)); }
+  if (f === 'tags') for (const t of allKnownTags()) out.add(t);
+  return [...out].sort((a, b) => a.localeCompare(b, 'fr'));
+}
 function groupKeysOf(it) {
   const def = GROUPS[facet.group];
   if (!def || !it.meta && facet.group !== 'folder') return [];
@@ -1327,11 +1421,11 @@ function gridGroups(list) {
   if (none.length) out.push({ key: '\u0000none', label: GROUPS[facet.group].none || 'Autres', items: none, none: true });
   return out;
 }
-function facetActive() { return facet.missing.size > 0 || hasCount() > 0 || !!facet.group; }
+function facetActive() { return facetFiltering() || !!facet.group; }
 // Photos shown although they no longer match (edited since), and photos whose groups changed.
 function facetStale() {
   let n = 0;
-  if (facet.missing.size || hasCount()) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !facetMatch(it)) n++; }
+  if (facetFiltering()) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !facetMatch(it)) n++; }
   if (facet.group) for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && groupSig(it) !== sig) n++; }
   return n;
 }
@@ -1339,6 +1433,7 @@ function setFacet(change) {
   if ('missing' in change) facet.missing = new Set(change.missing);
   if ('any' in change) facet.any = !!change.any;
   if ('has' in change) facet.has = change.has ? { ...facet.has, ...change.has } : HAS_EMPTY();
+  if ('rules' in change) facet.rules = change.rules ? { ...facet.rules, ...change.rules } : RULES_EMPTY();
   if ('group' in change) { facet.group = GROUPS[change.group] ? change.group : ''; lsSet('pm.group', facet.group); }
   facet.keep.clear();
   // Selected photos that are no longer shown leave the selection (edits never reach hidden photos by surprise).
@@ -1379,6 +1474,8 @@ function facetSummary(f = facet) {
   if (x.from && x.to) parts.push(`Du ${dfr(x.from)} au ${dfr(x.to)}`); else if (x.from) parts.push(`Depuis le ${dfr(x.from)}`); else if (x.to) parts.push(`Jusqu'au ${dfr(x.to)}`);
   if (x.tags.length) parts.push('Avec : ' + x.tags.map(t => t.split('/').pop()).join(', '));
   for (const w of x.words) parts.push(`${w.not ? 'Sans mot-clé contenant' : 'Mot-clé contenant'} « ${w.q} »`);
+  const rules = ((f.rules && f.rules.list) || []).filter(ruleActive);
+  if (rules.length) parts.push(rules.map(filterRuleText).join(f.rules.any ? ' ou ' : ' et '));
   if (x.camera != null) parts.push('Appareil : ' + camLabel(x.camera));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
   if (f.group && GROUPS[f.group]) parts.push('Regroupées par ' + GROUPS[f.group].label.toLowerCase());
@@ -1397,22 +1494,32 @@ function renderFacetbar() {
     h('button', { class: 't', title: 'Modifier les filtres', onclick: openFilters }, `${facetSummary()} · ${plural(n, 'photo')}`),
     stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
-    h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => setFacet({ missing: [], any: false, has: null, group: '' }) }, icon('close'))].filter(Boolean));
+    h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => clearFacet() }, icon('close'))].filter(Boolean));
 }
 function updateFilterButton() {
   const b = $('#btn-filter'); if (!b) return;
-  const n = facet.missing.size + hasCount() + (facet.group ? 1 : 0);
+  const n = facet.missing.size + hasCount() + ruleCount() + (facet.group ? 1 : 0);
   b.classList.toggle('on', n > 0);
   const c = $('.fcount', b); if (c) c.textContent = n ? String(n) : '';
 }
 
 // Saved filters (library collection 'filters', synchronized online): { f: { missing, any, has, group }, s: summary }.
-const facetSnapshot = () => ({ missing: [...facet.missing].sort(), any: !!facet.any, has: JSON.parse(JSON.stringify({ ...HAS_EMPTY(), ...facet.has })), group: facet.group || '' });
+const facetSnapshot = () => ({ missing: [...facet.missing].sort(), any: !!facet.any, has: JSON.parse(JSON.stringify({ ...HAS_EMPTY(), ...facet.has })),
+  rules: { any: !!facet.rules.any, list: facet.rules.list.filter(ruleActive).map(r => ({ f: r.f, op: r.op, v: RULE_NOVALUE.has(r.op) ? '' : String(r.v).trim() })) },
+  group: facet.group || '' });
+// Saved before the rules existed: "keyword containing" texts become rules.
+function savedFilterOf(e) {
+  const f = JSON.parse(JSON.stringify(e.f)), has = { ...HAS_EMPTY(), ...(f.has || {}) };
+  const rules = f.rules && Array.isArray(f.rules.list) ? f.rules : RULES_EMPTY();
+  for (const w of has.words || []) rules.list.push({ f: 'tags', op: w.not ? 'not' : 'has', v: w.q });
+  has.words = [];
+  return { missing: f.missing || [], any: !!f.any, has, rules, group: f.group || '' };
+}
 const sameFilter = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function applySavedFilter(name) {
   const e = lib().filters[name]; if (!e || e.del || !e.f) return;
-  const f = e.f;
-  setFacet({ missing: f.missing || [], any: !!f.any, has: { ...HAS_EMPTY(), ...(f.has || {}) }, group: f.group || '' });
+  const f = savedFilterOf(e);
+  setFacet({ missing: f.missing, any: f.any, has: f.has, rules: { any: !!f.rules.any, list: f.rules.list.map(r => ({ ...r })) }, group: f.group });
   if (filterDialog) renderFilters();
 }
 function saveFilter(name) {
@@ -1420,6 +1527,46 @@ function saveFilter(name) {
   if (libKeys(lib(), 'filters').includes(name) && !confirm(`Remplacer le filtre « ${name} » ?`)) return;
   libPut('filters', name, { f: facetSnapshot(), s: facetSummary() });
   toast(`Filtre « ${name} » enregistré.`, 'ok');
+}
+// Rules editor of the Filtres sheet: one row per rule (field, condition, value), applied at each change.
+function rulesSection() {
+  const R = facet.rules;
+  const put = (list, any = R.any) => { setFacet({ rules: { any, list } }); renderFilters(); };
+  const loaded = state.items.filter(it => it.meta);
+  const row = (r, i) => {
+    const F = RULE_FIELDS[r.f], ops = RULE_KINDS[F.kind];
+    const upd = (ch) => put(R.list.map((x, j) => j === i ? { ...x, ...ch } : x));
+    const field = h('select', { 'aria-label': 'Champ', onchange: (e) => {
+      const nf = e.target.value, nk = RULE_FIELDS[nf].kind;
+      upd({ f: nf, op: RULE_KINDS[nk].some(o => o[0] === r.op) ? r.op : RULE_KINDS[nk][0][0], v: nk === F.kind ? r.v : '' });
+    } }, Object.entries(RULE_FIELDS).map(([k, x]) => h('option', { value: k, selected: k === r.f || null }, x.label)));
+    const op = h('select', { 'aria-label': 'Condition', onchange: (e) => upd({ op: e.target.value }) },
+      ops.map(([k, l]) => h('option', { value: k, selected: k === r.op || null }, l)));
+    let val = null;
+    if (!RULE_NOVALUE.has(r.op)) {
+      if (F.kind === 'enum') val = h('select', { 'aria-label': 'Valeur', onchange: (e) => upd({ v: e.target.value }) },
+        h('option', { value: '' }, '…'), F.values.map(x => h('option', { value: x, selected: x === r.v || null }, x)));
+      else if (F.kind === 'num') val = h('select', { 'aria-label': 'Valeur', onchange: (e) => upd({ v: e.target.value }) },
+        h('option', { value: '' }, '…'), [1, 2, 3, 4, 5].map(n => h('option', { value: String(n), selected: String(n) === String(r.v) || null }, '★'.repeat(n))));
+      else {
+        const dl = 'dl-rule-' + i;
+        const inp = h('input', { type: F.kind === 'date' ? 'date' : 'text', value: r.v || '', placeholder: 'Valeur', class: 'grow', list: F.kind === 'date' ? null : dl, 'aria-label': 'Valeur' });
+        inp.addEventListener('change', () => upd({ v: inp.value }));
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); upd({ v: inp.value }); } });
+        val = F.kind === 'date' ? inp : h('span', { class: 'grow rval' }, inp, h('datalist', { id: dl }, ruleSuggestions(r.f).slice(0, 400).map(x => h('option', { value: x }))));
+      }
+    }
+    const n = ruleActive(r) ? loaded.filter(it => ruleTest(it, r)).length : null;
+    return h('div', { class: 'rule' }, field, op, val, n != null ? h('span', { class: 'cnt', title: 'Photos du dossier qui remplissent cette règle' }, String(n)) : null,
+      h('button', { class: 'icon', title: 'Retirer la règle', onclick: () => put(R.list.filter((x, j) => j !== i)) }, icon('close')));
+  };
+  return h('div', { class: 'sheetsec fsec', id: 'facet-rules' },
+    h('div', { class: 'flabel' }, 'Règles'),
+    ...R.list.map(row),
+    R.list.length > 1 ? h('div', { class: 'seg' },
+      h('button', { class: R.any ? '' : 'on', onclick: () => put(R.list, false) }, 'Toutes les règles'),
+      h('button', { class: R.any ? 'on' : '', onclick: () => put(R.list, true) }, 'Au moins une')) : null,
+    h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => put([...R.list, { f: 'tags', op: 'has', v: '' }]) }, icon('plus'), 'Ajouter une règle')));
 }
 function savedFiltersSection(chip) {
   const names = libKeys(lib(), 'filters'), now = facetSnapshot();
@@ -1430,8 +1577,8 @@ function savedFiltersSection(chip) {
   return h('div', { class: 'sheetsec fsec', id: 'facet-saved' },
     h('div', { class: 'flabel' }, 'Mes filtres'),
     names.length ? h('div', { class: 'fchips' }, ...names.map(n => {
-      const e = lib().filters[n], on = !!e.f && sameFilter(e.f, now);
-      return chip(on, n, null, () => { if (on) setFacet({ missing: [], any: false, has: null, group: '' }); else applySavedFilter(n); renderFilters(); }, e.s || null);
+      const e = lib().filters[n], on = !!e.f && sameFilter(savedFilterOf(e), now);
+      return chip(on, n, null, () => { if (on) clearFacet(); else applySavedFilter(n); renderFilters(); }, e.s || null);
     })) : null,
     facetActive() ? h('div', { class: 'row' }, nameIn, h('button', { class: 'ghost', onclick: go }, icon('check'), 'Enregistrer ce filtre')) : null);
 }
@@ -1458,6 +1605,7 @@ function renderFilters() {
   d.replaceChildren(
     sheetHead('Filtres', `${plural(n, 'photo')} affichée${n > 1 ? 's' : ''} sur ${state.items.length}`),
     ...[savedFiltersSection(chip)].filter(Boolean),
+    rulesSection(),
     h('div', { class: 'sheetsec fsec' },
       h('div', { class: 'flabel' }, 'Afficher les photos sans…'),
       ...secs.map(sec => h('div', { class: 'fgroup' }, h('div', { class: 'fsub' }, sec),
@@ -1473,7 +1621,7 @@ function renderFilters() {
         chip(!facet.group, 'Aucun', null, () => { setFacet({ group: '' }); renderFilters(); }),
         ...Object.entries(GROUPS).map(([k, g]) => chip(facet.group === k, g.label, null, () => { setFacet({ group: k }); renderFilters(); })))),
     h('div', { class: 'frow' },
-      h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { setFacet({ missing: [], any: false, has: null, group: '' }); renderFilters(); } }, icon('undo'), 'Tout effacer'),
+      h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { clearFacet(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
       h('button', { onclick: () => d.close() }, icon('check'), `Voir ${plural(n, 'photo')}`)));
   d.scrollTop = y;
 }
@@ -1499,14 +1647,6 @@ function hasFilterSection(chip) {
   };
   tagIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
   tagIn.addEventListener('change', () => { if (tagOpts.includes(tagIn.value.trim())) addTag(); });
-  // Keyword containing a text (with or without)
-  const wordIn = h('input', { type: 'text', placeholder: 'Texte', class: 'grow' });
-  const addWord = (not) => {
-    const q = wordIn.value.trim(); if (!q) return;
-    const words = (x.words || []).filter(w => fold(w.q) !== fold(q));
-    set({ words: [...words, { q, not: !!not }] });
-  };
-  wordIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addWord(false); } });
   // Camera
   const cams = new Map();
   for (const it of loaded) cams.set(camOf(it), (cams.get(camOf(it)) || 0) + 1);
@@ -1546,13 +1686,6 @@ function hasFilterSection(chip) {
       h('button', { class: 'x', title: 'Retirer', onclick: () => set({ tags: x.tags.filter(y => y !== t) }) }, '×')))) : null,
     h('div', { class: 'row', id: 'facet-tags' }, tagIn, h('button', { class: 'ghost', onclick: addTag }, 'Ajouter')),
     h('datalist', { id: 'dl-ftags' }, tagOpts.map(t => h('option', { value: t }))),
-    h('div', { class: 'fsub' }, 'Avec un mot-clé contenant'),
-    (x.words || []).length ? h('div', { class: 'chips' }, ...x.words.map(w => h('span', { class: 'chip' + (w.not ? ' not' : '') },
-      w.not ? 'sans « ' + w.q + ' »' : '« ' + w.q + ' »',
-      h('button', { class: 'x', title: 'Retirer', onclick: () => set({ words: x.words.filter(y => y !== w) }) }, '×')))) : null,
-    h('div', { class: 'row', id: 'facet-words' }, wordIn,
-      h('button', { class: 'ghost', onclick: () => addWord(false) }, 'Avec'),
-      h('button', { class: 'ghost', onclick: () => addWord(true) }, 'Sans')),
     cams.size > 1 || x.camera != null ? h('div', { class: 'fsub' }, 'Prises avec') : null,
     cams.size > 1 || x.camera != null ? h('div', { class: 'fchips', id: 'facet-camera' }, chip(x.camera == null, 'Tous les appareils', null, () => set({ camera: null })),
       ...[...cams.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(x.camera === c, c || 'Appareil inconnu', n, () => set({ camera: x.camera === c ? null : c })))) : null,
@@ -1824,6 +1957,7 @@ function sectionTools() {
   const items = sel();
   return h('div', { class: 'secttools' },
     items.length === 1 ? h('button', { class: 'text', 'data-k': 'copy', onclick: () => copyMeta(items[0]), title: 'Copier les métadonnées de cette photo pour les coller sur d\'autres (Ctrl+Maj+C)' }, icon('copy'), 'Copier') : null,
+    items.length ? h('button', { class: 'text', 'data-k': 'simple', onclick: () => openSimple(items[0]), title: 'Toutes les données modifiables de la photo sur un seul écran (V)' }, icon('eye'), 'Vue simple') : null,
     items.length === 1 ? h('button', { class: 'text', 'data-k': 'raw', onclick: () => openRaw(items[0]), title: 'Afficher toutes les métadonnées du fichier, onglet par onglet (EXIF, IPTC, XMP…), sans les modifier (I)' }, icon('raw'), 'Brut') : null,
     clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Coller les métadonnées de ${clip.from} (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
     h('span', { class: 'grow' }),
@@ -3558,6 +3692,7 @@ function renderViewer() {
     h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, icon('grid'), 'Vignettes'),
     h('span', { class: 'vname', title: it ? it.name : '' }, it ? it.name : ''),
     h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : ''),
+    it ? h('button', { class: 'ghost', 'data-k': 'simple', onclick: () => openSimple(it), title: 'Toutes les données modifiables de la photo (V)' }, icon('eye'), h('span', { class: 'rawlbl' }, 'Vue simple')) : null,
     it ? h('button', { class: 'ghost', 'data-k': 'raw', onclick: () => openRaw(it), title: 'Toutes les métadonnées du fichier, onglet par onglet (I)' }, icon('raw'), h('span', { class: 'rawlbl' }, 'Métadonnées brutes')) : null));
   const stage = h('div', { class: 'stage' });
   v.append(stage);
@@ -4159,13 +4294,84 @@ function renderRawBody() {
 }
 
 // ---------------------------------------------------------------------------
+// Simple view: the editable data of one photo on one screen (pending edits included, marked ●)
+// ---------------------------------------------------------------------------
+const simpleUi = { dlg: null, it: null };
+function simpleList() {
+  return state.selected.size > 1 ? visibleItems().filter(x => state.selected.has(x.id)) : visibleItems();
+}
+function openSimple(it) {
+  it = it || (state.view === 'big' ? viewerItem() : sel()[0]);
+  if (!it) return toast('Sélectionnez une photo.');
+  if (!simpleUi.dlg) {
+    const d = openSheet({ cls: 'raw simple', id: 'simpledlg', onClose: () => { simpleUi.dlg = null; simpleUi.it = null; } });
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); simpleStep(e.key === 'ArrowLeft' ? -1 : 1); }
+    });
+    simpleUi.dlg = d; d.showModal();
+  }
+  simpleUi.it = it; renderSimple();
+}
+function simpleStep(d) {
+  const list = simpleList(), i = list.indexOf(simpleUi.it) + d;
+  if (!list[i]) return;
+  // One photo selected: the selection follows, as with the arrows of the grid or the large view.
+  if (state.selected.size <= 1) { if (state.view === 'big') viewerStep(d); else gridStep(d); }
+  simpleUi.it = list[i]; renderSimple();
+}
+function simpleRows(it) {
+  const pend = (f) => Object.prototype.hasOwnProperty.call(it.edits, f);
+  const plan = it.rename != null ? plannedNames().get(it.id) : null;
+  const g = cur(it, 'gps'), off = cur(it, 'offset'), offMin = off ? offsetToMin(normOffset(off)) : null, r = Number(cur(it, 'rating')) || 0;
+  const type = RULE_FIELDS.type.get(it) + (it.meta && it.meta.duration ? ' · ' + fmtDuration(it.meta.duration) : '');
+  return [
+    ['Fichier', plan && plan !== it.name ? `${it.name} → ${plan}` : it.name, it.rename != null],
+    ['Dossier', it.rel || rootName()],
+    ['Date et heure', cur(it, 'date') ? fmtDate(cur(it, 'date')) : '', pend('date')],
+    ['Fuseau horaire', offMin != null ? fmtOff(offMin) : (off || ''), pend('offset')],
+    ['Appareil', camOf(it)],
+    ['Type', type, pend('motion')],
+    ['Note', r ? '★'.repeat(r) + '☆'.repeat(5 - r) : '', pend('rating')],
+    ['Titre', cur(it, 'title') || '', pend('title')],
+    ['Légende', cur(it, 'desc') || '', pend('desc')],
+    ['Auteur', (cur(it, 'author') || []).join(' ; '), pend('author')],
+    ['Copyright', cur(it, 'rights') || '', pend('rights')],
+    ['Mots-clés', keywordsOf(it).map(t => t.split('/').join(' › ')), pend('tags')],
+    ['Personnes', peopleOf(it), pend('faces')],
+    ['Lieu', placeOf(it, 'sublocation'), pend('place')],
+    ['Ville', placeOf(it, 'city'), pend('place')],
+    ['Région', placeOf(it, 'state'), pend('place')],
+    ['Pays', [placeOf(it, 'country'), placeOf(it, 'countryCode')].filter(Boolean).join(' · '), pend('place')],
+    ['Position GPS', g ? `${g.lat}, ${g.lon}${g.alt != null ? ` · ${g.alt} m` : ''}` : '', pend('gps')],
+  ];
+}
+function renderSimple() {
+  const d = simpleUi.dlg; if (!d) return;
+  const it = simpleUi.it, list = simpleList(), idx = list.indexOf(it);
+  const rows = it.meta ? simpleRows(it) : [];
+  const text = rows.map(([k, v]) => `${k} : ${Array.isArray(v) ? v.join(' ; ') : v}`).join('\n');
+  d.replaceChildren(
+    h('div', { class: 'rawhead' },
+      h('div', { class: 'sheethead grow' }, 'Vue simple', h('small', { class: 'rawname' }, idx >= 0 ? `${idx + 1} / ${list.length}` : '')),
+      h('button', { class: 'more', title: 'Copier', onclick: () => copyText(text, 'Texte') }, icon('copy')),
+      h('button', { class: 'more', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => simpleStep(-1) }, '‹'),
+      h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => simpleStep(1) }, '›'),
+      h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))),
+    h('div', { class: 'rawlist simplelist' }, !it.meta ? h('div', { class: 'rawempty' }, 'Lecture des métadonnées…')
+      : h('div', { class: 'rawgrp' }, ...rows.map(([k, v, dirty]) => h('div', { class: 'rawrow' + (dirty ? ' dirty' : '') },
+        h('div', { class: 'k' }, h('span', { class: 'd' }, k), dirty ? h('span', { class: 'pend', title: 'Modifié, pas encore enregistré' }, ' ●') : null),
+        h('div', { class: 'v' + ((Array.isArray(v) ? v.length : v) ? '' : ' none') },
+          Array.isArray(v) ? (v.length ? h('div', { class: 'chips' }, ...v.map(x => h('span', { class: 'chip' }, x))) : '—') : (v || '—')))))));
+}
+
+// ---------------------------------------------------------------------------
 // Keyboard shortcuts
 // ---------------------------------------------------------------------------
 let lastTags = []; // keywords added last, for R
 const SHORTCUTS = [
   ['1 … 5', 'Note de 1 à 5 étoiles sur la sélection'], ['0', 'Retirer la note'],
   ['← →', 'Photo précédente / suivante (vignettes et grande photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
-  ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Métadonnées brutes de la photo (EXIF, IPTC, XMP…)'],
+  ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Métadonnées brutes de la photo (EXIF, IPTC, XMP…)'], ['V', 'Vue simple : toutes les données modifiables de la photo'],
   ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
   ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['?', 'Cette liste']];
 function openShortcuts() {
@@ -4212,6 +4418,7 @@ function onShortcut(e) {
   if (l === 'r') { if (!lastTags.length) toast('Aucun mot-clé ajouté pour l\'instant.'); else if (!state.selected.size) toast('Sélectionnez d\'abord des photos.'); else { addTags(sel(), lastTags); toast(`Mot-clé ajouté : ${lastTags.map(t => t.split('/').pop()).join(', ')}`); } return true; }
   if (l === 'm') { setView(state.view === 'map' ? 'grid' : 'map'); return true; }
   if (l === 'i') { openRaw(); return true; }
+  if (l === 'v') { openSimple(); return true; }
   if (state.view === 'grid' && (k === 'ArrowLeft' || k === 'ArrowRight') && state.selected.size <= 1) { gridStep(k === 'ArrowLeft' ? -1 : 1); return true; }
   if (state.view === 'grid' && k === 'Enter' && !(e.target && e.target.closest && e.target.closest('button, a'))) { setView('big'); return true; }
   return false;
@@ -5022,4 +5229,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { openRaw, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openRaw, openSimple, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
