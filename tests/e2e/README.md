@@ -17,6 +17,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 |---|---|
 | `t_flow.py` | title, keywords, time-zone conversion, offline city search, place names, rename, save, backups |
 | `t_flow2.py` | full-size HEIC, preview decoding, summer time, multi-line caption |
+| `t_savedfilters.py` | keyword containing a text (with / without), saved filters (save, apply, rename, delete), folder name in folder groups |
 | `t_rename.py` | custom rename pattern with counter starting at 5 |
 | `t_batch.py` | batch editing: check-box selection, author + "© année + auteur", keyword, time only, shift, time zone, ExifTool read-back |
 | `t_layout.py` | large photo view on a desktop (arrows, Escape, face drawn on the large photo, batch browsing) and the phone layout (tab bar, tap opens the panel, large view); screenshots in `output/` |
