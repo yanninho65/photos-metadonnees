@@ -39,16 +39,26 @@ Yann's standing wishes:
 - **Phone (APK only, default home)**: bar `#phonebar` **Galerie** (all, default sort **Récentes** + group Mois) /
   **Albums** (one tile per folder, latest photo as cover) / **Dossiers** (breadcrumb, sub-folders with counts, check
   boxes → **Afficher** the checked folders together, ⋮ → exclude/include in index); last view remembered
-  (`pm.phone.view/album/path/checked`); Back key goes up. Search/filters/groups apply to the current view. ⋮ sheet:
-  state, nightly update switch, excluded folders, Mettre à jour, Tout relire.
-- **Grid** drawn progressively (`GRID_CHUNK` cards when the end comes near); sort Nom / Date / Récentes.
-- **Floating bar** over thumbnails (`#fbar`, hidden in large view/no folder): Rechercher, Filtrer (count), Regrouper
-  (+ Trier par Nom/Date), Tout sélectionner/désélectionner. On phone, above the floating Save group.
+  (`pm.phone.view/album/path/checked`); Back key goes up. Albums: floating bar shows only the search (filters albums by
+  name; opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), breadcrumb stays.
+  Search/filters/groups apply to the current view. ⋮ sheet: state, nightly update switch, excluded folders, Mettre à
+  jour, Tout relire.
+- **Grid** drawn progressively (`GRID_CHUNK` cards when the end comes near); sort Nom / Date / Récentes. Layout grille /
+  liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
+  (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`, ≥ 40
+  cards, jumps by card position, bubble = month or first letter). Back-to-top arrow (`#totop`) for any list scrolled
+  down (grid, sheets, panel; put inside the open dialog).
+- **Floating bar** over thumbnails (`#fbar`, hidden in large view/no folder): Rechercher (field chips `#fscopes`: Tout or
+  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count),
+  Regrouper (+ Trier par), Vue (layout + size), Carte, Tout sélectionner/désélectionner. Labels `.lg` / short `.sh`
+  when `#left` is narrow (`@container left`, ≤ 760 px). On phone, above the floating Save group. Search key on a
+  touch keyboard blurs any `input[type=search]`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
   (rating, period, keywords/people, camera, around a place 1–100 km), "sans" (missing value chips with counts).
-  Saved filters (**Mes filtres**, library + backup). Edited photos stay until **Actualiser (n)**.
+  Saved filters (**Mes filtres**, library + backup). Edited photos stay until **Actualiser (n)**. Sheet sections fold
+  by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
 - **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, folder; sticky headers,
-  select/fold a group; a photo appears in each of its groups.
+  select/fold a group, Tout replier/déplier in the facet bar; a photo appears in each of its groups.
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
@@ -65,12 +75,12 @@ Yann's standing wishes:
   (group unnamed faces by likeness, name a group).
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
-- **Views**: large photo (Enter/double-click, arrows, swipe), folder map (M; select zone, place photos by drag), raw
+- **Views**: large photo (Enter/double-click, arrows, swipe), folder map (M or Carte; select zone, place photos by drag), raw
   metadata (I; tabs per group, search, `-n`), simple view (V; click a row → edit window with that row's section,
   for that photo only).
 - **Other**: copy/paste metadata (Ctrl+Shift+C/V, chosen fields), shortcuts (? list), CSV export, renaming pattern
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`, counter no zero-padding), pending-changes list (undo per
-  line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, thumbnail size, installable PWA,
+  line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, installable PWA,
   share target.
 - **Library** (bottom bar): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos),
   faces, authors, rename/place templates, filters, saved keyword changes; online backup to a Google Sheet.
@@ -144,9 +154,9 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | DOM | `h()`, `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
 | Grid | `makeThumb`, `videoFrame`, `filteredItems()` (`NAME_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
-| Filters/groups | `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `openFilters()`, `openGroups()`, `updateFloatbar()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters` |
+| Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()`, `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate()`/`fsDrag()`/`setupFastScroll()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters` |
 | Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()` (800 px, same in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`/`.m-only`; `#moredlg` |
-| Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`) | |
+| Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`, `pm.layout`), `openViewSheet()` (`#viewdlg`) | |
 | Zone section | `zoneInfo()`, `zoneLabel()`, `zoneOptions()` (built once, copied), `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | `.tzsugg` button text must not contain "Appliquer le fuseau" (tests) |
 | Date helpers | `dateFromName()`, `dateSourceBlock()`, `camOf()`, `cameraSyncBlock()` | |
 | GPS neighbours | `gpsNeighbors()`, `gpsNeighborBlock()` (`.gpssugg`, `pm.gpsGap`) | |
@@ -204,7 +214,8 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_floatbar t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+(cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
