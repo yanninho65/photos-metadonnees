@@ -373,6 +373,27 @@ ol.steps { padding-left: 22px; } ol.steps li { margin: 10px 0; }
 @media (hover: none) { .rootzone { display: none; } }
 
 
+/* Keyword picker (#tagpickdlg) */
+dialog.sheet.tagpick { width: min(560px, 96vw); height: min(86vh, 900px); }
+dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hidden; }
+.tagpick .sheethead { flex: none; }
+.picktools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 6px 8px; flex: none; }
+.picktools .searchbox { flex: 1 1 220px; }
+.picktools .ic { width: 18px; height: 18px; }
+.picktree { flex: 1; min-height: 0; overflow: auto; background: var(--surface); border-radius: 20px; padding: 4px 6px; margin: 0 4px; }
+.picktree .intro { margin: 12px 8px; }
+.picktree ul.tree .node { min-height: 44px; }
+.picktree label.lbl { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 0; }
+.picktree label.lbl input { flex: none; }
+.picktree .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picktree .cnt { color: var(--muted); font-size: 12.5px; flex: none; }
+.picktree .lbl.add .nm { color: var(--accent); font-weight: 600; }
+.picktree .lbl.del .nm { color: var(--danger); text-decoration: line-through; }
+.pickcreate { width: 100%; justify-content: flex-start; margin: 4px 0; gap: 8px; }
+.tagpick .frow { flex: none; align-items: center; }
+.picksum { margin-right: auto; color: var(--muted); font-size: 13.5px; padding-left: 8px; }
+.pickbtn { gap: 6px; }
+.pickbtn .ic { width: 18px; height: 18px; }
 /* Pending changes list */
 dialog.sheet.wide { width: min(760px, 96vw); }
 dialog.sheet.raw { width: min(860px, 96vw); height: min(88vh, 960px); padding-bottom: 8px; }
@@ -528,6 +549,9 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   .libbody .row.find button { flex: 1; }
   .libtile { min-height: 128px; padding: 16px; }
   dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 28px 28px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  dialog.sheet.tagpick { width: 100vw; height: 90vh; }
+  .picktools .searchbox { flex-basis: 100%; }
+  .picktools button { flex: 1; }
   .navbtn { width: 44px; height: 44px; }
 }
 </style>

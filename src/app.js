@@ -2257,6 +2257,8 @@ function sectionTags(items) {
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', chips, h('div', { class: 'row' }, input, h('button', { onclick: add }, 'Ajouter')), dl,
+    h('div', { class: 'row wrap' }, h('button', { class: 'ghost pickbtn', title: 'Cocher des mots-clés dans la liste des mots-clés connus (touche L)', onclick: () => openTagPicker(items) },
+      icon('list'), 'Choisir dans la liste…')),
     h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Hiérarchie dans TagsList (digiKam) et lr:hierarchicalSubject (Lightroom) ; dernier niveau dans dc:subject et IPTC Keywords (tous les logiciels).'));
   sec.classList.add('tags');
   return sec;
@@ -2274,6 +2276,119 @@ function addTags(items, tags) {
 function removeTag(items, t) {
   for (const it of items) setEdit(it, 'tags', (cur(it, 'tags') || []).filter(x => x !== t));
   afterEdit(items);
+}
+
+// --- Keyword picker (#tagpickdlg): every known keyword (library, folder, selection) as a collapsible tree with
+// check boxes. A box is ticked when every selected photo has the keyword, mixed when some have it. Ticks are
+// staged in `want` and applied together by « Appliquer » (pending edits, like typed keywords). Folded state: pm.pickOpen.
+let pickOpen = null;
+const mots = (n) => n === 1 ? '1 mot-clé' : `${n} mots-clés`;
+function openTagPicker(items = sel()) {
+  if (!items.length) return toast('Sélectionnez d\'abord des photos.');
+  if (!pickOpen) { try { pickOpen = new Set(JSON.parse(lsGet('pm.pickOpen', '[]'))); } catch { pickOpen = new Set(); } }
+  const savePickOpen = () => lsSet('pm.pickOpen', JSON.stringify([...pickOpen]));
+  const N = items.length, has = new Map(); // keyword -> number of selected photos carrying it
+  for (const it of items) for (const t of cur(it, 'tags') || []) has.set(t, (has.get(t) || 0) + 1);
+  const paths = new Set(allKnownTags());
+  const addPath = (t) => { const p = t.split('/'); for (let i = 1; i <= p.length; i++) paths.add(p.slice(0, i).join('/')); };
+  const openTo = (t) => { const p = t.split('/'); for (let i = 1; i < p.length; i++) pickOpen.add(p.slice(0, i).join('/')); };
+  for (const t of has.keys()) { addPath(t); openTo(t); } // the selection's keywords are visible at once
+  const want = new Map(); // keyword -> true (add to every photo) | false (remove from every photo)
+  let q = '', done = false;
+  const look = (t) => want.has(t) ? (want.get(t) ? 'on' : 'off') : (has.get(t) || 0) === N ? 'on' : has.get(t) ? 'mixed' : 'off';
+  // all: on → off → on · none: off → on → off · some: mixed → on → off → mixed
+  const cycle = (t) => {
+    const n = has.get(t) || 0, w = want.get(t);
+    if (w === undefined) want.set(t, n !== N);
+    else if (w === true && n > 0 && n < N) want.set(t, false);
+    else want.delete(t);
+  };
+  const apply = () => {
+    done = true;
+    const adds = [...want].filter(([, v]) => v).map(([t]) => t), dels = new Set([...want].filter(([, v]) => !v).map(([t]) => t));
+    if (!adds.length && !dels.size) return;
+    for (const it of items) {
+      const list = (cur(it, 'tags') || []).filter(t => !dels.has(t));
+      for (const t of adds) if (!list.includes(t)) list.push(t);
+      setEdit(it, 'tags', list);
+    }
+    adds.forEach(t => addKnownTag(t)); if (adds.length) lastTags = adds;
+    afterEdit(items);
+    toast([adds.length ? `${mots(adds.length)} ajouté${adds.length > 1 ? 's' : ''}` : '', dels.size ? `${mots(dels.size)} retiré${dels.size > 1 ? 's' : ''}` : '']
+      .filter(Boolean).join(', ') + ` (${plural(N, 'photo')})`);
+  };
+  const d = openSheet({ cls: 'tagpick', id: 'tagpickdlg', onClose: () => {
+    if (!done && want.size && confirm(`Appliquer les changements cochés (${mots(want.size)}) ?`)) apply();
+  } });
+  const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un mot-clé' });
+  const treeBox = h('div', { class: 'picktree' });
+  const sum = h('span', { class: 'picksum' });
+  const okBtn = h('button', { onclick: () => { apply(); d.close(); } }, 'Appliquer');
+  const boxes = new Map(); // keyword -> its check box, updated in place when ticked
+  const show = (t) => {
+    const st = look(t), b = boxes.get(t); if (!b) return;
+    b.checked = st === 'on'; b.indeterminate = st === 'mixed';
+    b.parentNode.classList.toggle('add', want.get(t) === true); b.parentNode.classList.toggle('del', want.get(t) === false);
+  };
+  const updateSum = () => {
+    const a = [...want.values()].filter(Boolean).length, r = want.size - a;
+    sum.textContent = want.size ? [a ? `${a} à ajouter` : '', r ? `${r} à retirer` : ''].filter(Boolean).join(' · ') : `${plural(N, 'photo')}`;
+    okBtn.disabled = !want.size;
+  };
+  const create = (raw) => {
+    const t = cleanPath(raw); if (!t) return;
+    addPath(t); openTo(t); savePickOpen();
+    if ((has.get(t) || 0) === N) want.delete(t); else want.set(t, true);
+    q = ''; search.value = ''; render(); updateSum();
+    const b = boxes.get(t); if (b) b.scrollIntoView({ block: 'nearest' });
+  };
+  const render = () => {
+    const top = treeBox.scrollTop;
+    boxes.clear(); treeBox.textContent = '';
+    const ql = q.trim().toLocaleLowerCase('fr');
+    const root = new Map();
+    for (const t of paths) {
+      let node = root; const parts = t.split('/');
+      parts.forEach((p, i) => { if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() }); node = node.get(p).kids; });
+    }
+    const matches = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(matches);
+    const draw = (m) => h('ul', { class: 'tree' }, [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr')).map(k => m.get(k)).filter(matches).map(n => {
+      const kids = n.kids.size > 0, open = kids && (!!ql || pickOpen.has(n.path));
+      const box = h('input', { type: 'checkbox', onchange: () => { cycle(n.path); show(n.path); updateSum(); } });
+      boxes.set(n.path, box);
+      const k = has.get(n.path) || 0;
+      const row = h('div', { class: 'node' },
+        h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? () => {
+          if (pickOpen.has(n.path)) pickOpen.delete(n.path); else pickOpen.add(n.path); savePickOpen(); render(); } : null },
+          kids ? icon(open ? 'chevdown' : 'chevron') : null),
+        h('label', { class: 'lbl', title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)),
+          k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null));
+      return h('li', {}, row, open ? draw(n.kids) : null);
+    }));
+    const t = cleanPath(q);
+    if (t && ![...paths].some(p => p.toLocaleLowerCase('fr') === t.toLocaleLowerCase('fr')))
+      treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => create(t) }, icon('plus'), `Créer « ${t} »`));
+    if (!paths.size) treeBox.append(h('p', { class: 'intro' }, 'Aucun mot-clé connu pour l\'instant : tapez-en un dans la recherche pour le créer.'));
+    else if (root.size && [...root.values()].some(matches)) treeBox.append(draw(root));
+    else if (!t) treeBox.append(h('p', { class: 'intro' }, 'Aucun mot-clé ne correspond.'));
+    for (const p of boxes.keys()) show(p);
+    treeBox.scrollTop = top;
+  };
+  search.addEventListener('input', () => { q = search.value; treeBox.scrollTop = 0; render(); });
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); const b = $('.pickcreate', treeBox); if (b) b.click(); }
+  });
+  const nodesWithKids = () => [...paths].filter(p => [...paths].some(x => x.startsWith(p + '/')));
+  d.append(sheetHead('Choisir des mots-clés', `Cochez pour ajouter, décochez pour retirer · ${plural(N, 'photo')}`),
+    h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search),
+      h('button', { class: 'ghost', title: 'Tout déplier', onclick: () => { nodesWithKids().forEach(p => pickOpen.add(p)); savePickOpen(); render(); } }, icon('chevdown'), 'Tout déplier'),
+      h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { pickOpen.clear(); savePickOpen(); render(); } }, icon('chevron'), 'Tout replier')),
+    treeBox,
+    h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => { done = true; d.close(); } }, 'Annuler'), okBtn));
+  render(); updateSum(); savePickOpen();
+  d.showModal();
+  if (!isMobile()) search.focus();
+  return d;
 }
 
 // --- Location
@@ -3949,7 +4064,7 @@ let lastTags = []; // keywords added last, for R
 const SHORTCUTS = [
   ['1 … 5', 'Note de 1 à 5 étoiles sur la sélection'], ['0', 'Retirer la note'],
   ['← →', 'Photo précédente / suivante (vignettes et grande photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
-  ['K', 'Aller au champ des mots-clés'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Métadonnées brutes de la photo (EXIF, IPTC, XMP…)'],
+  ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Métadonnées brutes de la photo (EXIF, IPTC, XMP…)'],
   ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
   ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['?', 'Cette liste']];
 function openShortcuts() {
@@ -3992,6 +4107,7 @@ function onShortcut(e) {
   if (k === '?') { openShortcuts(); return true; }
   const l = k.toLowerCase();
   if (l === 'k') { focusKeywords(); return true; }
+  if (l === 'l') { openTagPicker(sel()); return true; }
   if (l === 'r') { if (!lastTags.length) toast('Aucun mot-clé ajouté pour l\'instant.'); else if (!state.selected.size) toast('Sélectionnez d\'abord des photos.'); else { addTags(sel(), lastTags); toast(`Mot-clé ajouté : ${lastTags.map(t => t.split('/').pop()).join(', ')}`); } return true; }
   if (l === 'm') { setView(state.view === 'map' ? 'grid' : 'map'); return true; }
   if (l === 'i') { openRaw(); return true; }
