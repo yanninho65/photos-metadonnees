@@ -2,7 +2,8 @@
 
 Photo/video metadata editor in **one self-contained HTML file** (ExifTool in WebAssembly, HEIC decoder, face
 detector, all inlined). Opens a local folder in Edge/Chrome, edits in place, writes MWG/digiKam/Lightroom-compatible
-fields. Same page wrapped in an Android app (WebView) to keep GPS positions. UI in French.
+fields. Same page wrapped in an Android app (WebView) to keep GPS positions and to browse/search every photo of the
+phone through a native index. UI in French.
 
 - Online: https://yanninho65.github.io/photos-metadonnees/ · APK: https://github.com/yanninho65/photos-metadonnees/releases/download/apk/Photos-meta.apk
 - Nothing leaves the device except map tiles, address search text, and the optional library backup (Apps Script).
@@ -33,6 +34,14 @@ Yann's standing wishes:
 ## Features (current)
 
 - **Folder**: open local folder; header switch **Sous-dossiers** (`pm.recursive`) re-reads at once (asks if edits pending).
+  Metadata cache per file in IndexedDB `photos-meta-cache` (key `root/rel/name`, same size + date → no ExifTool read;
+  version `META_CACHE_V` from `READ_TAGS`; embedded thumbnail dropped for JPEG/PNG/WebP; weekly prune > 180 days).
+- **Phone (APK only, default home)**: bar `#phonebar` **Galerie** (all, default sort **Récentes** + group Mois) /
+  **Albums** (one tile per folder, latest photo as cover) / **Dossiers** (breadcrumb, sub-folders with counts, check
+  boxes → **Afficher** the checked folders together, ⋮ → exclude/include in index); last view remembered
+  (`pm.phone.view/album/path/checked`); Back key goes up. Search/filters/groups apply to the current view. ⋮ sheet:
+  state, nightly update switch, excluded folders, Mettre à jour, Tout relire.
+- **Grid** drawn progressively (`GRID_CHUNK` cards when the end comes near); sort Nom / Date / Récentes.
 - **Floating bar** over thumbnails (`#fbar`, hidden in large view/no folder): Rechercher, Filtrer (count), Regrouper
   (+ Trier par Nom/Date), Tout sélectionner/désélectionner. On phone, above the floating Save group.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
@@ -100,7 +109,8 @@ confirms when `IS_ANDROID` and not the app).
 |---|---|
 | `src/template.html` | skeleton + all CSS (colours: `light-dark()` vars `--surface`, `--surface2`, `--accent`, `--tonal`) |
 | `src/app.js` | whole UI and logic (~5,300 lines; map below) |
-| `src/worker-et.js` | ExifTool worker: `READ_TAGS` (tag not listed = never reaches `parseMeta`), read batches, write, `readRaw`, `geoSearch`, `geoReverse`, `geoZones` |
+| `src/readtags.js` | `READ_TAGS` (tag not listed = never reaches `parseMeta`); also the cache key and the Kotlin reader's spec |
+| `src/worker-et.js` | ExifTool worker: read batches, write, `readRaw`, `geoSearch`, `geoReverse`, `geoZones` |
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
 | `src/motion.js` | `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video; refuses `QDIOBS`), `stripMotionHeicSef` |
@@ -112,7 +122,8 @@ confirms when `IS_ANDROID` and not the app).
 | `scripts/fetch-exiftool.mjs` | clones ExifTool tag `package.json` `config.exiftool` (13.68) into `.cache/`, packs lib (`#exiftool-lib`, unpacked to `/lib`, first in `@INC`); `$SIG{INT/CONT}` lines commented |
 | `scripts/zeroperl-patch.mjs` | esbuild plugin replacing zeroperl `fd_read` (read-ahead cache `node.__c`) and `fd_write` (buffer sized by `globalThis.__etOutHint`); build fails if source not found |
 | `scripts/apk-assets.mjs` | built page + `android/shim.js` → `android/app/src/main/assets/index.html` |
-| `android/` | `MainActivity.kt` + `shim.js` (see Android) |
+| `android/` | `MainActivity.kt`, `PhotoIndex.kt`, `MetaReader.kt`, `Xmp.kt` + `shim.js` (see Android) |
+| `tests/kotlin/` | `run.sh`: compiles the reader on the JVM (kotlinc from GitHub) and `compare.mjs` checks it against ExifTool |
 
 Key choices: File System Access API (`showDirectoryPicker` readwrite, `createWritable` in place); ExifTool not a JS lib;
 workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time offsets via `Intl` for the photo's own date
@@ -132,7 +143,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Rename | `renderPattern`, `plannedNames` | collision-safe |
 | DOM | `h()`, `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
-| Grid | `makeThumb`, `videoFrame`, `filteredItems()`, `visibleItems()`, `renderGrid`, `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
+| Grid | `makeThumb`, `videoFrame`, `filteredItems()` (`NAME_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
 | Filters/groups | `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `openFilters()`, `openGroups()`, `updateFloatbar()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters` |
 | Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()` (800 px, same in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`/`.m-only`; `#moredlg` |
 | Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`) | |
@@ -150,12 +161,14 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Search | `searchPlaces()`, `geocodeOnline()`, `placeResult()` | only on Enter (Nominatim 1 req/s) |
 | CSV/keys | `exportCsv()`, `SHORTCUTS`, `onShortcut()`, `setRating()`, `gridStep()`, `openShortcuts()` | shortcuts only when no dialog/field focused |
 | Shared | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf` (retries stale `getFile`, ≤ 200 MB in memory), `ensureDest`, `chooseDest`, `saveShared`, `inPlaceOf`, `saveInPlace` | dest folder in IndexedDB `photos-meta/kv/dest` |
-| Save | `saveAll()`, `saveShared()`, `endSave()`, `clearEdits()` | backup → write → rename → re-read |
+| Save | `saveAll()`, `saveShared()`, `endSave()`, `clearEdits()` | backup → write → rename → re-read; phone mode: `hydrate()` first, saved via `saveShared`/`saveInPlace` (no `it.file` kept), then `phoneAfterSave()` |
+| Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `renderPhonebar()`, `phoneGridTop()`, `albumTiles()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `openPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
 | Boot | `boot()`, `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
 
 ## Data model
 
 - `item`: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`; shared photo has `file`, no handles → always `fileOf(item)`.
+  Phone item: `mid` (MediaStore id), `src.media`, `fileDate` (taken or modified, local), `meta.light`.
 - `item.edits` keys = `FIELDS`: `date`, `offset`, `title`, `desc`, `rating`, `author` (array), `rights`, `tags` (array), `gps`, `place`, `faces`, `motion` (only `false`).
 - Read `cur(item, f)`, write `setEdit(item, f, v)` (dropped if equal to original), then `afterEdit(items)`. Mixed values: `common()` → "valeurs différentes", written only if typed.
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
@@ -175,9 +188,11 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 
 ## Android app
 
-- `MainActivity.kt`: WebView on `https://appassets.androidplatform.net/assets/index.html`; permissions `READ_MEDIA_IMAGES/VIDEO`, `ACCESS_MEDIA_LOCATION` (user must allow **all** photos). Folder picker `ACTION_OPEN_DOCUMENT_TREE`. Read `GET /fs/read?u=` via `MediaStore.setRequireOriginal()` (GPS kept). Write: temp file → `openOutputStream(uri,"wt")`. Shared/Open-with URIs → `media` via `mediaUriOf()`/`normalizeMedia()`. In place (Android 11+): `createWriteRequest` (`REQ_WRITE`), `writeBegin/End`, `renameMedia` (`_1` on clash), `backupMedia` (`_originaux/`). Back key → `__photoMeta.back()`. Edge to edge insets.
-- `android/shim.js`: fake File System Access handles over `PhotosMetaNative` (`{id, op}` ↔ `{id, ok, result|error, errName}`, ArrayBuffer or base64 chunks); `window.PhotosMetaApk` (`original`, `inPlace`, `writeAccess`, `writeMedia`, `renameMedia`, `backupMedia`, `revive()`). Page: `osHidesPosition()` false in app; `inPlaceOf()` → `saveInPlace()`, other shared files → copies folder.
-- Build: `android.yml` (workflow_dispatch + `workflow_run` of pages), Gradle 8.10.2, AGP 8.7.3, Kotlin 2.0.21, minSdk 29, target 35; replaces release `apk` (1.0.<run>). Signing secrets `APK_KEYSTORE_B64`, `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS`, `APK_KEY_PASSWORD` (workflow stops without them).
+- `MainActivity.kt`: WebView on `https://appassets.androidplatform.net/assets/index.html`; permissions `READ_MEDIA_IMAGES/VIDEO`, `ACCESS_MEDIA_LOCATION` (user must allow **all** photos). Folder picker `ACTION_OPEN_DOCUMENT_TREE`. Read `GET /fs/read?u=` via `MediaStore.setRequireOriginal()` (GPS kept); `GET /fs/thumb?u=&v=` = `loadThumbnail` JPEG (immutable cache). Write: temp file → `openOutputStream(uri,"wt")`. Shared/Open-with URIs → `media` via `mediaUriOf()`/`normalizeMedia()`. In place (Android 11+): `createWriteRequest` (`REQ_WRITE`), `writeBegin/End`, `renameMedia` (`_1` on clash), `backupMedia` (`_originaux/`). Ops `askPerm`, `appSettings`, `idx*` (below; `RawJson` result for rows). Back key → `__photoMeta.back()`. Edge to edge insets. MediaStore `ContentObserver` while visible → sync 3 s later; sync on start and after permission.
+- `PhotoIndex.kt` (singleton): SQLite `index.db` — `media(id=MediaStore _ID, uri, rel "DCIM/Camera/", name, mime, size, mtime s, gen, taken ms, w, h, dur, meta JSON, seq, parser)`, `gone(id, seq)`, `excl(rel)`, `kv(seq, version, last, bg)`. `sync()`: one at a time (`again`); new `MediaStore.getVersion` → `clearAll()`; lists Files (images+videos, `indexable()`: page extensions, no hidden/`_originaux`/excluded folder); reads rows whose size/mtime/generation/`MetaReader.VERSION` changed (3 threads, newest first, batches of 100), deletes vanished → `gone`. Every row/gone gets `seq` (under `dbLock`). Events `{event:'idx', running, done, total, …status}`. `rows(after, limit)`, `folders()` (MediaStore counts, excluded too), `reindex(uris)`, `reset()`, `setExcluded()`, `setBackground()` → `IndexWorker` (WorkManager, daily, charging + idle, on by default).
+- `MetaReader.kt` + `Xmp.kt` (pure Kotlin, JVM-tested): headers only (`ChannelSrc` 64 KB pages) → map with ExifTool `-G1 -n -struct` names of `READ_TAGS` (JPEG APP1/APP13 + Samsung trailer, TIFF/DNG, HEIC `iinf/iloc/idat`, PNG `eXIf/iTXt`, WebP, MP4/MOV `mvhd`, `udta` (`XMP_`, `©xyz`, `meta/ilst`), Apple `keys`, XMP `uuid`); XMP namespaces → groups (`GROUPS`, `RENAMED`), structures with capitalized fields, ISO dates → `YYYY:MM:DD hh:mm:ss±hh:mm`. Change it → bump `VERSION` (all files re-read).
+- `android/shim.js`: fake File System Access handles over `PhotosMetaNative` (`{id, op}` ↔ `{id, ok, result|error, errName}`, ArrayBuffer or base64 chunks); `window.PhotosMetaApk` (`ready`, `index`, `original`, `inPlace`, `writeAccess`, `writeMedia`, `renameMedia`, `backupMedia`, `revive()`, `idx(op, args)`, `mediaHandle(entry)`, `onIndex`). Page: `osHidesPosition()` false in app; `inPlaceOf()` → `saveInPlace()`, other shared files → copies folder.
+- Build: `android.yml` (workflow_dispatch + `workflow_run` of pages), Gradle 8.10.2, AGP 8.7.3, Kotlin 2.0.21, minSdk 29, target 35, deps `androidx.webkit`, `androidx.work`; replaces release `apk` (1.0.<run>). Signing secrets `APK_KEYSTORE_B64`, `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS`, `APK_KEY_PASSWORD` (workflow stops without them). Android code compiles only in CI (no SDK in the sandbox): check the run.
 - CI cleanup: `.github/scripts/cleanup.sh` job in both workflows (> 48 h runs, artifacts, caches; release and site kept).
 
 ## Build and test
@@ -195,9 +210,12 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html
-for t in t_apk t_apk_share t_apk_inplace; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_apk t_apk_share t_apk_inplace t_cache; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
+python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
 ```
 
+- `mock_native.js`: phone index served when `window.__mockIndex` is set (rows, gone, excl, `hidden`, `extraFolders`).
 - `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` needs portraits in `tests/fixtures/faces/`. OSM tiles may be blocked in the sandbox (not needed).
 - Refactoring check: `t_same.py` compares `base.html` (published page) and `new.html` served with `fixtures/` → must print `EQUIVALENT`.
 - ExifTool update: change `config.exiftool`, build (checks version), tests, push, run `pages.yml`.
@@ -205,7 +223,7 @@ for t in t_apk t_apk_share t_apk_inplace; do python3 tests/e2e/$t.py http://loca
 ## Limitations
 
 File System Access API needed (Edge/Chrome); no IPTC in HEIC; videos MP4/MOV/M4V/3GP only, held in memory while
-written; RAW = DNG only; browser on Android gets blank GPS (use the app); library in browser profile unless backed up;
+written; phone index = files present on the phone (MediaStore), no extended XMP, faces detected only on demand; RAW = DNG only; browser on Android gets blank GPS (use the app); library in browser profile unless backed up;
 Sheet is rewritten (edit in page); motion photos tested on Samsung/Pixel-like files.
 
 Bundled: ExifTool (Artistic/GPL), zeroperl-ts, libheif-js (LGPL-3.0), Leaflet (BSD-2), face-api (MIT, TF.js Apache-2.0).
