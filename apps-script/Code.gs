@@ -1,5 +1,5 @@
 // Photos méta — online backup of the library (keywords, people's learned faces, authors,
-// rename templates, place templates).
+// rename templates, place templates, saved filters).
 //
 // Set-up (the page shows the same steps, with this script ready to copy and its key filled in):
 // 1. Create a Google Sheet, then Extensions ▸ Apps Script; replace the code with this file.
@@ -111,6 +111,7 @@ function writeViews_(lib) {
       return [n, p.sublocation || '', p.city || '', p.state || '', p.country || '', p.countryCode || '',
         g.lat != null ? String(g.lat) : '', g.lon != null ? String(g.lon) : '', g.alt != null ? String(g.alt) : ''];
     }));
+  writeView_('Filtres', ['Nom', 'Critères'], libKeys(lib, 'filters').map(n => [n, lib.filters[n].s || '']));
   const first = book_().getSheetByName('Sheet1') || book_().getSheetByName('Feuille 1');
   if (first && first.getLastRow() === 0 && book_().getSheets().length > 2) book_().deleteSheet(first);
   const data = book_().getSheetByName(DATA_SHEET);

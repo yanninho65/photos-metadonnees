@@ -1232,6 +1232,8 @@ const placeGroup = (k, withCountry) => (it) => {
   const c = withCountry ? placeOf(it, 'country') : '';
   return [{ key: v.toLowerCase() + '\u0001' + c.toLowerCase(), label: c && c !== v ? `${v}, ${c}` : v }];
 };
+// Name of the open folder (or of the shared photos), for the photos at its top level.
+const rootName = () => state.root ? state.root.name : state.shared ? 'Photos partagées' : 'Dossier';
 // Grouping: keys(it) gives the groups of a photo ({ key, label, sort? }); a photo can be in several.
 const GROUPS = {
   tag: { label: 'Mot-clé', icon: 'tag', none: 'Sans mot-clé', keys: it => keywordsOf(it).map(t => ({ key: t, label: t.split('/').join(' › ') })) },
@@ -1256,15 +1258,15 @@ const GROUPS = {
   year: { label: 'Année', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date'));
     return p ? [{ key: String(p[0]), label: String(p[0]), sort: String(p[0]) }] : []; } },
   camera: { label: 'Appareil', icon: 'camera', none: 'Appareil inconnu', keys: it => camOf(it) ? [{ key: camOf(it), label: camOf(it) }] : [] },
-  folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || '(dossier ouvert)', sort: it.rel || '' }] },
+  folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || rootName(), sort: it.rel || '' }] },
 };
 
 // "Afficher seulement": photos WITH a value (minimum rating, period, keyword or person, camera, around a place).
-const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', tags: [], camera: null, near: null });
+const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', tags: [], words: [], camera: null, near: null });
 facet.has = HAS_EMPTY();
 function hasCount() {
   const x = facet.has;
-  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.camera != null ? 1 : 0) + (x.near ? 1 : 0);
+  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.camera != null ? 1 : 0) + (x.near ? 1 : 0);
 }
 function kmBetween(a, b) {
   const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad;
@@ -1280,6 +1282,12 @@ function hasTag(it, t) {
   if (!t.includes('/')) { const l = t.toLowerCase(); return peopleOf(it).some(n => n.toLowerCase() === l) || tags.some(x => x.toLowerCase().split('/').includes(l)); }
   return false;
 }
+// A keyword (any level, people included) containing the text, case and accents ignored.
+const fold = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function hasWord(it, q) {
+  const w = fold(q);
+  return (cur(it, 'tags') || []).some(t => fold(t).includes(w)) || peopleOf(it).some(n => fold(n).includes(w));
+}
 function matchesHas(it) {
   if (!hasCount()) return true;
   if (!it.meta) return false;
@@ -1290,6 +1298,7 @@ function matchesHas(it) {
     if (!d || (x.from && d < x.from) || (x.to && d > x.to)) return false;
   }
   for (const t of x.tags) if (!hasTag(it, t)) return false;
+  for (const w of x.words || []) if (hasWord(it, w.q) === !!w.not) return false;
   if (x.camera != null && camOf(it) !== x.camera) return false;
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
   return true;
@@ -1358,19 +1367,21 @@ function syncGroupHeads() {
     b.replaceChildren(icon(all ? 'check' : 'selectall'), h('span', {}, all ? 'Sélectionnées' : 'Sélectionner'));
   });
 }
-function facetSummary() {
-  const parts = [];
-  if (facet.missing.size) {
-    const names = MISSING.filter(m => facet.missing.has(m.k)).map(m => m.label.toLowerCase());
-    parts.push((facet.missing.size > 1 && facet.any ? 'Sans (au moins un) : ' : 'Sans : ') + names.join(', '));
+// f: the current filters, or a saved filter ({ missing: [...], any, has, group }).
+function facetSummary(f = facet) {
+  const parts = [], miss = new Set(f.missing || []);
+  if (miss.size) {
+    const names = MISSING.filter(m => miss.has(m.k)).map(m => m.label.toLowerCase());
+    parts.push((miss.size > 1 && f.any ? 'Sans (au moins un) : ' : 'Sans : ') + names.join(', '));
   }
-  const x = facet.has, dfr = (d) => d.split('-').reverse().join('/');
+  const x = { ...HAS_EMPTY(), ...(f.has || {}) }, dfr = (d) => d.split('-').reverse().join('/');
   if (x.minRating) parts.push(`Note ≥ ${x.minRating}`);
   if (x.from && x.to) parts.push(`Du ${dfr(x.from)} au ${dfr(x.to)}`); else if (x.from) parts.push(`Depuis le ${dfr(x.from)}`); else if (x.to) parts.push(`Jusqu'au ${dfr(x.to)}`);
   if (x.tags.length) parts.push('Avec : ' + x.tags.map(t => t.split('/').pop()).join(', '));
+  for (const w of x.words) parts.push(`${w.not ? 'Sans mot-clé contenant' : 'Mot-clé contenant'} « ${w.q} »`);
   if (x.camera != null) parts.push('Appareil : ' + camLabel(x.camera));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
-  if (facet.group) parts.push('Regroupées par ' + GROUPS[facet.group].label.toLowerCase());
+  if (f.group && GROUPS[f.group]) parts.push('Regroupées par ' + GROUPS[f.group].label.toLowerCase());
   return parts.join(' · ');
 }
 function renderFacetbar() {
@@ -1395,6 +1406,36 @@ function updateFilterButton() {
   const c = $('.fcount', b); if (c) c.textContent = n ? String(n) : '';
 }
 
+// Saved filters (library collection 'filters', synchronized online): { f: { missing, any, has, group }, s: summary }.
+const facetSnapshot = () => ({ missing: [...facet.missing].sort(), any: !!facet.any, has: JSON.parse(JSON.stringify({ ...HAS_EMPTY(), ...facet.has })), group: facet.group || '' });
+const sameFilter = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function applySavedFilter(name) {
+  const e = lib().filters[name]; if (!e || e.del || !e.f) return;
+  const f = e.f;
+  setFacet({ missing: f.missing || [], any: !!f.any, has: { ...HAS_EMPTY(), ...(f.has || {}) }, group: f.group || '' });
+  if (filterDialog) renderFilters();
+}
+function saveFilter(name) {
+  name = String(name || '').trim(); if (!name) return;
+  if (libKeys(lib(), 'filters').includes(name) && !confirm(`Remplacer le filtre « ${name} » ?`)) return;
+  libPut('filters', name, { f: facetSnapshot(), s: facetSummary() });
+  toast(`Filtre « ${name} » enregistré.`, 'ok');
+}
+function savedFiltersSection(chip) {
+  const names = libKeys(lib(), 'filters'), now = facetSnapshot();
+  const nameIn = h('input', { type: 'text', placeholder: 'Nom du filtre', class: 'grow' });
+  const go = () => { saveFilter(nameIn.value); renderFilters(); };
+  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  if (!names.length && !facetActive()) return null;
+  return h('div', { class: 'sheetsec fsec', id: 'facet-saved' },
+    h('div', { class: 'flabel' }, 'Mes filtres'),
+    names.length ? h('div', { class: 'fchips' }, ...names.map(n => {
+      const e = lib().filters[n], on = !!e.f && sameFilter(e.f, now);
+      return chip(on, n, null, () => { if (on) setFacet({ missing: [], any: false, has: null, group: '' }); else applySavedFilter(n); renderFilters(); }, e.s || null);
+    })) : null,
+    facetActive() ? h('div', { class: 'row' }, nameIn, h('button', { class: 'ghost', onclick: go }, icon('check'), 'Enregistrer ce filtre')) : null);
+}
+
 // The "Filtres" sheet: chips for the missing values (with their count in the folder), how to combine
 // them, and the grouping. Every change applies at once.
 let filterDialog = null;
@@ -1416,6 +1457,7 @@ function renderFilters() {
   const n = filteredItems().length;
   d.replaceChildren(
     sheetHead('Filtres', `${plural(n, 'photo')} affichée${n > 1 ? 's' : ''} sur ${state.items.length}`),
+    ...[savedFiltersSection(chip)].filter(Boolean),
     h('div', { class: 'sheetsec fsec' },
       h('div', { class: 'flabel' }, 'Afficher les photos sans…'),
       ...secs.map(sec => h('div', { class: 'fgroup' }, h('div', { class: 'fsub' }, sec),
@@ -1448,7 +1490,7 @@ function hasFilterSection(chip) {
   from.onchange = () => set({ from: from.value }); to.onchange = () => set({ to: to.value });
   // Keyword or person
   const tagOpts = [...new Set([...allKnownTags(), ...knownPeople().map(personTag), ...loaded.flatMap(it => cur(it, 'tags') || [])])].sort((a, b) => a.localeCompare(b, 'fr'));
-  const tagIn = h('input', { type: 'text', list: 'dl-ftags', placeholder: 'Mot-clé ou personne (Entrée)', class: 'grow' });
+  const tagIn = h('input', { type: 'text', list: 'dl-ftags', placeholder: 'Mot-clé ou personne', class: 'grow' });
   const addTag = () => {
     let v = tagIn.value.split('/').map(s => s.trim()).filter(Boolean).join('/'); if (!v) return;
     // A bare name matching a person or the last level of a keyword
@@ -1457,6 +1499,14 @@ function hasFilterSection(chip) {
   };
   tagIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
   tagIn.addEventListener('change', () => { if (tagOpts.includes(tagIn.value.trim())) addTag(); });
+  // Keyword containing a text (with or without)
+  const wordIn = h('input', { type: 'text', placeholder: 'Texte', class: 'grow' });
+  const addWord = (not) => {
+    const q = wordIn.value.trim(); if (!q) return;
+    const words = (x.words || []).filter(w => fold(w.q) !== fold(q));
+    set({ words: [...words, { q, not: !!not }] });
+  };
+  wordIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addWord(false); } });
   // Camera
   const cams = new Map();
   for (const it of loaded) cams.set(camOf(it), (cams.get(camOf(it)) || 0) + 1);
@@ -1496,6 +1546,13 @@ function hasFilterSection(chip) {
       h('button', { class: 'x', title: 'Retirer', onclick: () => set({ tags: x.tags.filter(y => y !== t) }) }, '×')))) : null,
     h('div', { class: 'row', id: 'facet-tags' }, tagIn, h('button', { class: 'ghost', onclick: addTag }, 'Ajouter')),
     h('datalist', { id: 'dl-ftags' }, tagOpts.map(t => h('option', { value: t }))),
+    h('div', { class: 'fsub' }, 'Avec un mot-clé contenant'),
+    (x.words || []).length ? h('div', { class: 'chips' }, ...x.words.map(w => h('span', { class: 'chip' + (w.not ? ' not' : '') },
+      w.not ? 'sans « ' + w.q + ' »' : '« ' + w.q + ' »',
+      h('button', { class: 'x', title: 'Retirer', onclick: () => set({ words: x.words.filter(y => y !== w) }) }, '×')))) : null,
+    h('div', { class: 'row', id: 'facet-words' }, wordIn,
+      h('button', { class: 'ghost', onclick: () => addWord(false) }, 'Avec'),
+      h('button', { class: 'ghost', onclick: () => addWord(true) }, 'Sans')),
     cams.size > 1 || x.camera != null ? h('div', { class: 'fsub' }, 'Prises avec') : null,
     cams.size > 1 || x.camera != null ? h('div', { class: 'fchips', id: 'facet-camera' }, chip(x.camera == null, 'Tous les appareils', null, () => set({ camera: null })),
       ...[...cams.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(x.camera === c, c || 'Appareil inconnu', n, () => set({ camera: x.camera === c ? null : c })))) : null,
@@ -1652,7 +1709,7 @@ function renderPanel() {
     const nv = items.filter(isVideo).length;
     pv.append(h('div', { class: 'pinfo strong' }, nv === items.length ? `${items.length} vidéos sélectionnées`
       : nv ? `${items.length} fichiers sélectionnés (${items.length - nv} photo${items.length - nv > 1 ? 's' : ''}, ${nv} vidéo${nv > 1 ? 's' : ''})` : `${items.length} photos sélectionnées`),
-      h('div', { class: 'small muted' }, 'Modification groupée : chaque changement ci-dessous s\'applique à toutes les photos sélectionnées. Les champs aux valeurs différentes ne sont remplacés que si vous les modifiez.'));
+      h('div', { class: 'small muted' }, 'Modification groupée : les valeurs différentes ne changent que si vous les modifiez.'));
   }
   panel.append(pv, sectionTools());
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
@@ -1726,7 +1783,7 @@ function sectionMotion(moving, total) {
     h('div', { class: 'row wrap' }, pending === n
       ? h('button', { class: 'ghost', onclick: () => set(true) }, 'Garder le mouvement')
       : h('button', { class: 'ghost danger', onclick: () => set(false) }, n > 1 ? `Supprimer le mouvement (${n} photo${s})` : 'Supprimer le mouvement')),
-    pending === n ? null : h('div', { class: 'small muted' }, 'La vidéo intégrée est retirée du fichier (photo fixe, fichier plus léger) ; la photo et ses métadonnées sont conservées. Activez « Copie des originaux » dans les réglages pour garder la version animée.'));
+    pending === n ? null : h('div', { class: 'small muted' }, 'La vidéo intégrée est retirée ; la photo et ses métadonnées sont conservées.'));
 }
 
 // Panel sections can be collapsed (touch the title); the state is kept per section title in pm.collapsed.
@@ -1889,7 +1946,7 @@ function dateSourceBlock(items) {
       const n = named.filter(it => !only.checked || !cur(it, 'date')).length;
       note.textContent = named.length
         ? `${named.length} fichier${named.length > 1 ? 's' : ''} sur ${items.length} ${named.length > 1 ? 'ont' : 'a'} une date dans le nom${only.checked ? ` ; ${n} sans date seront datés` : ''}. Nom sans heure (WhatsApp) : heure de la date du fichier si c'est le même jour, sinon 12:00.`
-        : 'Aucun nom de fichier de la sélection ne contient de date (ex. : IMG-20251225-WA0001, Screenshot_20251225-143022).';
+        : 'Aucun nom de fichier de la sélection ne contient de date.';
     } else note.textContent = 'Date de dernière modification du fichier, dans le fuseau de cet ordinateur (souvent la date de réception ou de copie, pas celle de la prise de vue).';
   };
   src.onchange = upd; only.onchange = upd; upd();
@@ -2215,14 +2272,14 @@ function sectionZone(items) {
     srcRow, prev,
     h('div', { class: 'row' }, h('button', { onclick: apply }, 'Appliquer le fuseau')),
     utcOnly ? h('div', { class: 'small multi' }, `${utcOnly > 1 ? `${utcOnly} vidéos n'ont` : 'Cette vidéo n\'a'} pas de fuseau : l'heure affichée est l'heure UTC du fichier convertie dans le fuseau de cet ordinateur (${LOCAL_ZONE.replace(/_/g, ' ')}). Si la vidéo a été tournée ailleurs, choisissez le fuseau du lieu avec « Garder le même instant ».`) : null,
-    h('div', { class: 'small muted' }, 'Heure d\'été automatique : avec un lieu de la liste, chaque photo reçoit le décalage en vigueur à sa date (p. ex. Paris : UTC+1 en hiver, UTC+2 en été). Seul le « décalage fixe » ne change jamais. Le fichier garde le décalage (pas le nom du lieu) : champs EXIF OffsetTime et toutes les dates XMP' + (items.some(isVideo) ? ' ; pour une vidéo, les dates QuickTime sont enregistrées en UTC et CreationDate avec le décalage.' : '.')));
+    h('div', { class: 'small muted' }, 'Heure d\'été automatique avec un lieu de la liste.'));
 }
 
 // --- Title & caption
 function sectionText(items) {
   const ct = common(items, 'title'), cd = common(items, 'desc');
-  const title = h('input', { type: 'text', value: ct.same ? (ct.value || '') : '', placeholder: ct.same ? 'Titre' : '(valeurs différentes — taper pour remplacer)' });
-  const desc = h('textarea', { rows: 3, placeholder: cd.same ? 'Légende / description' : '(valeurs différentes — taper pour remplacer)' });
+  const title = h('input', { type: 'text', value: ct.same ? (ct.value || '') : '', placeholder: ct.same ? 'Titre' : 'Valeurs différentes' });
+  const desc = h('textarea', { rows: 3, placeholder: cd.same ? 'Légende / description' : 'Valeurs différentes' });
   desc.value = cd.same ? (cd.value || '') : '';
   title.addEventListener('change', () => { for (const it of items) setEdit(it, 'title', title.value.trim()); afterEdit(items); });
   desc.addEventListener('change', () => { for (const it of items) setEdit(it, 'desc', desc.value.trim()); afterEdit(items); });
@@ -2245,9 +2302,9 @@ const splitAuthors = (s) => [...new Set(String(s || '').split(';').map(x => x.tr
 function sectionAuthor(items) {
   const ca = common(items, 'author'), cr = common(items, 'rights');
   const author = h('input', { type: 'text', list: 'dl-authors', value: ca.same ? (ca.value || []).join('; ') : '',
-    placeholder: ca.same ? 'Ex. : Yann Blanché (plusieurs : séparer par « ; »)' : '(valeurs différentes — taper pour remplacer)' });
+    placeholder: ca.same ? 'Auteur' : 'Valeurs différentes' });
   const rights = h('input', { type: 'text', value: cr.same ? (cr.value || '') : '',
-    placeholder: cr.same ? 'Ex. : © 2026 Yann Blanché' : '(valeurs différentes — taper pour remplacer)' });
+    placeholder: cr.same ? 'Copyright' : 'Valeurs différentes' });
   const known = new Set([...state.knownAuthors, ...libKeys(lib(), 'authors')]); const last = lsGet('pm.lastAuthor', ''); if (last) known.add(last);
   const dl = h('datalist', { id: 'dl-authors' }, [...known].sort((a, b) => a.localeCompare(b, 'fr')).map(a => h('option', { value: a })));
   const setAuthor = (v) => {
@@ -2274,7 +2331,7 @@ function sectionAuthor(items) {
       anyAuthor ? h('button', { class: 'ghost', onclick: autoRights, title: 'Pour chaque photo : © année de prise de vue + auteur' }, '© année + auteur') : null,
       anyAuthor ? h('button', { class: 'ghost danger', onclick: () => setAuthor('') }, 'Effacer l\'auteur') : null,
       anyRights ? h('button', { class: 'ghost danger', onclick: () => setRights('') }, 'Effacer le copyright') : null),
-    h('div', { class: 'small muted' }, 'Écrits comme digiKam : dc:creator, EXIF Artist (et XPAuthor pour l\'Explorateur Windows), tiff:Artist, IPTC By-line ; dc:rights, EXIF Copyright, IPTC CopyrightNotice (IPTC : JPEG seulement).'));
+    h('div', { class: 'small muted' }, 'Plusieurs auteurs : séparer par « ; ».'));
 }
 
 // --- Keywords
@@ -2293,7 +2350,7 @@ function sectionTags(items) {
   }
   if (!sorted.length) chips.append(h('span', { class: 'muted small' }, 'Aucun mot-clé'));
   const dl = h('datalist', { id: 'dl-tags' }, allKnownTags().map(t => h('option', { value: t })));
-  const input = h('input', { type: 'text', list: 'dl-tags', placeholder: 'Ex. : Lieux/France/Paris (Entrée pour ajouter)', class: 'grow' });
+  const input = h('input', { type: 'text', list: 'dl-tags', placeholder: 'Mot-clé', class: 'grow' });
   const add = () => {
     const tags = input.value.split(';').map(s => s.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
     if (!tags.length) return;
@@ -2304,7 +2361,7 @@ function sectionTags(items) {
   const sec = section('Mots-clés', chips, h('div', { class: 'row' }, input, h('button', { onclick: add }, 'Ajouter')), dl,
     h('div', { class: 'row wrap' }, h('button', { class: 'ghost pickbtn', title: 'Cocher des mots-clés dans la liste des mots-clés connus (touche L)', onclick: () => openTagPicker(items) },
       icon('list'), 'Choisir dans la liste…')),
-    h('div', { class: 'small muted' }, 'Hiérarchie avec « / ». Plusieurs mots-clés : séparer par « ; ». Hiérarchie dans TagsList (digiKam) et lr:hierarchicalSubject (Lightroom) ; dernier niveau dans dc:subject et IPTC Keywords (tous les logiciels).'));
+    h('div', { class: 'small muted' }, 'Hiérarchie : « / ». Plusieurs mots-clés : « ; ».'));
   sec.classList.add('tags');
   return sec;
 }
@@ -2452,11 +2509,11 @@ function sectionPlace(items) {
   const lon = mk(cg.same ? 'Longitude' : '(différentes)', g ? g.lon : '', 'num');
   const alt = mk('Altitude (m)', g && g.alt != null ? g.alt : '', 'num');
   const fields = {
-    sublocation: mk(cp.same ? 'Lieu précis (bâtiment, quartier)' : '(différents)', p.sublocation),
+    sublocation: mk(cp.same ? 'Lieu précis' : '(différents)', p.sublocation),
     city: mk(cp.same ? 'Ville' : '(différentes)', p.city),
     state: mk(cp.same ? 'Région / État' : '(différentes)', p.state),
     country: mk(cp.same ? 'Pays' : '(différents)', p.country),
-    countryCode: mk(cp.same ? 'Code pays (FR, US…)' : '(différents)', p.countryCode),
+    countryCode: mk(cp.same ? 'Code pays' : '(différents)', p.countryCode),
   };
   const gpsDirty = () => { lat.dataset.d = '1'; };
   for (const el of [lat, lon, alt]) el.addEventListener('input', gpsDirty);
@@ -2508,7 +2565,7 @@ function sectionPlace(items) {
 
   // Place search: addresses and named places online (OpenStreetMap), cities offline (ExifTool geolocation
   // database, cities > 2000 inhabitants). Both run at once; the offline list still works without Internet.
-  const q = h('input', { type: 'search', placeholder: 'Adresse, lieu ou ville (ex. : 12 rue de Rivoli, Paris)', class: 'grow' });
+  const q = h('input', { type: 'search', placeholder: 'Adresse, lieu ou ville', class: 'grow' });
   const results = h('div', { class: 'results' });
   let searchToken = 0;
   const picked = (msg) => { results.textContent = ''; results.append(h('div', { class: 'small' }, msg)); moveTemp(); };
@@ -2581,7 +2638,6 @@ function sectionPlace(items) {
     gpsNeighborBlock(items),
     h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
-    h('div', { class: 'small muted' }, 'Les adresses sont cherchées sur OpenStreetMap (seul le texte tapé est envoyé, jamais les photos) ; les villes aussi hors ligne.'),
     mapBox,
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
@@ -2817,7 +2873,7 @@ function sectionRename(items) {
     h('div', { class: 'row' }, input), tokens,
     h('div', { class: 'row wrap' }, myTemplates, presets, h('button', { class: 'ghost', onclick: saveTemplate, title: 'Garder ce modèle (et la valeur de départ du compteur) dans la bibliothèque' }, 'Enregistrer ce modèle')),
     startRow, preview,
-    h('div', { class: 'small muted' }, 'Tapez votre propre texte autour des éléments, ou cliquez sur un élément pour l\'insérer. Les noms ne changent qu\'à l\'enregistrement ; l\'extension est conservée. Le compteur suit l\'ordre des dates de prise de vue.'),
+    h('div', { class: 'small muted' }, 'Votre texte et les éléments à insérer ; l\'extension est conservée.'),
     h('div', { class: 'row wrap' }, h('button', { onclick: apply }, items.length > 1 ? 'Renommer la sélection' : 'Renommer cette photo'),
       pending ? h('button', { class: 'ghost', onclick: () => { items.forEach(i => { i.rename = null; i.renameN = null; }); afterEdit(items); } }, 'Ne pas renommer') : null),
     pending ? h('div', { class: 'small' }, `${pending} photo(s) seront renommées à l'enregistrement (aperçu sous chaque vignette).`) : null);
@@ -2952,7 +3008,7 @@ function sectionPeople(it) {
   const dl = h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n })));
   const rows = h('div', { class: 'facerows' });
   faces.forEach((f, i) => {
-    const inp = h('input', { type: 'text', list: 'dl-people', value: f.name, placeholder: f.suggest ? `${f.suggest} ? (à confirmer)` : 'Nom de la personne', class: 'grow' });
+    const inp = h('input', { type: 'text', list: 'dl-people', value: f.name, placeholder: f.suggest ? `${f.suggest} ?` : 'Nom', class: 'grow' });
     inp.addEventListener('focus', () => selectFace(it, i));
     inp.addEventListener('change', () => setFaceName(it, i, inp.value));
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
@@ -3755,7 +3811,7 @@ function renderUnknownFaces() {
   } }, icon('face'), h('span', {}, todo.length === photos.length ? `Analyser les ${todo.length} photos du dossier` : `Analyser les ${todo.length} photos restantes`));
   const card = (g, gi) => {
     const out = new Set();
-    const name = h('input', { type: 'text', list: 'dl-ufaces', value: '', placeholder: g.suggest ? `${g.suggest} ? (Entrée pour confirmer)` : 'Nom de la personne', class: 'grow' });
+    const name = h('input', { type: 'text', list: 'dl-ufaces', value: '', placeholder: g.suggest ? `${g.suggest} ?` : 'Nom', class: 'grow' });
     const btn = h('button', {}, '');
     const count = () => { const n = g.faces.length - out.size; btn.textContent = `Nommer (${n})`; btn.disabled = !n; };
     const go = () => { const v = name.value.trim() || g.suggest; if (!v) { name.focus(); return toast('Indiquez un nom.'); } nameFaceGroup(g.faces.filter((_, j) => !out.has(j)), v); renderUnknownFaces(); };
@@ -4041,7 +4097,7 @@ function renderRaw() {
     h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => rawStep(1) }, '›'),
     h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))));
   if (it && isDirty(it)) d.append(h('div', { class: 'warn rawnote' }, 'Valeurs actuellement dans le fichier : les modifications en attente n\'y seront écrites qu\'avec « Enregistrer ».'));
-  const search = h('input', { type: 'search', class: 'grow', value: rawUi.q, placeholder: 'Chercher un nom de donnée ou une valeur (ex. date, animal)…', 'aria-label': 'Chercher dans les métadonnées' });
+  const search = h('input', { type: 'search', class: 'grow', value: rawUi.q, placeholder: 'Chercher', 'aria-label': 'Chercher dans les métadonnées' });
   search.addEventListener('input', () => {
     const was = rawUi.q.trim();
     rawUi.q = search.value;
@@ -4318,6 +4374,8 @@ async function syncNow({ quiet = false } = {}) {
     let j; try { j = await res.json(); } catch { throw new Error('réponse illisible (vérifiez l\'URL et que l\'accès est « Tout le monde »)'); }
     if (!j.ok) throw new Error(j.error || 'refusé');
     const before = JSON.stringify(libData);
+    // A script deployed before a collection existed drops it: the filters are then kept on this device only.
+    sync.old = !!(j.lib && typeof j.lib === 'object' && !('filters' in j.lib));
     libData = libMerge(libData, j.lib);
     libStore();
     sync.at = Date.now(); lsSet('pm.syncAt', String(sync.at)); sync.error = ''; sync.rev = rev; sync.lastPull = sync.at;
@@ -4373,7 +4431,8 @@ function setupSync() {
 let libDialog = null, libTab = 'home';
 const LIB_SECTIONS = [
   ['tags', 'Mots-clés', 'tag', 'c1'], ['faces', 'Personnes', 'person', 'c2'], ['authors', 'Auteurs', 'author', 'c3'],
-  ['renames', 'Modèles de renommage', 'rename', 'c4'], ['places', 'Modèles de lieux', 'place', 'c5'], ['sync', 'Sauvegarde en ligne', 'cloud', 'c6'],
+  ['renames', 'Modèles de renommage', 'rename', 'c4'], ['places', 'Modèles de lieux', 'place', 'c5'], ['filters', 'Filtres', 'filter', 'c7'],
+  ['sync', 'Sauvegarde en ligne', 'cloud', 'c6'],
 ];
 function openLibrary(tab) {
   if (!libDialog) {
@@ -4401,7 +4460,7 @@ function renderLibrary() {
   const sec = LIB_SECTIONS.find(x => x[0] === libTab);
   const body = h('div', { class: 'libbody' });
   if (!sec) libHome(body);
-  else ({ tags: libTags, faces: libFaces, authors: libAuthors, renames: libRenames, places: libPlaces, sync: libSync })[libTab](body);
+  else ({ tags: libTags, faces: libFaces, authors: libAuthors, renames: libRenames, places: libPlaces, filters: libFilters, sync: libSync })[libTab](body);
   d.append(
     h('div', { class: 'libhead' },
       sec ? h('button', { class: 'icon', title: 'Retour', onclick: () => libGo('home') }, icon('back')) : null,
@@ -4410,7 +4469,7 @@ function renderLibrary() {
     h('div', { class: 'libstatus' }, libStatusLine()), body);
   body.scrollTop = keepScroll;
 }
-function libStatusLine() { return syncUrl() ? syncStatusText() : 'Gardée dans ce navigateur (sauvegarde en ligne non configurée).'; }
+function libStatusLine() { return syncUrl() ? syncStatusText() : 'Sauvegarde en ligne non configurée.'; }
 // Re-renders the library window after a change, unless the user is typing in it (then only the
 // status line is updated, so a background synchronization never wipes what is being typed).
 function refreshLibrary() {
@@ -4426,6 +4485,7 @@ function syncStatusText() {
   if (sync.busy) return 'Synchronisation…';
   if (sync.error) return 'Sauvegarde en ligne : ' + sync.error;
   if (syncPending()) return 'Sauvegarde en ligne : modifications en attente';
+  if (sync.old) return 'Sauvegarde en ligne : script à mettre à jour (filtres)';
   return sync.at ? 'Sauvegardée en ligne le ' + new Date(sync.at).toLocaleString('fr-FR') : 'Sauvegarde en ligne configurée';
 }
 function libHome(body) {
@@ -4438,6 +4498,7 @@ function libHome(body) {
     authors: `${n('authors')} auteur(s)`,
     renames: `${n('renames')} modèle(s)`,
     places: `${n('places')} lieu(x)`,
+    filters: `${n('filters')} filtre(s)`,
     sync: !syncUrl() ? 'Non configurée' : sync.error ? 'Erreur : ' + sync.error : syncPending() ? 'Modifications en attente' : 'À jour',
   };
   body.append(h('div', { class: 'libtiles' }, LIB_SECTIONS.map(([k, label, ic, c]) =>
@@ -4695,9 +4756,9 @@ function libTags(body) {
     let label;
     if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
     else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide ou « / » = premier niveau) :`),
-      inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Ex. : Animaux' }));
+      inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }));
     else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
-      inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Ex. : Tigre' }));
+      inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Sous-mot-clé' }));
     else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
       hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
     const editing = isEditing('tags', n.path);
@@ -4725,7 +4786,7 @@ function libTags(body) {
   dropOn(rootZone, '');
   body.append(
     h('p', { class: 'intro' }, 'Touchez ▸ pour déplier, le nombre de photos pour les voir, ⋮ pour renommer, déplacer, grouper ou supprimer. Sur ordinateur, vous pouvez aussi glisser un mot-clé sur un autre.'),
-    libAddRow('Nouveau mot-clé (ex. : Animaux/Tigre)', (v) => { const t = cleanPath(v); addKnownTag(t); const p = t.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }),
+    libAddRow('Nouveau mot-clé', (v) => { const t = cleanPath(v); addKnownTag(t); const p = t.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }),
     seg,
     h('div', { class: 'row find' }, h('label', { class: 'searchbox' }, icon('search'), search),
       h('button', { class: 'ghost', title: 'Tout déplier', onclick: () => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); } }, icon('chevdown'), 'Tout déplier'),
@@ -4860,6 +4921,26 @@ function libPlaces(body) {
         ])));
     }))) : h('p', { class: 'intro' }, 'Aucun modèle de lieu.'));
 }
+function libFilters(body) {
+  const names = libKeys(lib(), 'filters');
+  const rename = (from, to) => {
+    to = String(to || '').trim(); if (!to || to === from) return;
+    if (libKeys(lib(), 'filters').includes(to) && !confirm(`Remplacer le filtre « ${to} » ?`)) return;
+    const { t, ...data } = lib().filters[from];
+    libDel('filters', from); libPut('filters', to, data);
+  };
+  body.append(names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
+    const e = lib().filters[n];
+    return h('li', {},
+      isEditing('filters', n) ? inlineInput(n, (v) => rename(n, v)) : h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted' }, e.s || '')),
+      isEditing('filters', n) ? null : moreBtn('Actions', () => actionSheet(n, e.s, [
+        { icon: 'filter', label: 'Appliquer', disabled: !state.items.length, note: state.items.length ? null : 'aucun dossier ouvert',
+          run: () => { applySavedFilter(n); closeLibrary(); if (isMobile()) setMobileTab(false); } },
+        { icon: 'rename', label: 'Renommer', run: () => startEdit('filters', n) },
+        { icon: 'trash', label: 'Supprimer', danger: true, run: () => { if (confirm(`Supprimer le filtre « ${n} » ?`)) libDel('filters', n); } },
+      ])));
+  }))) : h('p', { class: 'intro' }, 'Aucun filtre. Dans « Filtres », choisissez des critères puis « Enregistrer ce filtre ».'));
+}
 function appsScriptCode() {
   return document.getElementById('apps-script').textContent.replace('__KEY__', syncKey().replace(/[\\']/g, ''));
 }
@@ -4868,7 +4949,7 @@ async function copyText(text, what) {
   catch { prompt('Copiez (Ctrl+C) :', text); }
 }
 function libSync(body) {
-  const url = h('input', { type: 'url', value: syncUrl(), placeholder: 'https://script.google.com/macros/s/…/exec', class: 'grow mono' });
+  const url = h('input', { type: 'url', value: syncUrl(), placeholder: 'URL de l\'application Web', class: 'grow mono' });
   const key = h('input', { type: 'text', value: syncKey(), class: 'grow mono', spellcheck: 'false' });
   const connect = async () => {
     const u = url.value.trim();
@@ -4887,23 +4968,26 @@ function libSync(body) {
   const big = (ic, label, fn, cls = '') => h('button', { class: 'sheetbtn ' + cls, onclick: fn }, icon(ic), h('span', {}, label));
   if (syncUrl()) {
     body.append(
-      h('div', { class: 'syncbox' }, h('div', { class: 'syncstate' }, icon('cloud'), h('span', {}, syncStatusText())),
-        h('p', { class: 'small muted' }, 'La bibliothèque est envoyée automatiquement à chaque modification et récupérée à l\'ouverture de la page ; les modifications faites sur un autre appareil sont fusionnées.')),
+      h('div', { class: 'syncbox' }, h('div', { class: 'syncstate' }, icon('cloud'), h('span', {}, syncStatusText()))),
+      sync.old ? h('div', { class: 'syncbox', id: 'sync-old' },
+        h('p', { class: 'small' }, 'Le script en ligne ne connaît pas les filtres. Copiez le script, collez-le à la place de l\'ancien dans Apps Script, puis ',
+          h('b', {}, 'Déployer ▸ Gérer les déploiements ▸ ✎ ▸ Version : Nouvelle version ▸ Déployer'), ' (l\'URL ne change pas).'),
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, icon('copy'), 'Copier le script'))) : null,
       h('div', { class: 'syncbox' },
         big('sync', 'Synchroniser maintenant', () => syncNow()),
         big('link', 'Copier le lien pour un autre appareil', () => copyText(syncLink(), 'Lien de configuration')),
         big('copy', 'Copier le script Apps Script', () => copyText(appsScriptCode(), 'Script')),
         big('logout', 'Déconnecter cet appareil', disconnect, 'danger')),
-      h('p', { class: 'intro' }, 'Le lien relie un autre ordinateur ou le téléphone à la même sauvegarde : ouvrez-le une fois sur l\'appareil. Gardez-le pour vous (il contient la clé).'),
+      h('p', { class: 'intro' }, 'Ouvrez le lien une fois sur l\'autre appareil. Gardez-le pour vous.'),
       h('details', {}, h('summary', {}, 'Réglages'),
         h('label', { class: 'fl' }, 'URL de l\'application Web', url), h('label', { class: 'fl' }, 'Clé', key),
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: connect }, 'Enregistrer et synchroniser'))));
     return;
   }
   body.append(
-    h('p', { class: 'intro' }, 'Sauvegarde de la bibliothèque (mots-clés, visages, auteurs, modèles de renommage et de lieux) dans une feuille Google Sheets de votre compte, par un petit script Google Apps Script. Les photos ne sont jamais envoyées.'),
+    h('p', { class: 'intro' }, 'Sauvegarde de la bibliothèque dans une feuille Google Sheets.'),
     h('div', { class: 'syncbox' }, h('ol', { class: 'steps' },
-      h('li', {}, 'Créez une feuille Google Sheets (', h('a', { href: 'https://sheets.new', target: '_blank', rel: 'noopener' }, 'sheets.new'), '), nommez-la par exemple « Photos méta – bibliothèque ».'),
+      h('li', {}, 'Créez une feuille Google Sheets (', h('a', { href: 'https://sheets.new', target: '_blank', rel: 'noopener' }, 'sheets.new'), ').'),
       h('li', {}, 'Menu ', h('b', {}, 'Extensions ▸ Apps Script'), '. Effacez le code, collez le script, enregistrez.',
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, icon('copy'), 'Copier le script'))),
       h('li', {}, h('b', {}, 'Déployer ▸ Nouveau déploiement'), ', type ', h('b', {}, 'Application Web'), ' ; Exécuter en tant que : ', h('b', {}, 'Moi'),
@@ -4911,9 +4995,8 @@ function libSync(body) {
       h('li', {}, 'Copiez l\'URL de l\'application Web et collez-la ici :',
         h('div', { class: 'row' }, url, h('button', { onclick: connect }, 'Connecter'))))),
     h('details', {}, h('summary', {}, 'Clé'),
-      h('p', { class: 'small muted' }, 'Le script ne répond qu\'à cette clé (elle est déjà dans le script copié). Pour relier un autre appareil à une sauvegarde existante, saisissez sa clé ici avant de connecter, ou ouvrez le lien de configuration copié depuis l\'appareil déjà relié.'),
-      h('div', { class: 'row' }, key)),
-    h('p', { class: 'intro' }, 'Dans la feuille, les mots-clés sont présentés par hiérarchie, avec les personnes, les auteurs et les modèles. Modifiez la bibliothèque dans cette page, pas dans la feuille.'));
+      h('p', { class: 'small muted' }, 'Pour rejoindre une sauvegarde existante, saisissez sa clé avant de connecter.'),
+      h('div', { class: 'row' }, key)));
 }
 
 // Online version (GitHub Pages): web app manifest + service worker make the page installable

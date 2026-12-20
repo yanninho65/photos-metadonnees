@@ -338,7 +338,7 @@ dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 
 .libtile b { font-size: 17px; display: block; }
 .libtile small { color: var(--muted); font-weight: normal; font-size: 13px; display: block; margin-top: 2px; }
 .libtile.c1 .bub { background: #4f7df9; } .libtile.c2 .bub { background: #f2994a; } .libtile.c3 .bub { background: #27ae60; }
-.libtile.c4 .bub { background: #9b51e0; } .libtile.c5 .bub { background: #eb5757; } .libtile.c6 .bub { background: #2d9cdb; }
+.libtile.c4 .bub { background: #9b51e0; } .libtile.c5 .bub { background: #eb5757; } .libtile.c6 .bub { background: #2d9cdb; } .libtile.c7 .bub { background: #16a3a3; }
 .card2 { background: var(--surface); border-radius: var(--r-card); padding: 6px 8px; margin: 10px 0; box-shadow: var(--shadow); }
 .libbody .intro { color: var(--muted); font-size: 13.5px; margin: 4px 4px 10px; }
 .libbody .row input { padding: 11px 14px; }
@@ -563,7 +563,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
     <h1>Photos</h1>
     <div class="sub"><span id="folder-name"></span><span id="status"></span></div>
   </div>
-  <button id="btn-dest" class="ghost" title="Photos partagées : dossier où sont enregistrées les versions modifiées (choisir le dossier d'origine, p. ex. DCIM/Camera, pour remplacer les originaux)"></button>
+  <button id="btn-dest" class="ghost" title="Dossier des copies"></button>
   <button id="btn-install" class="ghost hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)"><i data-ic="install"></i>Installer</button>
   <button id="btn-open-top" class="icon" title="Ouvrir un dossier"><i data-ic="folder"></i></button>
 </header>
@@ -571,7 +571,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 <main>
   <div id="left">
     <div class="toolbar">
-      <label class="searchbox"><i data-ic="search"></i><input type="search" id="filter" placeholder="Rechercher (nom, titre, mot-clé, lieu)"></label>
+      <label class="searchbox"><i data-ic="search"></i><input type="search" id="filter" placeholder="Rechercher"></label>
       <select id="sort" title="Tri"><option value="name">Par nom</option><option value="date">Par date</option></select>
       <button id="btn-filter" class="ghost" title="Filtrer les photos sans personnes, mots-clés, lieu, fuseau horaire… et les regrouper"><i data-ic="filter"></i><span class="fl-t">Filtres</span><span class="fcount"></span></button>
     </div>
@@ -613,8 +613,8 @@ body.mapv #grid, body.mapv #viewer { display: none; }
     <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
   </div>
   <div class="sheetsec">
-    <label class="switch"><span class="t">Sous-dossiers<small>Inclure les photos des sous-dossiers (avant d'ouvrir le dossier)</small></span><input type="checkbox" id="opt-recursive"></label>
-    <label class="switch" id="row-backup"><span class="t">Copie des originaux<small>Avant d'enregistrer, copier chaque fichier d'origine dans un sous-dossier _originaux</small></span><input type="checkbox" id="opt-backup"></label>
+    <label class="switch"><span class="t">Sous-dossiers<small>Inclure les sous-dossiers</small></span><input type="checkbox" id="opt-recursive"></label>
+    <label class="switch" id="row-backup"><span class="t">Copie des originaux<small>Garder une copie des fichiers d'origine</small></span><input type="checkbox" id="opt-backup"></label>
   </div>
   <div class="sheetsec">
     <div style="padding: 12px 4px 2px; font-weight: 600">Thème</div>
