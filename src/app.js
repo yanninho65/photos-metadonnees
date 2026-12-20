@@ -1895,9 +1895,11 @@ function common(items, f) {
 
 let previewToken = 0;
 function renderPanel() {
+  // The edit window of the simple view is open: refresh it; the panel is rebuilt when it closes.
+  if (editUi.dlg) { renderRowEdit(); return; }
   const panel = $('#panel');
   const items = sel();
-  if (map) { map.remove(); map = null; mapMarkers = []; tempMarker = null; }
+  dropMap();
   const keepScroll = panel.scrollTop;
   panel.textContent = '';
   queueViewer(); updateTabs();
@@ -1938,12 +1940,7 @@ function renderPanel() {
   panel.append(pv, sectionTools());
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
-  const photos = items.filter(it => !isVideo(it));
-  const moving = photos.filter(it => it.meta && it.meta.motion);
-  if (moving.length) panel.append(sectionMotion(moving, items.length));
-  if (photos.length) panel.append(multi ? sectionPeopleMulti(photos) : sectionPeople(photos[0]));
-  panel.append(sectionDate(items), sectionZone(items), sectionText(items), sectionAuthor(items), sectionTags(items),
-    sectionPlace(items), sectionRename(items));
+  for (const t of userOrder('panel')) { const s = buildSection(t, items); if (s) panel.append(s); }
   updateSectionTools();
   const sameSel = panel.dataset.sel === items.map(i => i.id).join(',');
   panel.dataset.sel = items.map(i => i.id).join(',');
@@ -2015,6 +2012,51 @@ function sectionMotion(moving, total) {
 const SECTION_FIELDS = { 'Photo animée': ['motion'], 'Personnes': ['faces'], 'Date et heure de prise de vue': ['date'],
   'Fuseau horaire': ['offset'], 'Titre et légende': ['title', 'desc', 'rating'], 'Auteur et droits': ['author', 'rights'],
   'Mots-clés': ['tags'], 'Localisation': ['gps', 'place'], 'Renommer': ['rename'] };
+// One panel section by title, for these items (null when it does not apply to them).
+function buildSection(title, items) {
+  const photos = items.filter(it => !isVideo(it));
+  switch (title) {
+    case 'Photo animée': { const moving = photos.filter(it => it.meta && it.meta.motion); return moving.length ? sectionMotion(moving, items.length) : null; }
+    case 'Personnes': return !photos.length ? null : items.length > 1 ? sectionPeopleMulti(photos) : sectionPeople(photos[0]);
+    case 'Date et heure de prise de vue': return sectionDate(items);
+    case 'Fuseau horaire': return sectionZone(items);
+    case 'Titre et légende': return sectionText(items);
+    case 'Auteur et droits': return sectionAuthor(items);
+    case 'Mots-clés': return sectionTags(items);
+    case 'Localisation': return sectionPlace(items);
+    case 'Renommer': return sectionRename(items);
+  }
+  return null;
+}
+// Order of the panel sections and of the simple-view rows, chosen in the settings (pm.order.panel / pm.order.simple).
+const ORDER_DEFAULTS = { panel: () => Object.keys(SECTION_FIELDS), simple: () => SIMPLE_ROWS };
+function userOrder(kind) {
+  const def = ORDER_DEFAULTS[kind]();
+  let o; try { o = JSON.parse(lsGet('pm.order.' + kind, '[]')); } catch { o = []; }
+  o = (Array.isArray(o) ? o : []).filter(x => def.includes(x));
+  for (const x of def) if (!o.includes(x)) o.splice(Math.min(def.indexOf(x), o.length), 0, x);
+  return o;
+}
+function setUserOrder(kind, o) {
+  const def = ORDER_DEFAULTS[kind]();
+  lsSet('pm.order.' + kind, JSON.stringify(o.join('\n') === def.join('\n') ? [] : o));
+  if (kind === 'panel') renderPanel(); else renderSimple();
+}
+function openOrder(kind) {
+  const d = openSheet({ id: 'orderdlg' });
+  const render = () => {
+    const o = userOrder(kind);
+    const move = (i, j) => { const n = [...o]; n.splice(j, 0, n.splice(i, 1)[0]); setUserOrder(kind, n); render(); };
+    d.replaceChildren(sheetHead('Ordre des rubriques', kind === 'panel' ? 'Vue normale' : 'Vue simple'),
+      h('div', { class: 'sheetsec orderlist' }, ...o.map((t, i) => h('div', { class: 'orderrow', 'data-t': t },
+        h('span', { class: 'grow' }, t),
+        h('button', { class: 'more', title: 'Monter', 'data-k': 'up', disabled: i === 0 || null, onclick: () => move(i, i - 1) }, icon('chevdown', 'up')),
+        h('button', { class: 'more', title: 'Descendre', 'data-k': 'down', disabled: i === o.length - 1 || null, onclick: () => move(i, i + 1) }, icon('chevdown'))))),
+      h('button', { class: 'sheetbtn', 'data-k': 'reset', onclick: () => { setUserOrder(kind, ORDER_DEFAULTS[kind]()); render(); } }, icon('undo'), 'Ordre par défaut'),
+      h('button', { class: 'sheetbtn cancel', onclick: () => d.close() }, 'Fermer'));
+  };
+  render(); d.showModal();
+}
 const collapsed = new Set((() => { try { return JSON.parse(lsGet('pm.collapsed', '[]')); } catch { return []; } })());
 function saveCollapsed() { lsSet('pm.collapsed', JSON.stringify([...collapsed])); }
 function sectionPending(title) {
@@ -2580,7 +2622,7 @@ function sectionTags(items) {
     const tags = input.value.split(';').map(s => s.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
     if (!tags.length) return;
     addTags(items, tags); input.value = '';
-    setTimeout(() => { const i = $('#panel section.tags input'); if (i) i.focus(); }, 0);
+    setTimeout(() => { const i = $('section.tags input', editHost()); if (i) i.focus(); }, 0);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', chips, h('div', { class: 'row' }, input, h('button', { onclick: add }, 'Ajouter')), dl,
@@ -2996,8 +3038,10 @@ function applyPlaceTemplate(items, e) {
 
 // OpenStreetMap background (the only part of the maps that needs Internet).
 function addTiles(m) { L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m); }
+let mapItems = null;
 function initMap(box, items, onPick) {
   if (!window.L) { box.classList.add('hidden'); return; }
+  mapItems = items;
   if (map) { map.remove(); map = null; }
   map = L.map(box, { zoomControl: true, attributionControl: true }).setView([20, 0], 2);
   addTiles(map);
@@ -3025,7 +3069,7 @@ function setTemp(la, lo) {
   if (tempMarker) tempMarker.setLatLng([la, lo]);
   else tempMarker = L.circleMarker([la, lo], { radius: 9, color: '#c2410c', weight: 3, fillOpacity: 0.3 }).addTo(map);
 }
-function refreshMapMarkers(items = sel()) {
+function refreshMapMarkers(items = (map && mapItems) || sel()) {
   if (!map) return;
   mapMarkers.forEach(m => m.remove()); mapMarkers = [];
   const pts = [];
@@ -3198,7 +3242,7 @@ function faceLayer(it) {
     faces.push({ name: '', ...clampRect(mapRect(dispToStored, dispOrient(it), d)) });
     faceUi.draw = false; faceUi.sel = faces.length - 1; faceUi.itemId = it.id;
     setFaces(it, faces); afterEdit([it]);
-    if (isMobile()) setMobileTab(true);
+    if (isMobile() && !editUi.dlg) setMobileTab(true);
     focusFaceInput();
   });
   return layer;
@@ -3207,11 +3251,11 @@ function faceLayer(it) {
 function selectFace(it, i) {
   faceUi.itemId = it.id; faceUi.sel = i;
   $$('.faces').forEach(l => $$('.face', l).forEach((b, j) => b.classList.toggle('sel', j === i)));
-  $$('#panel .facerow').forEach((r, j) => r.classList.toggle('sel', j === i));
+  $$('.facerow', editHost()).forEach((r, j) => r.classList.toggle('sel', j === i));
   focusFaceInput();
 }
 function focusFaceInput() {
-  setTimeout(() => { const inp = $(`#panel .facerow[data-i="${faceUi.sel}"] input`); if (inp) { inp.focus(); inp.select(); } }, 0);
+  setTimeout(() => { const inp = $(`.facerow[data-i="${faceUi.sel}"] input`, editHost()); if (inp) { inp.focus(); inp.select(); } }, 0);
 }
 
 function setFaceName(it, i, name) {
@@ -4436,10 +4480,25 @@ function simpleRows(it) {
     ['Position GPS', g ? `${g.lat}, ${g.lon}${g.alt != null ? ` · ${g.alt} m` : ''}` : '', pend('gps')],
   ];
 }
+const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Appareil', 'Type', 'Note', 'Titre', 'Légende',
+  'Auteur', 'Copyright', 'Mots-clés', 'Personnes', 'Lieu', 'Ville', 'Région', 'Pays', 'Position GPS'];
+// Simple-view row -> panel section that edits it (rows without one are not editable).
+const SIMPLE_EDIT = { 'Fichier': 'Renommer', 'Date et heure': 'Date et heure de prise de vue', 'Fuseau horaire': 'Fuseau horaire',
+  'Type': 'Photo animée', 'Note': 'Titre et légende', 'Titre': 'Titre et légende', 'Légende': 'Titre et légende',
+  'Auteur': 'Auteur et droits', 'Copyright': 'Auteur et droits', 'Mots-clés': 'Mots-clés', 'Personnes': 'Personnes',
+  'Lieu': 'Localisation', 'Ville': 'Localisation', 'Région': 'Localisation', 'Pays': 'Localisation', 'Position GPS': 'Localisation' };
+function simpleEditOf(it, label) {
+  const t = SIMPLE_EDIT[label];
+  if (!t || !it.meta) return null;
+  if (t === 'Photo animée' && (isVideo(it) || !it.meta.motion)) return null;
+  if (t === 'Personnes' && isVideo(it)) return null;
+  return t;
+}
 function renderSimple() {
   const d = simpleUi.dlg; if (!d) return;
   const it = simpleUi.it, list = simpleList(), idx = list.indexOf(it);
-  const rows = it.meta ? simpleRows(it) : [];
+  const order = userOrder('simple');
+  const rows = it.meta ? simpleRows(it).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])) : [];
   const text = rows.map(([k, v]) => `${k} : ${Array.isArray(v) ? v.join(' ; ') : v}`).join('\n');
   d.replaceChildren(
     h('div', { class: 'rawhead' },
@@ -4449,10 +4508,42 @@ function renderSimple() {
       h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => simpleStep(1) }, '›'),
       h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))),
     h('div', { class: 'rawlist simplelist' }, !it.meta ? h('div', { class: 'rawempty' }, 'Lecture des métadonnées…')
-      : h('div', { class: 'rawgrp' }, ...rows.map(([k, v, dirty]) => h('div', { class: 'rawrow' + (dirty ? ' dirty' : '') },
+      : h('div', { class: 'rawgrp' }, ...rows.map(([k, v, dirty]) => h('div', { class: 'rawrow' + (dirty ? ' dirty' : '') + (simpleEditOf(it, k) ? ' edit' : ''),
+        'data-row': k, ...(simpleEditOf(it, k) ? { role: 'button', tabindex: '0', title: 'Modifier',
+          onclick: () => openRowEdit(it, simpleEditOf(it, k)),
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRowEdit(it, simpleEditOf(it, k)); } } } : {}) },
         h('div', { class: 'k' }, h('span', { class: 'd' }, k), dirty ? h('span', { class: 'pend', title: 'Modifié, pas encore enregistré' }, ' ●') : null),
         h('div', { class: 'v' + ((Array.isArray(v) ? v.length : v) ? '' : ' none') },
           Array.isArray(v) ? (v.length ? h('div', { class: 'chips' }, ...v.map(x => h('span', { class: 'chip' }, x))) : '—') : (v || '—')))))));
+}
+
+// Edit window opened from a row of the simple view: the panel section of that row, for that photo only.
+// While it is open, renderPanel() refreshes it instead of the panel (the map and face tools live here).
+const editUi = { dlg: null, it: null, title: null };
+const editHost = () => editUi.dlg || $('#panel');
+function dropMap() { if (map) { map.remove(); map = null; mapMarkers = []; tempMarker = null; } }
+function openRowEdit(it, title) {
+  if (!it || !title) return;
+  const d = openSheet({ cls: 'rowedit', id: 'editdlg', onClose: () => {
+    dropMap(); editUi.dlg = null; editUi.it = null; faceUi.draw = false;
+    renderPanel(); renderSimple();
+  } });
+  Object.assign(editUi, { dlg: d, it, title });
+  renderRowEdit(); d.showModal();
+}
+function renderRowEdit() {
+  const d = editUi.dlg, it = editUi.it; if (!d) return;
+  const keep = d.scrollTop;
+  dropMap();
+  const sec = buildSection(editUi.title, [it]);
+  if (!sec) { d.close(); return; }
+  sec.classList.remove('closed');
+  const pv = editUi.title === 'Personnes' ? h('div', { class: 'preview' }, h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
+    it.bigSrc ? mediaEl(it, it.bigSrc) : it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' }) : h('div', { class: 'ph' }, '…'), faceLayer(it)))) : null;
+  d.replaceChildren(...[sheetHead(editUi.title, it.name), pv, sec].filter(Boolean),
+    h('button', { class: 'sheetbtn cancel', onclick: () => d.close() }, 'Fermer'));
+  d.scrollTop = keep;
+  renderSimple();
 }
 
 // ---------------------------------------------------------------------------
@@ -4530,7 +4621,8 @@ function boot() {
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
       ({ open: openFolder, big: () => setView('big'),
-        map: () => setView('map'), faces: openUnknownFaces, csv: exportCsv, keys: openShortcuts, close: () => {} })[act.dataset.act]();
+        map: () => setView('map'), faces: openUnknownFaces, csv: exportCsv, keys: openShortcuts,
+        'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
     const tb = e.target.closest('#thumbs-seg button'); if (tb) { lsSet('pm.thumbs', tb.dataset.thumbs); applyThumbs(); }
@@ -5326,4 +5418,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { restartEt, openRaw, openSimple, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { restartEt, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

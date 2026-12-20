@@ -429,6 +429,19 @@ dialog.sheet.raw.simple { width: min(620px, 96vw); height: auto; max-height: 88v
 .simplelist .rawrow .v.none { color: var(--muted); }
 .simplelist .rawrow .pend { color: #f2994a; }
 .simplelist .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.simplelist .rawrow { margin: 0 -10px; padding-left: 10px; padding-right: 10px; }
+.simplelist .rawrow.edit { cursor: pointer; }
+@media (hover: hover) { .simplelist .rawrow.edit:hover { background: var(--surface2); } }
+.simplelist .rawrow.edit:active { background: var(--surface2); }
+.simplelist .rawrow.edit:focus-visible { outline: 2px solid var(--accent); }
+dialog.sheet.rowedit { width: min(520px, 96vw); }
+#editdlg section { background: var(--surface); border-radius: 20px; padding: 14px 16px; margin: 8px 4px; }
+#editdlg h3.shead { display: none; }
+#editdlg .preview { margin: 8px 4px; }
+.orderlist { padding: 4px 6px; }
+.orderrow { display: flex; align-items: center; gap: 4px; padding: 4px 0 4px 8px; border-top: 1px solid var(--line); }
+.orderrow:first-child { border-top: 0; }
+.orderrow .ic.up { transform: rotate(180deg); }
 dialog.sheet.raw[open] { display: flex; flex-direction: column; overflow: hidden; }
 .rawhead { display: flex; align-items: center; gap: 2px; flex: none; padding-right: 4px; }
 .rawhead .sheethead { min-width: 0; }
@@ -652,6 +665,10 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   </div>
   <div class="sheetsec">
     <label class="switch" id="row-backup"><span class="t">Copie des originaux<small>Garder une copie des fichiers d'origine</small></span><input type="checkbox" id="opt-backup"></label>
+  </div>
+  <div class="sheetacts">
+    <button class="sheetbtn" data-act="order-panel"><i data-ic="list"></i>Ordre des rubriques<span class="note">vue normale</span></button>
+    <button class="sheetbtn" data-act="order-simple"><i data-ic="list"></i>Ordre des rubriques<span class="note">vue simple</span></button>
   </div>
   <div class="sheetsec">
     <div style="padding: 12px 4px 2px; font-weight: 600">Thème</div>
