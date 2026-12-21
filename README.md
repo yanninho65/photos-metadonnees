@@ -16,7 +16,7 @@ you work, no duplication, accurate names. Rewrite rather than append.
 
 Workflow on every request (do it without asking):
 1. Change code, run the relevant tests (Node + e2e), push to `main`.
-2. Run the site build: `gh workflow run pages.yml` (pushes never build). It starts `android.yml` by itself.
+2. Run the site build: `gh api -X POST repos/yanninho65/photos-metadonnees/actions/workflows/pages.yml/dispatches -f ref=main` (pushes never build; `gh workflow run` needs GraphQL, blocked here). It starts `android.yml` by itself.
 3. Report to Yann (in French) as soon as it is online — don't mention the README.
 4. Then update this README and push it (no build for a README-only change).
 
@@ -59,7 +59,11 @@ Yann's standing wishes:
   Saved filters (**Mes filtres**, library + backup). Edited photos stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
 - **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, folder; sticky headers,
-  select/fold a group, Tout replier/déplier in the facet bar; a photo appears in each of its groups.
+  select/fold a group, Tout replier/déplier in the facet bar; a photo appears in each of its groups. Keyword grouping:
+  **Mots-clés à regrouper** tree (any level, search, counts; `facet.tagRoots`, `pm.groupTags`, open nodes
+  `pm.groupTreeOpen`): only keywords in the chosen branches, labelled from the branch down (branch name kept when
+  several), parent dropped when a deeper keyword of the same photo matches, a chosen branch's own keyword counts only
+  if it has no sub-keywords; last group « Sans mot-clé dans … ». In bar summary and saved filters (`tags`).
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
@@ -155,7 +159,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | DOM | `h()`, `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
 | Grid | `makeThumb`, `videoFrame`, `viewMemo()`, `filteredItems()`/`computeFiltered()` (`NAME_ORDER`, `PLAIN_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
-| Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()`, `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate()`/`fsDrag()`/`setupFastScroll()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters` |
+| Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()`, `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate()`/`fsDrag()`/`setupFastScroll()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters`. Keyword branches: `tagGroupKeys()`, `tagBranches()`, `groupRootsSig()` (in `viewMemo` and `groupKeysOf` keys), `groupTagSection()`, `noneLabel()` (`none` may be a function) |
 | Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()` (800 px, same in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`/`.m-only`; `#moredlg` |
 | Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`, `pm.layout`), `openViewSheet()` (`#viewdlg`) | |
 | Zone section | `zoneInfo()`, `zoneLabel()`, `zoneOptions()` (built once, copied), `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | `.tzsugg` button text must not contain "Appliquer le fuseau" (tests) |
@@ -222,7 +226,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
