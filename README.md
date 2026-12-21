@@ -43,7 +43,10 @@ Yann's standing wishes:
   name; opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), breadcrumb stays.
   Search/filters/groups apply to the current view. ⋮ sheet: state, nightly update switch, excluded folders, Mettre à
   jour, Tout relire.
-- **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date / Récentes. Layout grille /
+- **Bottom bar**: Ouvrir (computer) / Photos + Modifier (phone), **Personnes** (`openPeople()`), Bibliothèque, **Paramètres** (gear, `#moredlg`: CSV,
+  shortcuts, Copie des originaux, Ordre des rubriques, theme).
+- **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date ×
+  Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by card
   position when ≥ 40 cards (`fsByCards()`, bubble = month or first letter), else by scroll ratio (albums: bubble = album
@@ -51,7 +54,7 @@ Yann's standing wishes:
   panel; put inside the open dialog).
 - **Floating bar** over thumbnails (`#fbar`, hidden in large view/no folder): Rechercher (field chips `#fscopes`: Tout or
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier, wrapping on lines; `pm.searchIn`), Filtrer (count),
-  Regrouper (+ Trier par), Vue (layout + size), Carte, Tout sélectionner/désélectionner. Labels `.lg` / short `.sh`
+  Regrouper (+ Trier par + sens), Vue (Affichage Grille / Liste / **Grande photo** + size), Carte, Tout sélectionner/désélectionner. Labels `.lg` / short `.sh`
   when `#left` is narrow (`@container left`, ≤ 760 px). On phone, above the floating Save group. Search key on a
   touch keyboard blurs any `input[type=search]`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
@@ -68,7 +71,7 @@ Yann's standing wishes:
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
-  Photo animée. Order of panel sections and simple-view rows set in Réglages ▸ **Ordre des rubriques** (per device).
+  Photo animée. Order of panel sections and simple-view rows set in Paramètres ▸ **Ordre des rubriques** (per device).
 - **Date**: set date/time, time only, day only, shift; date from file name (IMG_/PXL_/Screenshot_/WhatsApp/ms stamp) or
   file modified date; camera clock sync (2 photos from 2 cameras).
 - **Time zone**: IANA (DST per photo date) or fixed offset; keep local time or keep instant; proposal from GPS per photo;
@@ -79,12 +82,20 @@ Yann's standing wishes:
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
   selection too; for regions written for another orientation). Unnamed regions are not written.
-- **Visages à identifier** (`openUnknownFaces()`, `#facesdlg`; from Personnes, ⋮ menu, phone ⋮ sheet): unnamed faces
+- **Personnes window** (`openPeople(mode)`, `#facesdlg`, title Personnes): tabs `.ufmode` **À identifier** / **Identifiées** (`fui.mode`
+  `todo`/`named`, `pm.uf.mode` = last; `fuiLoad()` reads prefs `pm.uf.*` / `pm.pf.*`; `setFacesMode()`). Trier `FUI_SORT` (old, new, name,
+  namez), Ordre des groupes `FUI_GSORT` + `GSORT_OF` (count/countasc, name/namez, recent/recentasc).
+- **Identifiées** (`namedFaces()`: named regions of open photos, id `itemId:n<i>`): Personne (`who`, session only), Regrouper
+  `FUI_GROUP_N` (personne, dossier, jour, mois, aucun), Visages (`.uface.named`, 84 px head crop) / Photos; bar and viewer:
+  **Renommer** (`renameFaces()`), **Retirer le nom** (`unnameFaces()`: region removed + person keyword), Voir/Ouvrir la photo.
+  Crops: `cropImg()` places the thumbnail (`cropBox()`, 1.5 × face) until `cropNext()` draws a 128 px JPEG from
+  `bigPreviewUrl` for tiles seen (`cropWatch()`, IntersectionObserver), kept in `faceCrops` + IndexedDB `crop` (`cropKey()` =
+  `base|x,y,w,h`; pruned with phone `gone`). Learned descriptors are not changed by corrections.
+- **À identifier** (`openUnknownFaces()` = `openPeople('todo')`; also from panel Personnes, phone ⋮ sheet): unnamed faces
   found by the analysis. Views Visages (tiles; round `.ck` = selection) / Photos (`.uphoto`); Afficher (à identifier,
   avec/sans proposition, ignorés), Regrouper (ressemblance, personne proposée « Peut-être X », dossier, jour, mois,
-  aucun; Photos: all but ressemblance), Trier (récentes, anciennes, nom), Ordre des groupes (`FUI_GSORT`: plus de visages,
-  nom, photo la plus récente; only for ressemblance/personne/dossier, `fuiGsortOn()`; unnamed groups last); prefs
-  `pm.uf.show/group/sort/gsort/by`. Groups
+  aucun; Photos: all but ressemblance), Ordre des groupes only for ressemblance/personne proposée/personne/dossier
+  (`fuiGsortOn()`; unnamed groups last); prefs `pm.uf.show/group/sort/gsort/by`. Groups
   fold by title / `.uffold` (`fui.folded`, key grouping + group, session only), Tout replier/déplier (`foldall`). Group
   header: select all; group with a proposed person: « C'est X » / « Ce n'est pas X » / Ignorer on its checked faces
   (all if none; `.ufgact`, counts; hidden when the group is folded). « Ce n'est pas X » = `rejectFaces()`: `faceScan[i].no` (stored), never proposed
@@ -99,7 +110,7 @@ Yann's standing wishes:
   night (`nightRun()`, see Android). Ignored faces: library `nofaces`, key `name#x,y` (match ±0.02).
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
-- **Views**: large photo (Enter/double-click, arrows, swipe), folder map (M or Carte; select zone, place photos by drag), raw
+- **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Carte; select zone, place photos by drag), raw
   metadata (I; tabs per group, search, `-n`), simple view (V; click a row → edit window with that row's section,
   for that photo only).
 - **Other**: copy/paste metadata (Ctrl+Shift+C/V, chosen fields), shortcuts (? list), CSV export, renaming pattern
@@ -191,7 +202,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
 | Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; `NIGHT` (`?nuit=1`) forces the CPU backend |
-| Faces to identify | `faceTx()`, `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `facesModel()`, `faceGroupsOf()`, `renderFaces()` (list, and the viewer if open), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
+| Personnes window | `faceTx()` (DB v2: `st`, `scan`, `crop`), `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `fuiLoad()`, `openPeople()`, `setFacesMode()`, `namedFaces()`, `renameFaces()`, `unnameFaces()`, crops (`faceCrops`, `loadCrops()`, `cropKey()`, `cropBox()`, `cropImg()`, `cropWatch()`, `cropNext()`), `facesModel()` (`named`), `faceGroupsOf()`, `renderFaces()` (list, and the viewer if open), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `moveTags()`/`relocateTag()`/`relocateTags()`, `pickedTags()`, `askSaveTagRule()` (one rule or an array), `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
 | Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
@@ -254,7 +265,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
