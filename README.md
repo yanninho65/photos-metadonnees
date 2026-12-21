@@ -39,54 +39,59 @@ Yann's standing wishes:
 
 | Need | Brick (in `src/app.js`) |
 |---|---|
-| List of cards drawn while scrolled, groups, Shift ranges | `makeList(host, {fast, bar, label, on})`, `listReset`, `listCard`, `listRow`, `listGroups(L, groups, {folded, fkey, isSel(item), onSelect, card, after, redraw})`, `listFinish`, `listFind`, `cardClick(e, list, it, pos, sel, anchor)` |
-| Group header (fold, count, select) | `groupHead`, `setGroupHeadSel`, `foldAllBtn(keys, folded, redraw)` |
+| List of cards drawn while scrolled, groups, Shift ranges | `makeList(host, {fast, bar, label, on})`, `listReset`, `listCard`, `listRow`, `listGroups(L, groups, {folded, fkey, isSel(item), onSelect, card, redraw})`, `listFinish`, `listFind`, `cardClick(e, list, it, pos, sel, anchor)` |
+| Group header (fold, count, icon-only select) | `groupHead`, `setGroupHeadSel` |
+| Fold / unfold all: always **one** button (something folded → unfold all, else fold all) | `foldBtn(any, run(open), cls)`; groups `foldAllBtn(keys, folded, redraw)`, trees `treeFoldBtn(paths, openSet, redraw)` (`.refresh()`), sheets `foldableSections()`, panel `updateSectionTools()` |
+| Header (one line: title, counts + reading state beside it, buttons `.hbtn` icon-only on phone) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)` (per list) |
-| Floating bar | `floatBar({buttons})`, `FB.search/filter/group/view/all` |
-| Filter / group summary bar | `facetBarKids({text, onOpen, extra, foldAll, onClear})` in a `.facetbar` |
-| Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date + sens, Ordre des groupes), `viewSheetBody` (Vue: extra sections, Grille/Liste, size) |
-| Sort values | `name`, `namez`, `date`, `recent` everywhere (`sortOf`, `sortIsName`, `sortIsDesc`) |
-| Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtns` |
+| The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
+| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue Modifier ↔ Photos); height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = `.ufbar` (selection) + bar |
+| Filter summary bar (only when filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
+| Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places + Sous-dossiers + people, extra sections, Grille/Liste, size, captions) |
+| Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
+| Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
+| Zoom of a picture | `zoomPic(wrap, inner, z)` (pinch, wheel, double tap, drag) |
+| Typing a name on a phone | `typingMode(dialog, selector)` (`.typing` hides what is not needed) |
 | Cards | `.card` > `.thumb` (`img`, `.chk`, badges) + `.cap` (`.nm`, `.dt`); CSS of lists on `.plist` (grid/list layout, sizes) |
 
 ## Features (current)
 
-- **Folder**: open local folder; header switch **Sous-dossiers** (`pm.recursive`) re-reads at once (asks if edits pending).
+- **Folder**: open local folder (header button `#btn-open`); **Sous-dossiers** (Vue sheet, `state.recursive`, `pm.recursive`) re-reads at once (asks if edits pending).
   Metadata cache per file in IndexedDB `photos-meta-cache` (key `root/rel/name`, same size + date → no ExifTool read;
   version `META_CACHE_V` from `READ_TAGS`; embedded thumbnail dropped for JPEG/PNG/WebP; weekly prune > 180 days).
-- **Phone (APK only, default home)**: bar `#phonebar` **Galerie** (all, default sort **Récentes** + group Mois) /
+- **Phone (APK only, default home)**: Vue sheet (`#place-chips`, `goPlace()`): **Galerie** (all, default sort **Récentes** + group Mois) /
   **Albums** (one tile per folder, latest photo as cover) / **Dossiers** (breadcrumb, sub-folders with counts, check
   boxes → **Afficher** the checked folders together, ⋮ → exclude/include in index); last view remembered
-  (`pm.phone.view/album/path/checked`); Back key goes up. Albums: floating bar shows only the search (filters albums by
-  name; opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), breadcrumb stays.
-  Search/filters/groups apply to the current view. ⋮ sheet: state, nightly update switch, excluded folders, Mettre à
-  jour, Tout relire.
-- **Bottom bar**: Ouvrir (computer) / Photos + Modifier (phone), **Personnes** (`openPeople()`), Bibliothèque, **Paramètres** (gear, `#moredlg`: CSV,
-  shortcuts, Copie des originaux, Analyse automatique des visages (`pm.faceAuto`), Ordre des rubriques, theme).
-- **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date ×
+  (`pm.phone.view/album/path/checked`); Back key goes up. Albums: no filters, groups nor selection; the search filters albums by name ( opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), breadcrumb stays.
+  Search/filters/groups apply to the current view. Paramètres ▸ **Téléphone** (`drawPhoneSettings()`): state, nightly update and face analysis, excluded folders, Mettre à jour, Tout relire.
+- **Paramètres** (`openSettings()`, `#moredlg`): Bibliothèque (`#btn-lib`, sync dot; an error also shows on `#btn-more`), theme, Téléphone (app), Ordre des
+  rubriques (Modifier / Simple), Copie des originaux, Analyse automatique des visages (`pm.faceAuto`, computer), CSV, shortcuts.
+- **Edit view on a phone**: `setMobileTab()`; computer: panel always on the right.
+- **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date / Taille ×
   Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by card
   position when ≥ 40 cards (`fsByCards()`, bubble = month or first letter), else by scroll ratio (albums: bubble = album
   name). Back-to-top arrow (`#totop`, hidden while dragging the handle) for any list scrolled down (grid, sheets,
   panel; put inside the open dialog).
-- **Floating bar** over thumbnails (`#fbar`, hidden in large view/no folder): Rechercher (field chips `#fscopes`: Tout or
-  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier, wrapping on lines; `pm.searchIn`), Filtrer (count),
-  Regrouper (+ Trier par + sens), Vue (Affichage Grille / Liste / **Grande photo** + size), Carte, Tout sélectionner/désélectionner. Labels `.lg` / short `.sh`
-  when `#left` is narrow (`@container left`, ≤ 760 px). On phone, above the floating Save group. Search key on a
+- **Bar** (`#fbar`, hidden in large view; `.bare` = nothing open): Photos (`showGrid()`: back, or top of the list), Rechercher (field chips `#fscopes`: Tout or
+  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
+  sélectionner/désélectionner, Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
   touch keyboard blurs any `input[type=search]`.
+- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line.
+- **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
-  (rating, period, keywords/people, camera, around a place 1–100 km), "sans" (missing value chips with counts).
+  (rating, type, period, keywords/people, camera, around a place 1–100 km), "sans" (missing value chips with counts).
   Saved filters (**Mes filtres**, library + backup). An edit refreshes the filtered/grouped grid at once
   (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
-- **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, folder; sticky headers,
-  select/fold a group, Tout replier/déplier in the facet bar; a photo appears in each of its groups. Keyword grouping:
+- **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, type, format, folder; sticky headers,
+  select/fold a group, fold all in the header; a photo appears in each of its groups. Keyword grouping:
   **Mots-clés à regrouper** tree (any level, search, counts; `facet.tagRoots`, `pm.groupTags`, open nodes
   `pm.groupTreeOpen`): only keywords in the chosen branches, labelled from the branch down (branch name kept when
   several), parent dropped when a deeper keyword of the same photo matches, a chosen branch's own keyword counts only
-  if it has no sub-keywords; last group « Sans mot-clé dans … ». In bar summary and saved filters (`tags`).
+  if it has no sub-keywords; last group « Sans mot-clé dans … ». In the button's title and saved filters (`tags`).
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
@@ -101,24 +106,22 @@ Yann's standing wishes:
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
   selection too; for regions written for another orientation). Unnamed regions are not written.
-- **Personnes window** (`openPeople(mode)`, `#facesdlg`, whole screen): built like the photo grid — tabs `.ufmode` **À identifier** /
-  **Identifiées** (`fui.mode`, `pm.uf.mode` = last; prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`), analysis line `.ufrun` (Analyser / Arrêter),
-  `.facetbar` (summary, Tout replier, clear), list `.plist` on `facesList` (`makeList`), floating bar (Rechercher: person, proposal,
-  file, folder; Filtrer `openFacesFilter()`: Afficher à identifier / avec / sans proposition / ignorés, or Personne; Regrouper
-  `openFacesGroups()`: grouping + Trier par + sens + Ordre des groupes `FUI_GSORT`; Vue `openFacesView()`: Visages / Photos + Grille/Liste + size;
-  Tout sélectionner), selection bar `.ufbar` (Nommer / Renommer, accept proposals, Ignorer / Rétablir, Retirer le nom, Voir les photos).
+- **Personnes window** (`openPeople(mode)`, `#facesdlg`, whole screen, not modal: Enregistrer stays usable): same header, filter bar, list and
+  bar as the photo grid. Mode **À identifier** / **Identifiées** chosen in the Vue sheet (`#people-seg`; `fui.mode`, prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`);
+  Analyser / Arrêter button in the header (`.ufrun`); `.plist` on `facesList`; Filtrer `openFacesFilter()` (à identifier / avec / sans proposition / ignorés,
+  or Personne); Regrouper `openFacesGroups()` (`FUI_GSORT`); Vue `openFacesView()` (+ Visages / Photos). Checked faces: `.ufbar` in `.dock` over the bar: name +
+  Nommer / Renommer, then one line Accepter (n) / Ignorer (or Rétablir, Retirer le nom) / Ouvrir. No buttons under group titles.
   Cards: `.card.fcard` (face; `.named` = head crop, `data-ck`) or `.card.fphoto` (photo standing for its faces in the group,
   `photoCards()`); a card's check box / Ctrl / Shift select faces (`fui.sel`, `fui.anchor`), a plain tap opens the viewer.
   Groups `faceGroupsOf()` → `{ key, label, items, suggest, none }` (likeness « Ressemble à X » / « Groupe n », proposed person
-  « Peut-être X », person, folder, day, month; none = one plain list); suggestion groups get a `.ufgact` row (« C'est X » /
-  « Ce n'est pas X » = `rejectFaces()` / Ignorer on checked faces, all if none). Groups fold (`fui.folded`, session only).
+  « Peut-être X », person, folder, day, month; none = one plain list). Groups fold (`fui.folded`, session only).
 - **Identifiées** (`namedFaces()`: named regions of open photos, id `itemId:n<i>`): crops `cropImg()` places the thumbnail
   (`cropBox()`, 1.5 × face) until `cropNext()` draws a 128 px JPEG from `bigPreviewUrl` for cards seen (`cropWatch()`), kept in
   `faceCrops` + IndexedDB `crop` (`cropKey()` = `base|x,y,w,h`; pruned with phone `gone`). `renameFaces()`, `unnameFaces()` (region removed + person
   keyword). Learned descriptors are not changed by corrections.
-- **À identifier** (`openUnknownFaces()` = `openPeople('todo')`; also from panel Personnes, phone ⋮ sheet): unnamed faces found by
+- **À identifier** (`openUnknownFaces()` = `openPeople('todo')`; also from panel Personnes): unnamed faces found by
   the analysis; « Ce n'est pas X »: `faceScan[i].no` (stored), never proposed again.
-- **Face viewer** (`#faceviewdlg`, `fui.v`, card tap): face zoom + photo with the shared face frames (named / to do `.unnamed` /
+- **Face viewer** (`#faceviewdlg`, `fui.v`, card tap): face crop + photo that zooms (`zoomPic`, magnifier = to the face, state `fui.v.z`) with the shared face frames (named / to do `.unnamed` /
   current `.sel`), ‹ › and arrow keys, « C'est X » / « Ce n'est pas X », name, people already on the photo + duplicate warning;
   after naming, the next one.
 - **Face frames**: one round button (`.fbtoggle`) on every picture with faces (panel, large view, viewer) hides / shows them
@@ -130,14 +133,14 @@ Yann's standing wishes:
   night (`nightRun()`, see Android). Ignored faces: library `nofaces`, key `name#x,y` (match ±0.02).
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
-- **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Carte; select zone, place photos by drag), raw
-  metadata (I; tabs per group, search, `-n`), simple view (V; click a row → edit window with that row's section,
+- **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw
+  metadata (I; tabs per group, search, `-n`), **Simple** (V; click a row → edit window with that row's section,
   for that photo only).
-- **Other**: copy/paste metadata (Ctrl+Shift+C/V, chosen fields), shortcuts (? list), CSV export, renaming pattern
+- **Other**: copy (all data) / paste (asks which fields; Ctrl+Shift+C/V), shortcuts (? list), CSV export, renaming pattern
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`, counter no zero-padding), pending-changes list (undo per
   line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, installable PWA,
   share target.
-- **Library** (bottom bar): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
+- **Library** (Paramètres): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
   **Sélectionner** / ⋮ Sélectionner plusieurs → check boxes (`libUi.pick`, parent covers its sub-keywords), bar `.libpick`
   Déplacer under one parent / Supprimer, drag of a checked row moves all; an existing target is merged),
   faces, authors, rename/place templates, filters, saved keyword changes, ignored faces; online backup to a Google Sheet
@@ -233,7 +236,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | CSV/keys | `exportCsv()`, `SHORTCUTS`, `onShortcut()`, `setRating()`, `gridStep()`, `openShortcuts()` | shortcuts only when no dialog/field focused |
 | Shared | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf` (retries stale `getFile`, ≤ 200 MB in memory), `ensureDest`, `chooseDest`, `saveShared`, `inPlaceOf`, `saveInPlace` | dest folder in IndexedDB `photos-meta/kv/dest` |
 | Save | `saveAll()`, `saveShared()`, `endSave()`, `clearEdits()` | backup → write → rename → re-read; phone mode: `hydrate()` first, saved via `saveShared`/`saveInPlace` (no `it.file` kept), then `phoneAfterSave()` |
-| Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `renderPhonebar()`, `phoneGridTop()`, `albumTiles()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `openPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
+| Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `phoneGridTop()`, `albumTiles()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `drawPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
 | Boot | `boot()` (`NIGHT` → `nightRun()` only), `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
 
 ## Data model
@@ -259,7 +262,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 - UI text French; code, comments, README, commits English.
 - Text field suggestions: give the input `list: '<datalist id>'` in `h()` → `attachSuggest()` (no browser datalist: chips `.sugglist` under the row after typing, ≤ `SUGG_MAX`, word starts, accent-free, completes after last « ; », arrows/Enter/Escape; picking fires `input` + `change`).
 - Reuse: `openSheet()`/`sheetHead()`, `searchPlaces()`, `addTiles()`, `withFaceApi()`/`findFaces()`, `pad()`, `plural()`, `structEsc()`.
-- Bottom-bar buttons: change label with `$('span:not(.ic)', btn)`, never `textContent`. Hover styles inside `@media (hover: hover)`.
+- Bar and save buttons: change label with `$('span:not(.ic)', btn)`, never `textContent`. Hover styles inside `@media (hover: hover)`.
 - `#grid` keeps `grid-auto-rows: max-content` (`t_layout.py`).
 - New metadata field: `READ_TAGS` → `parseMeta()` → `FIELDS` → `buildArgs()` (IPTC under `if (iptc)`) → `section…()` in `renderPanel()` → tests (`exiftool.test.mjs` round trip + e2e).
 - E2E: find sections by title (`#panel section:has(h3:text-is("…"))`); set `datetime-local` via `eval_on_selector` (Playwright `fill` rejects seconds).
@@ -269,7 +272,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 - `MediaFiles.kt`: `/fs/read`, `/fs/thumb` (`intercept()`), `entry()`, `openOriginal()`, `hasOriginal()`; used by both WebViews.
 - `NightFaces.kt`: `IndexWorker` after `sync()` (≤ 9 min in all, app not on screen: `MainActivity.visible`) loads
   `index.html?nuit=1&fin=<ms>` in an off-screen WebView with ops `hello`, `shared`, `idx*` and `night` (`{n, why}` →
-  `PhotoIndex.noteFaces()`, status `facesAt`/`facesN` shown in the phone ⋮ sheet).
+  `PhotoIndex.noteFaces()`, status `facesAt`/`facesN` shown in Paramètres ▸ Téléphone).
 - `MainActivity.kt`: WebView on `https://appassets.androidplatform.net/assets/index.html`; permissions `READ_MEDIA_IMAGES/VIDEO`, `ACCESS_MEDIA_LOCATION` (user must allow **all** photos). Folder picker `ACTION_OPEN_DOCUMENT_TREE`. Read `GET /fs/read?u=` via `MediaStore.setRequireOriginal()` (GPS kept); `GET /fs/thumb?u=&v=` = `loadThumbnail` JPEG (immutable cache). Write: temp file → `openOutputStream(uri,"wt")`. Shared/Open-with URIs → `media` via `mediaUriOf()`/`normalizeMedia()`. In place (Android 11+): `createWriteRequest` (`REQ_WRITE`), `writeBegin/End`, `renameMedia` (`_1` on clash), `backupMedia` (`_originaux/`). Ops `askPerm`, `appSettings`, `idx*` (below; `RawJson` result for rows). Back key → `__photoMeta.back()`. Edge to edge insets. MediaStore `ContentObserver` while visible → sync 3 s later; sync on start and after permission.
 - `PhotoIndex.kt` (singleton): SQLite `index.db` — `media(id=MediaStore _ID, uri, rel "DCIM/Camera/", name, mime, size, mtime s, gen, taken ms, w, h, dur, meta JSON, seq, parser)`, `gone(id, seq)`, `excl(rel)`, `kv(seq, version, last, bg)`. `sync()`: one at a time (`again`); new `MediaStore.getVersion` → `clearAll()`; lists Files (images+videos, `indexable()`: page extensions, no hidden/`_originaux`/excluded folder); reads rows whose size/mtime/generation/`MetaReader.VERSION` changed (3 threads, newest first, batches of 100), deletes vanished → `gone`. Every row/gone gets `seq` (under `dbLock`). Events `{event:'idx', running, done, total, …status}`. `rows(after, limit)`, `folders()` (MediaStore counts, excluded too), `reindex(uris)`, `reset()`, `setExcluded()`, `setBackground()` → `IndexWorker` (WorkManager, daily, charging + idle, on by default).
 - `MetaReader.kt` + `Xmp.kt` (pure Kotlin, JVM-tested): headers only (`ChannelSrc` 64 KB pages) → map with ExifTool `-G1 -n -struct` names of `READ_TAGS` (JPEG APP1/APP13 + Samsung trailer, TIFF/DNG, HEIC `iinf/iloc/idat`, PNG `eXIf/iTXt`, WebP, MP4/MOV `mvhd`, `udta` (`XMP_`, `©xyz`, `meta/ilst`), Apple `keys`, XMP `uuid`); XMP namespaces → groups (`GROUPS`, `RENAMED`), structures with capitalized fields, ISO dates → `YYYY:MM:DD hh:mm:ss±hh:mm`. Change it → bump `VERSION` (all files re-read).
