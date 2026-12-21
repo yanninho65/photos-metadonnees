@@ -99,7 +99,11 @@ class PhotoIndex private constructor(ctx: Context) {
         return JSONObject().put("count", count).put("running", running).put("done", done).put("total", total)
             .put("last", kv("last")?.toLongOrNull() ?: 0).put("bg", background()).put("perm", canRead())
             .put("seq", kv("seq")?.toLongOrNull() ?: 0)
+            .put("facesAt", kv("facesAt")?.toLongOrNull() ?: 0).put("facesN", kv("facesN")?.toLongOrNull() ?: 0)
     }
+
+    /** Last night analysis of faces (NightFaces): when, and how many photos. */
+    fun noteFaces(n: Int) { setKv("facesAt", System.currentTimeMillis().toString()); setKv("facesN", n.toString()) }
 
     private fun granted(p: String) = app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
     fun canRead(): Boolean = if (Build.VERSION.SDK_INT >= 33)
@@ -362,10 +366,18 @@ class PhotoIndex private constructor(ctx: Context) {
     }
 }
 
-/** Nightly update of the index (while charging), scheduled by PhotoIndex.scheduleBackground(). */
+/**
+ * Nightly update of the index (while charging), scheduled by PhotoIndex.scheduleBackground(); then, with the time
+ * left (a worker gets 10 minutes), the faces of the photos not analysed yet (NightFaces), unless the app is on screen.
+ */
 class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
+        val t0 = System.currentTimeMillis()
         PhotoIndex.get(applicationContext).sync()
+        val left = 9 * 60_000L - (System.currentTimeMillis() - t0)
+        if (!MainActivity.visible && left > 90_000L && !isStopped) {
+            try { NightFaces.run(applicationContext, left) } catch (e: Exception) { Log.w(PhotoIndex.TAG, "night faces", e) }
+        }
         return Result.success()
     }
 }

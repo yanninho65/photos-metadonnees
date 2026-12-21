@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     private var writeUri: Uri? = null
 
     private val index by lazy { PhotoIndex.get(this) }
+    private val files by lazy { MediaFiles(this) }
     private val onIndex: (JSONObject) -> Unit = { o -> event(o) }
     // Photos added, changed or deleted while the app is open (camera, gallery, another app): the index follows.
     private val mediaObserver by lazy {
@@ -127,9 +128,7 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
-                if (u.host == HOST && u.path == "/fs/read") return serve(u.getQueryParameter("u"))
-                if (u.host == HOST && u.path == "/fs/thumb") return thumb(u.getQueryParameter("u"), u.getQueryParameter("s")?.toIntOrNull() ?: 320)
-                return assets.shouldInterceptRequest(u)
+                return files.intercept(u) ?: assets.shouldInterceptRequest(u)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -150,11 +149,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        visible = true
         contentResolver.registerContentObserver(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true, mediaObserver)
         if (index.canRead()) index.requestSync()
     }
 
     override fun onStop() {
+        visible = false
         contentResolver.unregisterContentObserver(mediaObserver)
         main.removeCallbacks(syncSoon)
         super.onStop()
@@ -198,13 +199,7 @@ class MainActivity : Activity() {
         if (index.canRead()) index.requestSync()
     }
 
-    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-
-    private fun hasOriginal(): Boolean {
-        val media = if (Build.VERSION.SDK_INT >= 33) granted(Manifest.permission.READ_MEDIA_IMAGES)
-        else granted(Manifest.permission.READ_EXTERNAL_STORAGE)
-        return media && granted(Manifest.permission.ACCESS_MEDIA_LOCATION)
-    }
+    private fun hasOriginal() = files.hasOriginal()
 
     // --- Share menu / Open with
 
@@ -349,16 +344,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private val cols = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
-        Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
-
     private fun children(dir: Uri): List<JSONObject> {
         val kids = DocumentsContract.buildChildDocumentsUriUsingTree(dir, DocumentsContract.getDocumentId(dir))
         val out = mutableListOf<JSONObject>()
-        contentResolver.query(kids, cols, null, null, null)?.use { c ->
+        contentResolver.query(kids, MediaFiles.COLS, null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val u = DocumentsContract.buildDocumentUriUsingTree(dir, c.getString(0))
-                out.add(entryJson(u, c.getString(1) ?: "", c.getString(2), if (c.isNull(3)) 0 else c.getLong(3), if (c.isNull(4)) 0 else c.getLong(4)))
+                out.add(files.entryJson(u, c.getString(1) ?: "", c.getString(2), if (c.isNull(3)) 0 else c.getLong(3), if (c.isNull(4)) 0 else c.getLong(4)))
             }
         }
         return out
@@ -369,81 +361,8 @@ class MainActivity : Activity() {
         return all.firstOrNull { it.getString("name") == name } ?: all.firstOrNull { it.getString("name").equals(name, ignoreCase = true) }
     }
 
-    private fun entryJson(u: Uri, name: String, mime: String?, size: Long, mtime: Long) = JSONObject()
-        .put("uri", u.toString()).put("name", name).put("dir", mime == Document.MIME_TYPE_DIR)
-        .put("mime", if (mime == null || mime == Document.MIME_TYPE_DIR || mime == "application/octet-stream") "" else mime)
-        .put("size", size).put("mtime", mtime)
-
     /** Name, type, size and date of a document or of a shared file (MediaStore or another app's provider). */
-    private fun entry(u: Uri): JSONObject {
-        if (DocumentsContract.isDocumentUri(this, u)) {
-            contentResolver.query(u, cols, null, null, null)?.use { c ->
-                if (c.moveToFirst()) return entryJson(u, c.getString(1) ?: "", c.getString(2),
-                    if (c.isNull(3)) 0 else c.getLong(3), if (c.isNull(4)) 0 else c.getLong(4))
-            }
-            throw FileNotFoundException(u.toString())
-        }
-        var name = u.lastPathSegment ?: "photo"
-        var size = 0L
-        var mtime = 0L
-        contentResolver.query(u, null, null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && !c.isNull(it) }?.let { name = c.getString(it) }
-                c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
-                c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED).takeIf { it >= 0 && !c.isNull(it) }?.let { mtime = c.getLong(it) * 1000 }
-            }
-        }
-        return entryJson(u, name, contentResolver.getType(u), size, mtime)
-    }
-
-    // --- Reading: the original file, with its GPS position
-
-    private fun openOriginal(u: Uri): InputStream {
-        if (hasOriginal()) {
-            val media = try {
-                when {
-                    u.authority == MediaStore.AUTHORITY -> u
-                    DocumentsContract.isDocumentUri(this, u) -> MediaStore.getMediaUri(this, u)
-                    else -> null
-                }
-            } catch (e: Exception) { Log.w(TAG, "media uri", e); null }
-            if (media != null) {
-                try { contentResolver.openInputStream(MediaStore.setRequireOriginal(media))?.let { return it } }
-                catch (e: Exception) { Log.w(TAG, "original", e) }
-            }
-        }
-        return contentResolver.openInputStream(u) ?: throw FileNotFoundException(u.toString())
-    }
-
-    private fun serve(param: String?): WebResourceResponse {
-        if (param == null) return error(400, "Paramètre manquant")
-        return try {
-            val u = Uri.parse(param)
-            val e = try { entry(u) } catch (x: Exception) { null }
-            val headers = mutableMapOf("Cache-Control" to "no-store")
-            if (e != null && e.optLong("mtime") > 0) headers["x-modified"] = e.optLong("mtime").toString()
-            val mime = e?.optString("mime")?.takeIf { it.isNotEmpty() } ?: "application/octet-stream"
-            WebResourceResponse(mime, null, 200, "OK", headers, openOriginal(u))
-        } catch (x: FileNotFoundException) { error(404, x.message ?: "Introuvable") }
-        catch (x: Exception) { Log.w(TAG, "read", x); error(500, x.toString()) }
-    }
-
-    /** Android's own thumbnail of a photo or video (cached by the system), as JPEG; the URL carries the file's date. */
-    private fun thumb(param: String?, size: Int): WebResourceResponse {
-        if (param == null) return error(400, "Paramètre manquant")
-        return try {
-            val bmp = contentResolver.loadThumbnail(Uri.parse(param), Size(size, size), null)
-            val bo = ByteArrayOutputStream(32768)
-            bmp.compress(Bitmap.CompressFormat.JPEG, 82, bo)
-            bmp.recycle()
-            WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "max-age=31536000, immutable"),
-                ByteArrayInputStream(bo.toByteArray()))
-        } catch (x: FileNotFoundException) { error(404, x.message ?: "Introuvable") }
-        catch (x: Exception) { Log.w(TAG, "thumb", x); error(500, x.toString()) }
-    }
-
-    private fun error(code: Int, msg: String) = WebResourceResponse("text/plain", "utf-8", code,
-        if (code == 404) "Not Found" else "Error", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(msg.toByteArray()))
+    private fun entry(u: Uri) = files.entry(u)
 
     // --- Writing: chunks into a temporary file, then copied over the document
 
@@ -599,7 +518,7 @@ class MainActivity : Activity() {
         }
         val dst = contentResolver.insert(coll, cv) ?: throw FsError("Copie de ${info.name} impossible", "NotAllowedError")
         try {
-            openOriginal(u).use { inp ->
+            files.openOriginal(u).use { inp ->
                 (contentResolver.openOutputStream(dst, "w") ?: throw FsError("Copie de ${info.name} impossible", "NotAllowedError"))
                     .use { inp.copyTo(it, 1 shl 20) }
             }
@@ -612,6 +531,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        /** On screen: the night analysis of faces leaves the photos to the open page. */
+        @Volatile var visible = false
         const val TAG = "PhotosMeta"
         const val HOST = "appassets.androidplatform.net"
         const val ORIGIN = "https://$HOST"

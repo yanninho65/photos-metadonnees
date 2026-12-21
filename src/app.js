@@ -2,7 +2,7 @@
    Runs entirely in the browser; files are read and saved in place through the
    File System Access API. */
 'use strict';
-import { libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
+import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 
@@ -48,7 +48,7 @@ function b64ToBytes(b64) {
 
 function startEngines() {
   if (etReady) return etReady;
-  heif = new WorkerClient(makeWorker('worker-heif'));
+  if (!heif) heif = new WorkerClient(makeWorker('worker-heif'));
   return startEt();
 }
 function startEt() {
@@ -1049,6 +1049,7 @@ async function readAllMeta(items, { propose = true } = {}) {
       const miss = [];
       items.forEach((it, i) => {
         const c = hits[i], st = stats.get(it.id);
+        if (st) it.stat = st;
         if (c && st && c.v === META_CACHE_V && c.size === st.size && c.mtime === st.mtime && c.meta) takeMeta(it, c.meta);
         else miss.push(it);
       });
@@ -1088,6 +1089,7 @@ async function readAllMeta(items, { propose = true } = {}) {
   if (state.sort !== 'name' || facetActive()) renderGrid();
   renderPanel();
   if (propose) proposeTagRules(all);
+  if (useCache) faceAutoSoon();
 }
 
 // explicit = typed or chosen by the user (brings back a keyword deleted from the library);
@@ -2508,7 +2510,10 @@ function bigPreviewUrl(it) {
     it.bigUrl = (async () => {
       const file = await fileOf(it);
       if (BROWSER_IMG.includes(it.ext) || isVideo(it)) return URL.createObjectURL(file);
-      if (HEIF_EXTS.includes(it.ext)) return URL.createObjectURL(await heif.call({ file, maxSize: 1600 }));
+      if (HEIF_EXTS.includes(it.ext)) {
+        if (!heif) heif = new WorkerClient(makeWorker('worker-heif'));
+        return URL.createObjectURL(await heif.call({ file, maxSize: 1600 }));
+      }
       throw new Error('Aperçu indisponible');
     })();
     it.bigUrl.catch(() => { it.bigUrl = null; });
@@ -3872,7 +3877,7 @@ function sectionPeople(it) {
     h('div', { class: 'row wrap' }, drawBtn,
       h('button', { class: 'ghost', onclick: () => detectFacesFor([it]) }, 'Détecter les visages'),
       h('button', { class: 'ghost', onclick: learnFromFolder, title: 'Apprendre les visages déjà nommés (par exemple dans digiKam) pour proposer des noms' }, 'Apprendre du dossier'),
-      h('button', { class: 'ghost', onclick: openUnknownFaces, title: 'Tous les visages sans nom du dossier, regroupés par ressemblance, à nommer par groupe' }, 'Visages inconnus du dossier')),
+      h('button', { class: 'ghost', onclick: openUnknownFaces }, 'Visages à identifier')),
     peopleSettings());
 }
 
@@ -3888,7 +3893,7 @@ function sectionPeopleMulti(items) {
     h('div', { class: 'row wrap' },
       h('button', { class: 'ghost', onclick: () => detectFacesFor(items) }, `Détecter les visages (${items.length} photos)`),
       h('button', { class: 'ghost', onclick: learnFromFolder }, 'Apprendre du dossier'),
-      h('button', { class: 'ghost', onclick: openUnknownFaces }, 'Visages inconnus du dossier')),
+      h('button', { class: 'ghost', onclick: openUnknownFaces }, 'Visages à identifier')),
     peopleSettings());
 }
 
@@ -3967,7 +3972,8 @@ function ensureFaceApi() {
       // WebGL (GPU) when the browser offers it, otherwise plain JavaScript. Asking TensorFlow.js
       // for WebGL where it is missing makes it fall back to its WASM backend, whose files are not
       // bundled here, so WebGL support is checked first.
-      const forced = lsGet('pm.tfBackend', '');
+      // Night analysis (app in the background, WebView off screen): plain JavaScript, which needs no screen.
+      const forced = NIGHT ? 'cpu' : lsGet('pm.tfBackend', '');
       let backend = forced || (hasWebGL() ? 'webgl' : 'cpu');
       if (!(await fa.tf.setBackend(backend).catch(() => false))) await fa.tf.setBackend(backend = 'cpu');
       await fa.tf.ready();
@@ -3994,10 +4000,13 @@ async function photoCanvas(it, max = Number(lsGet('pm.faceMax', '')) || 1280) {
   return c;
 }
 
-let faceBusy = false;
+let faceBusy = false, faceWant = 0;
 // Runs fn(faceapi) once the detection models are loaded, one analysis at a time (false: one is already running).
+// The analysis of photos in the background (faceScanRun) gives way after the photo in progress.
 async function withFaceApi(fn) {
-  if (faceBusy) { toast('Une analyse est déjà en cours.'); return false; }
+  if (faceBusy && !faceRun.on) { toast('Une analyse est déjà en cours.'); return false; }
+  faceWant++;
+  try { while (faceBusy) await sleep(100); } finally { faceWant--; }
   faceBusy = true;
   try {
     setStatus('Chargement de la détection de visages…');
@@ -4147,6 +4156,7 @@ async function saveAll() {
     if (lost.length && !confirm(`${lost.length} photo(s) arrivent sans position : Android la retire des fichiers transmis au navigateur. `
       + 'Si l\'original avait une position, elle sera perdue en l\'enregistrant ici.\n\nEnregistrer quand même ?')) return;
   }
+  faceKeepScans(items);
   if (state.phone) {
     // Index photos are read in full (ExifTool) before being written
     state.saving = true; updateSaveButton();
@@ -4342,7 +4352,7 @@ function isMobile() { return mobileMq.matches; }
 // Android app back button: closes what is open (dialog, large view, edit tab); false when there is nothing to close.
 function appBack() {
   const dlg = [...document.querySelectorAll('dialog[open]')].pop();
-  if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
+  if (dlg) { if (dlg === libDialog) closeLibrary(); else if (dlg === facesDlg && fui.v) closeFaceViewer(); else dlg.close(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
   return phoneBack();
@@ -4579,76 +4589,263 @@ function pasteMeta(items) {
 }
 
 // ---------------------------------------------------------------------------
-// Unknown faces: every face of the folder without a name, grouped by likeness, named a group at a time
+// Faces to identify: every face found by the analysis that has no name yet, with or without a proposal (closest
+// learned person), shown by likeness, proposal, folder, day or month; named, accepted or ignored a selection at once.
 // ---------------------------------------------------------------------------
-// it.faceScan: [{ x, y, w, h, desc, thumb }] faces found by "Analyser" that overlap no named face (stored rectangles,
-// thumb = small JPEG data URL of the face); it.faceScanned once analysed. Nothing is written until a group is named.
-const faceIgnored = new Set(); // `${id}:${index}` dismissed in this session
-async function scanFacesFor(items, onProgress) {
-  items = items.filter(it => !isVideo(it) && it.meta);
-  if (!items.length) return 0;
-  let found = 0, done = 0;
-  await withFaceApi(async (fa) => {
-    for (const it of items) {
-      done++; setStatus(`Analyse des visages ${done} / ${items.length}…`); if (onProgress) onProgress(done, items.length);
-      try {
-        const { cv, hits } = await findFaces(fa, it);
-        const named = (cur(it, 'faces') || []).filter(f => f.name);
-        const scan = [];
-        for (const { box: b, rect, desc } of hits) {
-          const nf = named.find(f => iou(f, rect) > 0.3);
-          if (nf) { learnFace(nf.name, desc); continue; }
-          // Thumbnail of the face with a margin
-          const mx = b.width * 0.25, my = b.height * 0.25;
-          const sx = Math.max(0, b.x - mx), sy = Math.max(0, b.y - my);
-          const sw = Math.min(cv.width - sx, b.width + 2 * mx), sh = Math.min(cv.height - sy, b.height + 2 * my);
-          const t = document.createElement('canvas'); t.width = 96; t.height = 96;
-          const s = Math.max(sw, sh);
-          t.getContext('2d').drawImage(cv, sx + (sw - s) / 2, sy + (sh - s) / 2, s, s, 0, 0, 96, 96);
-          scan.push({ ...rect, desc, thumb: t.toDataURL('image/jpeg', 0.8) });
-          found++;
-        }
-        it.faceScan = scan; it.faceScanned = true;
-      } catch (e) { console.warn('scan', it.name, e); }
-    }
-  });
-  return found;
+// it.faceScan: [{ x, y, w, h, desc, thumb }] faces found by the analysis that overlapped no named face (stored
+// rectangles, thumb = small JPEG data URL of the face); it.faceScanned once analysed, it.faceStamp = file stamp then.
+// Kept on this device (IndexedDB 'photos-meta-faces': 'st' base → stamp, 'scan' base → { f, t }); '*' = saved here
+// since (the next stamp seen is taken). Ignored faces: library 'nofaces' (online backup), key `name#x,y`.
+// Nothing is written to a photo until a face is named (pending edit, written at save).
+const NIGHT = /[?&]nuit=1(&|$)/.test(location.search);
+const faceAutoOn = () => lsGet('pm.faceAuto', navigator.webdriver ? '0' : '1') === '1';
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const idbReq = (q) => new Promise((res, rej) => { q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+let faceDbP = null, faceStP = null;
+function faceTx(stores, mode) {
+  if (!faceDbP) {
+    faceDbP = new Promise((res, rej) => {
+      const rq = indexedDB.open('photos-meta-faces', 1);
+      rq.onupgradeneeded = () => { rq.result.createObjectStore('st'); rq.result.createObjectStore('scan'); };
+      rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+    });
+    faceDbP.catch(() => { faceDbP = null; });
+  }
+  return faceDbP.then(db => db.transaction(stores, mode));
 }
-// Groups of unknown faces: [{ faces: [{ it, i, rect, desc, thumb }], centroid, suggest }], largest first.
-function unknownFaceGroups() {
-  const faces = [];
-  for (const it of state.items) {
-    if (!it.faceScan) continue;
+// Base key of a photo in the store (phone: MediaStore id; folder: same path as the metadata cache; shared photo: none).
+const faceBase = (it) => it.mid != null ? 'm:' + it.mid : (state.root && !state.shared ? cacheKeyOf(it) : null);
+function faceStampOf(it) {
+  const e = it.fileHandle && it.fileHandle._e;
+  if (it.mid != null && e) return `${e.size}:${e.mtime}`;
+  return it.stat ? `${it.stat.size}:${it.stat.mtime}` : null;
+}
+function faceStamps() {
+  if (!faceStP) faceStP = (async () => {
+    try {
+      const s = (await faceTx('st', 'readonly')).objectStore('st');
+      const [k, v] = await Promise.all([idbReq(s.getAllKeys()), idbReq(s.getAll())]);
+      return new Map(k.map((x, i) => [x, v[i]]));
+    } catch { return new Map(); }
+  })();
+  return faceStP;
+}
+async function facePutStamp(list) { // [[base, stamp]]
+  if (!list.length) return;
+  const st = await faceStamps(); for (const [b, s] of list) st.set(b, s);
+  try { const s = (await faceTx('st', 'readwrite')).objectStore('st'); for (const [b, v] of list) s.put(v, b); } catch { /* cache only */ }
+}
+async function faceStore(it) {
+  const b = faceBase(it); if (!b) return;
+  const stamp = it.faceStamp || '*';
+  (await faceStamps()).set(b, stamp);
+  try {
+    const tx = await faceTx(['st', 'scan'], 'readwrite');
+    tx.objectStore('st').put(stamp, b);
+    tx.objectStore('scan').put({ t: Date.now(), f: it.faceScan.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, desc: Float32Array.from(f.desc), thumb: f.thumb })) }, b);
+  } catch { /* cache only */ }
+}
+const canScan = (it) => !isVideo(it) && !!it.meta;
+// Analysed, and the file has not changed since (except by a save here).
+function faceUpToDate(it, st) {
+  const now = faceStampOf(it);
+  if (it.faceScanned && (it.faceStamp == null || it.faceStamp === '*' || it.faceStamp === now)) return true;
+  const b = faceBase(it), s = b && st ? st.get(b) : null;
+  return !!s && (s === now || s === '*');
+}
+// Photos saved here keep their analysis (their file changes, not the faces found).
+function faceKeepScans(items) {
+  const list = [];
+  for (const it of items) {
+    if (!it.faceScanned) continue;
+    it.faceStamp = '*'; const b = faceBase(it); if (b) list.push([b, '*']);
+  }
+  facePutStamp(list);
+}
+// Analysis results of the open photos, read from this device's store.
+async function faceLoad() {
+  const st = await faceStamps();
+  const want = state.items.filter(it => canScan(it) && !it.faceScanned && faceUpToDate(it, st));
+  const restamp = [];
+  if (want.length) {
+    try {
+      const s = (await faceTx('scan', 'readonly')).objectStore('scan');
+      await Promise.all(want.map(async (it) => {
+        const v = await idbReq(s.get(faceBase(it))).catch(() => null);
+        if (!v || it.faceScanned) return;
+        it.faceScan = v.f || []; it.faceScanned = true;
+        const now = faceStampOf(it); it.faceStamp = now;
+        if (now && st.get(faceBase(it)) === '*') restamp.push([faceBase(it), now]);
+      }));
+    } catch (e) { console.warn('faces store', e); }
+  }
+  for (const it of state.items) if (it.faceStamp === '*' && it.faceScanned) { const now = faceStampOf(it); if (now) { it.faceStamp = now; const b = faceBase(it); if (b) restamp.push([b, now]); } }
+  facePutStamp(restamp);
+  // Phone: entries of photos no longer on the phone
+  if (state.phone && !phone.pulling && phone.byMid.size) {
+    const gone = [...st.keys()].filter(k => k.startsWith('m:') && !phone.byMid.has(Number(k.slice(2))));
+    if (gone.length) {
+      for (const k of gone) st.delete(k);
+      try { const tx = await faceTx(['st', 'scan'], 'readwrite'); for (const k of gone) { tx.objectStore('st').delete(k); tx.objectStore('scan').delete(k); } } catch { /* cache only */ }
+    }
+  }
+}
+// Photos still to analyse, newest first.
+async function facePending() {
+  const st = await faceStamps();
+  return state.items.filter(it => canScan(it) && !faceUpToDate(it, st)).sort((a, b) => PLAIN_ORDER.compare(dateKey(b), dateKey(a)));
+}
+
+// One photo: its faces, those of named regions taught to the library, the others kept with a thumbnail.
+async function scanOne(fa, it) {
+  const kept = !!it.bigUrl;
+  try {
+    const { cv, hits } = await findFaces(fa, it);
     const named = (cur(it, 'faces') || []).filter(f => f.name);
+    const scan = [];
+    for (const { box: b, rect, desc } of hits) {
+      const nf = named.find(f => iou(f, rect) > 0.3);
+      if (nf) { learnFace(nf.name, desc); continue; }
+      const mx = b.width * 0.25, my = b.height * 0.25;
+      const sx = Math.max(0, b.x - mx), sy = Math.max(0, b.y - my);
+      const sw = Math.min(cv.width - sx, b.width + 2 * mx), sh = Math.min(cv.height - sy, b.height + 2 * my);
+      const t = document.createElement('canvas'); t.width = 80; t.height = 80;
+      const s = Math.max(sw, sh);
+      t.getContext('2d').drawImage(cv, sx + (sw - s) / 2, sy + (sh - s) / 2, s, s, 0, 0, 80, 80);
+      scan.push({ ...rect, desc, thumb: t.toDataURL('image/jpeg', 0.78) });
+    }
+    it.faceScan = scan; it.faceScanned = true; it.faceStamp = faceStampOf(it);
+    await faceStore(it);
+    return scan.length;
+  } finally {
+    // The full picture is kept only for the photo being looked at (thousands may be analysed in a row)
+    if (!kept && it.bigUrl && !state.selected.has(it.id)) { const u = it.bigUrl; it.bigUrl = null; it.bigSrc = null; u.then(x => URL.revokeObjectURL(x)).catch(() => {}); }
+  }
+}
+// Analysis of photos one at a time (manual detection waits only for the photo in progress); stopped by
+// faceRun.stop, another folder, or the time limit (night).
+const faceRun = { on: false, stop: false, done: 0, total: 0, found: 0, bg: false };
+async function faceScanRun(items, { bg = false, until = 0 } = {}) {
+  if (faceRun.on || !items.length) return 0;
+  const gen = loadGen;
+  Object.assign(faceRun, { on: true, stop: false, done: 0, total: items.length, found: 0, bg });
+  facesProgress();
+  try {
+    const fa = await ensureFaceApi();
+    for (const it of items) {
+      if (faceRun.stop || gen !== loadGen || (until && Date.now() > until)) break;
+      while (faceBusy || faceWant) await sleep(150);
+      if (faceRun.stop || gen !== loadGen) break;
+      faceBusy = true;
+      try { faceRun.found += await scanOne(fa, it); } catch (e) { console.warn('scan', it.name, e); }
+      finally { faceBusy = false; }
+      faceRun.done++;
+      if (!NIGHT) setStatus(`${state.phone ? phoneCount() : countText()} · visages ${faceRun.done} / ${faceRun.total}`);
+      facesProgress();
+      await sleep(0);
+    }
+  } catch (e) {
+    if (!NIGHT) toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
+    else console.warn('night faces', e);
+  } finally {
+    faceRun.on = false;
+    if (!NIGHT) setStatus(state.phone ? phoneCount() : countText());
+    if (facesDlg) renderFaces(); else if (faceRun.found && !bg && !NIGHT) toast(`${plural(faceRun.found, 'visage')} à identifier.`, 'ok');
+  }
+  return faceRun.done;
+}
+// Computer: the new photos of a folder are analysed once it is read (Visages à identifier ▸ switch).
+let faceAutoTimer = null;
+function faceAutoSoon() {
+  clearTimeout(faceAutoTimer);
+  faceAutoTimer = setTimeout(async () => {
+    if (NIGHT || !faceAutoOn() || state.phone || state.shared || state.loading || faceRun.on) return;
+    const todo = await facePending();
+    if (todo.length) faceScanRun(todo, { bg: true });
+  }, 2000);
+}
+
+// Ignored faces (library 'nofaces'): per file name, the positions of the faces.
+const faceIgnKey = (it, f) => `${it.name}#${f.x.toFixed(3)},${f.y.toFixed(3)}`;
+function ignoredIndex() {
+  const m = new Map();
+  for (const k of libKeys(lib(), 'nofaces')) {
+    const i = k.lastIndexOf('#'); if (i < 0) continue;
+    const [x, y] = k.slice(i + 1).split(',').map(Number);
+    const n = k.slice(0, i); if (!m.has(n)) m.set(n, []); m.get(n).push([x, y, k]);
+  }
+  return m;
+}
+const ignoredOf = (ign, it, f) => ((ign.get(it.name) || []).find(([x, y]) => Math.abs(x - f.x) < 0.02 && Math.abs(y - f.y) < 0.02) || [])[2] || '';
+
+// Closest learned person of each face (cached until the learned faces change).
+const faceLibSig = () => Object.values(lib().faces).reduce((a, e) => a + e.t, 0);
+function faceMatcher() {
+  const refs = []; for (const [name, list] of Object.entries(faceLib())) for (const d of list) refs.push([name, d]);
+  return (desc) => {
+    let best = '', lim = 0.55 * 0.55;
+    for (const [name, d] of refs) {
+      let s = 0; for (let j = 0; j < d.length && s < lim; j++) { const x = d[j] - desc[j]; s += x * x; }
+      if (s < lim) { lim = s; best = name; }
+    }
+    return best;
+  };
+}
+// Unnamed faces of the open photos: { id, it, i, rect, desc, thumb, ign (key), sugg, dk (photo date) }.
+function unknownFaces() {
+  const ign = ignoredIndex(), sig = faceLibSig();
+  let match = null;
+  const out = [];
+  for (const it of state.items) {
+    if (!it.faceScan || !it.faceScan.length || isVideo(it)) continue;
+    const named = (cur(it, 'faces') || []).filter(f => f.name);
+    const dk = dateKey(it);
     it.faceScan.forEach((f, i) => {
-      if (faceIgnored.has(`${it.id}:${i}`) || named.some(n => iou(n, f) > 0.3)) return;
-      faces.push({ it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, desc: f.desc, thumb: f.thumb });
+      if (named.some(n => iou(n, f) > 0.3)) return;
+      if (f.sgv !== sig) { match = match || faceMatcher(); f.sg = match(f.desc); f.sgv = sig; }
+      out.push({ id: `${it.id}:${i}`, it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, desc: f.desc, thumb: f.thumb, ign: ignoredOf(ign, it, f), sugg: f.sg, dk });
     });
   }
-  const mean = (list) => { const c = new Array(list[0].desc.length).fill(0); for (const f of list) f.desc.forEach((v, j) => { c[j] += v / list.length; }); return c; };
+  return out;
+}
+// Groups of faces that look alike: [{ faces, centroid }], largest first (one pass to centroids, then each face to
+// its nearest centroid, since the first pass depends on the order).
+function likenessGroups(faces) {
+  const lim = 0.5 * 0.5;
+  const d2 = (a, b, l) => { let s = 0; for (let j = 0; j < a.length && s < l; j++) { const x = a[j] - b[j]; s += x * x; } return s; };
   let groups = [];
   for (const f of faces) {
-    let best = null;
-    for (const g of groups) { const x = descDist(g.centroid, f.desc); if (x < 0.5 && (!best || x < best.d)) best = { g, d: x }; }
-    if (best) { best.g.faces.push(f); best.g.centroid = mean(best.g.faces); } else groups.push({ faces: [f], centroid: f.desc });
+    let best = null, bl = lim;
+    for (const g of groups) { const x = d2(g.c, f.desc, bl); if (x < bl) { bl = x; best = g; } }
+    if (best) { best.faces.push(f); const n = best.faces.length; for (let j = 0; j < best.s.length; j++) { best.s[j] += f.desc[j]; best.c[j] = best.s[j] / n; } }
+    else groups.push({ faces: [f], s: Float64Array.from(f.desc), c: Float64Array.from(f.desc) });
   }
-  // Second pass: each face goes to its nearest centroid (the first pass depends on the order).
   if (groups.length > 1) {
-    const cents = groups.map(g => g.centroid);
-    const next = cents.map(c => ({ faces: [], centroid: c }));
+    const cents = groups.map(g => g.c);
+    const next = cents.map(() => []);
     for (const f of faces) {
       let bi = 0, bd = Infinity;
-      cents.forEach((c, j) => { const x = descDist(c, f.desc); if (x < bd) { bd = x; bi = j; } });
-      next[bi].faces.push(f);
+      cents.forEach((c, j) => { const x = d2(c, f.desc, bd); if (x < bd) { bd = x; bi = j; } });
+      next[bi].push(f);
     }
-    groups = next.filter(g => g.faces.length).map(g => ({ faces: g.faces, centroid: mean(g.faces) }));
+    groups = next.filter(l => l.length).map(l => {
+      const c = new Float64Array(l[0].desc.length); for (const f of l) for (let j = 0; j < c.length; j++) c[j] += f.desc[j] / l.length;
+      return { faces: l, c };
+    });
   }
-  for (const g of groups) { const m = bestMatch(g.centroid); g.suggest = m ? m.name : ''; }
-  return groups.sort((a, b) => b.faces.length - a.faces.length);
+  return groups.map(g => ({ faces: g.faces, centroid: Array.from(g.c) })).sort((a, b) => b.faces.length - a.faces.length);
 }
-function nameFaceGroup(faces, name) {
+// Kept for the tests: groups of the unknown faces not ignored, with the proposal of each group.
+function unknownFaceGroups() {
+  const groups = likenessGroups(unknownFaces().filter(f => !f.ign));
+  const match = faceMatcher();
+  for (const g of groups) g.suggest = match(g.centroid);
+  return groups;
+}
+// Names faces (several photos at once): the region gets the name (or is added), the person keyword follows.
+function nameFaces(faces, name, { learn = true } = {}) {
   name = String(name || '').trim().replace(/\//g, '-');
-  if (!name || !faces.length) return;
+  if (!name || !faces.length) return 0;
   const byItem = new Map();
   for (const f of faces) { if (!byItem.has(f.it)) byItem.set(f.it, []); byItem.get(f.it).push(f); }
   for (const [it, list] of byItem) {
@@ -4659,63 +4856,346 @@ function nameFaceGroup(faces, name) {
     }
     setFaces(it, cf);
   }
-  for (const f of faces.slice(0, 12)) learnFace(name, f.desc);
+  if (learn) for (const f of faces.slice(0, 12)) learnFace(name, f.desc);
   afterEdit([...byItem.keys()]);
-  toast(`${faces.length} visage${faces.length > 1 ? 's' : ''} nommé${faces.length > 1 ? 's' : ''} « ${name} » sur ${plural(byItem.size, 'photo')}.`, 'ok');
+  return byItem.size;
 }
+function nameFaceGroup(faces, name) {
+  const n = nameFaces(faces, name);
+  if (n) toast(`${plural(faces.length, 'visage')} « ${String(name).trim()} » sur ${plural(n, 'photo')}.`, 'ok');
+}
+function ignoreFaces(faces, on) {
+  const c = lib().nofaces; let n = 0;
+  for (const f of faces) {
+    if (on && !f.ign) { c[faceIgnKey(f.it, f.rect)] = { t: libNow() }; n++; }
+    if (!on && f.ign && c[f.ign] && !c[f.ign].del) { c[f.ign] = { t: libNow(), del: 1 }; n++; }
+  }
+  if (n) libChanged();
+  return n;
+}
+
+// --- The window: the faces (or the photos that have some) by group, and a viewer to go through them one by one
 let facesDlg = null;
-function openUnknownFaces() {
-  if (!state.items.length) return toast('Ouvrez d\'abord un dossier.');
+const fui = { show: 'todo', group: 'like', sort: 'new', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null };
+const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
+const FUI_GROUP = { like: 'Ressemblance', sugg: 'Proposition', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
+const FUI_SORT = { new: 'Plus récentes', old: 'Plus anciennes', name: 'Nom de fichier' };
+const DAY_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+async function openUnknownFaces() {
+  if (!state.items.length) return toast(state.phone ? 'Aucune photo dans l\'index.' : 'Ouvrez d\'abord un dossier.');
   if (facesDlg && facesDlg.open) return;
-  const d = facesDlg = openSheet({ cls: 'wide', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; } });
-  renderUnknownFaces();
+  for (const [k, def, all] of [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['by', 'face', { face: 1, photo: 1 }]]) {
+    const v = lsGet('pm.uf.' + k, def); fui[k] = all[v] ? v : def;
+  }
+  fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.v = null;
+  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; if (fui.v) dropViewerBig(); fui.v = null; } });
+  // Escape (or the phone's Back key) in the viewer goes back to the list
+  d.addEventListener('cancel', (e) => { if (fui.v) { e.preventDefault(); closeFaceViewer(); } });
+  d.addEventListener('keydown', (e) => {
+    if (!fui.v || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepFaceViewer(e.key === 'ArrowLeft' ? -1 : 1); }
+  });
+  d.append(sheetHead('Visages à identifier', 'Lecture…'));
   d.showModal();
+  await faceLoad();
+  if (facesDlg === d) renderFaces();
 }
-function renderUnknownFaces() {
-  const d = facesDlg; if (!d) return;
-  const y = d.scrollTop;
-  const photos = state.items.filter(it => !isVideo(it) && it.meta);
-  const todo = photos.filter(it => !it.faceScanned);
-  const groups = unknownFaceGroups();
-  const total = groups.reduce((n, g) => n + g.faces.length, 0);
-  const dl = h('datalist', { id: 'dl-ufaces' }, knownPeople().map(n => h('option', { value: n })));
-  const scanBtn = h('button', { class: todo.length === photos.length ? '' : 'ghost', onclick: async () => {
-    scanBtn.disabled = true;
-    await scanFacesFor(todo, (i, n) => { $('span:not(.ic)', scanBtn).textContent = `Analyse ${i} / ${n}…`; });
-    renderUnknownFaces();
-  } }, icon('face'), h('span', {}, todo.length === photos.length ? `Analyser les ${todo.length} photos du dossier` : `Analyser les ${todo.length} photos restantes`));
-  const card = (g, gi) => {
-    const out = new Set();
-    const name = h('input', { type: 'text', list: 'dl-ufaces', value: '', placeholder: g.suggest ? `${g.suggest} ?` : 'Nom', class: 'grow' });
-    const btn = h('button', {}, '');
-    const count = () => { const n = g.faces.length - out.size; btn.textContent = `Nommer (${n})`; btn.disabled = !n; };
-    const go = () => { const v = name.value.trim() || g.suggest; if (!v) { name.focus(); return toast('Indiquez un nom.'); } nameFaceGroup(g.faces.filter((_, j) => !out.has(j)), v); renderUnknownFaces(); };
-    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-    btn.onclick = go; count();
-    const shown = g.faces.slice(0, 24);
-    return h('div', { class: 'card2 ufgroup', 'data-g': gi },
-      h('div', { class: 'ufaces' }, ...shown.map((f, j) => {
-        const im = h('button', { class: 'uface', title: `${f.it.name} — toucher pour exclure ce visage du groupe` }, h('img', { src: f.thumb, alt: '' }));
-        im.onclick = () => { out.has(j) ? out.delete(j) : out.add(j); im.classList.toggle('out', out.has(j)); count(); };
-        return im;
-      }), g.faces.length > shown.length ? h('span', { class: 'small muted' }, `+ ${g.faces.length - shown.length}`) : null),
-      h('div', { class: 'row wrap' }, h('span', { class: 'small muted' }, `${plural(g.faces.length, 'visage')} · ${plural(new Set(g.faces.map(f => f.it)).size, 'photo')}`),
-        g.suggest ? h('span', { class: 'small' }, `Ressemble à ${g.suggest}`) : null),
-      h('div', { class: 'row' }, name, btn),
-      h('div', { class: 'row' },
-        h('button', { class: 'text', onclick: () => { d.close(); showPhotos([...new Set(g.faces.map(f => f.it))], 'Visages inconnus'); } }, icon('eye'), 'Voir les photos'),
-        h('button', { class: 'text', onclick: () => { for (const f of g.faces) faceIgnored.add(`${f.it.id}:${f.i}`); renderUnknownFaces(); } }, icon('close'), 'Ignorer ce groupe')));
+function facesProgress() {
+  const el = facesDlg && $('.ufrun', facesDlg); if (!el) return;
+  $('.t', el).textContent = faceRun.on ? `Analyse ${faceRun.done} / ${faceRun.total}…` + (faceRun.found ? ` · ${plural(faceRun.found, 'visage')} trouvé${faceRun.found > 1 ? 's' : ''}` : '') : '';
+}
+function faceGroupsOf(list) {
+  const cmp = fui.sort === 'name' ? (a, b) => NAME_ORDER.compare(a.it.name, b.it.name) || a.i - b.i
+    : fui.sort === 'old' ? (a, b) => PLAIN_ORDER.compare(a.dk, b.dk) || a.i - b.i : (a, b) => PLAIN_ORDER.compare(b.dk, a.dk) || a.i - b.i;
+  const by = (keyOf, labelOf) => {
+    const m = new Map();
+    for (const f of list) { const k = keyOf(f); if (!m.has(k)) m.set(k, []); m.get(k).push(f); }
+    return [...m].map(([k, faces]) => ({ key: k, title: labelOf(k, faces), faces }));
   };
+  // Photos: grouped by what a photo has (folder, date), not by face
+  const mode = fui.by === 'photo' && (fui.group === 'like' || fui.group === 'sugg') ? 'none' : fui.group;
+  let groups;
+  switch (mode) {
+    case 'like': {
+      // Clustering costs n × groups: the most recent faces first when there are very many
+      const src = list.length > 3000 ? [...list].sort((a, b) => PLAIN_ORDER.compare(b.dk, a.dk)).slice(0, 3000) : list;
+      const match = faceMatcher();
+      groups = likenessGroups(src).map((g, i) => { const s = match(g.centroid); return { key: 'g' + i, title: s ? `Ressemble à ${s}` : `Groupe ${i + 1}`, suggest: s, faces: g.faces }; });
+      if (src.length < list.length) { const inSrc = new Set(src); groups.push({ key: 'rest', title: `${plural(list.length - src.length, 'autre visage')} (plus anciens)`, faces: list.filter(f => !inSrc.has(f)) }); }
+      break;
+    }
+    case 'sugg':
+      groups = by(f => f.sugg || '', (k) => k ? `Proposition : ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key }))
+        .sort((a, b) => (!a.key - !b.key) || b.faces.length - a.faces.length);
+      break;
+    case 'folder':
+      groups = by(f => f.it.rel || '', (k) => k || (state.root ? state.root.name : 'Stockage interne')).sort((a, b) => NAME_ORDER.compare(a.key, b.key));
+      break;
+    case 'day': case 'month': {
+      const n = mode === 'day' ? 10 : 7;
+      groups = by(f => (f.dk || '').slice(0, n), (k) => {
+        const p = /^(\d{4}):(\d{2})(?::(\d{2}))?/.exec(k); if (!p) return 'Sans date';
+        if (!p[3]) return monthLabel(+p[1], +p[2]);
+        const l = DAY_FMT.format(new Date(+p[1], +p[2] - 1, +p[3])); return l.charAt(0).toUpperCase() + l.slice(1);
+      }).sort((a, b) => (!a.key - !b.key) || (fui.sort === 'old' ? PLAIN_ORDER.compare(a.key, b.key) : PLAIN_ORDER.compare(b.key, a.key)));
+      break;
+    }
+    default: groups = [{ key: 'all', title: '', faces: list }];
+  }
+  for (const g of groups) g.faces.sort(cmp);
+  return groups;
+}
+// What the window shows: faces of the chosen kind, their groups, and the order of the viewer (faces or photos).
+function facesModel() {
+  const all = unknownFaces();
+  const counts = { todo: 0, sugg: 0, nosugg: 0, ign: 0 };
+  for (const f of all) { if (f.ign) counts.ign++; else { counts.todo++; counts[f.sugg ? 'sugg' : 'nosugg']++; } }
+  const list = all.filter(f => fui.show === 'ign' ? f.ign : !f.ign && (fui.show === 'todo' || (fui.show === 'sugg') === !!f.sugg));
+  const groups = faceGroupsOf(list);
+  const order = groups.flatMap(g => g.faces);
+  const photos = [...new Set(order.map(f => f.it))];
+  return { all, counts, list, groups, order, photos };
+}
+function renderFaces() {
+  const d = facesDlg; if (!d) return;
+  const m = facesModel();
+  if (fui.v) return renderFaceViewer(d, m);
+  const y = d.scrollTop;
+  const { counts, list, groups } = m;
+  const byId = new Map(list.map(f => [f.id, f]));
+  for (const id of [...fui.sel]) if (!byId.has(id)) fui.sel.delete(id);
+  const setPref = (k, v) => { fui[k] = v; lsSet('pm.uf.' + k, v); fui.more.clear(); fui.groups = 40; renderFaces(); d.scrollTop = 0; };
+  const pick = (k, all, label) => {
+    const s = h('select', { 'data-k': k, onchange: () => setPref(k, s.value) },
+      Object.entries(all).map(([v, l]) => h('option', { value: v, selected: fui[k] === v || null }, k === 'show' ? `${l} (${counts[v]})` : l)));
+    return h('label', { class: 'ufpick' }, h('span', {}, label), s);
+  };
+  // Analysis: photos not analysed yet, switch for the automatic one
+  const run = h('div', { class: 'ufrun row wrap' }, h('span', { class: 't small' }));
+  const runBtn = h('button', { class: 'ghost hidden' });
+  run.append(runBtn);
+  facePending().then(todo => {
+    if (!d.isConnected || fui.v) return;
+    if (faceRun.on) { runBtn.replaceChildren(icon('close'), h('span', {}, 'Arrêter')); runBtn.onclick = () => { faceRun.stop = true; }; runBtn.classList.remove('hidden'); facesProgress(); return; }
+    if (!todo.length) return;
+    $('.t', run).textContent = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
+    runBtn.replaceChildren(icon('face'), h('span', {}, 'Analyser')); runBtn.classList.remove('hidden');
+    runBtn.onclick = () => { faceScanRun(todo); renderFaces(); };
+  });
+  const auto = h('label', { class: 'switch ufauto' }, h('span', { class: 't' }, 'Analyse automatique',
+    h('small', {}, state.phone || apkIndex() ? 'la nuit, avec la mise à jour de l\'index' : 'des nouvelles photos d\'un dossier ouvert')),
+    h('input', { type: 'checkbox', checked: faceAutoOn() || null, onchange: (e) => { lsSet('pm.faceAuto', e.target.checked ? '1' : '0'); if (e.target.checked) faceAutoSoon(); } }));
+  const syncGroupBtn = (gel) => {
+    if (!gel) return; const ids = gel.dataset.ids.split(',');
+    const btn = $('.ufall', gel); if (btn) btn.classList.toggle('on', ids.every(id => fui.sel.has(id)));
+  };
+  // A face: touch = viewer; its round button = selection
+  const tile = (f) => {
+    const b = h('div', { class: 'uface' + (fui.sel.has(f.id) ? ' on' : ''), 'data-id': f.id, title: f.it.name + (f.sugg ? ` · ${f.sugg} ?` : ''), role: 'button' },
+      h('img', { src: f.thumb, alt: '', loading: 'lazy' }), f.sugg && fui.group !== 'sugg' ? h('span', { class: 'sg' }, f.sugg) : null);
+    const ck = h('button', { class: 'ck', title: 'Sélectionner' }, icon('check'));
+    ck.onclick = (e) => { e.stopPropagation(); fui.sel.has(f.id) ? fui.sel.delete(f.id) : fui.sel.add(f.id); b.classList.toggle('on', fui.sel.has(f.id)); syncGroupBtn(b.closest('.ufgroup')); drawBar(); };
+    b.append(ck);
+    b.onclick = () => openFaceViewer('face', f.id);
+    return b;
+  };
+  // A photo (Photos view): touch = viewer
+  const ptile = (it, n) => h('div', { class: 'uphoto', role: 'button', 'data-id': it.id, title: it.name, onclick: () => openFaceViewer('photo', it.id) },
+    h('img', { src: it.thumbUrl || (it.faceScan[0] || {}).thumb || '', alt: '', loading: 'lazy' }), h('span', { class: 'n' }, String(n)));
+  const groupEl = (g) => {
+    const shown = fui.more.get(g.key) || 48;
+    const ids = g.faces.map(f => f.id);
+    const el = h('div', { class: 'card2 ufgroup', 'data-key': g.key, 'data-ids': ids.join(',') });
+    const allBtn = h('button', { class: 'ufall' + (ids.every(id => fui.sel.has(id)) ? ' on' : ''), title: 'Sélectionner tout le groupe', onclick: () => {
+      const on = !ids.every(id => fui.sel.has(id));
+      for (const id of ids) on ? fui.sel.add(id) : fui.sel.delete(id);
+      $$('.uface', el).forEach(t => t.classList.toggle('on', fui.sel.has(t.dataset.id)));
+      allBtn.classList.toggle('on', on); drawBar();
+    } }, icon('check'));
+    const quick = g.suggest && fui.show !== 'ign' ? h('button', { class: 'ghost ufok', title: `Nommer tout le groupe « ${g.suggest} »`, onclick: () => {
+      const n = nameFaces(g.faces, g.suggest);
+      if (n) toast(`${plural(g.faces.length, 'visage')} « ${g.suggest} » sur ${plural(n, 'photo')}.`, 'ok');
+      renderFaces();
+    } }, icon('check'), g.suggest) : null;
+    let tiles, total;
+    if (fui.by === 'photo') {
+      const per = new Map(); for (const f of g.faces) per.set(f.it, (per.get(f.it) || 0) + 1);
+      total = per.size; tiles = [...per].slice(0, shown).map(([it, n]) => ptile(it, n));
+    } else { total = g.faces.length; tiles = g.faces.slice(0, shown).map(tile); }
+    el.append(h('div', { class: 'ufhead' }, allBtn,
+      h('span', { class: 'grow' }, g.title ? h('b', {}, g.title) : null, h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : ''))), quick),
+      h('div', { class: 'ufaces' + (fui.by === 'photo' ? ' photos' : '') }, ...tiles,
+        total > shown ? h('button', { class: 'ghost ufmore', onclick: () => { fui.more.set(g.key, shown + 96); renderFaces(); } }, `+ ${total - shown}`) : null));
+    return el;
+  };
+  // Action bar: what the selection becomes
+  const bar = h('div', { class: 'ufbar' });
+  const dl = h('datalist', { id: 'dl-ufaces' }, knownPeople().map(n => h('option', { value: n })));
+  const chosen = () => list.filter(f => fui.sel.has(f.id));
+  const drawBar = () => {
+    const sel = chosen(), n = sel.length, withS = sel.filter(f => f.sugg).length;
+    const allSel = n === list.length && n > 0;
+    const toggleAll = h('button', { class: 'ghost', onclick: () => {
+      if (allSel) fui.sel.clear(); else for (const f of list) fui.sel.add(f.id);
+      $$('.uface', d).forEach(t => t.classList.toggle('on', fui.sel.has(t.dataset.id)));
+      $$('.ufgroup', d).forEach(syncGroupBtn); drawBar();
+    } }, allSel ? 'Tout désélectionner' : 'Tout sélectionner');
+    if (!n) { bar.replaceChildren(h('div', { class: 'row' }, h('span', { class: 'small muted grow' }, ''), list.length ? toggleAll : null)); return; }
+    const name = h('input', { type: 'text', list: 'dl-ufaces', placeholder: 'Nom', class: 'grow' });
+    const go = () => {
+      const v = name.value.trim(); if (!v) { name.focus(); return; }
+      const nn = nameFaces(sel, v); fui.sel.clear();
+      toast(`${plural(sel.length, 'visage')} « ${v} » sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
+    };
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    const accept = () => {
+      const by = new Map(); for (const f of sel) if (f.sugg) { if (!by.has(f.sugg)) by.set(f.sugg, []); by.get(f.sugg).push(f); }
+      let photos = 0; for (const [nm, fs] of by) photos += nameFaces(fs, nm);
+      for (const f of sel) if (f.sugg) fui.sel.delete(f.id);
+      toast(`${plural(withS, 'proposition')} acceptée${withS > 1 ? 's' : ''} sur ${plural(photos, 'photo')}.`, 'ok'); renderFaces();
+    };
+    bar.replaceChildren(
+      h('div', { class: 'row' }, h('b', { class: 'grow' }, `${plural(n, 'visage')} sélectionné${n > 1 ? 's' : ''}`), toggleAll),
+      fui.show === 'ign' ? null : h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Nommer')),
+      h('div', { class: 'row wrap' },
+        withS && fui.show !== 'ign' ? h('button', { class: 'ghost', onclick: accept }, icon('check'), `Accepter ${withS > 1 ? 'les propositions' : 'la proposition'} (${withS})`) : null,
+        fui.show === 'ign'
+          ? h('button', { class: 'ghost', onclick: () => { ignoreFaces(sel, false); fui.sel.clear(); renderFaces(); } }, icon('undo'), 'Rétablir')
+          : h('button', { class: 'ghost', onclick: () => { ignoreFaces(sel, true); fui.sel.clear(); renderFaces(); } }, icon('close'), 'Ignorer'),
+        h('button', { class: 'ghost', onclick: () => viewFacePhotos(sel) }, icon('eye'), 'Voir les photos')));
+  };
+  drawBar();
+  const shownGroups = groups.slice(0, fui.groups);
+  const seg = h('div', { class: 'seg ufby' }, ...[['face', 'Visages'], ['photo', 'Photos']].map(([k, l]) =>
+    h('button', { class: fui.by === k ? 'on' : '', 'data-by': k, onclick: () => setPref('by', k) }, l)));
   d.replaceChildren(
-    sheetHead('Visages inconnus', total
-      ? `${total} visage${total > 1 ? 's' : ''} sans nom en ${groups.length} groupe${groups.length > 1 ? 's' : ''} de visages qui se ressemblent. Touchez un visage pour l'exclure d'un groupe avant de le nommer.`
-      : todo.length ? 'Analysez les photos pour trouver les visages qui n\'ont pas encore de nom.' : 'Aucun visage sans nom dans le dossier.'),
-    todo.length ? h('div', { class: 'row', style: 'padding: 0 10px' }, scanBtn) : null,
-    h('div', { class: 'pendbody' }, ...groups.slice(0, 80).map(card)), dl,
-    groups.length > 80 ? h('div', { class: 'small muted', style: 'padding: 6px 14px' }, `${groups.length - 80} autres groupes : nommez d'abord ceux-ci.`) : null,
-    h('div', { class: 'small muted', style: 'padding: 6px 14px' }, 'Les noms sont des modifications en attente (régions de visage et mot-clé de la personne), écrites à l\'enregistrement.'),
+    sheetHead('Visages à identifier', counts.todo ? `${plural(counts.todo, 'visage')} · ${counts.sugg} avec proposition` : 'Aucun visage à identifier'),
+    seg,
+    h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier')),
+    run, dl,
+    h('div', { class: 'pendbody' }, ...shownGroups.map(groupEl),
+      groups.length > shownGroups.length ? h('button', { class: 'ghost ufmore', onclick: () => { fui.groups += 40; renderFaces(); } }, `${plural(groups.length - shownGroups.length, 'autre groupe')}`) : null),
+    auto, bar,
     h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, 'Fermer')));
   d.scrollTop = y;
+}
+function viewFacePhotos(faces) {
+  const items = [...new Set(faces.map(f => f.it))];
+  if (facesDlg) facesDlg.close();
+  if (state.phone && phone.view !== 'gallery') phoneGo({ view: 'gallery', album: null });
+  showPhotos(items, 'Visages à identifier');
+}
+
+// Viewer: one face (zoomed, with its whole photo) or one photo with all its faces to identify, previous / next.
+// fui.v = { mode: 'face' | 'photo', key (face id or photo id), pos (place in the order, kept when the current one
+// leaves it once named), face (photo mode: id of the chosen face), it (photo whose large picture is loaded) }.
+function openFaceViewer(mode, key) {
+  fui.v = { mode, key, pos: 0, face: null, it: null };
+  renderFaces();
+  if (facesDlg) facesDlg.scrollTop = 0;
+}
+function dropViewerBig() {
+  const it = fui.v && fui.v.it;
+  if (it && it.bigUrl && !state.selected.has(it.id) && it.viewerBig) { const u = it.bigUrl; it.bigUrl = null; it.bigSrc = null; it.viewerBig = false; u.then(x => URL.revokeObjectURL(x)).catch(() => {}); }
+}
+function closeFaceViewer() { dropViewerBig(); fui.v = null; renderFaces(); }
+function stepFaceViewer(k) {
+  const v = fui.v; if (!v) return;
+  const m = facesModel(), seq = v.mode === 'face' ? m.order : m.photos;
+  if (!seq.length) return closeFaceViewer();
+  const pos = Math.max(0, Math.min(seq.length - 1, v.pos + k));
+  v.pos = pos; v.key = seq[pos].id; v.face = null;
+  renderFaces();
+}
+function renderFaceViewer(d, m) {
+  const v = fui.v;
+  const seq = v.mode === 'face' ? m.order : m.photos;
+  let pos = seq.findIndex(x => x.id === v.key);
+  if (pos < 0) pos = Math.min(v.pos, seq.length - 1);
+  if (pos < 0) { dropViewerBig(); fui.v = null; return renderFaces(); } // nothing left to identify
+  v.pos = pos; v.key = seq[pos].id;
+  const it = v.mode === 'face' ? seq[pos].it : seq[pos];
+  if (v.it !== it) { dropViewerBig(); v.it = it; it.viewerBig = !it.bigUrl; }
+  const faces = m.list.filter(f => f.it === it);
+  const curF = v.mode === 'face' ? seq[pos] : (faces.find(f => f.id === v.face) || faces[0]);
+  v.face = curF.id;
+  const o = dispOrient(it);
+  const people = peopleOf(it);
+  // The photo with its faces: named ones (solid), the ones to identify (dashed), the current one
+  const img = h('img', { src: it.bigSrc || it.thumbUrl || curF.thumb, alt: '' });
+  const wrap = h('div', { class: 'ufpic' }, img);
+  // The frame has exactly the picture's proportions (the face boxes are placed in % of it)
+  const fit = (W, H) => {
+    if (!W || !H) return;
+    const [mw, mh] = v.mode === 'face' ? [420, 34] : [960, 52];
+    wrap.style.aspectRatio = `${W} / ${H}`; wrap.style.width = `min(100%, ${mw}px, ${(mh * W / H).toFixed(2)}vh)`;
+  };
+  { const mw = it.meta && it.meta.width, mh = it.meta && it.meta.height; if (mw && mh) (o >= 5 ? fit(mh, mw) : fit(mw, mh)); }
+  const box = (r, cls, label, onclick) => {
+    const q = mapRect(storedToDisp, o, r);
+    wrap.append(h('div', { class: 'ufbox ' + cls, style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, onclick },
+      label ? h('span', {}, label) : null));
+  };
+  for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
+  for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), () => {
+    if (v.mode === 'face') { const i = m.order.indexOf(f); if (i >= 0) { v.pos = i; v.key = f.id; } } else v.face = f.id;
+    renderFaces();
+  });
+  // Face mode: the face zoomed (drawn from the large picture once it is loaded)
+  const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom' }, h('img', { src: curF.thumb, alt: '' })) : null;
+  const drawZoom = () => {
+    if (!zoom || !img.naturalWidth || fui.v !== v || v.face !== curF.id) return;
+    const q = mapRect(storedToDisp, o, curF.rect), W = img.naturalWidth, H = img.naturalHeight;
+    const s = Math.max(q.w * W, q.h * H) * 1.6, cx = (q.x + q.w / 2) * W, cy = (q.y + q.h / 2) * H;
+    const c = document.createElement('canvas'); c.width = c.height = 320;
+    c.getContext('2d').drawImage(img, cx - s / 2, cy - s / 2, s, s, 0, 0, 320, 320);
+    zoom.replaceChildren(c);
+  };
+  img.onload = () => { if (it.bigSrc && img.src === it.bigSrc) fit(img.naturalWidth, img.naturalHeight); drawZoom(); };
+  if (!it.bigSrc) bigPreviewUrl(it).then(u => { it.bigSrc = u; if (fui.v === v && v.it === it) img.src = u; }).catch(() => {});
+  // What to do with the current face
+  const name = h('input', { type: 'text', list: 'dl-ufaces', placeholder: 'Nom', class: 'grow' });
+  const warn = h('div', { class: 'ufwarn small' });
+  const dup = (n) => people.some(p => p.toLocaleLowerCase('fr') === String(n || '').trim().toLocaleLowerCase('fr'));
+  const showWarn = () => {
+    const n = name.value.trim() || curF.sugg;
+    warn.textContent = n && dup(n) ? `${n} est déjà sur cette photo.` : '';
+  };
+  name.addEventListener('input', showWarn);
+  const give = (n) => {
+    n = String(n || '').trim(); if (!n) { name.focus(); return; }
+    if (dup(n) && !confirm(`${n} est déjà sur cette photo. Nommer quand même ce visage « ${n} » ?`)) return;
+    nameFaces([curF], n);
+    toast(`« ${n} » · ${it.name}`, 'ok');
+    renderFaces();
+  };
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(name.value); } });
+  const total = seq.length;
+  const nav = h('div', { class: 'ufnav' },
+    h('button', { class: 'ghost', onclick: closeFaceViewer }, icon('back'), h('span', {}, 'Liste')),
+    h('span', { class: 'grow c' }, `${v.mode === 'face' ? 'Visage' : 'Photo'} ${pos + 1} / ${total}`),
+    h('button', { class: 'icon', title: 'Précédent', disabled: pos === 0 || null, onclick: () => stepFaceViewer(-1) }, icon('back')),
+    h('button', { class: 'icon fwd', title: 'Suivant', disabled: pos >= total - 1 || null, onclick: () => stepFaceViewer(1) }, icon('back')));
+  const ign = fui.show === 'ign';
+  d.replaceChildren(
+    h('datalist', { id: 'dl-ufaces' }, knownPeople().map(n => h('option', { value: n }))),
+    nav,
+    h('div', { class: 'ufview' + (zoom ? ' withzoom' : '') }, zoom, wrap),
+    h('div', { class: 'ufinfo small muted' }, [it.rel ? it.rel + '/' + it.name : it.name, (dateKey(it) || '').slice(0, 16).replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3/$2/$1')].filter(Boolean).join(' · ')),
+    h('div', { class: 'ufpeople' }, h('span', { class: 'small muted' }, 'Sur cette photo :'),
+      people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip', style: 'padding-right:12px' }, p)))
+        : h('span', { class: 'small' }, ' aucune personne identifiée')),
+    h('div', { class: 'ufact' },
+      v.mode === 'photo' && faces.length > 1 ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length} à identifier sur cette photo`) : null,
+      curF.sugg && !ign ? h('button', { class: 'ufyes', onclick: () => give(curF.sugg) }, icon('check'), h('span', {}, `C'est ${curF.sugg}`)) : null,
+      ign ? null : h('div', { class: 'row' }, name, h('button', { onclick: () => give(name.value) }, 'Nommer')),
+      warn,
+      h('div', { class: 'row wrap' },
+        ign ? h('button', { class: 'ghost', onclick: () => { ignoreFaces([curF], false); renderFaces(); } }, icon('undo'), 'Rétablir')
+          : h('button', { class: 'ghost', onclick: () => { ignoreFaces([curF], true); renderFaces(); } }, icon('close'), 'Ignorer'),
+        h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir la photo'))));
+  showWarn();
+  if (!isMobile() && !ign) setTimeout(() => { if (name.isConnected) name.focus(); }, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -5508,11 +5988,15 @@ async function openPhoneSettings() {
     d.replaceChildren(sheetHead('Index du téléphone', st.running ? `Lecture ${st.done} / ${st.total}` : `${plural(st.count || 0, 'fichier')} · ${when}`),
       h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Mise à jour la nuit', h('small', {}, 'téléphone en charge')),
         h('input', { type: 'checkbox', checked: !!st.bg, onchange: (e) => idx('idxBackground', { on: e.target.checked }).catch(err => toast(err.message, 'error')) }))),
+      h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Analyse des visages la nuit',
+        h('small', {}, st.facesAt ? `${plural(st.facesN || 0, 'photo')} analysée${st.facesN > 1 ? 's' : ''} · ${new Date(st.facesAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : 'avec la mise à jour')),
+        h('input', { type: 'checkbox', checked: faceAutoOn() || null, onchange: (e) => lsSet('pm.faceAuto', e.target.checked ? '1' : '0') }))),
       h('div', { class: 'sheetsec' }, h('div', { class: 'flabel' }, 'Dossiers exclus'),
         phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
           h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure'))))
           : h('div', { class: 'note' }, 'Aucun')),
       h('div', { class: 'sheetacts' },
+        h('button', { class: 'sheetbtn', onclick: () => { d.close(); openUnknownFaces(); } }, icon('face'), 'Visages à identifier'),
         h('button', { class: 'sheetbtn', onclick: () => { idx('idxSync').catch(() => {}); d.close(); } }, icon('sync'), 'Mettre à jour'),
         h('button', { class: 'sheetbtn', onclick: () => {
           if (!confirm('Relire toutes les photos du téléphone ?')) return;
@@ -5659,6 +6143,7 @@ function boot() {
   setupInstall();
   $('#btn-lib').onclick = () => { if (libDialog && libDialog.open) closeLibrary(); else openLibrary(); };
   lib(); setupSync();
+  if (NIGHT) { nightRun(); return; }
   renderGrid(); renderPanel(); updateSaveButton();
   receiveShare();
   setTimeout(pruneMetaCache, 8000);
@@ -5672,6 +6157,35 @@ function boot() {
   }
   // Start the engines early so the first folder opens faster.
   setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
+}
+
+// Night (Android app, IndexWorker after the index update): the page is loaded off screen with ?nuit=1&fin=<ms>; it
+// analyses the faces of the photos not analysed yet, newest first, until then, saves the library online and tells
+// the app (op 'night').
+async function nightRun() {
+  const apk = window.PhotosMetaApk;
+  let n = 0, why = 'ok';
+  try {
+    if (!apk) throw new Error('hors de l\'application');
+    await apk.ready;
+    if (!faceAutoOn()) why = 'off';
+    else if (!apkIndex()) why = 'index';
+    else {
+      const fin = Number((/[?&]fin=(\d+)/.exec(location.search) || [])[1]) || Date.now() + 8 * 60000;
+      state.phone = true;
+      let seq = 0, more = true;
+      while (more) {
+        const r = await idx('idxRows', { after: seq, limit: 2000 });
+        for (const row of r.rows) { const p = phoneProps(row); phone.byMid.set(p.mid, addItem(p)); }
+        seq = Math.max(seq, r.seq); more = r.more;
+      }
+      const rev = libRev;
+      n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
+      if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
+      clearTimeout(libTimer); libStore();
+    }
+  } catch (e) { why = String((e && e.message) || e); console.warn('night', e); }
+  try { await idx('night', { n, why }); } catch { /* the app stopped waiting */ }
 }
 
 // ---------------------------------------------------------------------------
@@ -5726,6 +6240,8 @@ function libDel(kind, key) {
 }
 
 // --- Online backup (Google Apps Script web app)
+const LIB_KIND_LABELS = { tags: 'mots-clés', faces: 'personnes', authors: 'auteurs', renames: 'modèles de renommage', places: 'modèles de lieux',
+  filters: 'filtres', nofaces: 'visages ignorés' };
 const sync = { busy: false, again: false, timer: null, error: '', at: Number(lsGet('pm.syncAt', '')) || 0, rev: -1, lastPull: 0 };
 function syncUrl() { return lsGet('pm.syncUrl', ''); }
 function syncKey() {
@@ -5756,8 +6272,8 @@ async function syncNow({ quiet = false } = {}) {
     let j; try { j = await res.json(); } catch { throw new Error('réponse illisible (vérifiez l\'URL et que l\'accès est « Tout le monde »)'); }
     if (!j.ok) throw new Error(j.error || 'refusé');
     const before = JSON.stringify(libData);
-    // A script deployed before a collection existed drops it: the filters are then kept on this device only.
-    sync.old = !!(j.lib && typeof j.lib === 'object' && !('filters' in j.lib));
+    // A script deployed before a collection existed drops it: that collection is then kept on this device only.
+    sync.old = j.lib && typeof j.lib === 'object' ? LIB_KINDS.filter(k => !(k in j.lib)).map(k => LIB_KIND_LABELS[k] || k).join(', ') : '';
     libData = libMerge(libData, j.lib);
     libStore();
     sync.at = Date.now(); lsSet('pm.syncAt', String(sync.at)); sync.error = ''; sync.rev = rev; sync.lastPull = sync.at;
@@ -5867,7 +6383,7 @@ function syncStatusText() {
   if (sync.busy) return 'Synchronisation…';
   if (sync.error) return 'Sauvegarde en ligne : ' + sync.error;
   if (syncPending()) return 'Sauvegarde en ligne : modifications en attente';
-  if (sync.old) return 'Sauvegarde en ligne : script à mettre à jour (filtres)';
+  if (sync.old) return `Sauvegarde en ligne : script à mettre à jour (${sync.old})`;
   return sync.at ? 'Sauvegardée en ligne le ' + new Date(sync.at).toLocaleString('fr-FR') : 'Sauvegarde en ligne configurée';
 }
 function libHome(body) {
@@ -6352,7 +6868,7 @@ function libSync(body) {
     body.append(
       h('div', { class: 'syncbox' }, h('div', { class: 'syncstate' }, icon('cloud'), h('span', {}, syncStatusText()))),
       sync.old ? h('div', { class: 'syncbox', id: 'sync-old' },
-        h('p', { class: 'small' }, 'Le script en ligne ne connaît pas les filtres. Copiez le script, collez-le à la place de l\'ancien dans Apps Script, puis ',
+        h('p', { class: 'small' }, `Le script en ligne ne connaît pas : ${sync.old}. Copiez le script, collez-le à la place de l'ancien dans Apps Script, puis `,
           h('b', {}, 'Déployer ▸ Gérer les déploiements ▸ ✎ ▸ Version : Nouvelle version ▸ Déployer'), ' (l\'URL ne change pas).'),
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, icon('copy'), 'Copier le script'))) : null,
       h('div', { class: 'syncbox' },
@@ -6404,4 +6920,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

@@ -8,3 +8,4 @@ tests/fixtures/*.mp4
 tests/fixtures/*.mov
 tests/Photos-metadonnees.html
 tests/apk.html
+tests/fixtures/faces/

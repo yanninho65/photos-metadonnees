@@ -47,6 +47,7 @@
             window.__mockReindexed = (window.__mockReindexed || []).concat(j.uris); res = I.seq; break;
           }
           case 'idxSync': case 'idxBackground': case 'idxReset': case 'askPerm': case 'appSettings': res = true; break;
+          case 'night': window.__mockNight = j; res = true; break;
           case 'pickDir': res = ent(''); break;
           case 'list': res = kids(p).map(ent); break;
           case 'child': { const k = kids(p).find(k => name(k) === j.name); if (!k) throw { errName: 'NotFoundError', error: j.name }; res = ent(k); break; }

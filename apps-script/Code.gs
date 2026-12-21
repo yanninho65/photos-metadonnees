@@ -1,5 +1,5 @@
 // Photos méta — online backup of the library (keywords, people's learned faces, authors,
-// rename templates, place templates, saved filters).
+// rename templates, place templates, saved filters, ignored faces).
 //
 // Set-up (the page shows the same steps, with this script ready to copy and its key filled in):
 // 1. Create a Google Sheet, then Extensions ▸ Apps Script; replace the code with this file.

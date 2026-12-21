@@ -572,13 +572,62 @@ input[type=date]:focus { border-color: var(--accent); }
 .pasterow { padding: 8px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
 .pasterow:last-child { border-bottom: none; }
 .pasterow .small { overflow-wrap: anywhere; }
-/* Unknown faces */
+/* Faces to identify */
 .ufgroup { padding: 10px 12px; }
 .ufaces { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .uface { padding: 0; width: 64px; height: 64px; min-height: 0; border-radius: 14px; overflow: hidden; background: var(--thumb); position: relative; }
 .uface img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.uface.out { opacity: .3; outline: 2px dashed var(--danger); }
-.uface.out::after { content: '×'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--danger); font-size: 34px; font-weight: 700; }
+.uface { cursor: pointer; }
+.uface .ck { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35);
+  color: transparent; border: 1.5px solid #fff; display: flex; align-items: center; justify-content: center; z-index: 1; }
+.uface .ck svg { width: 14px; height: 14px; }
+.uface.on .ck { background: var(--accent); color: #fff; border-color: var(--accent); }
+.ufaces.photos { gap: 8px; }
+.uphoto { position: relative; width: 112px; height: 112px; border-radius: 14px; overflow: hidden; background: var(--thumb); cursor: pointer; }
+.uphoto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.uphoto .n { position: absolute; right: 4px; bottom: 4px; min-width: 22px; height: 22px; border-radius: 11px; background: var(--accent); color: #fff;
+  font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 6px; }
+.ufby { margin: 0 10px 8px; }
+.ufnav { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; position: sticky; top: -10px; background: var(--raised); z-index: 2; }
+.ufnav .c { text-align: center; font-weight: 600; }
+.ufnav .fwd svg { transform: scaleX(-1); }
+.ufview { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.ufzoom { width: min(220px, 44vw); aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: var(--thumb); flex: none; }
+.ufzoom img, .ufzoom canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ufpic { position: relative; width: min(100%, 420px); aspect-ratio: 4 / 3; line-height: 0; flex: none; }
+.ufpic img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 12px; }
+.ufbox { position: absolute; border: 2px dashed rgba(255,255,255,.9); border-radius: 6px; box-shadow: 0 0 0 1px rgba(0,0,0,.4); cursor: pointer; }
+.ufbox.named { border-style: solid; border-color: #3ecf6e; cursor: default; }
+.ufbox.cur { border: 3px solid var(--accent); box-shadow: 0 0 0 2px #fff; }
+.ufbox span { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 3px); white-space: nowrap; font-size: 11px; line-height: 1.5;
+  color: #fff; background: rgba(0,0,0,.6); border-radius: 6px; padding: 0 5px; }
+.ufbox.named span { background: #1f8f47; }
+.ufinfo { text-align: center; padding: 8px 4px 2px; overflow-wrap: anywhere; }
+.ufpeople { padding: 6px 10px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ufpeople .chips { margin: 0; }
+.ufact { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
+.ufyes { align-self: stretch; justify-content: center; font-size: 16px; min-height: 48px; }
+.ufwarn { color: var(--danger); min-height: 0; }
+.ufwarn:empty { display: none; }
+.uface.on { outline: 3px solid var(--accent); outline-offset: -3px; }
+.uface .sg { position: absolute; left: 0; right: 0; bottom: 0; font-size: 10.5px; line-height: 1.5; color: #fff; background: rgba(0,0,0,.55);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+dialog.sheet.faces { padding-bottom: 0; }
+.ufopts { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 0 10px 6px; }
+.ufpick { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.ufpick select { padding: 6px 8px; font-size: 14px; max-width: 46vw; }
+.ufrun { padding: 0 10px; min-height: 0; align-items: center; }
+.ufrun .t { flex: 1; color: var(--muted); }
+.ufhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ufhead small { color: var(--muted); }
+.ufall { width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; background: var(--surface2); color: transparent; flex: none; display: flex; align-items: center; justify-content: center; }
+.ufall.on { background: var(--accent); color: #fff; }
+.ufall svg { width: 18px; height: 18px; }
+.ufmore { min-height: 0; padding: 6px 12px; }
+.ufbar { position: sticky; bottom: 0; z-index: 2; background: var(--raised); border-top: 1px solid var(--line); padding: 8px 10px 4px; margin: 8px -10px 0;
+  display: flex; flex-direction: column; gap: 6px; }
+.ufbar .row { gap: 8px; align-items: center; }
+.ufauto { padding: 8px 14px 14px; }
 /* Keyboard shortcuts */
 ul.keys li { min-height: 44px; }
 kbd { font: 600 13px/1 Consolas, "Roboto Mono", monospace; background: var(--surface2); border-radius: 8px; padding: 6px 8px; min-width: 96px; text-align: center; white-space: nowrap; }
@@ -773,7 +822,7 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
     <button class="sheetbtn" data-act="big"><i data-ic="expand"></i>Grande photo</button>
   </div>
   <div class="sheetacts">
-    <button class="sheetbtn" data-act="faces"><i data-ic="face"></i>Visages inconnus</button>
+    <button class="sheetbtn" data-act="faces"><i data-ic="face"></i>Visages à identifier</button>
     <button class="sheetbtn" data-act="csv"><i data-ic="install"></i>Exporter en CSV<span class="note">photos affichées ou sélection</span></button>
     <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
   </div>
