@@ -4888,7 +4888,7 @@ function rejectFaces(faces) {
 
 // --- The window: the faces (or the photos that have some) by group, and a viewer to go through them one by one
 let facesDlg = null, faceViewDlg = null;
-const fui = { show: 'todo', group: 'like', sort: 'new', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null };
+const fui = { show: 'todo', group: 'like', sort: 'new', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null, folded: new Set() };
 const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
 const FUI_GROUP = { like: 'Ressemblance', sugg: 'Personne proposée', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
 const FUI_SORT = { new: 'Plus récentes', old: 'Plus anciennes', name: 'Nom de fichier' };
@@ -4899,7 +4899,7 @@ async function openUnknownFaces() {
   for (const [k, def, all] of [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['by', 'face', { face: 1, photo: 1 }]]) {
     const v = lsGet('pm.uf.' + k, def); fui[k] = all[v] ? v : def;
   }
-  fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.v = null;
+  fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.v = null; fui.folded.clear();
   const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; closeFaceViewer(); } });
   d.append(sheetHead('Visages à identifier', 'Lecture…'));
   d.showModal();
@@ -4970,7 +4970,14 @@ function renderFaces() {
   const { counts, list, groups } = m;
   const byId = new Map(list.map(f => [f.id, f]));
   for (const id of [...fui.sel]) if (!byId.has(id)) fui.sel.delete(id);
-  const setPref = (k, v) => { fui[k] = v; lsSet('pm.uf.' + k, v); fui.more.clear(); fui.groups = 40; renderFaces(); d.scrollTop = 0; };
+  const setPref = (k, v) => { fui[k] = v; lsSet('pm.uf.' + k, v); fui.more.clear(); fui.groups = 40; fui.folded.clear(); renderFaces(); d.scrollTop = 0; };
+  // Groups fold by their title; Tout replier / Tout déplier (key: grouping + group)
+  const fk = (g) => fui.group + '\u0001' + g.key;
+  const allFolded = groups.length > 0 && groups.every(g => fui.folded.has(fk(g)));
+  const foldAll = groups.length > 1 ? h('button', { class: 'ghost gfold' + (allFolded ? ' folded' : ''), 'data-k': 'foldall', onclick: () => {
+    for (const g of groups) allFolded ? fui.folded.delete(fk(g)) : fui.folded.add(fk(g));
+    renderFaces(); d.scrollTop = 0;
+  } }, icon('chevdown'), h('span', {}, allFolded ? 'Tout déplier' : 'Tout replier')) : null;
   const pick = (k, all, label) => {
     const s = h('select', { 'data-k': k, onchange: () => setPref(k, s.value) },
       Object.entries(all).map(([v, l]) => h('option', { value: v, selected: fui[k] === v || null }, k === 'show' ? `${l} (${counts[v]})` : l)));
@@ -5013,7 +5020,9 @@ function renderFaces() {
   const groupEl = (g) => {
     const shown = fui.more.get(g.key) || 48;
     const ids = g.faces.map(f => f.id);
-    const el = h('div', { class: 'card2 ufgroup', 'data-key': g.key, 'data-ids': ids.join(',') });
+    const folded = fui.folded.has(fk(g));
+    const el = h('div', { class: 'card2 ufgroup' + (folded ? ' folded' : ''), 'data-key': g.key, 'data-ids': ids.join(',') });
+    const fold = () => { folded ? fui.folded.delete(fk(g)) : fui.folded.add(fk(g)); renderFaces(); };
     const allBtn = h('button', { class: 'ufall' + (ids.every(id => fui.sel.has(id)) ? ' on' : ''), title: 'Sélectionner tout le groupe', onclick: () => {
       const on = !ids.every(id => fui.sel.has(id));
       for (const id of ids) on ? fui.sel.add(id) : fui.sel.delete(id);
@@ -5039,7 +5048,9 @@ function renderFaces() {
       total = per.size; tiles = [...per].slice(0, shown).map(([it, n]) => ptile(it, n));
     } else { total = g.faces.length; tiles = g.faces.slice(0, shown).map(tile); }
     el.append(h('div', { class: 'ufhead' }, allBtn,
-      h('span', { class: 'grow' }, g.title ? h('b', {}, g.title) : null, h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : '')))), quick,
+      h('span', { class: 'grow uftitle', role: 'button', title: folded ? 'Déplier' : 'Replier', onclick: fold }, g.title ? h('b', {}, g.title) : null,
+        h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : ''))),
+      h('button', { class: 'icon uffold', title: folded ? 'Déplier' : 'Replier', onclick: fold }, icon('chevdown'))), quick,
       h('div', { class: 'ufaces' + (fui.by === 'photo' ? ' photos' : '') }, ...tiles,
         total > shown ? h('button', { class: 'ghost ufmore', onclick: () => { fui.more.set(g.key, shown + 96); renderFaces(); } }, `+ ${total - shown}`) : null));
     syncGroupBtn(el);
@@ -5088,7 +5099,7 @@ function renderFaces() {
   d.replaceChildren(
     sheetHead('Visages à identifier', counts.todo ? `${plural(counts.todo, 'visage')} · ${counts.sugg} avec proposition` : 'Aucun visage à identifier'),
     seg,
-    h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier')),
+    h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), foldAll),
     run, dl,
     h('div', { class: 'pendbody' }, ...shownGroups.map(groupEl),
       groups.length > shownGroups.length ? h('button', { class: 'ghost ufmore', onclick: () => { fui.groups += 40; renderFaces(); } }, `${plural(groups.length - shownGroups.length, 'autre groupe')}`) : null),

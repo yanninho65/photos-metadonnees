@@ -223,6 +223,14 @@ async def main():
         sizes = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.querySelectorAll('.uface').length)")
         print('face groups:', sizes)
         assert sizes == [3, 2], sizes
+        # fold all / unfold all, one group by its title
+        await pg.click('#facesdlg .ufopts button[data-k="foldall"]')
+        assert await pg.evaluate("document.querySelectorAll('#facesdlg .ufgroup.folded').length") == 2
+        assert 'Tout déplier' in await pg.inner_text('#facesdlg .ufopts button[data-k="foldall"]')
+        await pg.click('#facesdlg .ufopts button[data-k="foldall"]')
+        await pg.click('#facesdlg .ufgroup >> nth=1 >> .uftitle')
+        assert await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.classList.contains('folded'))") == [False, True]
+        await pg.click('#facesdlg .ufgroup >> nth=1 >> .uffold')
         # viewer, one face at a time: the people already on the photo, warning for a name already there
         await pg.click('#facesdlg .ufgroup >> nth=0 >> .uface >> nth=0')
         assert 'Visage 1 / 5' in await pg.inner_text('#faceviewdlg .ufnav'), await pg.inner_text('#faceviewdlg .ufnav')

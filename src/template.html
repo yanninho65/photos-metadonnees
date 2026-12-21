@@ -625,6 +625,14 @@ dialog.sheet.faces { padding-bottom: 0; }
 .ufall svg { width: 18px; height: 18px; }
 .ufmore { min-height: 0; padding: 6px 12px; }
 .ufgact { margin: 0 0 8px; gap: 6px; }
+.uftitle { cursor: pointer; }
+.uffold { width: 34px; height: 34px; min-height: 0; flex: none; }
+.uffold svg { transition: transform .15s; }
+.ufgroup.folded .uffold svg { transform: rotate(-90deg); }
+.ufgroup.folded .ufaces { display: none; }
+.ufgroup.folded .ufhead { margin-bottom: 0; }
+.ufgroup.folded .ufgact { margin: 8px 0 0; }
+.ufopts .gfold { min-height: 0; padding: 6px 12px; }
 .ufgact button { min-height: 36px; padding: 6px 12px; }
 .ufgact .cnt { opacity: .75; }
 .ufnot { min-height: 48px; }
