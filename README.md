@@ -21,6 +21,10 @@ Workflow on every request (do it without asking):
 4. Then update this README and push it (no build for a README-only change).
 
 Yann's standing wishes:
+- **Harmonization (permanent rule, checked by the weekly pass):** every window and list goes through the same engines and
+  the same look (see « Harmonization »). Something that does what an existing brick does must use that brick; one code
+  per behaviour, one look per kind of element. A visible change that aligns an element on the common model is fine;
+  anything else visible: ask Yann.
 - Easy on phone and computer alike. Minimal help text in the UI: no explanations of where data is stored, no example
   placeholders in fields, only short hints (« ; », « / »).
 - Universal metadata (MWG), Lightroom-compatible; rating stars yes, colour labels no. Photos live in OneDrive: keep
@@ -30,6 +34,21 @@ Yann's standing wishes:
   function** (check with `t_same.py` + e2e). Weekly ExifTool update check (Saturday 19:30).
 - Library backup via Google Apps Script, same method as his Pokédex and finance app.
 - Workflows delete runs/artifacts/caches older than 48 h.
+
+## Harmonization (shared building blocks)
+
+| Need | Brick (in `src/app.js`) |
+|---|---|
+| List of cards drawn while scrolled, groups, Shift ranges | `makeList(host, {fast, bar, label, on})`, `listReset`, `listCard`, `listRow`, `listGroups(L, groups, {folded, fkey, isSel(item), onSelect, card, after, redraw})`, `listFinish`, `listFind`, `cardClick(e, list, it, pos, sel, anchor)` |
+| Group header (fold, count, select) | `groupHead`, `setGroupHeadSel`, `foldAllBtn(keys, folded, redraw)` |
+| Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)` (per list) |
+| Floating bar | `floatBar({buttons})`, `FB.search/filter/group/view/all` |
+| Filter / group summary bar | `facetBarKids({text, onOpen, extra, foldAll, onClear})` in a `.facetbar` |
+| Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date + sens, Ordre des groupes), `viewSheetBody` (Vue: extra sections, Grille/Liste, size) |
+| Sort values | `name`, `namez`, `date`, `recent` everywhere (`sortOf`, `sortIsName`, `sortIsDesc`) |
+| Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtns` |
+| Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
+| Cards | `.card` > `.thumb` (`img`, `.chk`, badges) + `.cap` (`.nm`, `.dt`); CSS of lists on `.plist` (grid/list layout, sizes) |
 
 ## Features (current)
 
@@ -44,7 +63,7 @@ Yann's standing wishes:
   Search/filters/groups apply to the current view. ⋮ sheet: state, nightly update switch, excluded folders, Mettre à
   jour, Tout relire.
 - **Bottom bar**: Ouvrir (computer) / Photos + Modifier (phone), **Personnes** (`openPeople()`), Bibliothèque, **Paramètres** (gear, `#moredlg`: CSV,
-  shortcuts, Copie des originaux, Ordre des rubriques, theme).
+  shortcuts, Copie des originaux, Analyse automatique des visages (`pm.faceAuto`), Ordre des rubriques, theme).
 - **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date ×
   Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
@@ -82,27 +101,28 @@ Yann's standing wishes:
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
   selection too; for regions written for another orientation). Unnamed regions are not written.
-- **Personnes window** (`openPeople(mode)`, `#facesdlg`, title Personnes): tabs `.ufmode` **À identifier** / **Identifiées** (`fui.mode`
-  `todo`/`named`, `pm.uf.mode` = last; `fuiLoad()` reads prefs `pm.uf.*` / `pm.pf.*`; `setFacesMode()`). Trier `FUI_SORT` (old, new, name,
-  namez), Ordre des groupes `FUI_GSORT` + `GSORT_OF` (count/countasc, name/namez, recent/recentasc).
-- **Identifiées** (`namedFaces()`: named regions of open photos, id `itemId:n<i>`): Personne (`who`, session only), Regrouper
-  `FUI_GROUP_N` (personne, dossier, jour, mois, aucun), Visages (`.uface.named`, 84 px head crop) / Photos; bar and viewer:
-  **Renommer** (`renameFaces()`), **Retirer le nom** (`unnameFaces()`: region removed + person keyword), Voir/Ouvrir la photo.
-  Crops: `cropImg()` places the thumbnail (`cropBox()`, 1.5 × face) until `cropNext()` draws a 128 px JPEG from
-  `bigPreviewUrl` for tiles seen (`cropWatch()`, IntersectionObserver), kept in `faceCrops` + IndexedDB `crop` (`cropKey()` =
-  `base|x,y,w,h`; pruned with phone `gone`). Learned descriptors are not changed by corrections.
-- **À identifier** (`openUnknownFaces()` = `openPeople('todo')`; also from panel Personnes, phone ⋮ sheet): unnamed faces
-  found by the analysis. Views Visages (tiles; round `.ck` = selection) / Photos (`.uphoto`); Afficher (à identifier,
-  avec/sans proposition, ignorés), Regrouper (ressemblance, personne proposée « Peut-être X », dossier, jour, mois,
-  aucun; Photos: all but ressemblance), Ordre des groupes only for ressemblance/personne proposée/personne/dossier
-  (`fuiGsortOn()`; unnamed groups last); prefs `pm.uf.show/group/sort/gsort/by`. Groups
-  fold by title / `.uffold` (`fui.folded`, key grouping + group, session only), Tout replier/déplier (`foldall`). Group
-  header: select all; group with a proposed person: « C'est X » / « Ce n'est pas X » / Ignorer on its checked faces
-  (all if none; `.ufgact`, counts; hidden when the group is folded). « Ce n'est pas X » = `rejectFaces()`: `faceScan[i].no` (stored), never proposed
-  again. Bar: Nommer, accept proposals, Ignorer/Rétablir, Voir les photos. Viewer: own window `#faceviewdlg`
-  (`faceViewDlg`, `fui.v`, tile tap): face zoom + photo with boxes (named / to do / current), ‹ › and arrow keys,
-  « C'est X » / « Ce n'est pas X », name, people already on the photo + duplicate warning (confirm); after naming,
-  the next one.
+- **Personnes window** (`openPeople(mode)`, `#facesdlg`, whole screen): built like the photo grid — tabs `.ufmode` **À identifier** /
+  **Identifiées** (`fui.mode`, `pm.uf.mode` = last; prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`), analysis line `.ufrun` (Analyser / Arrêter),
+  `.facetbar` (summary, Tout replier, clear), list `.plist` on `facesList` (`makeList`), floating bar (Rechercher: person, proposal,
+  file, folder; Filtrer `openFacesFilter()`: Afficher à identifier / avec / sans proposition / ignorés, or Personne; Regrouper
+  `openFacesGroups()`: grouping + Trier par + sens + Ordre des groupes `FUI_GSORT`; Vue `openFacesView()`: Visages / Photos + Grille/Liste + size;
+  Tout sélectionner), selection bar `.ufbar` (Nommer / Renommer, accept proposals, Ignorer / Rétablir, Retirer le nom, Voir les photos).
+  Cards: `.card.fcard` (face; `.named` = head crop, `data-ck`) or `.card.fphoto` (photo standing for its faces in the group,
+  `photoCards()`); a card's check box / Ctrl / Shift select faces (`fui.sel`, `fui.anchor`), a plain tap opens the viewer.
+  Groups `faceGroupsOf()` → `{ key, label, items, suggest, none }` (likeness « Ressemble à X » / « Groupe n », proposed person
+  « Peut-être X », person, folder, day, month; none = one plain list); suggestion groups get a `.ufgact` row (« C'est X » /
+  « Ce n'est pas X » = `rejectFaces()` / Ignorer on checked faces, all if none). Groups fold (`fui.folded`, session only).
+- **Identifiées** (`namedFaces()`: named regions of open photos, id `itemId:n<i>`): crops `cropImg()` places the thumbnail
+  (`cropBox()`, 1.5 × face) until `cropNext()` draws a 128 px JPEG from `bigPreviewUrl` for cards seen (`cropWatch()`), kept in
+  `faceCrops` + IndexedDB `crop` (`cropKey()` = `base|x,y,w,h`; pruned with phone `gone`). `renameFaces()`, `unnameFaces()` (region removed + person
+  keyword). Learned descriptors are not changed by corrections.
+- **À identifier** (`openUnknownFaces()` = `openPeople('todo')`; also from panel Personnes, phone ⋮ sheet): unnamed faces found by
+  the analysis; « Ce n'est pas X »: `faceScan[i].no` (stored), never proposed again.
+- **Face viewer** (`#faceviewdlg`, `fui.v`, card tap): face zoom + photo with the shared face frames (named / to do `.unnamed` /
+  current `.sel`), ‹ › and arrow keys, « C'est X » / « Ce n'est pas X », name, people already on the photo + duplicate warning;
+  after naming, the next one.
+- **Face frames**: one round button (`.fbtoggle`) on every picture with faces (panel, large view, viewer) hides / shows them
+  everywhere (`pm.faceBoxes`, `<html data-faceboxes>`); a frame being drawn stays visible.
 - **Face analysis** (`faceScanRun()`, one photo at a time; `withFaceApi()` users wait only for the photo in progress):
   results per photo in IndexedDB `photos-meta-faces` (`st` base → stamp `size:mtime`, `scan` base → faces with 80 px
   thumb); base = `m:<mid>` (phone) or `cacheKeyOf()`; `'*'` = saved here (`faceKeepScans()` in `saveAll`), next stamp
@@ -192,10 +212,10 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Rename | `renderPattern`, `plannedNames` | collision-safe |
 | DOM | `h()` (`list` → `attachSuggest()`), `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
-| Grid | `makeThumb`, `videoFrame`, `viewMemo()`, `filteredItems()`/`computeFiltered()` (on `sortedScope()`: scope sorted by `sortList()`, order reused while same photos + same sort keys; `scopeSig()`; `NAME_ORDER`, `PLAIN_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
-| Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()`, `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate()`/`fsDrag()`/`setupFastScroll()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters`. Keyword branches: `tagGroupKeys()`, `tagBranches()`, `groupRootsSig()` (in `viewMemo` and `groupKeysOf` keys), `groupTagSection()`, `noneLabel()` (`none` may be a function) |
+| Grid | `gridList` (`makeList(#grid)`, see Harmonization), `cardOf(id)`, `gridAnchor`, `makeThumb`, `videoFrame`, `viewMemo()`, `filteredItems()`/`computeFiltered()` (on `sortedScope()`: scope sorted by `sortList()`, order reused while same photos + same sort keys; `scopeSig()`; `NAME_ORDER`, `PLAIN_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`listGroups` on `gridList`), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridList.order`, `data-pos`, `state.anchorPos`; `state.pick`; grid card queries scoped to `#grid` |
+| Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()` (`groupSheetBody`), `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate(L)`/`fsDragTo(L)`/`setupFastScroll(L)`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters`. Keyword branches: `tagGroupKeys()`, `tagBranches()`, `groupRootsSig()` (in `viewMemo` and `groupKeysOf` keys), `groupTagSection()`, `noneLabel()` (`none` may be a function) |
 | Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()` (800 px, same in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`/`.m-only`; `#moredlg` |
-| Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`, `pm.layout`), `openViewSheet()` (`#viewdlg`) | |
+| Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`, `pm.layout`), `openViewSheet()` (`#viewdlg`, `viewSheetBody`) | |
 | Zone section | `zoneInfo()`, `zoneLabel()`, `zoneOptions()` (built once, copied), `zoneSelect(z)` (only the chosen zone until pointerdown/focus/keydown or idle, then full list; GPS optgroup kept), `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | `.tzsugg` button text must not contain "Appliquer le fuseau" (tests) |
 | Date helpers | `dateFromName()`, `dateSourceBlock()`, `camOf()`, `cameraSyncBlock()` | |
 | GPS neighbours | `gpsNeighbors()`, `gpsNeighborBlock()` (`.gpssugg`, `pm.gpsGap`) | |
@@ -203,7 +223,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
 | Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; `NIGHT` (`?nuit=1`) forces the CPU backend |
-| Personnes window | `faceTx()` (DB v2: `st`, `scan`, `crop`), `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `fuiLoad()`, `openPeople()`, `setFacesMode()`, `namedFaces()`, `renameFaces()`, `unnameFaces()`, crops (`faceCrops`, `loadCrops()`, `cropKey()`, `cropBox()`, `cropImg()`, `cropWatch()`, `cropNext()`), `facesModel()` (`named`), `faceGroupsOf()`, `renderFaces()` (list, and the viewer if open), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
+| Personnes window | `faceTx()` (DB v2: `st`, `scan`, `crop`), `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `fuiLoad()`, `openPeople()`, `setFacesMode()`, `namedFaces()`, `renameFaces()`, `unnameFaces()`, crops (`faceCrops`, `loadCrops()`, `cropKey()`, `cropBox()`, `cropImg()`, `cropWatch()`, `cropNext()`), `facesModel()` (`named`, search `fui.q`), `faceGroupsOf()`, `photoCards()`, `renderFaces()` (list on `facesList`, and the viewer if open), `openFacesFilter/Groups/View()` (`facesSheet()`), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `moveTags()`/`relocateTag()`/`relocateTags()`, `pickedTags()`, `askSaveTagRule()` (one rule or an array), `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
 | Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
