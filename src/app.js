@@ -164,6 +164,20 @@ function normOffset(s) {
   return m ? `${m[1]}${pad(m[2])}:${m[3]}` : '';
 }
 
+// Tag lists read by parseMeta (kept out of it: it runs for every photo of the phone)
+const PM_VIDEO_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-xmp:CreateDate', 'XMP-photoshop:DateCreated', 'Keys:CreationDate'];
+const PM_ZONE_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate', 'XMP-exif:DateTimeDigitized'];
+const PM_OFFSETS = ['ExifIFD:OffsetTimeOriginal', 'ExifIFD:OffsetTime', 'ExifIFD:OffsetTimeDigitized'];
+const PM_TITLE = ['XMP-dc:Title', 'IPTC:ObjectName', 'IFD0:XPTitle', 'XMP-acdsee:Caption', 'ItemList:Title', 'UserData:Title'];
+const PM_DESC = ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ItemList:Comment', 'ItemList:Description'];
+const PM_DESC_COPIES = ['ExifIFD:UserComment', 'IFD0:XPComment', 'XMP-exif:UserComment', 'XMP-tiff:ImageDescription', 'XMP-acdsee:Notes'];
+const PM_RIGHTS = ['XMP-dc:Rights', 'IFD0:Copyright', 'IPTC:CopyrightNotice', 'ItemList:Copyright'];
+const PM_VIDEO_GPS = ['Keys:GPSCoordinates', 'UserData:GPSCoordinates', 'ItemList:GPSCoordinates'];
+const PM_SUBLOC = ['XMP-iptcCore:Location', 'IPTC:Sub-location'];
+const PM_CITY = ['XMP-photoshop:City', 'IPTC:City'];
+const PM_STATE = ['XMP-photoshop:State', 'IPTC:Province-State'];
+const PM_COUNTRY = ['XMP-photoshop:Country', 'IPTC:Country-PrimaryLocationName'];
+const PM_COUNTRY_CODE = ['XMP-iptcCore:CountryCode', 'IPTC:Country-PrimaryLocationCode'];
 function parseMeta(o) {
   o = o || {};
   const m = {};
@@ -174,7 +188,7 @@ function parseMeta(o) {
   // Videos: XMP dates (written by this page or digiKam), then Apple's Keys:CreationDate (local time and
   // offset), then the QuickTime header, which holds UTC: it is shown in this computer's time zone.
   if (video) {
-    for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-xmp:CreateDate', 'XMP-photoshop:DateCreated', 'Keys:CreationDate']) {
+    for (const k of PM_VIDEO_DATES) {
       d = parseDateStr(str(o[k])); if (d) break;
     }
     if (!d) {
@@ -195,11 +209,11 @@ function parseMeta(o) {
   // Time zone from the XMP dates when EXIF has none. DateTimeDigitized is last: older programs
   // (Microsoft Pro Photo Tools) wrote the zone there only.
   let xmpOff = '';
-  for (const k of ['XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-xmp:CreateDate', 'XMP-exif:DateTimeDigitized']) {
+  for (const k of PM_ZONE_DATES) {
     const p = parseDateStr(str(o[k])); if (p && p.offset) { xmpOff = p.offset; break; }
   }
   m.date = d ? d.date : null;
-  m.offset = normOffset(first(o, ['ExifIFD:OffsetTimeOriginal', 'ExifIFD:OffsetTime', 'ExifIFD:OffsetTimeDigitized']))
+  m.offset = normOffset(first(o, PM_OFFSETS))
     || (d && d.offset) || (video && m.utcOnly ? '' : xmpOff) || '';
 
   const splitNames = (v) => arr(v).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean);
@@ -213,11 +227,11 @@ function parseMeta(o) {
   if (!tags.length) tags = splitNames(o['IFD0:XPKeywords']);
   m.tags = [...new Set(tags)];
 
-  m.title = first(o, ['XMP-dc:Title', 'IPTC:ObjectName', 'IFD0:XPTitle', 'XMP-acdsee:Caption', 'ItemList:Title', 'UserData:Title']);
-  m.desc = first(o, ['XMP-dc:Description', 'IFD0:ImageDescription', 'IPTC:Caption-Abstract', 'ItemList:Comment', 'ItemList:Description']);
+  m.title = first(o, PM_TITLE);
+  m.desc = first(o, PM_DESC);
   // Older copies of the caption (written by earlier versions of this page or by other programs) are
   // cleared when the caption changes, but only when they hold that same text.
-  m.descCopies = ['ExifIFD:UserComment', 'IFD0:XPComment', 'XMP-exif:UserComment', 'XMP-tiff:ImageDescription', 'XMP-acdsee:Notes']
+  m.descCopies = PM_DESC_COPIES
     .filter(k => m.desc && str(o[k]) === m.desc);
 
   // Rating 0-5 (0: none). MicrosoftPhoto and EXIF RatingPercent use 1/25/50/75/99.
@@ -234,7 +248,7 @@ function parseMeta(o) {
   if (!authors.length) authors = splitNames(o['IFD0:XPAuthor']);
   if (!authors.length) authors = splitNames(o['ItemList:Artist']);
   m.author = [...new Set(authors)];
-  m.rights = first(o, ['XMP-dc:Rights', 'IFD0:Copyright', 'IPTC:CopyrightNotice', 'ItemList:Copyright']);
+  m.rights = first(o, PM_RIGHTS);
 
   // GPS
   // Samsung phones (and some apps) leave empty placeholder GPS tags: ExifTool gives "" (Number("") is 0) or 0/0.
@@ -255,7 +269,7 @@ function parseMeta(o) {
     if (isFinite(xa)) gps.alt = xa * (Number(o['XMP-exif:GPSAltitudeRef']) === 1 ? -1 : 1);
   } else {
     // Videos: "lat lon [alt]" (Apple: Keys, Android: UserData ©xyz)
-    for (const k of ['Keys:GPSCoordinates', 'UserData:GPSCoordinates', 'ItemList:GPSCoordinates']) {
+    for (const k of PM_VIDEO_GPS) {
       const v = str(o[k]).split(/[\s,]+/).filter(Boolean).map(Number);
       if (v.length >= 2 && gok(v[0], v[1])) { gps = { lat: v[0], lon: v[1], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null }; break; }
     }
@@ -267,11 +281,11 @@ function parseMeta(o) {
   m.gps = gps;
 
   m.place = {
-    sublocation: first(o, ['XMP-iptcCore:Location', 'IPTC:Sub-location']),
-    city: first(o, ['XMP-photoshop:City', 'IPTC:City']),
-    state: first(o, ['XMP-photoshop:State', 'IPTC:Province-State']),
-    country: first(o, ['XMP-photoshop:Country', 'IPTC:Country-PrimaryLocationName']),
-    countryCode: first(o, ['XMP-iptcCore:CountryCode', 'IPTC:Country-PrimaryLocationCode']),
+    sublocation: first(o, PM_SUBLOC),
+    city: first(o, PM_CITY),
+    state: first(o, PM_STATE),
+    country: first(o, PM_COUNTRY),
+    countryCode: first(o, PM_COUNTRY_CODE),
   };
   m.orientation = Number(o['IFD0:Orientation']) || 1;
   m.camera = [str(o['IFD0:Make']) || str(o['Keys:Make']), str(o['IFD0:Model']) || str(o['Keys:Model'])].filter(Boolean).join(' ');
@@ -545,9 +559,22 @@ function msToDt(ms) {
 function offsetToMin(off) { const m = /^([+-])(\d{2}):(\d{2})$/.exec(off || ''); return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : null; }
 function minToOffset(min) { const s = min < 0 ? '-' : '+'; min = Math.abs(min); return `${s}${pad(Math.floor(min / 60))}:${pad(min % 60)}`; }
 
-const dtfCache = new Map();
+const dtfCache = new Map(), zoneDays = new Map();
+// Offset of `zone` at an instant. Intl is slow (40,000 phone photos at start): the offset is kept per UTC day
+// when it is the same at both ends of the day (no summer/winter change that day).
 function zoneOffsetAtInstant(zone, ms) {
   if (zone.startsWith('fixed:')) return offsetToMin(zone.slice(6));
+  const day = Math.floor(ms / 864e5);
+  let days = zoneDays.get(zone);
+  if (!days) zoneDays.set(zone, days = new Map());
+  let o = days.get(day);
+  if (o === undefined) {
+    const a = zoneOffsetIntl(zone, day * 864e5), b = zoneOffsetIntl(zone, day * 864e5 + 864e5 - 1000);
+    days.set(day, o = a === b ? a : null);
+  }
+  return o ?? zoneOffsetIntl(zone, ms);
+}
+function zoneOffsetIntl(zone, ms) {
   let f = dtfCache.get(zone);
   if (!f) {
     f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit',
@@ -1309,10 +1336,12 @@ function searchText(it) {
 // Lists drawn from all the photos for the current view, kept while nothing changes (a tap on a phone with tens of
 // thousands of photos would otherwise filter, sort and group them several times). Key: the view; dropped when dataVer moves.
 const viewMemos = new Map(); let viewMemosVer = -1;
+// Which photos of the phone are shown (view, album, folder, checked folders, sub-folders); 0 for a folder
+const scopeSig = () => state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], $('#opt-recursive').checked] : 0;
 function viewMemo() {
   if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
   const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules,
-    facet.keepVer, state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], $('#opt-recursive').checked] : 0, peopleRoot()]);
+    facet.keepVer, scopeSig(), peopleRoot()]);
   let m = viewMemos.get(sig);
   if (!m || m.items !== state.items || m.pick !== state.pick) {
     m = { items: state.items, pick: state.pick };
@@ -1330,13 +1359,34 @@ function filteredItems() {
 }
 function computeFiltered() {
   const f = fold(state.filter.trim());
-  let list = state.phone ? phoneScope() : state.items;
-  if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
+  let list = sortedScope();
   if (f) { const scope = [...searchIn].join() + '|' + peopleRoot(); list = list.filter(it => searchFolded(it, scope).includes(f)); }
   if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // changed since (not by an edit): stays shown until "Actualiser"
   });
+  return list;
+}
+// The photos of the current place (folder, phone view, picked), sorted; kept while only the search or the filters
+// change (filtering keeps the order), so that typing a letter does not sort tens of thousands of photos again.
+let sortedMemo = null;
+function sortedScope() {
+  const k = state.sort + '|' + JSON.stringify(scopeSig());
+  const m = sortedMemo;
+  if (m && m.k === k && m.ver === dataVer && m.items === state.items && m.pick === state.pick) return m.list;
+  let list = state.phone ? phoneScope() : state.items;
+  if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
+  // After a change, the old order is kept when the same photos have the same sort keys (most edits)
+  const byDate = state.sort === 'date' || state.sort === 'recent';
+  const keys = list.map(it => (byDate ? dateKey(it) : '') + '\u0000' + it.rel + '/' + it.name);
+  if (!(m && m.k === k && m.items === state.items && m.pick === state.pick && m.raw.length === list.length
+    && list.every((it, i) => it === m.raw[i] && keys[i] === m.keys[i]))) {
+    sortedMemo = { k, items: state.items, pick: state.pick, raw: list === state.items ? [...list] : list, keys, list: sortList(list) };
+  }
+  sortedMemo.ver = dataVer;
+  return sortedMemo.list;
+}
+function sortList(list) {
   const C = PLAIN_ORDER.compare;
   if (state.sort === 'date' || state.sort === 'recent') {
     // Dates "YYYY:MM:DD hh:mm:ss" (or '9999' / '') compare like the collator by plain string order (much faster)
@@ -1444,7 +1494,7 @@ function renderGrid() {
   const memo = viewMemo();
   if (facet.sigMemo !== memo) {
     facet.sig = new Map(); facet.sigV = new Map(); facet.sigMemo = memo;
-    for (const it of list) { facet.sig.set(it.id, groupSig(it)); facet.sigV.set(it.id, it.v || 0); }
+    withGroupCtx(() => { for (const it of list) { facet.sig.set(it.id, groupSig(it)); facet.sigV.set(it.id, it.v || 0); } });
   }
   for (const g of gridGroups(list)) {
     const fkey = facet.group + '\u0001' + g.key;
@@ -1718,14 +1768,24 @@ function tagGroupKeys(tags) {
 }
 const groupRootsSig = () => facet.group === 'tag' && facet.tagRoots.length ? facet.tagRoots.map(r => (tagBranches().has(r) ? '+' : '') + r).join('\u0002') : '';
 // Kept per photo until it or the grouping changes.
+// Grouping context (grouping, keyword branches, people root, folder name) as a small number, worked out once
+// for a loop over the photos by withGroupCtx() instead of for every photo.
+const gkIds = new Map(); let gkCtx = null;
+function groupCtxId() {
+  const s = facet.group + '|' + groupRootsSig() + '|' + peopleRoot() + '|' + rootName();
+  let i = gkIds.get(s); if (i == null) gkIds.set(s, i = gkIds.size + 1);
+  return i;
+}
+function withGroupCtx(fn) { const prev = gkCtx; gkCtx = groupCtxId(); try { return fn(); } finally { gkCtx = prev; } }
+// it.gk = [context, keys, signature, it.v]
 function groupKeysOf(it) {
   const def = GROUPS[facet.group];
   if (!def || !it.meta && facet.group !== 'folder') return [];
-  const k = facet.group + '|' + groupRootsSig() + '|' + (it.v || 0) + '|' + peopleRoot() + '|' + rootName();
-  if (it.gk && it.gk[0] === k) return it.gk[1];
+  const c = gkCtx ?? groupCtxId(), v = it.v || 0;
+  if (it.gk && it.gk[0] === c && it.gk[3] === v) return it.gk[1];
   const seen = new Set();
   const keys = def.keys(it).filter(g => !seen.has(g.key) && seen.add(g.key));
-  it.gk = [k, keys, null];
+  it.gk = [c, keys, null, v];
   return keys;
 }
 function groupSig(it) {
@@ -1742,14 +1802,17 @@ function gridGroups(list) {
 }
 function computeGroups(list) {
   const map = new Map(), none = [];
-  for (const it of list) {
-    const ks = groupKeysOf(it);
-    if (!ks.length) { none.push(it); continue; }
-    for (const g of ks) {
-      if (!map.has(g.key)) map.set(g.key, { key: g.key, label: g.label, sort: g.sort ?? g.label, items: [] });
-      map.get(g.key).items.push(it);
+  withGroupCtx(() => {
+    for (const it of list) {
+      const ks = groupKeysOf(it);
+      if (!ks.length) { none.push(it); continue; }
+      for (const g of ks) {
+        let grp = map.get(g.key);
+        if (!grp) map.set(g.key, grp = { key: g.key, label: g.label, sort: g.sort ?? g.label, items: [] });
+        grp.items.push(it);
+      }
     }
-  }
+  });
   const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
     : GROUP_ORDER.compare(String(a.sort), String(b.sort)));
   if (sortDesc() && (facet.group === 'month' || facet.group === 'year')) out.reverse();
@@ -1770,7 +1833,7 @@ function countStale() {
   let n = 0;
   if (facetFiltering()) for (const id of facet.keep) { const it = state.byId.get(id); if (it && it.meta && !facetMatch(it)) n++; }
   // Groups: only photos changed since the grid was drawn
-  if (facet.group && facet.sigMemo !== viewMemo()) for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && (it.v || 0) !== facet.sigV.get(id) && groupSig(it) !== sig) n++; }
+  if (facet.group && facet.sigMemo !== viewMemo()) withGroupCtx(() => { for (const [id, sig] of facet.sig) { const it = state.byId.get(id); if (it && (it.v || 0) !== facet.sigV.get(id) && groupSig(it) !== sig) n++; } });
   return n;
 }
 function setFacet(change) {
@@ -1892,6 +1955,9 @@ function renderSearchIn(show) {
   const box = $('#fscopes'); if (!box) return;
   box.classList.toggle('hidden', !show);
   if (!show) return;
+  const sig = [...searchIn].join();
+  if (box.childElementCount && box.dataset.sig === sig) return; // same chips (redrawn only when they change)
+  box.dataset.sig = sig;
   const put = (set) => { searchIn = set; lsSet('pm.searchIn', JSON.stringify([...set])); renderSearchIn(true); if (state.filter) renderGrid(); $('#filter').focus(); };
   const chip = (on, label, onclick, k) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-k': k, onclick },
     on ? icon('check') : null, h('span', {}, label));
@@ -2193,7 +2259,8 @@ function renderFilters() {
   const d = filterDialog; if (!d) return;
   const y = d.scrollTop;
   const loaded = state.items.filter(it => it.meta);
-  const count = (m) => loaded.filter(m.test).length;
+  const counts = new Map();
+  const count = (m) => { let c = counts.get(m); if (c == null) { c = 0; for (const it of loaded) if (m.test(it)) c++; counts.set(m, c); } return c; };
   const chip = (on, label, n, onclick, title) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), title: title || null, onclick },
     on ? icon('check') : null, h('span', {}, label), n != null ? h('span', { class: 'cnt' }, String(n)) : null);
   const toggleMissing = (k) => { const s = new Set(facet.missing); s.has(k) ? s.delete(k) : s.add(k); setFacet({ missing: s }); renderFilters(); };
@@ -2895,7 +2962,7 @@ function zoneInfo(z, year = new Date().getFullYear()) {
   let i = zoneInfoCache.get(k); if (i) return i;
   if (z.startsWith('fixed:')) { const o = offsetToMin(z.slice(6)); i = { std: o, dst: o, generic: '' }; }
   else {
-    const a = zoneOffsetAtInstant(z, Date.UTC(year, 0, 15, 12)), b = zoneOffsetAtInstant(z, Date.UTC(year, 6, 15, 12));
+    const a = zoneOffsetIntl(z, Date.UTC(year, 0, 15, 12)), b = zoneOffsetIntl(z, Date.UTC(year, 6, 15, 12));
     let generic = '';
     try {
       generic = new Intl.DateTimeFormat('fr-FR', { timeZone: z, timeZoneName: 'longGeneric' })
@@ -2924,6 +2991,7 @@ function seasonOf(z, offMin, year) {
 }
 // Options of a time zone list: built once (about 600), then copied, since the panel is redrawn after every change.
 let zoneOptsTpl = null;
+const ZONE_NONE = '— Choisir un fuseau —';
 function zoneOptions() {
   if (!zoneOptsTpl) {
     const opt = (z) => h('option', { value: z }, zoneLabel(z));
@@ -2940,13 +3008,31 @@ function zoneOptions() {
     for (let m = -12 * 60; m <= 14 * 60; m += 30) fixed.push(opt('fixed:' + minToOffset(m)));
     for (const m of [345, 525, 765, -570]) fixed.push(opt('fixed:' + minToOffset(m)));
     zoneOptsTpl = document.createDocumentFragment();
-    zoneOptsTpl.append(h('option', { value: '' }, '— Choisir un fuseau —'),
+    zoneOptsTpl.append(h('option', { value: '' }, ZONE_NONE),
       h('optgroup', { label: 'Fréquents' }, FAVORITE_ZONES.map(opt)),
       ...[...groups].sort((a, b) => a[0].localeCompare(b[0], 'fr'))
         .map(([r, list]) => h('optgroup', { label: r }, list.sort((a, b) => a[1].localeCompare(b[1], 'fr')).map(([z, l]) => h('option', { value: z }, l)))),
       h('optgroup', { label: 'Décalage fixe (aucun changement d\'heure été / hiver)' }, fixed));
   }
   return zoneOptsTpl.cloneNode(true);
+}
+// A time zone list holding only its chosen zone until it is touched or the device is idle: the ~600 options of
+// each list made the panel slow to draw at every tap on a photo.
+function zoneSelect(z) {
+  const select = h('select', { class: 'grow' }, h('option', { value: '' }, ZONE_NONE));
+  setZone(select, z);
+  let full = false;
+  const fill = () => {
+    if (full || !select.isConnected) return;
+    full = true;
+    const v = select.value, all = zoneOptions();
+    all.querySelector('option[value=""]').remove();
+    for (const o of [...select.children]) if (o.tagName === 'OPTION' && o.value !== '') o.remove(); // optgroups stay (GPS zones)
+    select.append(all); setZone(select, v);
+  };
+  for (const ev of ['pointerdown', 'mousedown', 'focus', 'keydown']) select.addEventListener(ev, fill);
+  setTimeout(() => (window.requestIdleCallback || setTimeout)(fill, { timeout: 1500 }), 0);
+  return select;
 }
 let lastZone = '', lastSrcZone = '';
 function setZone(select, z) {
@@ -3004,8 +3090,7 @@ function sectionZone(items) {
       if (m.length) curHint = ` — comme ${m.join(', ')}`;
     }
   }
-  const zone = h('select', { class: 'grow' }, zoneOptions()); setZone(zone, lastZone);
-  const src = h('select', { class: 'grow' }, zoneOptions()); setZone(src, lastSrcZone || LOCAL_ZONE);
+  const zone = zoneSelect(lastZone), src = zoneSelect(lastSrcZone || LOCAL_ZONE);
   const keep = h('input', { type: 'radio', name: 'tzmode', value: 'keep', checked: true });
   const conv = h('input', { type: 'radio', name: 'tzmode', value: 'conv' });
   const srcRow = h('div', { class: 'row sub hidden' }, h('span', { class: 'lbl' }, 'Si une photo n\'a pas de fuseau, heure d\'origine en'), src);
@@ -3481,7 +3566,7 @@ function sectionPlace(items) {
       h('button', { class: 'ghost', onclick: reverse }, 'Noms d\'après le GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, 'Enregistrer comme modèle'),
       h('button', { class: 'ghost danger', onclick: clearGps }, 'Supprimer le GPS')));
-  setTimeout(() => initMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); }), 0);
+  lazyMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); });
   return sec;
 }
 
@@ -3606,6 +3691,20 @@ function applyPlaceTemplate(items, e) {
 // OpenStreetMap background (the only part of the maps that needs Internet).
 function addTiles(m) { L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m); }
 let mapItems = null;
+// The panel's map is built only once its box is shown (section unfolded, edit view open on the phone).
+let mapWait = null;
+function lazyMap(box, items, onPick) {
+  if (mapWait) mapWait.disconnect();
+  if (map) { map.remove(); map = null; }
+  mapItems = items;
+  if (!window.L) { box.classList.add('hidden'); return; }
+  mapWait = new ResizeObserver(() => {
+    if (!box.isConnected || !box.clientWidth || !box.clientHeight) return;
+    mapWait.disconnect(); mapWait = null;
+    initMap(box, items, onPick);
+  });
+  mapWait.observe(box);
+}
 function initMap(box, items, onPick) {
   if (!window.L) { box.classList.add('hidden'); return; }
   mapItems = items;
