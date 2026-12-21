@@ -77,7 +77,8 @@ Yann's standing wishes:
 - **Location**: map, paste coords, online address search (Nominatim → Photon) + offline cities, reverse geocoding,
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Visages inconnus**
-  (group unnamed faces by likeness, name a group).
+  (group unnamed faces by likeness, name a group), **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
+  selection too; for regions written for another orientation). Unnamed regions are not written.
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, arrows, swipe), folder map (M or Carte; select zone, place photos by drag), raw
@@ -106,7 +107,7 @@ Only edited groups are rewritten. IPTC only for JPEG/TIFF (never HEIC). Read ord
 | Time zone | `EXIF:OffsetTime*` + offset appended to every XMP/IPTC date |
 | GPS | `GPS:GPSLatitude/Longitude/Altitude(+Ref)/MapDatum` · `XMP-exif:GPS*` |
 | Place | `XMP-iptcCore:Location/CountryCode` · `XMP-photoshop:City/State/Country` · IPTC Sub-location/City/Province-State/Country (+3-letter code) |
-| People | `XMP-mwg-rs:RegionInfo` (Face, normalized, `AppliedToDimensions`; coords relative to stored image before Orientation) · `XMP-MP:RegionInfoMP` · `Personnes/<Name>` keyword |
+| People | `XMP-mwg-rs:RegionInfo` (Face, normalized, `AppliedToDimensions`; relative to stored image before Orientation, HEIC included) · `XMP-MP:RegionInfoMP` (relative to the image as shown, after Orientation; read only when no MWG) · `Personnes/<Name>` keyword |
 | Motion removed | `XMP-GCamera:MotionPhoto*/MicroVideo*` emptied · `XMP-GContainer:ContainerDirectory` rewritten without video item · HEIC `mpvd` deleted · bytes cut by `src/motion.js` |
 | Any IPTC write | `IPTC:CodedCharacterSet=UTF8` · `Photoshop:IPTCDigest=new` · IPTC date/time rewritten from known date + zone |
 
@@ -168,7 +169,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Speed | `dataVer`, `touch(it)`, `viewMemos`, `searchFolded()` (`it.sf`), `groupKeysOf()` (`it.gk`), `monthLabel()`, `facetStale()` (`staleMemo`, `facet.sigMemo/sigV`), `panelStale`/`panelHidden()`, `peopleRootV` | see Data model |
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
-| Faces | `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()`, `findFaces()`, `detectFacesFor()`, `learnFromFolder()`, `scanFacesFor()`, `unknownFaceGroups()`, `nameFaceGroup()`, `openUnknownFaces()` | no faces on videos |
+| Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()`, `findFaces()`, `detectFacesFor()`, `learnFromFolder()`, `scanFacesFor()`, `unknownFaceGroups()`, `nameFaceGroup()`, `openUnknownFaces()` | no faces on videos |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `askSaveTagRule()`, `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
 | Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
@@ -226,7 +227,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_faceorient t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
