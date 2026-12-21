@@ -733,7 +733,7 @@ const segBtns = (opts, cur, onPick, o = {}) => h('div', { class: 'seg', id: o.id
   ...opts.map(([v, l, t, dis]) => h('button', { class: cur === v ? 'on' : '', [o.attr ? 'data-' + o.attr : 'data-v']: v, title: t || null, disabled: dis || null, onclick: () => onPick(v) }, l)));
 const pad = (n, l = 2) => String(n).padStart(l, '0');
 // "1 photo", "3 photos"
-const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+const plural = (n, w) => `${n >= 10000 ? n.toLocaleString('fr-FR') : n} ${w}${n > 1 ? 's' : ''}`;
 function toast(msg, kind = '') {
   const t = h('div', { class: 'toast ' + kind, text: msg });
   $('#toasts').append(t);
@@ -1017,7 +1017,12 @@ async function saveInPlace(it, plan, backup) {
   return true;
 }
 
-function setStatus(s) { $('#status').textContent = s || ''; }
+// Counts beside the title; what is going on (« … · lecture 3 / 10 ») apart, so that the counts stay readable
+function setStatus(s) {
+  const m = /^(.*(?:photo|vidéo)s?) · ((?:lecture|visages|accès).*)$/.exec(s || '');
+  $('#status').textContent = m ? m[1] : s || '';
+  $('#busy').textContent = m ? m[2].charAt(0).toUpperCase() + m[2].slice(1) : '';
+}
 function countText() {
   const v = state.items.filter(isVideo).length, p = state.items.length - v;
   return v ? (p ? `${plural(p, 'photo')} · ${plural(v, 'vidéo')}` : plural(v, 'vidéo')) : plural(p, 'photo');
@@ -2440,11 +2445,16 @@ function setupToTop() {
     const host = el.closest('dialog[open]') || document.body;
     if (btn.parentNode !== host) host.append(btn);
     const r = el.getBoundingClientRect();
+    // In the middle, over whatever floats there: bar, selection, Enregistrer, Modifier, last row of a window
+    const x = r.left + r.width / 2 - 23;
     let bottom = r.bottom;
-    const list = el.matches('.plist');
-    // Lists: above the floating bar, the selection bar and the buttons over it
-    if (list) for (const x of [$('.dock, .fbar', el.parentElement), ...$$('#actions > *')]) if (x && x.getClientRects().length) bottom = Math.min(bottom, x.getBoundingClientRect().top - 4);
-    btn.style.left = (r.right - 52 - (list ? 38 : 10)) + 'px';
+    const over = [el.matches('.plist') && $('.dock, .fbar', el.parentElement), ...$$('#actions > *'), ...$$('.frow:last-child, .sheetbtn.cancel:last-child, .pfoot', host)];
+    for (const o of over) {
+      if (!o || !o.getClientRects().length || (host !== document.body && !host.contains(o) && host.matches(':modal'))) continue;
+      const q = o.getBoundingClientRect();
+      if (q.left < x + 50 && q.right > x - 4 && q.top > r.top + r.height / 2) bottom = Math.min(bottom, q.top);
+    }
+    btn.style.left = x + 'px';
     btn.style.top = (bottom - 54) + 'px';
   };
   document.addEventListener('scroll', (e) => {
@@ -4629,7 +4639,8 @@ function updateTabs() {
   placeActions();
   const b = $('#tab-edit');
   b.title = edit ? 'Revenir aux photos' : 'Modifier les photos sélectionnées';
-  b.replaceChildren(icon(edit ? 'back' : 'edit'), h('span', { class: 'ml' }, edit ? 'Photos' : 'Modifier'), !edit && n ? h('span', { class: 'n' }, ` (${n})`) : '');
+  b.replaceChildren(icon(edit ? 'back' : 'edit'), edit ? h('span', {}, 'Photos') : n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
+  b.setAttribute('aria-label', edit ? 'Photos' : n ? `Modifier (${n})` : 'Modifier');
 }
 
 function setView(v) {
@@ -4833,7 +4844,7 @@ function copyMeta(it) {
     tags: tags.filter(t => !isPersonTag(t)), people: tags.filter(isPersonTag),
     gps: cur(it, 'gps') ? { ...cur(it, 'gps') } : null, place: { ...(cur(it, 'place') || {}) } } };
   const n = CLIP_FIELDS.filter(([k]) => clipHas(k, clip.v[k])).length;
-  toast(`Métadonnées de ${it.name} copiées (${n} champ${n > 1 ? 's' : ''}). Sélectionnez d'autres photos puis « Coller » : vous choisirez quoi coller.`, 'ok');
+  toast(`Données copiées (${n} champ${n > 1 ? 's' : ''}).`, 'ok');
   renderPanel();
 }
 function pasteMeta(items) {
@@ -5510,12 +5521,12 @@ function renderFaces() {
         btn('open', 'eye', 'Ouvrir', () => viewFacePhotos(sel), { title: 'Voir les photos de ces visages' })].filter(Boolean))].filter(Boolean));
   };
   // Header button: photos not analysed yet (automatic analysis: Paramètres), or progress and stop
-  const run = h('button', { class: 'ghost hbtn ufrun hidden' }, icon('face'), h('span', { class: 't' }));
+  const run = h('button', { class: 'ghost hbtn ufrun hidden' }, icon('face'), h('span', { class: 'w' }, faceRun.on ? 'Arrêter' : 'Analyser'), h('span', { class: 't' }));
   if (!named) facePending().then(todo => {
     if (!d.isConnected || (!faceRun.on && !todo.length)) return;
     run.classList.remove('hidden');
     if (faceRun.on) { run.firstChild.replaceWith(icon('close')); run.onclick = () => { faceRun.stop = true; }; facesProgress(); return; }
-    $('.t', run).textContent = `Analyser (${todo.length})`; run.title = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
+    $('.t', run).textContent = String(todo.length); run.title = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
     run.onclick = () => { faceScanRun(todo); renderFaces(); };
   });
   // Bar of the filters (as above the grid); fold button in the header
@@ -5554,7 +5565,7 @@ function renderFaces() {
     requestAnimationFrame(() => facesList && fsUpdate(facesList, false));
   };
   const sub = named ? (m.all.length ? `${plural(m.all.length, 'visage')} · ${plural(m.people.size, 'personne')}` : 'Aucun visage identifié')
-    : counts.todo ? `${counts.todo} à identifier · ${counts.sugg} proposé${counts.sugg > 1 ? 's' : ''}` : 'Aucun visage à identifier';
+    : counts.todo ? `${plural(counts.todo, 'visage')} à identifier · ${counts.sugg} avec proposition` : 'Aucun visage à identifier';
   const dock = h('div', { class: 'dock' }, bar, fb);
   d.replaceChildren(facesHead(sub, ...[run, foldAll].filter(Boolean)), fbar,
     h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n }))),
@@ -6368,7 +6379,7 @@ async function phoneOpen(view) {
     resetItems(null, false);
     state.phone = true; document.body.classList.add('phone');
     phone.seq = 0; phone.byMid.clear();
-    $('#folder-name').textContent = 'Téléphone';
+    $('#folder-name').textContent = '';
     if (lsGet('pm.sort', '') === '') { state.sort = 'recent'; lsSet('pm.sort', 'recent'); }
     if (lsGet('pm.group', null) == null) { facet.group = 'month'; lsSet('pm.group', 'month'); }
   }
@@ -7333,8 +7344,8 @@ function libTags(body) {
     seg,
     h('div', { class: 'row find' }, h('label', { class: 'searchbox' }, icon('search'), search),
       treeFoldBtn(() => treeBranches(root), libUi.open, renderLibrary),
-      source.length && !libUi.pick ? h('button', { class: 'ghost', title: 'Sélectionner plusieurs mots-clés', onclick: () => startPick() }, icon('selectall'), 'Sélectionner') : null),
-    tree, source.length ? rootZone : null, libUi.pick ? pickBar() : null,
+      source.length && !libUi.pick ? h('button', { class: 'ghost', title: 'Sélectionner plusieurs mots-clés', onclick: () => startPick() }, icon('selectall'), h('span', { class: 'w' }, 'Sélectionner')) : null),
+    tree, source.length ? rootZone : '', libUi.pick ? pickBar() : '',
     h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
   const roots = tagRuleRoots();
   if (roots.length) body.append(h('div', { class: 'card2 rules' },

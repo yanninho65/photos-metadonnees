@@ -122,7 +122,7 @@ async def main():
         # Check box selects without leaving the grid
         await pg.tap('.card >> nth=1 >> .chk')
         assert await pg.is_hidden('#panel')
-        assert (await pg.inner_text('#tab-edit')).split() == ['Modifier', '(1)']
+        assert (await pg.inner_text('#tab-edit')).split() == ['1']
         # Tapping a photo opens the edit panel
         await pg.tap('.card >> nth=0')
         await pg.wait_for_timeout(800)

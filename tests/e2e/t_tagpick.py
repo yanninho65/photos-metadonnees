@@ -53,9 +53,9 @@ async def main():
         assert '1/3' in await pg.inner_text('#tagpickdlg label.lbl[title="Animaux/Chat"]')
         # Lieux is folded: Paris not shown until unfolded
         assert await pg.locator(box('Lieux/France/Paris')).count() == 0
-        await pg.click('#tagpickdlg button:has-text("Tout déplier")')
+        await pg.click('#tagpickdlg button[title="Tout déplier"]')
         assert await state(pg, 'Lieux/France/Paris') == 'off'
-        await pg.click('#tagpickdlg button:has-text("Tout replier")')
+        await pg.click('#tagpickdlg button[title="Tout replier"]')
         assert await pg.locator(box('Lieux/France/Paris')).count() == 0
         # Unfold one level with its chevron
         await pg.click('#tagpickdlg li:has(> .node label[title="Lieux"]) > .node .tw')

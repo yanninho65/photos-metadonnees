@@ -35,6 +35,7 @@
   --shadow: light-dark(0 1px 2px rgba(0,0,0,.05), 0 0 0 1px rgba(255,255,255,.03));
   --r-card: 24px; --r-ctl: 14px;
   --bar-h: 68px;
+  --sheet-max: calc(100dvh - 32px); /* every window: as high as the screen allows before it scrolls */
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -91,6 +92,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 18
 .appbar .sub { color: var(--muted); font-size: 14px; display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; }
 .hbtn { flex: none; background: var(--surface2); color: var(--ink); padding: 6px 14px; min-height: 38px; font-size: 14px; }
 #foldslot { display: contents; }
+.appbar .busy { order: 3; color: var(--accent); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.appbar .busy:empty { display: none; }
 #folder-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
 #folder-name:empty { display: none; }
 #folder-name { flex-shrink: 4; }
@@ -120,7 +123,10 @@ body.big #fbar { display: none; }
 .gfold { flex: none; background: var(--surface2); color: var(--ink); padding: 6px 12px; min-height: 34px; gap: 4px; font-size: 13.5px; }
 .gfold .ic { width: 19px; height: 19px; }
 .tfold { display: contents; }
-.foldbar { display: flex; justify-content: flex-end; padding: 0 12px 4px; }
+/* On the title's line */
+.foldbar { position: relative; height: 0; z-index: 1; }
+.foldbar .gfold { position: absolute; right: 8px; bottom: 6px; }
+.sheethead:has(+ .foldbar) { padding-right: 150px; }
 .fsec.foldable > .flabel { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; outline: none; border-radius: 10px; }
 .fsec.foldable > .flabel:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .fsec.foldable > .flabel .ic { color: var(--muted); transition: transform .15s; }
@@ -200,7 +206,7 @@ body.mapv #mapview { margin-bottom: 84px; }
 .ghead .gsel .ic { width: 19px; height: 19px; }
 .ghead .gsel.on { background: var(--tonal); color: var(--accent); }
 .fsec { padding: 6px 14px 4px; }
-.flabel { font-weight: 700; padding: 8px 0 4px; }
+.flabel { font-weight: 700; padding: 6px 0 4px; }
 .fsub { color: var(--muted); font-size: 13px; padding: 8px 0 6px; }
 .fchips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
 .fchip { background: var(--surface2); color: var(--ink); font-weight: 500; padding: 7px 13px; min-height: 36px; gap: 6px; font-size: 14.5px; }
@@ -388,7 +394,10 @@ body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 /* Sheets (Plus, action menus) and the library window */
 dialog { border: none; padding: 0; color: var(--ink); background: light-dark(var(--bg), #0f0f11); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
-dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 12px; background: var(--raised); max-height: 86vh; overflow: auto; }
+dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 12px; background: var(--raised); max-height: var(--sheet-max); overflow: auto; }
+/* When a window still has to scroll, its last row (Fermer, Voir…) stays in sight */
+dialog.sheet > .frow:last-child, dialog.sheet > .sheetbtn.cancel:last-child { position: sticky; bottom: calc(-12px - env(safe-area-inset-bottom)); z-index: 4; background: var(--raised); padding-bottom: calc(12px + env(safe-area-inset-bottom)); margin-bottom: calc(-12px - env(safe-area-inset-bottom)); }
+dialog.sheet > .sheetbtn.cancel:last-child { border-radius: 0; }
 .sheethead { padding: 12px 14px 8px; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
 .sheethead small { display: block; font-size: 13px; color: var(--muted); font-weight: normal; }
 .sheetbtn { width: 100%; justify-content: flex-start; background: transparent; color: var(--ink); font-weight: 500; font-size: 16px;
@@ -401,9 +410,10 @@ dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 
 .sheetbtn .note { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sheetbtn.cancel { justify-content: center; color: var(--accent); font-weight: 600; margin-top: 4px; }
 .sheetsec { background: var(--surface); border-radius: 20px; padding: 2px 14px; margin: 8px 4px; }
-.sheetsec + .sheetsec { margin-top: 10px; }
+.sheetsec + .sheetsec { margin-top: 8px; }
 .seg { display: flex; background: var(--surface2); border-radius: 999px; padding: 4px; gap: 4px; margin: 10px 0; }
 .seg button { flex: 1; background: transparent; color: var(--ink); font-weight: 600; padding: 8px 10px; min-height: 36px; }
+.fsec > .seg { margin: 4px 0 10px; }
 .seg button.on { background: var(--raised); color: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .seg button:disabled { opacity: .4; }
 
@@ -467,7 +477,7 @@ ol.steps { padding-left: 22px; } ol.steps li { margin: 10px 0; }
 
 
 /* Keyword picker (#tagpickdlg) */
-dialog.sheet.tagpick { width: min(560px, 96vw); height: min(86vh, 900px); }
+dialog.sheet.tagpick { width: min(560px, 96vw); height: min(var(--sheet-max), 900px); }
 dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hidden; }
 .tagpick .sheethead { flex: none; }
 .picktools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 6px 8px; flex: none; }
@@ -491,8 +501,8 @@ dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hi
 .pickbtn .ic { width: 18px; height: 18px; }
 /* Pending changes list */
 dialog.sheet.wide { width: min(760px, 96vw); }
-dialog.sheet.raw { width: min(860px, 96vw); height: min(88vh, 960px); padding-bottom: 8px; }
-dialog.sheet.raw.simple { width: min(620px, 96vw); height: auto; max-height: 88vh; }
+dialog.sheet.raw { width: min(860px, 96vw); height: min(var(--sheet-max), 960px); padding-bottom: 8px; }
+dialog.sheet.raw.simple { width: min(620px, 96vw); height: auto; max-height: var(--sheet-max); }
 .simplelist .rawgrp { padding-top: 6px; }
 .simplelist .rawrow { display: grid; grid-template-columns: minmax(96px, 128px) 1fr; gap: 10px; align-items: baseline; padding: 7px 0; }
 .simplelist .rawrow:first-child { border-top: 0; }
@@ -677,14 +687,17 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 .gridend { grid-column: 1 / -1; height: 1px; }
 @media (max-width: 800px) {
   .vbar .rawlbl { display: none; }
-  dialog.sheet.raw { height: 92vh; }
+  :root { --sheet-max: calc(100dvh - 12px); }
+  dialog.sheet.raw { height: var(--sheet-max); }
   .rawtools input[type=search] { flex: 1 1 100%; }
   .rawtools .rawnum { margin-right: auto; }
   body { height: 100dvh; }
   .appbar { padding: 8px 14px 6px; gap: 6px; }
-  .appbar .titles { gap: 9px; }
-  .appbar h1 { font-size: 22px; }
-  .appbar .sub { font-size: 13px; gap: 7px; }
+  /* Two short lines in the height of the buttons: title and reading state, then folder and counts on the whole width */
+  .appbar .titles { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; align-items: baseline; }
+  .appbar h1 { font-size: 20px; line-height: 1.2; }
+  .appbar .busy { order: 0; font-size: 12.5px; }
+  .appbar .sub { order: 1; grid-column: 1 / -1; font-size: 13px; line-height: 1.35; gap: 8px; }
   .hbtn { padding: 0; width: 38px; }
   .hbtn > span:not(.ic) { display: none; }
   .hbtn.ufrun { width: auto; padding: 0 10px; font-size: 13px; }
@@ -732,8 +745,8 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   #savegroup button { padding: 9px 12px; white-space: nowrap; }
   #savegroup :is(#btn-pending, #btn-revert) span:not(.ic), #btn-save .ic { display: none; }
   #tab-edit { display: inline-flex; min-height: 48px; padding: 10px 18px; font-size: 15px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
-  body.dirty:not(.m-edit) #tab-edit .ml { display: none; }
-  body.dirty #tab-edit { padding: 10px 14px; }
+  #tab-edit { min-width: 48px; font-size: 16px; }
+  body.dirty #tab-edit, body:not(.m-edit) #tab-edit { padding: 10px 14px; }
   body.over #tab-edit, body.noitems #tab-edit { display: none; }
   #toasts { bottom: calc(var(--bar-h) + 84px); }
   #libdlg { inset: 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
@@ -743,13 +756,18 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   .libbody { padding: 6px 12px 30px; }
   .libpick { margin: 10px -12px 0; padding-left: 12px; padding-right: 12px; }
   .libtiles { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .libbody .row.find .searchbox { flex-basis: 100%; }
-  .libbody .row.find button { flex: 1; }
+  .libbody .row.find .searchbox { flex: 1 1 0; }
+  .libbody .row.find button { flex: none; }
+  .libbody .row.find > button.ghost { width: 38px; min-height: 38px; padding: 0; }
+  .libbody .row.find > button.ghost .w { display: none; }
   .libtile { min-height: 128px; padding: 16px; }
   dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 28px 28px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-  dialog.sheet.tagpick { width: 100vw; height: 90vh; }
-  .picktools .searchbox { flex-basis: 100%; }
-  .picktools button { flex: 1; }
+  dialog.sheet.tagpick { width: 100vw; height: var(--sheet-max); }
+  /* Fold button beside other things: the icon alone, everything on one line */
+  #panel .secttools, .picktools, .libbody .row.find { flex-wrap: nowrap; }
+  #panel .secttools button { padding: 6px 7px; }
+  :is(.secttools, .picktools, .find) .gfold { flex: none; width: 38px; min-height: 38px; padding: 0 !important; }
+  :is(.secttools, .picktools, .find) .gfold span:not(.ic) { display: none; }
   .navbtn { width: 44px; height: 44px; }
 }
 </style>
@@ -757,7 +775,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 <body>
 <header id="appbar" class="appbar">
   <div class="titles">
-    <h1>Photos</h1>
+    <h1>Photos</h1><span id="busy" class="busy"></span>
     <div class="sub"><span id="folder-name"></span><span id="status" class="stat"></span></div>
   </div>
   <button id="btn-dest" class="ghost" title="Dossier des copies"></button>

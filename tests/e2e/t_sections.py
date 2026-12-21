@@ -78,10 +78,10 @@ async def main():
         assert not await pg.is_visible(f'{sec("Mots-clés")} .sdot')
 
         # Fold all: the last section (Renommer) comes close to the top; unfold all
-        await pg.click('#panel .secttools button:has-text("Tout replier")')
+        await pg.click('#panel .secttools button[title="Tout replier"]')
         n_open = await pg.evaluate("[...document.querySelectorAll('#panel section[data-title]')].filter(s => !s.classList.contains('closed')).length")
         assert n_open == 0, n_open
-        assert await pg.locator('#panel .secttools [data-k=foldall]').count() == 1 and 'Tout déplier' in await pg.inner_text('#panel .secttools [data-k=foldall]')
+        assert await pg.locator('#panel .secttools [data-k=foldall]').count() == 1 and await pg.get_attribute('#panel .secttools [data-k=foldall]', 'title') == 'Tout déplier'
         top = await pg.eval_on_selector(sec('Renommer'), 'e => e.getBoundingClientRect().top')
         print('Renommer top when all folded:', top); assert top < 1000
         await pg.click(f'{sec("Mots-clés")} h3')
@@ -89,7 +89,7 @@ async def main():
         await pg.click(f'{sec("Mots-clés")} h3')
         await pg.click(f'{sec("Renommer")} h3')
         assert await pg.is_visible(f'{sec("Renommer")} input >> nth=0')
-        await pg.click('#panel .secttools button:has-text("Tout déplier")')
+        await pg.click('#panel .secttools button[title="Tout déplier"]')
         n_closed = await pg.evaluate("document.querySelectorAll('#panel section.closed').length")
         assert n_closed == 0, n_closed
 

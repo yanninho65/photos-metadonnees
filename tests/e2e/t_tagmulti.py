@@ -41,8 +41,8 @@ async def main():
             __photoMeta.afterEdit([a, c]); }""")
 
         await pg.evaluate("__photoMeta.openLibrary('tags')")
-        await pg.click('#libdlg button:has-text("Tout déplier")')
-        await pg.click('#libdlg .row.find button:has-text("Sélectionner")')
+        await pg.click('#libdlg button[title="Tout déplier"]')
+        await pg.click('#libdlg .row.find button[title="Sélectionner plusieurs mots-clés"]')
         await pg.wait_for_selector('#libdlg .libpick')
         assert await pg.locator('#libdlg .node .more').count() == 0, 'no ⋮ while selecting'
         assert await pg.is_disabled('#libdlg .libpick button:has-text("Déplacer")')
@@ -88,7 +88,7 @@ async def main():
         assert not await pg.evaluate("Object.values(__photoMeta.lib().tags).some(e => e.rule && !e.rule.to)"), 'deletions not saved'
 
         # Annuler leaves the mode
-        await pg.click('#libdlg .row.find button:has-text("Sélectionner")')
+        await pg.click('#libdlg .row.find button[title="Sélectionner plusieurs mots-clés"]')
         await pg.check(box('Garder'))
         await pg.click('#libdlg .libpick button:has-text("Annuler")')
         assert await pg.locator('#libdlg .libpick').count() == 0 and await pg.locator('#libdlg .node .more').count() > 0

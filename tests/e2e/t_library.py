@@ -47,7 +47,7 @@ async def open_folder(pg, name):
     await pg.wait_for_function("document.querySelector('#status').textContent.includes('2 photos')", timeout=90000)
 
 async def unfold(pg):  # one button: « Tout déplier » when something is folded
-    if await pg.locator('#libdlg button:has-text("Tout déplier")').count(): await pg.click('#libdlg button:has-text("Tout déplier")')
+    if await pg.locator('#libdlg button[title="Tout déplier"]').count(): await pg.click('#libdlg button[title="Tout déplier"]')
 
 async def lib_go(pg, label):
     await pg.evaluate("__photoMeta.openLibrary()")
@@ -207,7 +207,7 @@ async def main():
             await answer_save(a, False)
             await a.wait_for_function("!!__photoMeta.lib().tags['Lion'] && !__photoMeta.lib().tags['Lion'].del && __photoMeta.lib().tags['Animaux/Lion'].del === 1", timeout=5000)
             # Collapse / expand
-            await a.click('#libdlg button:has-text("Tout replier")')
+            await a.click('#libdlg button[title="Tout replier"]')
             assert not await a.is_visible(node('Paris'))
             await a.click(node('Endroits') + ' .tw'); await a.click(node('France') + ' .tw')
             assert await a.is_visible(node('Paris'))

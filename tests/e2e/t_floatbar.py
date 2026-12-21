@@ -113,7 +113,7 @@ async def main():
         assert await pg.evaluate("document.querySelectorAll('#grid .card').length") == 3
         assert 'Tout replier' in await pg.inner_text('#foldslot [data-k=foldall]')
         # Filters: sections fold one by one (title) or all at once, remembered
-        await pg.click('#btn-filter'); await pg.wait_for_selector('dialog[open] .foldbar')
+        await pg.click('#btn-filter'); await pg.wait_for_selector('dialog[open] .foldbar button')
         d = 'dialog[open]'
         nsec = await pg.evaluate(f"document.querySelectorAll('{d} .fsec.foldable').length"); assert nsec >= 3, nsec
         await pg.click(f'{d} #facet-rules > .flabel')
