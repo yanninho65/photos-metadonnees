@@ -37,13 +37,12 @@ async def main():
         await pg.wait_for_selector('#facesdlg .uface')
         await pg.screenshot(path='tests/output/facescan_list.png')
         await pg.click('#facesdlg .uface >> nth=0')
-        await pg.wait_for_selector('#facesdlg .ufnav')
+        await pg.wait_for_selector('#faceviewdlg .ufnav')
         await pg.wait_for_timeout(800)
         await pg.screenshot(path='tests/output/facescan_viewer.png')
-        await pg.fill('#facesdlg .ufact input', 'Test Personne')
-        await pg.click('#facesdlg .ufact button:text-is("Nommer")')
-        assert 'Visage 1 /' in await pg.inner_text('#facesdlg .ufnav')  # next face shown
-        await pg.click('#facesdlg .ufby button[data-by="photo"]') if await pg.is_visible('#facesdlg .ufby') else None
+        await pg.fill('#faceviewdlg .ufact input', 'Test Personne')
+        await pg.click('#faceviewdlg .ufact button:text-is("Nommer")')
+        assert 'Visage 1 /' in await pg.inner_text('#faceviewdlg .ufnav')  # next face shown
         await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
         await pg.click('#facesdlg .ufby button[data-by="photo"]')
         await pg.click('#facesdlg .uphoto >> nth=0'); await pg.wait_for_timeout(800)

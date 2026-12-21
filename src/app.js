@@ -4352,7 +4352,7 @@ function isMobile() { return mobileMq.matches; }
 // Android app back button: closes what is open (dialog, large view, edit tab); false when there is nothing to close.
 function appBack() {
   const dlg = [...document.querySelectorAll('dialog[open]')].pop();
-  if (dlg) { if (dlg === libDialog) closeLibrary(); else if (dlg === facesDlg && fui.v) closeFaceViewer(); else dlg.close(); return true; }
+  if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
   return phoneBack();
@@ -4642,7 +4642,7 @@ async function faceStore(it) {
   try {
     const tx = await faceTx(['st', 'scan'], 'readwrite');
     tx.objectStore('st').put(stamp, b);
-    tx.objectStore('scan').put({ t: Date.now(), f: it.faceScan.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, desc: Float32Array.from(f.desc), thumb: f.thumb })) }, b);
+    tx.objectStore('scan').put({ t: Date.now(), f: it.faceScan.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, desc: Float32Array.from(f.desc), thumb: f.thumb, ...(f.no ? { no: f.no } : {}) })) }, b);
   } catch { /* cache only */ }
 }
 const canScan = (it) => !isVideo(it) && !!it.meta;
@@ -4782,9 +4782,10 @@ const ignoredOf = (ign, it, f) => ((ign.get(it.name) || []).find(([x, y]) => Mat
 const faceLibSig = () => Object.values(lib().faces).reduce((a, e) => a + e.t, 0);
 function faceMatcher() {
   const refs = []; for (const [name, list] of Object.entries(faceLib())) for (const d of list) refs.push([name, d]);
-  return (desc) => {
+  return (desc, no) => { // no: people this face is not
     let best = '', lim = 0.55 * 0.55;
     for (const [name, d] of refs) {
+      if (no && no.includes(name)) continue;
       let s = 0; for (let j = 0; j < d.length && s < lim; j++) { const x = d[j] - desc[j]; s += x * x; }
       if (s < lim) { lim = s; best = name; }
     }
@@ -4802,7 +4803,7 @@ function unknownFaces() {
     const dk = dateKey(it);
     it.faceScan.forEach((f, i) => {
       if (named.some(n => iou(n, f) > 0.3)) return;
-      if (f.sgv !== sig) { match = match || faceMatcher(); f.sg = match(f.desc); f.sgv = sig; }
+      if (f.sgv !== sig) { match = match || faceMatcher(); f.sg = match(f.desc, f.no); f.sgv = sig; }
       out.push({ id: `${it.id}:${i}`, it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, desc: f.desc, thumb: f.thumb, ign: ignoredOf(ign, it, f), sugg: f.sg, dk });
     });
   }
@@ -4874,11 +4875,22 @@ function ignoreFaces(faces, on) {
   return n;
 }
 
+// "Ce n'est pas X": that person is no longer proposed for these faces (kept with the analysis, on this device).
+function rejectFaces(faces) {
+  const items = new Set();
+  for (const f of faces) {
+    const sf = f.it.faceScan && f.it.faceScan[f.i]; if (!sf || !f.sugg) continue;
+    sf.no = [...new Set([...(sf.no || []), f.sugg])]; sf.sgv = null; items.add(f.it);
+  }
+  for (const it of items) faceStore(it);
+  return items.size;
+}
+
 // --- The window: the faces (or the photos that have some) by group, and a viewer to go through them one by one
-let facesDlg = null;
+let facesDlg = null, faceViewDlg = null;
 const fui = { show: 'todo', group: 'like', sort: 'new', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null };
 const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
-const FUI_GROUP = { like: 'Ressemblance', sugg: 'Proposition', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
+const FUI_GROUP = { like: 'Ressemblance', sugg: 'Personne proposée', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
 const FUI_SORT = { new: 'Plus récentes', old: 'Plus anciennes', name: 'Nom de fichier' };
 const DAY_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 async function openUnknownFaces() {
@@ -4888,13 +4900,7 @@ async function openUnknownFaces() {
     const v = lsGet('pm.uf.' + k, def); fui[k] = all[v] ? v : def;
   }
   fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.v = null;
-  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; if (fui.v) dropViewerBig(); fui.v = null; } });
-  // Escape (or the phone's Back key) in the viewer goes back to the list
-  d.addEventListener('cancel', (e) => { if (fui.v) { e.preventDefault(); closeFaceViewer(); } });
-  d.addEventListener('keydown', (e) => {
-    if (!fui.v || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepFaceViewer(e.key === 'ArrowLeft' ? -1 : 1); }
-  });
+  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; closeFaceViewer(); } });
   d.append(sheetHead('Visages à identifier', 'Lecture…'));
   d.showModal();
   await faceLoad();
@@ -4912,8 +4918,8 @@ function faceGroupsOf(list) {
     for (const f of list) { const k = keyOf(f); if (!m.has(k)) m.set(k, []); m.get(k).push(f); }
     return [...m].map(([k, faces]) => ({ key: k, title: labelOf(k, faces), faces }));
   };
-  // Photos: grouped by what a photo has (folder, date), not by face
-  const mode = fui.by === 'photo' && (fui.group === 'like' || fui.group === 'sugg') ? 'none' : fui.group;
+  // Photos: not by likeness (a photo is in the group of each person proposed for one of its faces)
+  const mode = fui.by === 'photo' && fui.group === 'like' ? 'none' : fui.group;
   let groups;
   switch (mode) {
     case 'like': {
@@ -4925,7 +4931,7 @@ function faceGroupsOf(list) {
       break;
     }
     case 'sugg':
-      groups = by(f => f.sugg || '', (k) => k ? `Proposition : ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key }))
+      groups = by(f => f.sugg || '', (k) => k ? `Peut-être ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key }))
         .sort((a, b) => (!a.key - !b.key) || b.faces.length - a.faces.length);
       break;
     case 'folder':
@@ -4959,7 +4965,7 @@ function facesModel() {
 function renderFaces() {
   const d = facesDlg; if (!d) return;
   const m = facesModel();
-  if (fui.v) return renderFaceViewer(d, m);
+  if (faceViewDlg) renderFaceViewer(m);
   const y = d.scrollTop;
   const { counts, list, groups } = m;
   const byId = new Map(list.map(f => [f.id, f]));
@@ -4975,7 +4981,7 @@ function renderFaces() {
   const runBtn = h('button', { class: 'ghost hidden' });
   run.append(runBtn);
   facePending().then(todo => {
-    if (!d.isConnected || fui.v) return;
+    if (!d.isConnected) return;
     if (faceRun.on) { runBtn.replaceChildren(icon('close'), h('span', {}, 'Arrêter')); runBtn.onclick = () => { faceRun.stop = true; }; runBtn.classList.remove('hidden'); facesProgress(); return; }
     if (!todo.length) return;
     $('.t', run).textContent = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
@@ -4988,6 +4994,8 @@ function renderFaces() {
   const syncGroupBtn = (gel) => {
     if (!gel) return; const ids = gel.dataset.ids.split(',');
     const btn = $('.ufall', gel); if (btn) btn.classList.toggle('on', ids.every(id => fui.sel.has(id)));
+    const n = ids.filter(id => fui.sel.has(id)).length;
+    $$('.ufgact .cnt', gel).forEach(c => { c.textContent = ` (${n || ids.length})`; });
   };
   // A face: touch = viewer; its round button = selection
   const tile = (f) => {
@@ -5010,22 +5018,31 @@ function renderFaces() {
       const on = !ids.every(id => fui.sel.has(id));
       for (const id of ids) on ? fui.sel.add(id) : fui.sel.delete(id);
       $$('.uface', el).forEach(t => t.classList.toggle('on', fui.sel.has(t.dataset.id)));
-      allBtn.classList.toggle('on', on); drawBar();
+      allBtn.classList.toggle('on', on); syncGroupBtn(el); drawBar();
     } }, icon('check'));
-    const quick = g.suggest && fui.show !== 'ign' ? h('button', { class: 'ghost ufok', title: `Nommer tout le groupe « ${g.suggest} »`, onclick: () => {
-      const n = nameFaces(g.faces, g.suggest);
-      if (n) toast(`${plural(g.faces.length, 'visage')} « ${g.suggest} » sur ${plural(n, 'photo')}.`, 'ok');
-      renderFaces();
-    } }, icon('check'), g.suggest) : null;
+    // Group of a proposed person: the faces checked in it (all of them when none is) are, or are not, that person
+    const targets = () => { const s = g.faces.filter(f => fui.sel.has(f.id)); return s.length ? s : g.faces; };
+    const done = (fs) => { for (const f of fs) fui.sel.delete(f.id); renderFaces(); };
+    const quick = g.suggest && fui.show !== 'ign' ? h('div', { class: 'ufgact row wrap' },
+      h('button', { class: 'ufok', onclick: () => {
+        const fs = targets(), n = nameFaces(fs, g.suggest);
+        if (n) toast(`${plural(fs.length, 'visage')} « ${g.suggest} » sur ${plural(n, 'photo')}.`, 'ok');
+        done(fs);
+      } }, icon('check'), h('span', {}, `C'est ${g.suggest}`), h('span', { class: 'cnt' })),
+      h('button', { class: 'ghost ufno', onclick: () => { const fs = targets(); rejectFaces(fs); done(fs); } },
+        icon('close'), h('span', {}, `Ce n'est pas ${g.suggest}`), h('span', { class: 'cnt' })),
+      h('button', { class: 'ghost ufign', onclick: () => { const fs = targets(); ignoreFaces(fs, true); done(fs); } },
+        h('span', {}, 'Ignorer'), h('span', { class: 'cnt' }))) : null;
     let tiles, total;
     if (fui.by === 'photo') {
       const per = new Map(); for (const f of g.faces) per.set(f.it, (per.get(f.it) || 0) + 1);
       total = per.size; tiles = [...per].slice(0, shown).map(([it, n]) => ptile(it, n));
     } else { total = g.faces.length; tiles = g.faces.slice(0, shown).map(tile); }
     el.append(h('div', { class: 'ufhead' }, allBtn,
-      h('span', { class: 'grow' }, g.title ? h('b', {}, g.title) : null, h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : ''))), quick),
+      h('span', { class: 'grow' }, g.title ? h('b', {}, g.title) : null, h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : '')))), quick,
       h('div', { class: 'ufaces' + (fui.by === 'photo' ? ' photos' : '') }, ...tiles,
         total > shown ? h('button', { class: 'ghost ufmore', onclick: () => { fui.more.set(g.key, shown + 96); renderFaces(); } }, `+ ${total - shown}`) : null));
+    syncGroupBtn(el);
     return el;
   };
   // Action bar: what the selection becomes
@@ -5081,6 +5098,7 @@ function renderFaces() {
 }
 function viewFacePhotos(faces) {
   const items = [...new Set(faces.map(f => f.it))];
+  closeFaceViewer();
   if (facesDlg) facesDlg.close();
   if (state.phone && phone.view !== 'gallery') phoneGo({ view: 'gallery', album: null });
   showPhotos(items, 'Visages à identifier');
@@ -5089,30 +5107,38 @@ function viewFacePhotos(faces) {
 // Viewer: one face (zoomed, with its whole photo) or one photo with all its faces to identify, previous / next.
 // fui.v = { mode: 'face' | 'photo', key (face id or photo id), pos (place in the order, kept when the current one
 // leaves it once named), face (photo mode: id of the chosen face), it (photo whose large picture is loaded) }.
+// A window of its own, over the list (Escape or the phone's Back key closes it).
 function openFaceViewer(mode, key) {
   fui.v = { mode, key, pos: 0, face: null, it: null };
-  renderFaces();
-  if (facesDlg) facesDlg.scrollTop = 0;
+  if (!faceViewDlg) {
+    const d = faceViewDlg = openSheet({ cls: 'wide faceview', id: 'faceviewdlg', onClose: () => { if (faceViewDlg === d) faceViewDlg = null; dropViewerBig(); fui.v = null; } });
+    d.addEventListener('keydown', (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepFaceViewer(e.key === 'ArrowLeft' ? -1 : 1); }
+    });
+    d.showModal();
+  }
+  renderFaceViewer(facesModel());
 }
 function dropViewerBig() {
   const it = fui.v && fui.v.it;
   if (it && it.bigUrl && !state.selected.has(it.id) && it.viewerBig) { const u = it.bigUrl; it.bigUrl = null; it.bigSrc = null; it.viewerBig = false; u.then(x => URL.revokeObjectURL(x)).catch(() => {}); }
 }
-function closeFaceViewer() { dropViewerBig(); fui.v = null; renderFaces(); }
+function closeFaceViewer() { if (faceViewDlg) faceViewDlg.close(); }
 function stepFaceViewer(k) {
   const v = fui.v; if (!v) return;
   const m = facesModel(), seq = v.mode === 'face' ? m.order : m.photos;
   if (!seq.length) return closeFaceViewer();
   const pos = Math.max(0, Math.min(seq.length - 1, v.pos + k));
   v.pos = pos; v.key = seq[pos].id; v.face = null;
-  renderFaces();
+  renderFaceViewer(m);
 }
-function renderFaceViewer(d, m) {
-  const v = fui.v;
+function renderFaceViewer(m) {
+  const v = fui.v, d = faceViewDlg; if (!v || !d) return;
   const seq = v.mode === 'face' ? m.order : m.photos;
   let pos = seq.findIndex(x => x.id === v.key);
   if (pos < 0) pos = Math.min(v.pos, seq.length - 1);
-  if (pos < 0) { dropViewerBig(); fui.v = null; return renderFaces(); } // nothing left to identify
+  if (pos < 0) return closeFaceViewer(); // nothing left to identify
   v.pos = pos; v.key = seq[pos].id;
   const it = v.mode === 'face' ? seq[pos].it : seq[pos];
   if (v.it !== it) { dropViewerBig(); v.it = it; it.viewerBig = !it.bigUrl; }
@@ -5139,7 +5165,7 @@ function renderFaceViewer(d, m) {
   for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
   for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), () => {
     if (v.mode === 'face') { const i = m.order.indexOf(f); if (i >= 0) { v.pos = i; v.key = f.id; } } else v.face = f.id;
-    renderFaces();
+    renderFaceViewer(m);
   });
   // Face mode: the face zoomed (drawn from the large picture once it is loaded)
   const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom' }, h('img', { src: curF.thumb, alt: '' })) : null;
@@ -5154,7 +5180,7 @@ function renderFaceViewer(d, m) {
   img.onload = () => { if (it.bigSrc && img.src === it.bigSrc) fit(img.naturalWidth, img.naturalHeight); drawZoom(); };
   if (!it.bigSrc) bigPreviewUrl(it).then(u => { it.bigSrc = u; if (fui.v === v && v.it === it) img.src = u; }).catch(() => {});
   // What to do with the current face
-  const name = h('input', { type: 'text', list: 'dl-ufaces', placeholder: 'Nom', class: 'grow' });
+  const name = h('input', { type: 'text', list: 'dl-ufview', placeholder: 'Nom', class: 'grow' });
   const warn = h('div', { class: 'ufwarn small' });
   const dup = (n) => people.some(p => p.toLocaleLowerCase('fr') === String(n || '').trim().toLocaleLowerCase('fr'));
   const showWarn = () => {
@@ -5172,13 +5198,13 @@ function renderFaceViewer(d, m) {
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(name.value); } });
   const total = seq.length;
   const nav = h('div', { class: 'ufnav' },
-    h('button', { class: 'ghost', onclick: closeFaceViewer }, icon('back'), h('span', {}, 'Liste')),
+    h('button', { class: 'ghost', onclick: closeFaceViewer }, icon('close'), h('span', {}, 'Fermer')),
     h('span', { class: 'grow c' }, `${v.mode === 'face' ? 'Visage' : 'Photo'} ${pos + 1} / ${total}`),
     h('button', { class: 'icon', title: 'Précédent', disabled: pos === 0 || null, onclick: () => stepFaceViewer(-1) }, icon('back')),
     h('button', { class: 'icon fwd', title: 'Suivant', disabled: pos >= total - 1 || null, onclick: () => stepFaceViewer(1) }, icon('back')));
   const ign = fui.show === 'ign';
   d.replaceChildren(
-    h('datalist', { id: 'dl-ufaces' }, knownPeople().map(n => h('option', { value: n }))),
+    h('datalist', { id: 'dl-ufview' }, knownPeople().map(n => h('option', { value: n }))),
     nav,
     h('div', { class: 'ufview' + (zoom ? ' withzoom' : '') }, zoom, wrap),
     h('div', { class: 'ufinfo small muted' }, [it.rel ? it.rel + '/' + it.name : it.name, (dateKey(it) || '').slice(0, 16).replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3/$2/$1')].filter(Boolean).join(' · ')),
@@ -5187,7 +5213,9 @@ function renderFaceViewer(d, m) {
         : h('span', { class: 'small' }, ' aucune personne identifiée')),
     h('div', { class: 'ufact' },
       v.mode === 'photo' && faces.length > 1 ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length} à identifier sur cette photo`) : null,
-      curF.sugg && !ign ? h('button', { class: 'ufyes', onclick: () => give(curF.sugg) }, icon('check'), h('span', {}, `C'est ${curF.sugg}`)) : null,
+      curF.sugg && !ign ? h('div', { class: 'row' },
+        h('button', { class: 'ufyes grow', onclick: () => give(curF.sugg) }, icon('check'), h('span', {}, `C'est ${curF.sugg}`)),
+        h('button', { class: 'ghost ufnot', onclick: () => { rejectFaces([curF]); renderFaces(); } }, icon('close'), h('span', {}, `Ce n'est pas ${curF.sugg}`))) : null,
       ign ? null : h('div', { class: 'row' }, name, h('button', { onclick: () => give(name.value) }, 'Nommer')),
       warn,
       h('div', { class: 'row wrap' },
