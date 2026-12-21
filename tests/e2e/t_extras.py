@@ -270,6 +270,15 @@ async def main():
         heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
         print('by proposed person:', heads)
         assert heads[0] == 'Peut-être Céleste' and heads[-1] == 'Sans proposition', heads
+        # order of the groups: by name and by latest photo keep "Sans proposition" last
+        for o in ('name', 'recent', 'count'):
+            await pg.select_option('#facesdlg select[data-k="gsort"]', o)
+            heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
+            assert heads[0] == 'Peut-être Céleste' and heads[-1] == 'Sans proposition', (o, heads)
+        # a folded group hides its « C'est … » buttons
+        await pg.click('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .uffold')
+        assert await pg.locator('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .ufgact').count() == 0
+        await pg.click('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .uffold')
         # "Ce n'est pas Céleste": the proposal goes (kept with the analysis), then the face is named from the bar
         fid = await pg.get_attribute('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .uface', 'data-id')
         await pg.click('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .ufno')

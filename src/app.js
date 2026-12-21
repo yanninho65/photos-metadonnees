@@ -4888,15 +4888,18 @@ function rejectFaces(faces) {
 
 // --- The window: the faces (or the photos that have some) by group, and a viewer to go through them one by one
 let facesDlg = null, faceViewDlg = null;
-const fui = { show: 'todo', group: 'like', sort: 'new', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null, folded: new Set() };
+const fui = { show: 'todo', group: 'like', sort: 'new', gsort: 'count', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null, folded: new Set() };
 const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
 const FUI_GROUP = { like: 'Ressemblance', sugg: 'Personne proposée', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
 const FUI_SORT = { new: 'Plus récentes', old: 'Plus anciennes', name: 'Nom de fichier' };
+// Order of the groups (groupings by likeness, proposed person, folder; days and months follow the date order)
+const FUI_GSORT = { count: 'Plus de visages', name: 'Nom', recent: 'Photo la plus récente' };
+const fuiGsortOn = () => ['like', 'sugg', 'folder'].includes(fui.by === 'photo' && fui.group === 'like' ? 'none' : fui.group);
 const DAY_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 async function openUnknownFaces() {
   if (!state.items.length) return toast(state.phone ? 'Aucune photo dans l\'index.' : 'Ouvrez d\'abord un dossier.');
   if (facesDlg && facesDlg.open) return;
-  for (const [k, def, all] of [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['by', 'face', { face: 1, photo: 1 }]]) {
+  for (const [k, def, all] of [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['gsort', 'count', FUI_GSORT], ['by', 'face', { face: 1, photo: 1 }]]) {
     const v = lsGet('pm.uf.' + k, def); fui[k] = all[v] ? v : def;
   }
   fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.v = null; fui.folded.clear();
@@ -4947,6 +4950,15 @@ function faceGroupsOf(list) {
       break;
     }
     default: groups = [{ key: 'all', title: '', faces: list }];
+  }
+  if (fuiGsortOn()) {
+    // Groups without a name (no proposed person, older faces) stay after the others
+    const nameOf = (g) => mode === 'folder' ? g.title : mode === 'sugg' ? g.key : g.key === 'rest' ? '' : g.suggest || '';
+    const last = (g) => g.key === 'rest' || (mode === 'sugg' && !g.key) ? 2 : fui.gsort === 'name' && !nameOf(g) ? 1 : 0;
+    const latest = (g) => g.faces.reduce((m, f) => (f.dk || '') > m ? f.dk : m, '');
+    const order = fui.gsort === 'name' ? (a, b) => NAME_ORDER.compare(nameOf(a), nameOf(b))
+      : fui.gsort === 'recent' ? (a, b) => PLAIN_ORDER.compare(latest(b), latest(a)) : (a, b) => b.faces.length - a.faces.length;
+    groups = groups.map((g, i) => ({ g, i })).sort((a, b) => last(a.g) - last(b.g) || order(a.g, b.g) || a.i - b.i).map(x => x.g);
   }
   for (const g of groups) g.faces.sort(cmp);
   return groups;
@@ -5032,7 +5044,7 @@ function renderFaces() {
     // Group of a proposed person: the faces checked in it (all of them when none is) are, or are not, that person
     const targets = () => { const s = g.faces.filter(f => fui.sel.has(f.id)); return s.length ? s : g.faces; };
     const done = (fs) => { for (const f of fs) fui.sel.delete(f.id); renderFaces(); };
-    const quick = g.suggest && fui.show !== 'ign' ? h('div', { class: 'ufgact row wrap' },
+    const quick = g.suggest && fui.show !== 'ign' && !folded ? h('div', { class: 'ufgact row wrap' },
       h('button', { class: 'ufok', onclick: () => {
         const fs = targets(), n = nameFaces(fs, g.suggest);
         if (n) toast(`${plural(fs.length, 'visage')} « ${g.suggest} » sur ${plural(n, 'photo')}.`, 'ok');
@@ -5099,7 +5111,7 @@ function renderFaces() {
   d.replaceChildren(
     sheetHead('Visages à identifier', counts.todo ? `${plural(counts.todo, 'visage')} · ${counts.sugg} avec proposition` : 'Aucun visage à identifier'),
     seg,
-    h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), foldAll),
+    h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), fuiGsortOn() ? pick('gsort', FUI_GSORT, 'Ordre des groupes') : null, foldAll),
     run, dl,
     h('div', { class: 'pendbody' }, ...shownGroups.map(groupEl),
       groups.length > shownGroups.length ? h('button', { class: 'ghost ufmore', onclick: () => { fui.groups += 40; renderFaces(); } }, `${plural(groups.length - shownGroups.length, 'autre groupe')}`) : null),
@@ -6387,7 +6399,7 @@ function openLibrary(tab) {
   }
 }
 function closeLibrary() { if (libDialog && libDialog.open) libDialog.close(); }
-function libGo(tab) { libTab = tab; libUi.edit = null; renderLibrary(); }
+function libGo(tab) { libTab = tab; libUi.edit = null; libUi.pick = null; renderLibrary(); }
 function renderLibrary() {
   const d = libDialog; if (!d) return;
   const old = d.querySelector('.libbody');
@@ -6473,7 +6485,7 @@ const photosWithPerson = (n) => state.items.filter(it => (cur(it, 'faces') || []
 
 // --- Library editor: every list can be renamed, edited, reorganized and deleted from.
 // Changes made here can also be applied, as pending edits, to the photos of the open folder.
-const libUi = { open: new Set(), edit: null, filter: '', drag: null, scope: 'all' };
+const libUi = { open: new Set(), edit: null, filter: '', drag: null, scope: 'all', pick: null }; // pick: Set of checked keywords (multi-selection)
 function libAddRow(placeholder, onAdd, list) {
   const input = h('input', { type: 'text', placeholder, class: 'grow add', list: list || null });
   const go = () => { const v = input.value.trim(); if (!v) return; onAdd(v); renderLibrary(); setTimeout(() => { const i = libDialog.querySelector('.libbody input.add'); if (i) i.focus(); }, 0); };
@@ -6556,7 +6568,12 @@ function ruleText(root, rule) {
   if (rule.kids != null) return `Retirer « ${root} » (ses sous-mots-clés remontent d'un niveau)`;
   return `Supprimer « ${root} »`;
 }
-function askSaveTagRule({ path, to, kids }) {
+function askSaveTagRule(rules) {
+  if (Array.isArray(rules) && rules.length > 1) return actionSheet('Enregistrer ces changements ?',
+    `Si une photo ouverte plus tard porte encore l'un de ces ${rules.length} mots-clés, je vous proposerai le même changement.`,
+    [{ icon: 'check', label: 'Enregistrer ces changements', run: () => { for (const r of rules) saveTagRule(r.path, { to: r.to || null, kids: r.kids ?? null }); } }],
+    { cancel: 'Ne pas enregistrer' });
+  const { path, to, kids } = [].concat(rules)[0];
   const what = to ? `de le renommer en « ${to} »` : kids != null ? 'de le retirer (ses sous-mots-clés remontant d\'un niveau)' : 'de le supprimer';
   actionSheet('Enregistrer ce changement ?',
     `Si une photo ouverte plus tard porte encore « ${path} », je vous proposerai ${what}.`,
@@ -6620,14 +6637,26 @@ function applyTagRules(groups, checked, d) {
 
 const under = (t, path) => t === path || t.startsWith(path + '/');
 const cleanPath = (s) => s.split('/').map(x => x.trim()).filter(Boolean).join('/');
-function relocateTag(from, to) {
-  to = cleanPath(to);
-  if (!to || to === from) return;
-  if (under(to, from)) return toast('Impossible de ranger un mot-clé sous lui-même.', 'error');
-  rewriteTags(t => under(t, from) ? to + t.slice(from.length) : t, `Renommer « ${from} » en « ${to} »`, { path: from, to, kids: to });
-  const parent = to.includes('/') ? to.slice(0, to.lastIndexOf('/')) : '';
-  if (parent) { const p = parent.split('/'); for (let i = 1; i <= p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }
+// Renames/moves keywords (pairs [from, to]; no from inside another), each with its sub-keywords.
+// A target that already exists is merged with the moved keyword. what(pairs) = text for the confirmation.
+function moveTags(pairs, what) {
+  pairs = pairs.map(([f, t]) => [f, cleanPath(t)]).filter(([f, t]) => t && t !== f);
+  if (!pairs.length) return false;
+  if (pairs.some(([f, t]) => under(t, f))) { toast('Impossible de ranger un mot-clé sous lui-même.', 'error'); return false; }
+  rewriteTags(t => { for (const [f, to] of pairs) if (under(t, f)) return to + t.slice(f.length); return t; }, what(pairs),
+    pairs.map(([path, to]) => ({ path, to, kids: to })));
+  for (const [, to] of pairs) { const p = to.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }
+  return true;
 }
+const relocateTag = (from, to) => moveTags([[from, to]], ([[f, t]]) => `Renommer « ${f} » en « ${t} »`);
+// Several keywords put under one parent ('' = first level), each keeping its own name.
+const relocateTags = (froms, parent) => {
+  parent = cleanPath(parent);
+  return moveTags(froms.map(f => [f, (parent ? parent + '/' : '') + leafOf(f)]),
+    (ps) => ps.length === 1 ? `Renommer « ${ps[0][0]} » en « ${ps[0][1]} »` : `Ranger ces ${ps.length} mots-clés sous « ${parent || 'premier niveau'} »`);
+};
+// Checked keywords of the library tree (libUi.pick), without those already covered by a checked parent.
+const pickedTags = () => { const p = [...(libUi.pick || [])]; return p.filter(x => !p.some(y => y !== x && under(x, y))).sort((a, b) => a.localeCompare(b, 'fr')); };
 const parentOf = (path) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 const leafOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -6647,7 +6676,8 @@ function libTags(body) {
     });
   }
   const allNodes = [];
-  const walk = (m) => { for (const n of m.values()) { allNodes.push(n.path); walk(n.kids); } };
+  const nodeOf = new Map();
+  const walk = (m) => { for (const n of m.values()) { allNodes.push(n.path); nodeOf.set(n.path, n); walk(n.kids); } };
   walk(root);
   const q = libUi.filter.trim().toLocaleLowerCase('fr');
   const matches = (n) => !q || n.path.toLocaleLowerCase('fr').includes(q) || [...n.kids.values()].some(matches);
@@ -6661,7 +6691,8 @@ function libTags(body) {
     el.addEventListener('drop', (e) => {
       e.preventDefault(); e.stopPropagation(); el.classList.remove('over');
       const from = libUi.drag; libUi.drag = null;
-      if (from && !under(target, from)) relocateTag(from, (target ? target + '/' : '') + leafOf(from));
+      if (from && libUi.pick && libUi.pick.has(from)) { if (relocateTags(pickedTags(), target)) libUi.pick = null; renderLibrary(); }
+      else if (from && !under(target, from)) relocateTag(from, (target ? target + '/' : '') + leafOf(from));
     });
   };
   const ungroup = (n) => {
@@ -6675,6 +6706,17 @@ function libTags(body) {
     if (!confirm(kids ? `Supprimer « ${n.path} » et ses ${kids} sous-mot(s)-clé(s) de la bibliothèque ?` : `Supprimer « ${n.path} » de la bibliothèque ?`)) return;
     rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`, { path: n.path, to: null, kids: null });
   };
+  const removePicked = () => {
+    const ps = pickedTags(); if (!ps.length) return;
+    const kids = ps.reduce((s, p) => s + (nodeOf.has(p) ? total(nodeOf.get(p)) : 0), 0), one = ps.length === 1;
+    const what = one ? `« ${ps[0]} »` : `ces ${ps.length} mots-clés`;
+    if (!confirm(`Supprimer ${what}${kids ? ` et ${one ? 'ses' : 'leurs'} ${kids} sous-mot(s)-clé(s)` : ''} de la bibliothèque ?${one ? '' : '\n' + ps.join('\n')}`)) return;
+    libUi.pick = null;
+    rewriteTags(t => ps.some(p => under(t, p)) ? null : t, `Retirer ${what}`, ps.map(p => ({ path: p, to: null, kids: null })));
+    renderLibrary();
+  };
+  const startPick = (path) => { libUi.pick = new Set(path ? [path] : []); libUi.edit = null; renderLibrary(); };
+  const togglePick = (path, on) => { if (on) libUi.pick.add(path); else libUi.pick.delete(path); renderLibrary(); };
   const menu = (n) => {
     const used = nUsed(n.path), kids = n.kids.size > 0;
     actionSheet(leafOf(n.path), n.path !== leafOf(n.path) ? n.path : null, [
@@ -6683,6 +6725,7 @@ function libTags(body) {
       { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename') },
       { icon: 'move', label: 'Déplacer / ranger sous…', run: () => startEdit('tags', n.path, 'move') },
       { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add') },
+      { icon: 'selectall', label: 'Sélectionner plusieurs', run: () => startPick(n.path) },
       kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
       { icon: 'trash', label: kids ? 'Supprimer avec ses sous-mots-clés' : 'Supprimer', danger: true, run: () => remove(n) },
     ]);
@@ -6691,7 +6734,11 @@ function libTags(body) {
     const hasKids = n.kids.size > 0, open = hasKids && (libUi.open.has(n.path) || !!q || scope === 'used');
     const toggle = () => { if (libUi.open.has(n.path)) libUi.open.delete(n.path); else libUi.open.add(n.path); renderLibrary(); };
     let label;
-    if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
+    const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p));
+    if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group'), title: n.path },
+      h('input', { type: 'checkbox', checked: pick.has(n.path) || covered || null, disabled: covered || null, onchange: (e) => togglePick(n.path, e.target.checked) }),
+      h('span', { class: 'nm' }, leafOf(n.path)), hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
+    else if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
     else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide ou « / » = premier niveau) :`),
       inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }));
     else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
@@ -6699,12 +6746,13 @@ function libTags(body) {
     else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
       hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
     const editing = isEditing('tags', n.path);
-    const row = h('div', { class: 'node', draggable: editing ? null : 'true', onclick: (e) => { if (!editing && hasKids && e.target.closest('.lbl')) toggle(); } },
+    const row = h('div', { class: 'node' + (pick && (pick.has(n.path) || covered) ? ' on' : ''), draggable: editing || (pick && !pick.has(n.path)) ? null : 'true',
+      onclick: (e) => { if (!editing && !pick && hasKids && e.target.closest('.lbl')) toggle(); } },
       h('button', { class: 'tw' + (hasKids ? '' : ' none'), title: hasKids ? (open ? 'Replier' : 'Déplier') : '', onclick: hasKids ? (e) => { e.stopPropagation(); toggle(); } : null },
         hasKids ? icon(open ? 'chevdown' : 'chevron') : null),
       label,
       editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
-      editing ? null : moreBtn('Actions', () => menu(n)));
+      editing || pick ? null : moreBtn('Actions', () => menu(n)));
     row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
     row.addEventListener('dragend', () => { libUi.drag = null; });
     dropOn(row, n.path);
@@ -6719,6 +6767,18 @@ function libTags(body) {
       onclick: () => { libUi.scope = 'used'; renderLibrary(); } }, `Dans le dossier ouvert (${usedCount})`));
   const tree = source.length ? h('div', { class: 'card2' }, draw(root))
     : h('p', { class: 'intro' }, scope === 'used' ? 'Aucun mot-clé sur les photos du dossier ouvert.' : 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
+  const pickBar = () => {
+    const ps = pickedTags(), n = ps.length;
+    const moving = isEditing('tags', '', 'pickmove');
+    return h('div', { class: 'ufbar libpick' },
+      moving ? h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger ${n === 1 ? '« ' + leafOf(ps[0]) + ' »' : 'ces ' + n + ' mots-clés'} sous (vide ou « / » = premier niveau) :`),
+        inlineInput('/', (v) => { if (relocateTags(pickedTags(), v)) libUi.pick = null; }, { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }))
+      : h('div', { class: 'row' },
+        h('b', { class: 'grow' }, n > 1 ? `${n} mots-clés sélectionnés` : n ? '1 mot-clé sélectionné' : 'Cochez des mots-clés'),
+        h('button', { disabled: !n || null, onclick: () => startEdit('tags', '', 'pickmove') }, icon('move'), 'Déplacer'),
+        h('button', { class: 'danger', disabled: !n || null, onclick: removePicked }, icon('trash'), 'Supprimer'),
+        h('button', { class: 'ghost', onclick: () => { libUi.pick = null; libUi.edit = null; renderLibrary(); } }, 'Annuler')));
+  };
   const rootZone = h('div', { class: 'rootzone' }, 'Déposer ici un mot-clé pour le mettre au premier niveau');
   dropOn(rootZone, '');
   body.append(
@@ -6727,8 +6787,9 @@ function libTags(body) {
     seg,
     h('div', { class: 'row find' }, h('label', { class: 'searchbox' }, icon('search'), search),
       h('button', { class: 'ghost', title: 'Tout déplier', onclick: () => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); } }, icon('chevdown'), 'Tout déplier'),
-      h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { libUi.open.clear(); renderLibrary(); } }, icon('chevron'), 'Tout replier')),
-    tree, source.length ? rootZone : null,
+      h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { libUi.open.clear(); renderLibrary(); } }, icon('chevron'), 'Tout replier'),
+      source.length && !libUi.pick ? h('button', { class: 'ghost', title: 'Sélectionner plusieurs mots-clés', onclick: () => startPick() }, icon('selectall'), 'Sélectionner') : null),
+    tree, source.length ? rootZone : null, libUi.pick ? pickBar() : null,
     h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
   const roots = tagRuleRoots();
   if (roots.length) body.append(h('div', { class: 'card2 rules' },
