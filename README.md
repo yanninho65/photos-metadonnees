@@ -157,7 +157,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Write | `buildArgs(item)`, `structEsc()` | one `-Group:Tag=value` per line; video branch |
 | Dates/zones | `dtParts`, `partsToMs`, `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` | dates `YYYY:MM:DD hh:mm:ss`, offsets `±hh:mm`, ms = wall clock as UTC |
 | Rename | `renderPattern`, `plannedNames` | collision-safe |
-| DOM | `h()`, `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
+| DOM | `h()` (`list` → `attachSuggest()`), `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
 | Grid | `makeThumb`, `videoFrame`, `viewMemo()`, `filteredItems()`/`computeFiltered()` (`NAME_ORDER`, `PLAIN_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`gridQueue`, `drainGrid()`, `cardOf(id)` draws down to a card), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridOrder`, `data-pos`, `state.anchorPos`; `state.pick` |
 | Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()`, `foldableSections()`, `setupToTop()`, `openGroups()`, `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate()`/`fsDrag()`/`setupFastScroll()`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters`. Keyword branches: `tagGroupKeys()`, `tagBranches()`, `groupRootsSig()` (in `viewMemo` and `groupKeysOf` keys), `groupTagSection()`, `noneLabel()` (`none` may be a function) |
@@ -203,6 +203,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 ## Conventions
 
 - UI text French; code, comments, README, commits English.
+- Text field suggestions: give the input `list: '<datalist id>'` in `h()` → `attachSuggest()` (no browser datalist: chips `.sugglist` under the row after typing, ≤ `SUGG_MAX`, word starts, accent-free, completes after last « ; », arrows/Enter/Escape; picking fires `input` + `change`).
 - Reuse: `openSheet()`/`sheetHead()`, `searchPlaces()`, `addTiles()`, `withFaceApi()`/`findFaces()`, `pad()`, `plural()`, `structEsc()`.
 - Bottom-bar buttons: change label with `$('span:not(.ic)', btn)`, never `textContent`. Hover styles inside `@media (hover: hover)`.
 - `#grid` keeps `grid-auto-rows: max-content` (`t_layout.py`).
@@ -227,7 +228,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_faceorient t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
