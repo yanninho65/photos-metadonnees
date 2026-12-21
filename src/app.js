@@ -356,6 +356,8 @@ function buildArgs(item) {
       for (const t of ['CreateDate', 'ModifyDate', 'TrackCreateDate', 'TrackModifyDate', 'MediaCreateDate', 'MediaModifyDate'])
         set('QuickTime:' + t, utc);
       set('Keys:CreationDate', dt + off);
+      // Samsung's com.samsung.android.utc_offset ("+0100"): the zone the Samsung Gallery shows for a video.
+      set('Keys:AndroidTimeZone', off.replace(':', ''));
       for (const t of XMP_DATES) set(t, dt + off);
     }
   } else if ('date' in e || 'offset' in e) {

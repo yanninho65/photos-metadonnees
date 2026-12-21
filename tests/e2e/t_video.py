@@ -16,7 +16,7 @@ await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const res = {};
 for (const f of process.argv.slice(2)) {
   const ext = f.split('.').pop();
-  const r = await run(['-json', '-a', '-G1', '-n', '-QuickTime:CreateDate', '-Track1:TrackCreateDate', '-Keys:CreationDate',
+  const r = await run(['-json', '-a', '-G1', '-n', '-QuickTime:CreateDate', '-Track1:TrackCreateDate', '-Keys:CreationDate', '-Keys:AndroidTimeZone',
     '-XMP-exif:DateTimeOriginal', '-XMP-digiKam:TagsList', '-XMP-dc:Title', '-ItemList:Title', '-XMP-dc:Creator',
     '-ItemList:Artist', '-UserData:GPSCoordinates', '-XMP-exif:GPSLatitude', '/c.' + ext],
     [{ path: '/c.' + ext, data: new Uint8Array(readFileSync(f)) }]);
@@ -104,6 +104,7 @@ async def main():
         print(json.dumps(r, ensure_ascii=False, indent=1))
         mp4, mov = r['VID_0001.mp4'], r['IMG_0005.mov']
         assert mp4['QuickTime:CreateDate'] == '2026:12:01 15:20:30' and mp4['Track1:TrackCreateDate'] == '2026:12:01 15:20:30'
+        assert str(mp4['Keys:AndroidTimeZone']) == '+0100' and str(mov['Keys:AndroidTimeZone']) == '-0500'
         assert mp4['Keys:CreationDate'] == '2026:12:01 16:20:30+01:00' and mp4['XMP-exif:DateTimeOriginal'] == '2026:12:01 16:20:30+01:00'
         assert mov['QuickTime:CreateDate'] == '2026:07:14 20:30:00' and mov['Keys:CreationDate'] == '2026:07:14 15:30:00-05:00'
         for f in (mp4, mov):

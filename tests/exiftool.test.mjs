@@ -96,7 +96,7 @@ for (const [name, data] of files) {
   const VIDEO_ARGS = [
     ...['CreateDate', 'ModifyDate', 'TrackCreateDate', 'TrackModifyDate', 'MediaCreateDate', 'MediaModifyDate']
       .map(t => `-QuickTime:${t}=2026:12:01 15:20:30`),
-    '-Keys:CreationDate=2026:12:01 10:20:30-05:00', '-XMP-exif:DateTimeOriginal=2026:12:01 10:20:30-05:00',
+    '-Keys:CreationDate=2026:12:01 10:20:30-05:00', '-Keys:AndroidTimeZone=-0500', '-XMP-exif:DateTimeOriginal=2026:12:01 10:20:30-05:00',
     '-XMP-xmp:CreateDate=2026:12:01 10:20:30-05:00',
     '-XMP-digiKam:TagsList=Lieux/États-Unis/Washington', '-XMP-xmp:Rating=5', '-XMP-microsoft:RatingPercent=99', '-XMP-lr:HierarchicalSubject=Lieux|États-Unis|Washington',
     '-XMP-dc:Subject=Washington',
@@ -105,7 +105,7 @@ for (const [name, data] of files) {
     '-UserData:GPSCoordinates=38.8951, -77.0364', '-Keys:GPSCoordinates=38.8951, -77.0364',
     '-XMP-exif:GPSLatitude=38.8951', '-XMP-exif:GPSLongitude=-77.0364',
   ];
-  const VREAD = ['-a', '-QuickTime:CreateDate', '-Track1:TrackCreateDate', '-Track2:MediaCreateDate', '-Keys:CreationDate',
+  const VREAD = ['-a', '-QuickTime:CreateDate', '-Track1:TrackCreateDate', '-Track2:MediaCreateDate', '-Keys:CreationDate', '-Keys:AndroidTimeZone',
     '-XMP-exif:DateTimeOriginal', '-XMP-digiKam:TagsList', '-XMP-dc:Title', '-ItemList:Title', '-XMP-dc:Creator',
     '-XMP-xmp:Rating', '-ItemList:Artist', '-UserData:GPSCoordinates', '-Keys:GPSCoordinates', '-XMP-exif:GPSLatitude', '-QuickTime:Duration'];
   for (const name of ['VID_0001.mp4', 'IMG_0005.mov']) {
@@ -116,6 +116,7 @@ for (const [name, data] of files) {
     assert.equal(m['Track1:TrackCreateDate'], '2026:12:01 15:20:30');
     assert.equal(m['Track2:MediaCreateDate'], '2026:12:01 15:20:30');
     assert.equal(m['Keys:CreationDate'], '2026:12:01 10:20:30-05:00');
+    assert.equal(String(m['Keys:AndroidTimeZone']), '-0500');
     assert.equal(m['XMP-exif:DateTimeOriginal'], '2026:12:01 10:20:30-05:00');
     assert.deepEqual([m['XMP-digiKam:TagsList']].flat(), ['Lieux/États-Unis/Washington']);
     assert.equal(m['XMP-xmp:Rating'], 5);
