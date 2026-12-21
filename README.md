@@ -82,10 +82,12 @@ Yann's standing wishes:
 - **Visages à identifier** (`openUnknownFaces()`, `#facesdlg`; from Personnes, ⋮ menu, phone ⋮ sheet): unnamed faces
   found by the analysis. Views Visages (tiles; round `.ck` = selection) / Photos (`.uphoto`); Afficher (à identifier,
   avec/sans proposition, ignorés), Regrouper (ressemblance, personne proposée « Peut-être X », dossier, jour, mois,
-  aucun; Photos: all but ressemblance), Trier (récentes, anciennes, nom); prefs `pm.uf.show/group/sort/by`. Groups
+  aucun; Photos: all but ressemblance), Trier (récentes, anciennes, nom), Ordre des groupes (`FUI_GSORT`: plus de visages,
+  nom, photo la plus récente; only for ressemblance/personne/dossier, `fuiGsortOn()`; unnamed groups last); prefs
+  `pm.uf.show/group/sort/gsort/by`. Groups
   fold by title / `.uffold` (`fui.folded`, key grouping + group, session only), Tout replier/déplier (`foldall`). Group
   header: select all; group with a proposed person: « C'est X » / « Ce n'est pas X » / Ignorer on its checked faces
-  (all if none; `.ufgact`, counts). « Ce n'est pas X » = `rejectFaces()`: `faceScan[i].no` (stored), never proposed
+  (all if none; `.ufgact`, counts; hidden when the group is folded). « Ce n'est pas X » = `rejectFaces()`: `faceScan[i].no` (stored), never proposed
   again. Bar: Nommer, accept proposals, Ignorer/Rétablir, Voir les photos. Viewer: own window `#faceviewdlg`
   (`faceViewDlg`, `fui.v`, tile tap): face zoom + photo with boxes (named / to do / current), ‹ › and arrow keys,
   « C'est X » / « Ce n'est pas X », name, people already on the photo + duplicate warning (confirm); after naming,
@@ -104,7 +106,9 @@ Yann's standing wishes:
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`, counter no zero-padding), pending-changes list (undo per
   line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, installable PWA,
   share target.
-- **Library** (bottom bar): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos),
+- **Library** (bottom bar): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
+  **Sélectionner** / ⋮ Sélectionner plusieurs → check boxes (`libUi.pick`, parent covers its sub-keywords), bar `.libpick`
+  Déplacer under one parent / Supprimer, drag of a checked row moves all; an existing target is merged),
   faces, authors, rename/place templates, filters, saved keyword changes, ignored faces; online backup to a Google Sheet
   (`sync.old` = labels of collections the deployed script lacks → « Copier le script » notice).
 
@@ -188,7 +192,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
 | Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; `NIGHT` (`?nuit=1`) forces the CPU backend |
 | Faces to identify | `faceTx()`, `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `facesModel()`, `faceGroupsOf()`, `renderFaces()` (list, and the viewer if open), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
-| Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `askSaveTagRule()`, `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
+| Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `moveTags()`/`relocateTag()`/`relocateTags()`, `pickedTags()`, `askSaveTagRule()` (one rule or an array), `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
 | Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
 | Copy/paste | `clip`, `CLIP_FIELDS`, `copyMeta()`, `pasteMeta()` (`#pastedlg`, `pm.pasteFields`) | |
@@ -250,7 +254,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
