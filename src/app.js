@@ -720,6 +720,17 @@ function openSheet({ cls = '', id = null, onClose = null, backdrop = true } = {}
   return d;
 }
 function sheetHead(title, sub) { return h('div', { class: 'sheethead' }, title, sub ? h('small', {}, sub) : null); }
+// A choice chip of the sheets and bars (on: checked; o: { n: count, title, k: data-k })
+function fchip(on, label, onclick, o = {}) {
+  return h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), title: o.title || null, 'data-k': o.k ?? null, onclick },
+    on ? icon('check') : null, h('span', {}, label), o.n != null ? h('span', { class: 'cnt' }, String(o.n)) : null);
+}
+// A sheet section: title (.flabel) and content
+const sheetSec = (label, ...kids) => h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, label), ...kids);
+// Segmented buttons (every .seg of the page): [[value, label, title?, disabled?]], current value, onPick(value);
+// o: { id, attr (data-<attr> = value), style }
+const segBtns = (opts, cur, onPick, o = {}) => h('div', { class: 'seg', id: o.id || null, style: o.style || null },
+  ...opts.map(([v, l, t, dis]) => h('button', { class: cur === v ? 'on' : '', [o.attr ? 'data-' + o.attr : 'data-v']: v, title: t || null, disabled: dis || null, onclick: () => onPick(v) }, l)));
 const pad = (n, l = 2) => String(n).padStart(l, '0');
 // "1 photo", "3 photos"
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
@@ -1406,8 +1417,8 @@ function sortList(list) {
 }
 // Grid sort (pm.sort): 'name' / 'namez' (Z → A), 'date' (oldest first) / 'recent' (newest first).
 const SORTS = ['name', 'namez', 'date', 'recent'];
-const byName = () => state.sort === 'name' || state.sort === 'namez';
-const sortDesc = () => state.sort === 'namez' || state.sort === 'recent';
+const byName = () => sortIsName(state.sort);
+const sortDesc = () => sortIsDesc(state.sort);
 // Photos in display order (grouped: order of first appearance in the groups), each once.
 function visibleItems() {
   const list = filteredItems();
@@ -1419,34 +1430,104 @@ function visibleItems() {
   return (m.visible = out);
 }
 
-// The grid is drawn as it is scrolled: the cards (and group headers) are built in order, GRID_CHUNK at a time, when
-// the end of what is drawn comes near (thousands of photos of the phone would otherwise take seconds to draw).
+// ---------------------------------------------------------------------------
+// Lists of cards: one engine for the photo grid (#grid) and the Personnes window. A list (makeList) is drawn as it is
+// scrolled: cards and group headers are queued in order and built GRID_CHUNK at a time when the end of what is drawn
+// comes near (thousands of photos would otherwise take seconds). L.order = the cards' items in display order (an item
+// may have several cards when grouped); card positions (data-pos) index it (Shift ranges, fast scroll).
+// ---------------------------------------------------------------------------
 const GRID_CHUNK = 240, GRID_FIRST = 60;
-let gridQueue = [], gridAt = 0, gridEnd = null, gridMore = null;
-function drainGrid(n = GRID_CHUNK) {
-  const grid = $('#grid');
-  const frag = document.createDocumentFragment();
-  while (n-- > 0 && gridAt < gridQueue.length) frag.append(gridQueue[gridAt++]());
-  grid.insertBefore(frag, gridEnd);
-  if (gridAt >= gridQueue.length && gridEnd) { gridMore.unobserve(gridEnd); gridEnd.remove(); gridEnd = null; }
+// o: { fast: fast scroll box, bar: () => floating bar (the fast scroll stops above it), label: (item) => bubble text,
+//      on: () => whether the fast scroll may show }
+function makeList(host, o = {}) {
+  return { host, queue: [], at: 0, end: null, more: null, order: [], fsDrag: false, fsTimer: 0, ...o };
 }
-// The card of a photo, drawing the grid down to it if needed.
-function cardOf(id) {
-  let c = $(`.card[data-id="${id}"]`);
-  while (!c && gridAt < gridQueue.length) { drainGrid(); c = $(`.card[data-id="${id}"]`); }
+function listReset(L) {
+  L.host.textContent = '';
+  L.queue = []; L.at = 0; L.end = null; L.order = [];
+  if (!L.more) L.more = new IntersectionObserver((en) => { if (en.some(e => e.isIntersecting)) listDrain(L); }, { root: L.host, rootMargin: '1500px 0px' });
+  L.more.disconnect();
+}
+const listRow = (L, make) => { L.queue.push(make); };
+function listCard(L, it, make) { const pos = L.order.length; L.order.push(it); L.queue.push(() => make(it, pos)); }
+function listDrain(L, n = GRID_CHUNK) {
+  const frag = document.createDocumentFragment();
+  while (n-- > 0 && L.at < L.queue.length) frag.append(L.queue[L.at++]());
+  L.host.insertBefore(frag, L.end);
+  if (L.at >= L.queue.length && L.end) { L.more.unobserve(L.end); L.end.remove(); L.end = null; }
+}
+// First what fills the screen, then down to where the list was scrolled (keepY), the rest as it comes near.
+function listFinish(L, keepY = 0) {
+  L.end = h('div', { class: 'gridend' });
+  L.host.append(L.end);
+  listDrain(L, GRID_FIRST);
+  while (L.end && L.host.scrollHeight < keepY + L.host.clientHeight * 2) listDrain(L, GRID_FIRST);
+  if (L.end) L.more.observe(L.end);
+}
+// An element of the list, drawing the list down to it if needed.
+function listFind(L, sel) {
+  let c = $(sel, L.host);
+  while (!c && L.at < L.queue.length) { listDrain(L); c = $(sel, L.host); }
   return c;
 }
+// Header of a group: fold (click), title, count, select the group. o: { folded, none, icon, allSel, onFold, onSelect }
+function groupHead(g, o) {
+  return h('div', { class: 'ghead' + (o.folded ? ' folded' : '') + (g.none ? ' none' : ''), tabindex: 0, role: 'button', 'aria-expanded': String(!o.folded),
+    title: o.folded ? 'Déplier ce groupe' : 'Replier ce groupe', onclick: o.onFold,
+    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+    h('span', { class: 'gchev' }, icon('chevdown')),
+    h('span', { class: 'gt', title: g.label }, o.icon ? icon(o.icon) : null, h('span', {}, g.label)),
+    h('span', { class: 'gn' }, String(g.n ?? g.items.length)),
+    h('button', { class: 'gsel ghost' + (o.allSel ? ' on' : ''), title: o.selTitle || 'Sélectionner ce groupe (Ctrl+clic : l\'ajouter à la sélection)',
+      onclick: (e) => { e.stopPropagation(); o.onSelect(e); } }, ...gselContent(o.allSel)));
+}
+const gselContent = (all) => [icon(all ? 'check' : 'selectall'), h('span', {}, all ? 'Sélectionnées' : 'Sélectionner')];
+function setGroupHeadSel(head, all) {
+  const b = $('.gsel', head); if (!b) return;
+  b.classList.toggle('on', all); b.replaceChildren(...gselContent(all));
+}
+// Grouped list: o: { folded: Set, fkey(g), icon, isSel(item), onSelect(g, e), redraw(), card(item, pos), after(g, folded), selTitle }
+function listGroups(L, groups, o) {
+  for (const g of groups) {
+    const fkey = o.fkey(g), folded = o.folded.has(fkey);
+    listRow(L, () => groupHead(g, { folded, icon: o.icon, allSel: g.items.every(o.isSel), selTitle: o.selTitle,
+      onFold: () => { folded ? o.folded.delete(fkey) : o.folded.add(fkey); const y = L.host.scrollTop; o.redraw(); L.host.scrollTop = y; },
+      onSelect: (e) => o.onSelect(g, e) }));
+    const extra = o.after && o.after(g, folded);
+    if (extra) listRow(L, () => extra);
+    if (!folded) for (const it of g.items) listCard(L, it, o.card);
+  }
+}
+// Click on a card: Shift = range from the anchor (a = { id, pos }), Ctrl/Cmd or the check box (.chk) = add/remove,
+// else 'plain' (the caller decides). Returns the kind of click.
+function cardClick(e, list, it, pos, sel, a, idOf = (x) => x.id) {
+  if (pos == null || list[pos] !== it) pos = list.indexOf(it);
+  const toggle = e.ctrlKey || e.metaKey || !!(e.target && e.target.closest && e.target.closest('.chk'));
+  const id = idOf(it);
+  if (e.shiftKey && a.id != null) {
+    let p = a.pos;
+    if (p == null || !list[p] || idOf(list[p]) !== a.id) p = list.findIndex(x => idOf(x) === a.id);
+    if (p < 0) p = pos;
+    if (!(e.ctrlKey || e.metaKey)) sel.clear();
+    for (let i = Math.min(p, pos); i <= Math.max(p, pos); i++) sel.add(idOf(list[i]));
+    return 'range';
+  }
+  a.id = id; a.pos = pos;
+  if (toggle) { sel.has(id) ? sel.delete(id) : sel.add(id); return 'toggle'; }
+  return 'plain';
+}
+// The anchor of Shift ranges in the photo grid (state.anchor / state.anchorPos)
+const gridAnchor = { get id() { return state.anchor; }, set id(v) { state.anchor = v; }, get pos() { return state.anchorPos; }, set pos(v) { state.anchorPos = v; } };
+let gridList = null; // makeList(#grid), made in boot()
+// The card of a photo in the grid, drawing the grid down to it if needed.
+const cardOf = (id) => listFind(gridList, `.card[data-id="${id}"]`);
 
 function renderGrid() {
   const grid = $('#grid');
   const keepY = grid.scrollTop;
-  grid.textContent = '';
   io.disconnect();
-  gridQueue = []; gridAt = 0; gridEnd = null;
-  if (!gridMore) gridMore = new IntersectionObserver((en) => { if (en.some(e => e.isIntersecting)) drainGrid(); }, { root: grid, rootMargin: '1500px 0px' });
-  gridMore.disconnect();
+  listReset(gridList);
   renderPickbar();
-  gridOrder = [];
   if (state.phone && phoneGridTop(grid)) { updateFloatbar(); renderFacetbar(); return; }
   if (!state.items.length) {
     grid.append(state.phone ? phoneEmpty() : h('div', { class: 'empty' }, icon('photos', 'hero'),
@@ -1458,29 +1539,15 @@ function renderGrid() {
   }
   grid.classList.toggle('has-sel', state.selected.size > 0);
   const plan = plannedNames();
-  // gridOrder: every card in display order (a photo may appear in several groups), for Shift+click ranges.
-  gridOrder = [];
-  const addCard = (it) => {
-    const pos = gridOrder.length;
-    gridOrder.push(it);
-    gridQueue.push(() => {
-      const card = h('div', { class: 'card', 'data-id': it.id, 'data-pos': pos, tabindex: 0, onclick: (e) => onCardClick(e, it, Number(card.dataset.pos)),
-        ondblclick: (e) => { if (!e.target.closest('.chk')) setView('big'); } });
-      fillCard(card, it, plan);
-      io.observe(card);
-      return card;
-    });
+  const makeCard = (it, pos) => {
+    const card = h('div', { class: 'card', 'data-id': it.id, 'data-pos': pos, tabindex: 0, onclick: (e) => onCardClick(e, it, Number(card.dataset.pos)),
+      ondblclick: (e) => { if (!e.target.closest('.chk')) setView('big'); } });
+    fillCard(card, it, plan);
+    io.observe(card);
+    return card;
   };
-  const finish = () => {
-    gridEnd = h('div', { class: 'gridend' });
-    grid.append(gridEnd);
-    // First what fills the screen (a tap redraws the grid), the rest as it comes near
-    drainGrid(GRID_FIRST);
-    // Drawn far enough to come back to where the grid was scrolled
-    while (gridEnd && grid.scrollHeight < keepY + grid.clientHeight * 2) drainGrid(GRID_FIRST);
-    if (gridEnd) gridMore.observe(gridEnd);
-    renderFacetbar();
-  };
+  const addCard = (it) => listCard(gridList, it, makeCard);
+  const finish = () => { listFinish(gridList, keepY); renderFacetbar(); };
   const list = filteredItems();
   if (!list.length) {
     if (!(state.phone && phoneQuietEmpty())) grid.append(h('div', { class: 'empty' }, icon('search', 'hero'), h('div', { class: 'big' }, 'Aucune photo ne correspond aux filtres.')));
@@ -1496,25 +1563,10 @@ function renderGrid() {
     facet.sig = new Map(); facet.sigV = new Map(); facet.sigMemo = memo;
     withGroupCtx(() => { for (const it of list) { facet.sig.set(it.id, groupSig(it)); facet.sigV.set(it.id, it.v || 0); } });
   }
-  for (const g of gridGroups(list)) {
-    const fkey = facet.group + '\u0001' + g.key;
-    const folded = facet.folded.has(fkey);
-    gridQueue.push(() => {
-      const ids = g.items.map(i => i.id);
-      const allSel = ids.every(id => state.selected.has(id));
-      return h('div', { class: 'ghead' + (folded ? ' folded' : '') + (g.none ? ' none' : ''), tabindex: 0, role: 'button', 'aria-expanded': String(!folded),
-        title: folded ? 'Déplier ce groupe' : 'Replier ce groupe',
-        onclick: () => { folded ? facet.folded.delete(fkey) : facet.folded.add(fkey); const y = grid.scrollTop; renderGrid(); grid.scrollTop = y; },
-        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
-        h('span', { class: 'gchev' }, icon('chevdown')),
-        h('span', { class: 'gt', title: g.label }, def.icon ? icon(def.icon) : null, h('span', {}, g.label)),
-        h('span', { class: 'gn' }, String(g.items.length)),
-        h('button', { class: 'gsel ghost' + (allSel ? ' on' : ''), title: 'Sélectionner les photos de ce groupe (Ctrl+clic : les ajouter à la sélection)',
-          onclick: (e) => { e.stopPropagation(); selectGroup(g.items, e.ctrlKey || e.metaKey); } },
-          icon(allSel ? 'check' : 'selectall'), h('span', {}, allSel ? 'Sélectionnées' : 'Sélectionner')));
-    });
-    if (!folded) for (const it of g.items) addCard(it);
-  }
+  listGroups(gridList, gridGroups(list), { folded: facet.folded, fkey: (g) => facet.group + '\u0001' + g.key, icon: def.icon,
+    isSel: (it) => state.selected.has(it.id), card: makeCard, redraw: renderGrid,
+    selTitle: 'Sélectionner les photos de ce groupe (Ctrl+clic : les ajouter à la sélection)',
+    onSelect: (g, e) => selectGroup(g.items, e.ctrlKey || e.metaKey) });
   finish();
 }
 
@@ -1527,7 +1579,6 @@ function renderGrid() {
 // sig: group keys of each photo when the grid was drawn (to tell when a grouped grid is out of date).
 const facet = { missing: new Set(), any: false, group: '', tagRoots: [], keep: new Set(), keepVer: 0, folded: new Set(), sig: new Map(), sigV: new Map(), sigMemo: null };
 function clearKeep() { facet.keep.clear(); facet.keepVer++; }
-let gridOrder = [];
 const placeOf = (it, k) => String((cur(it, 'place') || {})[k] || '').trim();
 const keywordsOf = (it) => (cur(it, 'tags') || []).filter(t => !under(t, peopleRoot()));
 function peopleOf(it) {
@@ -1862,13 +1913,7 @@ function selectGroup(items, add) {
 }
 function syncGroupHeads() {
   const groups = facet.group ? gridGroups(filteredItems()) : [];
-  $$('#grid .ghead').forEach((head, i) => {
-    const g = groups[i]; if (!g) return;
-    const all = g.items.every(it => state.selected.has(it.id));
-    const b = $('.gsel', head); if (!b) return;
-    b.classList.toggle('on', all);
-    b.replaceChildren(icon(all ? 'check' : 'selectall'), h('span', {}, all ? 'Sélectionnées' : 'Sélectionner'));
-  });
+  $$('#grid .ghead').forEach((head, i) => { const g = groups[i]; if (g) setGroupHeadSel(head, g.items.every(it => state.selected.has(it.id))); });
 }
 // f: the current filters, or a saved filter ({ missing: [...], any, has, group }).
 function facetSummary(f = facet) {
@@ -1902,20 +1947,26 @@ function renderFacetbar() {
   updateFilterButton();
   if (!on) return;
   const n = filteredItems().length, stale = facetStale();
-  bar.append(...[icon('filter'),
-    h('button', { class: 't', title: 'Modifier les filtres', onclick: openFilters }, `${facetSummary()} · ${plural(n, 'photo')}`),
-    stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
+  bar.append(...facetBarKids({ text: `${facetSummary()} · ${plural(n, 'photo')}`, onOpen: openFilters,
+    extra: stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
-    facet.group ? foldAllButton() : null,
-    h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: () => clearFacet() }, icon('close'))].filter(Boolean));
+    foldAll: facet.group ? foldAllButton() : null, onClear: () => clearFacet() }));
+}
+// Bar above a list when it is filtered or grouped: summary (opens the filters), extra button, fold all, clear.
+function facetBarKids(o) {
+  return [icon('filter'), h('button', { class: 't', title: 'Modifier les filtres', onclick: o.onOpen }, o.text),
+    o.extra, o.foldAll, h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: o.onClear }, icon('close'))].filter(Boolean);
 }
 // Grouped grid: fold or unfold every group at once.
 function foldAllButton() {
-  const keys = gridGroups(filteredItems()).map(g => facet.group + '\u0001' + g.key);
+  return foldAllBtn(gridGroups(filteredItems()).map(g => facet.group + '\u0001' + g.key), facet.folded, () => { $('#grid').scrollTop = 0; renderGrid(); });
+}
+// Fold or unfold every group of a list at once (keys: fold keys of its groups)
+function foldAllBtn(keys, folded, redraw) {
   if (!keys.length) return null;
-  const allFolded = keys.every(k => facet.folded.has(k));
+  const allFolded = keys.every(k => folded.has(k));
   return h('button', { class: 'ghost gfold' + (allFolded ? ' folded' : ''), 'data-k': 'foldall', title: allFolded ? 'Déplier tous les groupes' : 'Replier tous les groupes',
-    onclick: () => { for (const k of keys) allFolded ? facet.folded.delete(k) : facet.folded.add(k); $('#grid').scrollTop = 0; renderGrid(); } },
+    onclick: () => { for (const k of keys) allFolded ? folded.delete(k) : folded.add(k); redraw(); } },
     icon('chevdown'), h('span', {}, allFolded ? 'Tout déplier' : 'Tout replier'));
 }
 function updateFilterButton() {
@@ -1929,7 +1980,7 @@ function updateFilterButton() {
 let searchOpen = false;
 function updateFloatbar() {
   const bar = $('#fbar'); if (!bar) return;
-  requestAnimationFrame(() => fsUpdate(false));
+  requestAnimationFrame(() => fsUpdate(gridList, false));
   // Albums (phone): only the search, which filters the albums by name.
   const albums = !!(state.phone && phone.view === 'albums' && phone.album == null);
   bar.classList.toggle('hidden', !state.items.length);
@@ -1949,6 +2000,27 @@ function updateFloatbar() {
   b.title = all ? 'Désélectionner toutes les photos' : 'Sélectionner toutes les photos affichées (Ctrl+A)';
   b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucune') : fbLabel('Tout sélectionner', 'Tout'))));
 }
+// Floating bar over a list (photo grid, Personnes): search box (+ scope chips), then buttons.
+// o: { id, cls, scopes, ids: { scopes, search, input, close }, buttons: [{ id, k, icon, lg, sh, title, count, onclick }] }
+function floatBar(o) {
+  const ids = o.ids || {};
+  const fb = (b) => h('button', { id: b.id || null, class: 'fb', 'data-k': b.k, title: b.title, onclick: b.onclick || null }, icon(b.icon),
+    h('span', {}, ...(b.sh ? fbLabel(b.lg, b.sh) : [b.lg])), b.count ? h('span', { class: 'fcount' }) : null);
+  return h('div', { id: o.id || null, class: 'fbar' + (o.cls ? ' ' + o.cls : '') },
+    o.scopes ? h('div', { id: ids.scopes || null, class: 'fscopes fchips hidden', 'aria-label': 'Chercher dans' }) : null,
+    h('div', { id: ids.search || null, class: 'fsearch hidden' },
+      h('label', { class: 'searchbox' }, icon('search'), h('input', { type: 'search', id: ids.input || null, placeholder: 'Rechercher', 'aria-label': 'Rechercher' })),
+      h('button', { id: ids.close || null, class: 'icon', title: 'Fermer la recherche' }, icon('close'))),
+    h('div', { class: 'fbtns' }, ...o.buttons.map(fb)));
+}
+// Buttons shared by the floating bars
+const FB = {
+  search: (title, x) => ({ k: 'search', icon: 'search', lg: 'Rechercher', sh: 'Chercher', title, ...x }),
+  filter: (title, x) => ({ k: 'filter', icon: 'filter', lg: 'Filtrer', title, count: true, ...x }),
+  group: (title, x) => ({ k: 'group', icon: 'group', lg: 'Regrouper', sh: 'Grouper', title, ...x }),
+  view: (title, x) => ({ k: 'view', icon: 'grid', lg: 'Vue', title, ...x }),
+  all: (title, x) => ({ k: 'all', icon: 'selectall', lg: 'Tout sélectionner', sh: 'Tout', title, ...x }),
+};
 // Floating-bar label: long text, short text on a phone (CSS .lg / .sh).
 function fbLabel(lg, sh) { return [h('span', { class: 'lg' }, lg), h('span', { class: 'sh' }, sh)]; }
 function renderSearchIn(show) {
@@ -1959,8 +2031,7 @@ function renderSearchIn(show) {
   if (box.childElementCount && box.dataset.sig === sig) return; // same chips (redrawn only when they change)
   box.dataset.sig = sig;
   const put = (set) => { searchIn = set; lsSet('pm.searchIn', JSON.stringify([...set])); renderSearchIn(true); if (state.filter) renderGrid(); $('#filter').focus(); };
-  const chip = (on, label, onclick, k) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-k': k, onclick },
-    on ? icon('check') : null, h('span', {}, label));
+  const chip = (on, label, onclick, k) => fchip(on, label, onclick, { k });
   const x = box.scrollLeft;
   box.replaceChildren(chip(!searchIn.size, 'Tout', () => put(new Set()), 'all'),
     ...Object.entries(SEARCH_IN).map(([k, x]) => chip(searchIn.has(k), x.label, () => {
@@ -1980,123 +2051,154 @@ function toggleSelectAll() {
   if (vis.length && vis.every(it => state.selected.has(it.id))) { state.selected.clear(); syncSelection(); }
   else selectAll();
 }
-// Fast scroll (#fastscroll, right edge of a long grid): shown while scrolling; dragging the handle jumps by card
-// position (the grid is drawn down to it), the bubble shows the month, or the first letter when sorted by name.
+// Fast scroll (.fastscroll, right edge of a long list): shown while scrolling; dragging the handle jumps by card
+// position (the list is drawn down to it), the bubble names what is at the top (L.label: month, or first letter
+// when sorted by name; album name for an album tile). Short lists drawn at once (albums): by scroll ratio.
 const FS_MIN = 40;
-const fs = { drag: false, timer: 0 };
+const fastScrollEl = () => h('div', { class: 'fastscroll hidden' }, h('div', { class: 'fs-label' }), h('div', { class: 'fs-thumb', title: 'Défilement rapide' }));
 function fsLabel(it) {
   if (!it) return '';
   if (byName()) return (it.name || '').charAt(0).toUpperCase();
-  const m = /^(\d{4}):(\d{2})/.exec(dateKey(it));
-  if (!m) return 'Sans date';
-  return monthLabel(+m[1], +m[2]);
+  return monthOfKey(dateKey(it));
 }
-// Two modes: by card position (long photo grid, drawn progressively), or by scroll ratio (albums, short grids drawn
-// at once). The bubble names what is at the top: month / letter for a photo, the album name for an album tile.
-const fsByCards = () => gridOrder.length >= FS_MIN;
-function fsTopEl() {
-  const grid = $('#grid'), r = grid.getBoundingClientRect();
+function monthOfKey(k) { const m = /^(\d{4}):(\d{2})/.exec(k || ''); return m ? monthLabel(+m[1], +m[2]) : 'Sans date'; }
+const fsByCards = (L) => L.order.length >= FS_MIN;
+function fsTopEl(L) {
+  const r = L.host.getBoundingClientRect();
   for (const dy of [12, 60, 120]) {
-    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('#grid .card, #grid .album');
-    if (c) return c;
+    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('.card, .album');
+    if (c && L.host.contains(c)) return c;
   }
   return null;
 }
-function fsTopLabel() {
-  const c = fsTopEl(); if (!c) return null;
+function fsTopLabel(L) {
+  const c = fsTopEl(L); if (!c) return null;
   if (c.classList.contains('album')) { const n = $('.an', c); return n ? n.textContent : ''; }
-  return fsLabel(gridOrder[Number(c.dataset.pos)]);
+  return L.label(L.order[Number(c.dataset.pos)]);
 }
-function fsUpdate(show) {
-  const box = $('#fastscroll'), grid = $('#grid'); if (!box || !grid) return;
-  const on = state.view === 'grid' && grid.scrollHeight > grid.clientHeight * 2 && (fsByCards() || !!$('#grid .album, #grid .card'));
+function fsUpdate(L, show) {
+  const box = L.fast, host = L.host; if (!box || !host.isConnected) return;
+  const on = (!L.on || L.on()) && host.scrollHeight > host.clientHeight * 2 && (fsByCards(L) || !!$('.album, .card', host));
   box.classList.toggle('hidden', !on);
   if (!on) return;
-  // Track: the grid's height, above the floating bar
-  const fb = $('#fbar'), gr = grid.getBoundingClientRect();
+  // Track: the list's height, above the floating bar
+  const fb = L.bar && L.bar(), gr = host.getBoundingClientRect();
   const fbTop = fb && fb.offsetParent ? fb.getBoundingClientRect().top - 8 : gr.bottom;
   const trackH = Math.max(120, Math.min(gr.bottom, fbTop) - gr.top - 4);
-  box.style.top = grid.offsetTop + 4 + 'px'; box.style.height = trackH + 'px';
-  if (!fs.drag) {
-    const atEnd = grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 4 && gridAt >= gridQueue.length;
+  box.style.top = host.offsetTop + 4 + 'px'; box.style.height = trackH + 'px';
+  if (!L.fsDrag) {
+    const atEnd = host.scrollTop + host.clientHeight >= host.scrollHeight - 4 && L.at >= L.queue.length;
     let r = null;
-    if (!fsByCards()) r = grid.scrollTop / Math.max(1, grid.scrollHeight - grid.clientHeight);
-    else { const c = fsTopEl(); if (c && c.dataset.pos != null) r = Number(c.dataset.pos) / Math.max(1, gridOrder.length - 1); else if (grid.scrollTop < 10) r = 0; }
+    if (!fsByCards(L)) r = host.scrollTop / Math.max(1, host.scrollHeight - host.clientHeight);
+    else { const c = fsTopEl(L); if (c && c.dataset.pos != null) r = Number(c.dataset.pos) / Math.max(1, L.order.length - 1); else if (host.scrollTop < 10) r = 0; }
     if (atEnd) r = 1;
     if (r != null) {
       const th = $('.fs-thumb', box);
       th.style.top = $('.fs-label', box).style.top = Math.min(1, r) * (trackH - th.offsetHeight) + 'px';
-      const l = fsTopLabel(); if (l != null) $('.fs-label', box).textContent = l;
+      const l = fsTopLabel(L); if (l != null) $('.fs-label', box).textContent = l;
     }
   }
   if (show) {
     box.classList.add('show');
-    clearTimeout(fs.timer);
-    if (!fs.drag) fs.timer = setTimeout(() => box.classList.remove('show'), 1500);
+    clearTimeout(L.fsTimer);
+    if (!L.fsDrag) L.fsTimer = setTimeout(() => box.classList.remove('show'), 1500);
   }
 }
-function fsDrag(e) {
-  const box = $('#fastscroll'), grid = $('#grid'), th = $('.fs-thumb', box);
+function fsDragTo(L, e) {
+  const box = L.fast, host = L.host, th = $('.fs-thumb', box);
   const r = box.getBoundingClientRect();
   const y = Math.min(Math.max(e.clientY - r.top - th.offsetHeight / 2, 0), r.height - th.offsetHeight);
   const ratio = y / Math.max(1, r.height - th.offsetHeight);
   th.style.top = $('.fs-label', box).style.top = y + 'px';
-  if (!fsByCards()) {
-    grid.scrollTop = ratio * (grid.scrollHeight - grid.clientHeight);
-  } else {
-    const pos = Math.round(ratio * (gridOrder.length - 1));
-    let c = $(`#grid .card[data-pos="${pos}"]`);
-    while (!c && gridAt < gridQueue.length) { drainGrid(); c = $(`#grid .card[data-pos="${pos}"]`); }
-    if (ratio >= 1) grid.scrollTop = grid.scrollHeight;
-    else if (c) grid.scrollTop += c.getBoundingClientRect().top - grid.getBoundingClientRect().top - 4;
-    $('.fs-label', box).textContent = fsLabel(gridOrder[pos]);
+  if (!fsByCards(L)) {
+    host.scrollTop = ratio * (host.scrollHeight - host.clientHeight);
+    const l = fsTopLabel(L); if (l != null) $('.fs-label', box).textContent = l;
     return;
   }
-  const l = fsTopLabel(); if (l != null) $('.fs-label', box).textContent = l;
+  const pos = Math.round(ratio * (L.order.length - 1));
+  const c = listFind(L, `.card[data-pos="${pos}"]`);
+  if (ratio >= 1) host.scrollTop = host.scrollHeight;
+  else if (c) host.scrollTop += c.getBoundingClientRect().top - host.getBoundingClientRect().top - 4;
+  $('.fs-label', box).textContent = L.label(L.order[pos]);
 }
-function setupFastScroll() {
-  const box = $('#fastscroll'), th = $('.fs-thumb', box), grid = $('#grid');
-  grid.addEventListener('scroll', () => fsUpdate(true), { passive: true });
+function setupFastScroll(L) {
+  const box = L.fast, th = $('.fs-thumb', box);
+  L.host.addEventListener('scroll', () => fsUpdate(L, true), { passive: true });
   th.addEventListener('pointerdown', (e) => {
     e.preventDefault(); th.setPointerCapture(e.pointerId);
-    fs.drag = true; clearTimeout(fs.timer); box.classList.add('show', 'drag'); document.body.classList.add('fsdrag'); fsDrag(e);
+    L.fsDrag = true; clearTimeout(L.fsTimer); box.classList.add('show', 'drag'); document.body.classList.add('fsdrag'); fsDragTo(L, e);
   });
-  th.addEventListener('pointermove', (e) => { if (fs.drag) fsDrag(e); });
-  const end = () => { if (!fs.drag) return; fs.drag = false; box.classList.remove('drag'); document.body.classList.remove('fsdrag'); fsUpdate(true); };
+  th.addEventListener('pointermove', (e) => { if (L.fsDrag) fsDragTo(L, e); });
+  const end = () => { if (!L.fsDrag) return; L.fsDrag = false; box.classList.remove('drag'); document.body.classList.remove('fsdrag'); fsUpdate(L, true); };
   th.addEventListener('pointerup', end); th.addEventListener('pointercancel', end);
-  addEventListener('resize', () => fsUpdate(false));
+  addEventListener('resize', () => fsUpdate(L, false));
 }
-// "Regrouper": the grouping of the grid and the sort order, applied at once.
+// "Regrouper" sheet of a list (photo grid, Personnes): grouping, then sort by name or date and direction, then the
+// order of the groups when the list has one. o: { count, groups: [[key, label]], group, onGroup(k), extra (section),
+// byName, desc, onSort(byName, desc), gsort: { value, options: [[key, label]], onPick(k) } | null, close() }
+function groupSheetBody(o) {
+  return [sheetHead('Regrouper', o.count),
+    sheetSec('Regrouper par', h('div', { class: 'fchips', id: 'facet-group' },
+      fchip(!o.group, 'Aucun', () => o.onGroup('')),
+      ...o.groups.map(([k, l]) => fchip(o.group === k, l, () => o.onGroup(k), { k })))),
+    o.extra || null,
+    sheetSec('Trier par',
+      segBtns([['name', 'Nom'], ['date', 'Date']], o.byName ? 'name' : 'date', (v) => o.onSort(v === 'name', o.desc), { id: 'sort-seg' }),
+      segBtns([['asc', 'Croissant', o.byName ? 'A → Z' : 'Les plus anciennes d\'abord'], ['desc', 'Décroissant', o.byName ? 'Z → A' : 'Les plus récentes d\'abord']],
+        o.desc ? 'desc' : 'asc', (v) => o.onSort(o.byName, v === 'desc'), { id: 'sortdir-seg', attr: 'dir', style: 'margin-top:8px' })),
+    o.gsort ? sheetSec('Ordre des groupes', h('div', { class: 'fchips', id: 'gsort-chips' },
+      ...o.gsort.options.map(([k, l]) => fchip(o.gsort.value === k, l, () => o.gsort.onPick(k), { k })))) : null,
+    h('div', { class: 'frow' }, h('button', { onclick: o.close }, icon('check'), 'Fermer'))].filter(Boolean);
+}
+// Sort values shared by the lists: name / namez (Z → A), date (oldest first) / recent (newest first).
+const sortOf = (name, desc) => name ? (desc ? 'namez' : 'name') : (desc ? 'recent' : 'date');
+const sortIsName = (v) => v === 'name' || v === 'namez', sortIsDesc = (v) => v === 'namez' || v === 'recent';
 let groupDialog = null;
 function openGroups() {
   if (groupDialog && groupDialog.open) return;
   groupTreeUi.q = ''; groupTreeUi.top = 0;
   const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
-  const draw = () => {
-    const chip = (on, label, onclick) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick },
-      on ? icon('check') : null, h('span', {}, label));
-    const setSort = (name, desc) => { const v = name ? (desc ? 'namez' : 'name') : (desc ? 'recent' : 'date'); state.sort = v; lsSet('pm.sort', v); renderGrid(); draw(); };
-    const nm = byName(), ds = sortDesc();
-    d.replaceChildren(sheetHead('Regrouper', plural(filteredItems().length, 'photo')),
-      h('div', { class: 'sheetsec fsec' },
-        h('div', { class: 'flabel' }, 'Regrouper par'),
-        h('div', { class: 'fchips', id: 'facet-group' },
-          chip(!facet.group, 'Aucun', () => { setFacet({ group: '' }); draw(); }),
-          ...Object.entries(GROUPS).map(([k, g]) => chip(facet.group === k, g.label, () => { setFacet({ group: k }); draw(); })))),
-      facet.group === 'tag' ? groupTagSection(draw) : null,
-      h('div', { class: 'sheetsec fsec' },
-        h('div', { class: 'flabel' }, 'Trier par'),
-        h('div', { class: 'seg', id: 'sort-seg' },
-          h('button', { class: nm ? 'on' : '', onclick: () => setSort(true, ds) }, 'Nom'),
-          h('button', { class: nm ? '' : 'on', onclick: () => setSort(false, ds) }, 'Date')),
-        h('div', { class: 'seg', id: 'sortdir-seg', style: 'margin-top:8px' },
-          h('button', { class: ds ? '' : 'on', 'data-dir': 'asc', title: nm ? 'A → Z' : 'Les plus anciennes d\'abord', onclick: () => setSort(nm, false) }, 'Croissant'),
-          h('button', { class: ds ? 'on' : '', 'data-dir': 'desc', title: nm ? 'Z → A' : 'Les plus récentes d\'abord', onclick: () => setSort(nm, true) }, 'Décroissant'))),
-      h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer')));
-  };
+  const draw = () => d.replaceChildren(...groupSheetBody({ count: plural(filteredItems().length, 'photo'),
+    groups: Object.entries(GROUPS).map(([k, g]) => [k, g.label]), group: facet.group, onGroup: (k) => { setFacet({ group: k }); draw(); },
+    extra: facet.group === 'tag' ? groupTagSection(draw) : null,
+    byName: byName(), desc: sortDesc(), onSort: (n, ds) => { const v = sortOf(n, ds); state.sort = v; lsSet('pm.sort', v); renderGrid(); draw(); },
+    close: () => d.close() }));
   draw();
   d.showModal();
 }
+// ---------------------------------------------------------------------------
+// Keyword trees (Bibliothèque, Choisir des mots-clés, Regrouper par mot-clé): one builder.
+// ---------------------------------------------------------------------------
+// Nodes { path, kids: Map(name → node) } of hierarchical paths "A/B/C".
+function pathTree(paths) {
+  const root = new Map();
+  for (const t of paths) {
+    let node = root; const parts = t.split('/');
+    parts.forEach((p, i) => { if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() }); node = node.get(p).kids; });
+  }
+  return root;
+}
+// Paths of the nodes that have sub-nodes (for « Tout déplier »)
+function treeBranches(root) { const out = []; const walk = (m) => { for (const n of m.values()) if (n.kids.size) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
+// Search in a tree: a node matches when its path or one of its sub-nodes does
+function treeMatcher(q) { const ql = q.trim().toLocaleLowerCase('fr'); const m = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(m); return m; }
+const treeKeys = (m) => [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr'));
+// o: { matches(n), isOpen(n), onToggle(n), row(n, open, hasKids) → elements after the twisty, node(n, hasKids) → { cls, attrs, after(row) } }
+function treeList(m, o) {
+  return h('ul', { class: 'tree' }, treeKeys(m).map(k => m.get(k)).filter(o.matches).map(n => {
+    const kids = n.kids.size > 0, open = kids && o.isOpen(n);
+    const na = o.node ? o.node(n, kids) : {};
+    const row = h('div', { class: 'node' + (na.cls || ''), ...(na.attrs || {}) },
+      h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? (e) => { e.stopPropagation(); o.onToggle(n); } : null },
+        kids ? icon(open ? 'chevdown' : 'chevron') : null),
+      ...o.row(n, open, kids));
+    if (na.after) na.after(row);
+    return h('li', {}, row, open ? treeList(n.kids, o) : null);
+  }));
+}
+// « Tout déplier » / « Tout replier » of a tree
+const treeFoldBtns = (unfold, fold) => [h('button', { class: 'ghost', title: 'Tout déplier', onclick: unfold }, icon('chevdown'), 'Tout déplier'),
+  h('button', { class: 'ghost', title: 'Tout replier', onclick: fold }, icon('chevron'), 'Tout replier')];
 // "Regrouper par mot-clé": branches of the keyword tree to group by (any level; none checked = every keyword).
 let groupTreeOpen = null;
 const groupTreeUi = { q: '', top: 0 };
@@ -2111,11 +2213,7 @@ function groupTagSection(redraw) {
     for (const p of seen) count.set(p, (count.get(p) || 0) + 1);
   }
   for (const r of R) { const p = r.split('/'); for (let i = 1; i < p.length; i++) groupTreeOpen.add(p.slice(0, i).join('/')); if (!count.has(r)) count.set(r, 0); }
-  const root = new Map();
-  for (const t of count.keys()) {
-    let node = root; const parts = t.split('/');
-    parts.forEach((p, i) => { if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() }); node = node.get(p).kids; });
-  }
+  const root = pathTree(count.keys());
   const covered = (p) => R.some(r => p.startsWith(r + '/'));
   const toggle = (p) => {
     const on = R.includes(p);
@@ -2126,19 +2224,13 @@ function groupTagSection(redraw) {
   const treeBox = h('div', { class: 'picktree grouptree', onscroll: () => { groupTreeUi.top = treeBox.scrollTop; } });
   const render = () => {
     const top = treeBox.scrollTop; treeBox.textContent = '';
-    const ql = q.trim().toLocaleLowerCase('fr');
-    const matches = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(matches);
-    const drawTree = (m) => h('ul', { class: 'tree' }, [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr')).map(k => m.get(k)).filter(matches).map(n => {
-      const kids = n.kids.size > 0, open = kids && (!!ql || groupTreeOpen.has(n.path)), cov = covered(n.path);
-      const box = h('input', { type: 'checkbox', checked: R.includes(n.path) || cov || null, disabled: cov || null, onchange: () => toggle(n.path) });
-      return h('li', {}, h('div', { class: 'node' },
-        h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? () => {
-          if (groupTreeOpen.has(n.path)) groupTreeOpen.delete(n.path); else groupTreeOpen.add(n.path); saveOpen(); render(); } : null },
-          kids ? icon(open ? 'chevdown' : 'chevron') : null),
-        h('label', { class: 'lbl', title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), h('span', { class: 'cnt' }, String(count.get(n.path) || 0)))),
-        open ? drawTree(n.kids) : null);
-    }));
-    if (root.size && [...root.values()].some(matches)) treeBox.append(drawTree(root));
+    const matches = treeMatcher(q);
+    const tree = () => treeList(root, { matches, isOpen: (n) => !!q.trim() || groupTreeOpen.has(n.path),
+      onToggle: (n) => { if (groupTreeOpen.has(n.path)) groupTreeOpen.delete(n.path); else groupTreeOpen.add(n.path); saveOpen(); render(); },
+      row: (n) => { const cov = covered(n.path);
+        return [h('label', { class: 'lbl', title: n.path }, h('input', { type: 'checkbox', checked: R.includes(n.path) || cov || null, disabled: cov || null, onchange: () => toggle(n.path) }),
+          h('span', { class: 'nm' }, leafOf(n.path)), h('span', { class: 'cnt' }, String(count.get(n.path) || 0)))]; } });
+    if (root.size && [...root.values()].some(matches)) treeBox.append(tree());
     else treeBox.append(h('p', { class: 'intro' }, root.size ? 'Aucun mot-clé ne correspond.' : 'Aucun mot-clé.'));
     treeBox.scrollTop = top;
   };
@@ -2146,12 +2238,12 @@ function groupTagSection(redraw) {
   search.addEventListener('input', () => { q = groupTreeUi.q = search.value; treeBox.scrollTop = 0; render(); });
   render();
   requestAnimationFrame(() => { treeBox.scrollTop = groupTreeUi.top; });
-  const chip = h('button', { class: 'fchip' + (R.length ? '' : ' on'), 'aria-pressed': String(!R.length), onclick: () => { setFacet({ tagRoots: [] }); redraw(); } },
-    R.length ? null : icon('check'), h('span', {}, 'Tous les mots-clés'));
+  const chip = fchip(!R.length, 'Tous les mots-clés', () => { setFacet({ tagRoots: [] }); redraw(); });
   return h('div', { class: 'sheetsec fsec', id: 'facet-grouptags' },
     h('div', { class: 'flabel' }, 'Mots-clés à regrouper'),
     h('div', { class: 'fchips' }, chip),
-    h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search)),
+    h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search),
+      ...treeFoldBtns(() => { treeBranches(root).forEach(p => groupTreeOpen.add(p)); saveOpen(); render(); }, () => { groupTreeOpen.clear(); saveOpen(); render(); })),
     treeBox);
 }
 // Sub-folders switch (header): remembered, and the open folder is read again with or without them.
@@ -2226,9 +2318,7 @@ function rulesSection() {
   return h('div', { class: 'sheetsec fsec', id: 'facet-rules' },
     h('div', { class: 'flabel' }, 'Règles'),
     ...R.list.map(row),
-    R.list.length > 1 ? h('div', { class: 'seg' },
-      h('button', { class: R.any ? '' : 'on', onclick: () => put(R.list, false) }, 'Toutes les règles'),
-      h('button', { class: R.any ? 'on' : '', onclick: () => put(R.list, true) }, 'Au moins une')) : null,
+    R.list.length > 1 ? segBtns([['all', 'Toutes les règles'], ['any', 'Au moins une']], R.any ? 'any' : 'all', (v) => put(R.list, v === 'any')) : null,
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => put([...R.list, { f: 'tags', op: 'has', v: '' }]) }, icon('plus'), 'Ajouter une règle')));
 }
 function savedFiltersSection(chip) {
@@ -2261,8 +2351,7 @@ function renderFilters() {
   const loaded = state.items.filter(it => it.meta);
   const counts = new Map();
   const count = (m) => { let c = counts.get(m); if (c == null) { c = 0; for (const it of loaded) if (m.test(it)) c++; counts.set(m, c); } return c; };
-  const chip = (on, label, n, onclick, title) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), title: title || null, onclick },
-    on ? icon('check') : null, h('span', {}, label), n != null ? h('span', { class: 'cnt' }, String(n)) : null);
+  const chip = (on, label, n, onclick, title) => fchip(on, label, onclick, { n, title });
   const toggleMissing = (k) => { const s = new Set(facet.missing); s.has(k) ? s.delete(k) : s.add(k); setFacet({ missing: s }); renderFilters(); };
   const secs = [...new Set(MISSING.map(m => m.sec))];
   const n = filteredItems().length;
@@ -2275,9 +2364,8 @@ function renderFilters() {
       ...secs.map(sec => h('div', { class: 'fgroup' }, h('div', { class: 'fsub' }, sec),
         h('div', { class: 'fchips' }, ...MISSING.filter(m => m.sec === sec).map(m =>
           chip(facet.missing.has(m.k), m.label, count(m), () => toggleMissing(m.k), `Photos sans ${m.label.toLowerCase()} dans le dossier : ${count(m)}`))))),
-      h('div', { class: 'seg', id: 'facet-any' },
-        h('button', { class: facet.any ? '' : 'on', disabled: facet.missing.size < 2 || null, onclick: () => { setFacet({ any: false }); renderFilters(); } }, 'Tous ces critères'),
-        h('button', { class: facet.any ? 'on' : '', disabled: facet.missing.size < 2 || null, onclick: () => { setFacet({ any: true }); renderFilters(); } }, 'Au moins un'))),
+      segBtns([['all', 'Tous ces critères', null, facet.missing.size < 2], ['any', 'Au moins un', null, facet.missing.size < 2]], facet.any ? 'any' : 'all',
+        (v) => { setFacet({ any: v === 'any' }); renderFilters(); }, { id: 'facet-any' })),
     hasFilterSection(chip),
     h('div', { class: 'frow' },
       h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { clearFacet(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
@@ -2401,7 +2489,7 @@ function hasFilterSection(chip) {
       ...[...cams.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(x.camera === c, c || 'Appareil inconnu', n, () => set({ camera: x.camera === c ? null : c })))) : null,
     h('div', { class: 'fsub' }, 'Autour d\'un lieu'),
     x.near ? h('div', { class: 'row wrap', id: 'facet-near' }, h('span', { class: 'chip' }, x.near.label, h('button', { class: 'x', title: 'Retirer', onclick: () => set({ near: null }) }, '×')),
-      h('div', { class: 'seg' }, ...[1, 5, 25, 100].map(k => h('button', { class: x.near.km === k ? 'on' : '', onclick: () => set({ near: { ...x.near, km: k } }) }, `${k} km`)))) : null,
+      segBtns([1, 5, 25, 100].map(k => [k, `${k} km`]), x.near.km, (k) => set({ near: { ...x.near, km: k } }))) : null,
     h('div', { class: 'row' }, q, h('button', { class: 'ghost', onclick: search }, 'Chercher')), results,
     anchor && !x.near ? h('div', { class: 'row' }, h('button', { class: 'text', onclick: () => { const g = cur(anchor, 'gps'); set({ near: { lat: g.lat, lon: g.lon, label: anchor.name, km: 1 } }); } },
       icon('place'), 'Autour de la photo sélectionnée')) : null);
@@ -2459,35 +2547,22 @@ function fillCard(card, it, plan) {
 
 // A photo can have several cards (grouped by keyword, person, author…).
 function updateCard(it) {
-  for (const card of $$(`.card[data-id="${it.id}"]`)) fillCard(card, it);
+  for (const card of $$(`#grid .card[data-id="${it.id}"]`)) fillCard(card, it);
 }
 // One pass over the cards (a selection of the whole folder would otherwise search the page once per photo).
 function refreshCards(items) {
   const plan = plannedNames(), ids = new Set(items.map(i => i.id));
-  for (const c of $$('.card')) { const id = Number(c.dataset.id); if (ids.has(id)) fillCard(c, state.byId.get(id), plan); }
+  for (const c of $$('#grid .card')) { const id = Number(c.dataset.id); if (ids.has(id)) fillCard(c, state.byId.get(id), plan); }
 }
 
 function onCardClick(e, it, pos) {
   // Cards in display order (same photo possibly twice when grouped); pos = index of the clicked card.
-  const list = gridOrder.length ? gridOrder : visibleItems();
-  if (pos == null || list[pos] !== it) pos = list.indexOf(it);
-  // The round check box on a thumbnail adds/removes that photo, like Ctrl+click.
-  const toggle = e.ctrlKey || e.metaKey || !!(e.target && e.target.closest && e.target.closest('.chk'));
-  if (e.shiftKey && state.anchor != null) {
-    let a = state.anchorPos;
-    if (a == null || !list[a] || list[a].id !== state.anchor) a = list.findIndex(x => x.id === state.anchor);
-    if (a < 0) a = pos;
-    if (!(e.ctrlKey || e.metaKey)) state.selected.clear();
-    for (let i = Math.min(a, pos); i <= Math.max(a, pos); i++) state.selected.add(list[i].id);
-  } else if (toggle) {
-    toggleSel(it.id);
-    state.anchor = it.id; state.anchorPos = pos;
-  } else {
-    state.selected.clear(); state.selected.add(it.id); state.anchor = it.id; state.anchorPos = pos;
-  }
+  const list = gridList.order.length ? gridList.order : visibleItems();
+  const kind = cardClick(e, list, it, pos, state.selected, gridAnchor);
+  if (kind === 'plain') { state.selected.clear(); state.selected.add(it.id); }
   syncSelection();
   // On a phone, tapping a photo (not its check box) opens the edit view.
-  if (isMobile() && !toggle && !e.shiftKey) setMobileTab(true);
+  if (isMobile() && kind === 'plain') setMobileTab(true);
 }
 
 function toggleSel(id) { if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id); }
@@ -2497,7 +2572,7 @@ function selectAll() {
 }
 function syncSelection() {
   $('#grid').classList.toggle('has-sel', state.selected.size > 0);
-  $$('.card').forEach(c => {
+  $$('#grid .card').forEach(c => {
     const on = state.selected.has(Number(c.dataset.id));
     c.classList.toggle('sel', on);
     const k = $('.chk', c); if (k) k.textContent = on ? '✓' : '';
@@ -3366,26 +3441,15 @@ function openTagPicker(items = sel()) {
   const render = () => {
     const top = treeBox.scrollTop;
     boxes.clear(); treeBox.textContent = '';
-    const ql = q.trim().toLocaleLowerCase('fr');
-    const root = new Map();
-    for (const t of paths) {
-      let node = root; const parts = t.split('/');
-      parts.forEach((p, i) => { if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() }); node = node.get(p).kids; });
-    }
-    const matches = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(matches);
-    const draw = (m) => h('ul', { class: 'tree' }, [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr')).map(k => m.get(k)).filter(matches).map(n => {
-      const kids = n.kids.size > 0, open = kids && (!!ql || pickOpen.has(n.path));
-      const box = h('input', { type: 'checkbox', onchange: () => { cycle(n.path); show(n.path); updateSum(); } });
-      boxes.set(n.path, box);
-      const k = has.get(n.path) || 0;
-      const row = h('div', { class: 'node' },
-        h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? () => {
-          if (pickOpen.has(n.path)) pickOpen.delete(n.path); else pickOpen.add(n.path); savePickOpen(); render(); } : null },
-          kids ? icon(open ? 'chevdown' : 'chevron') : null),
-        h('label', { class: 'lbl', title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)),
-          k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null));
-      return h('li', {}, row, open ? draw(n.kids) : null);
-    }));
+    const root = pathTree(paths), matches = treeMatcher(q);
+    const draw = (m) => treeList(m, { matches, isOpen: (n) => !!q.trim() || pickOpen.has(n.path),
+      onToggle: (n) => { if (pickOpen.has(n.path)) pickOpen.delete(n.path); else pickOpen.add(n.path); savePickOpen(); render(); },
+      row: (n) => {
+        const box = h('input', { type: 'checkbox', onchange: () => { cycle(n.path); show(n.path); updateSum(); } });
+        boxes.set(n.path, box);
+        const k = has.get(n.path) || 0;
+        return [h('label', { class: 'lbl', title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null)];
+      } });
     const t = cleanPath(q);
     if (t && ![...paths].some(p => p.toLocaleLowerCase('fr') === t.toLocaleLowerCase('fr')))
       treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => create(t) }, icon('plus'), `Créer « ${t} »`));
@@ -3399,11 +3463,10 @@ function openTagPicker(items = sel()) {
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); const b = $('.pickcreate', treeBox); if (b) b.click(); }
   });
-  const nodesWithKids = () => [...paths].filter(p => [...paths].some(x => x.startsWith(p + '/')));
+  const nodesWithKids = () => treeBranches(pathTree(paths));
   d.append(sheetHead('Choisir des mots-clés', `Cochez pour ajouter, décochez pour retirer · ${plural(N, 'photo')}`),
     h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search),
-      h('button', { class: 'ghost', title: 'Tout déplier', onclick: () => { nodesWithKids().forEach(p => pickOpen.add(p)); savePickOpen(); render(); } }, icon('chevdown'), 'Tout déplier'),
-      h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { pickOpen.clear(); savePickOpen(); render(); } }, icon('chevron'), 'Tout replier')),
+      ...treeFoldBtns(() => { nodesWithKids().forEach(p => pickOpen.add(p)); savePickOpen(); render(); }, () => { pickOpen.clear(); savePickOpen(); render(); })),
     treeBox,
     h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => { done = true; d.close(); } }, 'Annuler'), okBtn));
   render(); updateSum(); savePickOpen();
@@ -3872,10 +3935,27 @@ function setFaces(it, faces) {
   setEdit(it, 'tags', tags);
 }
 
+// Face frames shown or hidden on every photo at once (pm.faceBoxes, <html data-faceboxes>); the button sits on each
+// picture that has faces. A frame being drawn is always shown.
+const faceBoxesOn = () => lsGet('pm.faceBoxes', '1') !== '0';
+function applyFaceBoxes() {
+  const on = faceBoxesOn();
+  document.documentElement.dataset.faceboxes = on ? 'on' : 'off';
+  for (const b of $$('.fbtoggle')) { b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Masquer les cadres des visages' : 'Afficher les cadres des visages'; }
+}
+function faceBoxBtn() {
+  const stop = (e) => e.stopPropagation();
+  const b = h('button', { class: 'fbtoggle', 'data-k': 'faceboxes', 'aria-pressed': String(faceBoxesOn()),
+    title: faceBoxesOn() ? 'Masquer les cadres des visages' : 'Afficher les cadres des visages',
+    onpointerdown: stop, onpointerup: stop,
+    onclick: (e) => { e.stopPropagation(); lsSet('pm.faceBoxes', faceBoxesOn() ? '0' : '1'); applyFaceBoxes(); } }, icon('face'));
+  return b;
+}
 function faceLayer(it) {
   if (isVideo(it)) return null;
   const layer = h('div', { class: 'faces' + (faceUi.draw && faceUi.itemId === it.id ? ' draw' : '') });
   const o = dispOrient(it);
+  if ((cur(it, 'faces') || []).length) layer.append(faceBoxBtn());
   (cur(it, 'faces') || []).forEach((f, i) => {
     const r = mapRect(storedToDisp, o, f);
     const label = f.name || (f.suggest ? `${f.suggest} ?` : '?');
@@ -4407,9 +4487,7 @@ function renderPending() {
     total ? `${items.length} fichier${items.length > 1 ? 's' : ''} · ${total} modification${total > 1 ? 's' : ''}. Rien n'est écrit dans les fichiers avant « Enregistrer » ; ↶ annule une modification.`
       : 'Aucune modification en attente.'));
   if (total) {
-    const seg = h('div', { class: 'seg' },
-      h('button', { class: pendBy === 'photo' ? 'on' : '', onclick: () => { pendBy = 'photo'; renderPending(); } }, 'Par photo'),
-      h('button', { class: pendBy === 'field' ? 'on' : '', onclick: () => { pendBy = 'field'; renderPending(); } }, 'Par type de modification'));
+    const seg = segBtns([['photo', 'Par photo'], ['field', 'Par type de modification']], pendBy, (v) => { pendBy = v; renderPending(); });
     d.append(h('div', { style: 'padding: 0 6px' }, seg));
     const body = h('div', { class: 'pendbody' });
     if (pendBy === 'photo') {
@@ -4600,21 +4678,23 @@ function applyThumbs() {
   const vi = $('#btn-view .ic'); if (vi) vi.replaceWith(icon(l === 'list' ? 'list' : 'grid'));
 }
 // "Vue" (floating bar): grid or list, thumbnail size.
+// "Vue" sheet of a list: o: { extra (sections first), big (offer « Grande photo »), close }. Layout and size are
+// shared by every list (pm.layout, pm.thumbs).
+function viewSheetBody(d, o = {}) {
+  const seg = (id, key, attr, opts) => segBtns(opts, lsGet(key, ''), (v) => {
+    if (v === 'big') { d.close(); setView('big'); return; }
+    lsSet(key, v); applyThumbs();
+  }, { id, attr });
+  return [sheetHead('Vue'), ...(o.extra || []),
+    sheetSec('Affichage', seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste'],
+      ...(o.big ? [['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']] : [])])),
+    sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])),
+    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer'))];
+}
 function openViewSheet() {
   if ($('#viewdlg')) return;
   const d = openSheet({ id: 'viewdlg' });
-  const seg = (id, key, attr, opts) => h('div', { class: 'seg', id, onclick: (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset[attr] === 'big') { d.close(); setView('big'); return; }
-    lsSet(key, b.dataset[attr]); applyThumbs();
-  } }, opts.map(([v, label, title]) => h('button', { ['data-' + attr]: v, title }, label)));
-  d.replaceChildren(sheetHead('Vue'),
-    h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, 'Affichage'),
-      seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste'],
-        ['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']])),
-    h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, 'Taille des vignettes'),
-      seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])),
-    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer')));
+  d.replaceChildren(...viewSheetBody(d, { big: true }));
   applyThumbs();
   d.showModal();
 }
@@ -5004,12 +5084,16 @@ function rejectFaces(faces) {
 // --- The window: the faces (or the photos that have some) by group, and a viewer to go through them one by one
 // Two tabs (fui.mode): 'todo' = faces to identify, 'named' = faces already named in the photos (by person, to check
 // and correct). Settings kept per tab: pm.uf.* (to identify), pm.pf.* (identified); pm.uf.mode = last tab.
-let facesDlg = null, faceViewDlg = null;
-const fui = { mode: 'todo', show: 'todo', group: 'like', sort: 'new', gsort: 'count', by: 'face', who: '', sel: new Set(), more: new Map(), groups: 40, v: null, folded: new Set() };
+let facesDlg = null, faceViewDlg = null, facesList = null;
+// fui: tab (mode), what is shown (show / who), grouping, sort (same values as the grid: name, namez, date, recent),
+// order of the groups, faces or photos (by), search (q), selection of faces (sel, Shift anchor), folded groups, viewer (v).
+const fui = { mode: 'todo', show: 'todo', group: 'like', sort: 'recent', gsort: 'count', by: 'face', who: '', q: '', searchOpen: false,
+  sel: new Set(), anchor: { id: null, pos: null }, v: null, folded: new Set() };
 const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
 const FUI_GROUP = { like: 'Ressemblance', sugg: 'Personne proposée', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
 const FUI_GROUP_N = { person: 'Personne', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
-const FUI_SORT = { old: 'Date (croissant)', new: 'Date (décroissant)', name: 'Nom de fichier (croissant)', namez: 'Nom de fichier (décroissant)' };
+const FUI_SORT = { date: 1, recent: 1, name: 1, namez: 1 };
+const FUI_SORT_OLD = { old: 'date', new: 'recent' }; // values kept before the grid's
 // Order of the groups (groupings by likeness, proposed person, person, folder; days and months follow the date order)
 const FUI_GSORT = { countasc: 'Nombre de visages (croissant)', count: 'Nombre de visages (décroissant)', name: 'Nom (croissant)', namez: 'Nom (décroissant)',
   recentasc: 'Dernière photo (croissant)', recent: 'Dernière photo (décroissant)' };
@@ -5019,10 +5103,10 @@ const DAY_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeri
 const fuiPfx = () => fui.mode === 'named' ? 'pm.pf.' : 'pm.uf.';
 function fuiLoad() {
   const by = { face: 1, photo: 1 };
-  const defs = fui.mode === 'named' ? [['group', 'person', FUI_GROUP_N], ['sort', 'new', FUI_SORT], ['gsort', 'name', FUI_GSORT], ['by', 'face', by]]
-    : [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['gsort', 'count', FUI_GSORT], ['by', 'face', by]];
-  for (const [k, def, all] of defs) { const v = lsGet(fuiPfx() + k, def); fui[k] = all[v] ? v : def; }
-  fui.who = ''; fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.folded.clear();
+  const defs = fui.mode === 'named' ? [['group', 'person', FUI_GROUP_N], ['sort', 'recent', FUI_SORT], ['gsort', 'name', FUI_GSORT], ['by', 'face', by]]
+    : [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'recent', FUI_SORT], ['gsort', 'count', FUI_GSORT], ['by', 'face', by]];
+  for (const [k, def, all] of defs) { let v = lsGet(fuiPfx() + k, def); if (k === 'sort') v = FUI_SORT_OLD[v] || v; fui[k] = all[v] ? v : def; }
+  fui.who = ''; fui.q = ''; fui.searchOpen = false; fui.sel.clear(); fui.anchor = { id: null, pos: null }; fui.folded.clear();
 }
 function openUnknownFaces() { return openPeople('todo'); }
 async function openPeople(mode) {
@@ -5030,7 +5114,7 @@ async function openPeople(mode) {
   mode = mode || (lsGet('pm.uf.mode', 'todo') === 'named' ? 'named' : 'todo');
   if (facesDlg && facesDlg.open) { if (mode !== fui.mode) setFacesMode(mode); return; }
   fui.mode = mode; fuiLoad(); fui.v = null;
-  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; closeFaceViewer(); } });
+  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } closeFaceViewer(); } });
   d.append(sheetHead('Personnes', 'Lecture…'));
   d.showModal();
   await Promise.all([faceLoad(), mode === 'named' ? loadCrops() : null]);
@@ -5039,7 +5123,7 @@ async function openPeople(mode) {
 async function setFacesMode(mode) {
   fui.mode = mode; lsSet('pm.uf.mode', mode); fuiLoad(); closeFaceViewer();
   if (mode === 'named') await loadCrops();
-  if (facesDlg) { renderFaces(); facesDlg.scrollTop = 0; }
+  if (facesDlg) { renderFaces(); if (facesList) facesList.host.scrollTop = 0; }
 }
 
 // --- Identified faces: the named regions of the open photos, with a zoom on each head (crops kept on this device,
@@ -5137,9 +5221,9 @@ async function cropNext() {
         }
         if (put.length) try { const s = (await faceTx('crop', 'readwrite')).objectStore('crop'); for (const [k, u] of put) s.put(u, k); } catch { /* cache only */ }
         const done = new Set(want.map(f => cropKey(it, f)));
-        if (facesDlg) for (const t of $$('.uface.named', facesDlg)) {
+        if (facesDlg) for (const t of $$('.card.fcard.named', facesDlg)) {
           if (!done.has(t.dataset.ck)) continue;
-          const im = $('img', t); if (im) im.replaceWith(h('img', { src: faceCrops.get(t.dataset.ck), alt: '' }));
+          const im = $('.thumb img', t); if (im) im.replaceWith(h('img', { src: faceCrops.get(t.dataset.ck), alt: '' }));
         }
       } catch (e) { console.warn('crop', it.name, e); }
       finally {
@@ -5153,14 +5237,15 @@ function facesProgress() {
   const el = facesDlg && $('.ufrun', facesDlg); if (!el) return;
   $('.t', el).textContent = faceRun.on ? `Analyse ${faceRun.done} / ${faceRun.total}…` + (faceRun.found ? ` · ${plural(faceRun.found, 'visage')} trouvé${faceRun.found > 1 ? 's' : ''}` : '') : '';
 }
+// Groups of faces, in the shape of the grid's groups: { key, label, items (faces), suggest, none }.
 function faceGroupsOf(list) {
-  const cmp = fui.sort === 'name' ? (a, b) => NAME_ORDER.compare(a.it.name, b.it.name) || a.i - b.i
-    : fui.sort === 'namez' ? (a, b) => NAME_ORDER.compare(b.it.name, a.it.name) || a.i - b.i
-    : fui.sort === 'old' ? (a, b) => PLAIN_ORDER.compare(a.dk, b.dk) || a.i - b.i : (a, b) => PLAIN_ORDER.compare(b.dk, a.dk) || a.i - b.i;
+  const nm = sortIsName(fui.sort), desc = sortIsDesc(fui.sort);
+  const cmp = nm ? (a, b) => (desc ? -1 : 1) * NAME_ORDER.compare(a.it.name, b.it.name) || a.i - b.i
+    : (a, b) => (desc ? -1 : 1) * PLAIN_ORDER.compare(a.dk, b.dk) || a.i - b.i;
   const by = (keyOf, labelOf) => {
     const m = new Map();
     for (const f of list) { const k = keyOf(f); if (!m.has(k)) m.set(k, []); m.get(k).push(f); }
-    return [...m].map(([k, faces]) => ({ key: k, title: labelOf(k, faces), faces }));
+    return [...m].map(([k, faces]) => ({ key: k, label: labelOf(k, faces), items: faces }));
   };
   // Photos: not by likeness (a photo is in the group of each person proposed for one of its faces)
   const mode = fui.by === 'photo' && fui.group === 'like' ? 'none' : fui.group;
@@ -5170,13 +5255,13 @@ function faceGroupsOf(list) {
       // Clustering costs n × groups: the most recent faces first when there are very many
       const src = list.length > 3000 ? [...list].sort((a, b) => PLAIN_ORDER.compare(b.dk, a.dk)).slice(0, 3000) : list;
       const match = faceMatcher();
-      groups = likenessGroups(src).map((g, i) => { const s = match(g.centroid); return { key: 'g' + i, title: s ? `Ressemble à ${s}` : `Groupe ${i + 1}`, suggest: s, faces: g.faces }; });
-      if (src.length < list.length) { const inSrc = new Set(src); groups.push({ key: 'rest', title: `${plural(list.length - src.length, 'autre visage')} (plus anciens)`, faces: list.filter(f => !inSrc.has(f)) }); }
+      groups = likenessGroups(src).map((g, i) => { const s = match(g.centroid); return { key: 'g' + i, label: s ? `Ressemble à ${s}` : `Groupe ${i + 1}`, suggest: s, items: g.faces }; });
+      if (src.length < list.length) { const inSrc = new Set(src); groups.push({ key: 'rest', label: `${plural(list.length - src.length, 'autre visage')} (plus anciens)`, items: list.filter(f => !inSrc.has(f)), none: true }); }
       break;
     }
     case 'sugg':
-      groups = by(f => f.sugg || '', (k) => k ? `Peut-être ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key }))
-        .sort((a, b) => (!a.key - !b.key) || b.faces.length - a.faces.length);
+      groups = by(f => f.sugg || '', (k) => k ? `Peut-être ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key, none: !g.key }))
+        .sort((a, b) => (!a.key - !b.key) || b.items.length - a.items.length);
       break;
     case 'person':
       groups = by(f => f.name, (k) => k);
@@ -5190,172 +5275,134 @@ function faceGroupsOf(list) {
         const p = /^(\d{4}):(\d{2})(?::(\d{2}))?/.exec(k); if (!p) return 'Sans date';
         if (!p[3]) return monthLabel(+p[1], +p[2]);
         const l = DAY_FMT.format(new Date(+p[1], +p[2] - 1, +p[3])); return l.charAt(0).toUpperCase() + l.slice(1);
-      }).sort((a, b) => (!a.key - !b.key) || (fui.sort === 'old' ? PLAIN_ORDER.compare(a.key, b.key) : PLAIN_ORDER.compare(b.key, a.key)));
+      }).map(g => ({ ...g, none: !g.key })).sort((a, b) => (!a.key - !b.key) || (desc ? PLAIN_ORDER.compare(b.key, a.key) : PLAIN_ORDER.compare(a.key, b.key)));
       break;
     }
-    default: groups = [{ key: 'all', title: '', faces: list }];
+    default: groups = null;
   }
-  if (fuiGsortOn()) {
+  if (groups && fuiGsortOn()) {
     // Groups without a name (no proposed person, older faces) stay after the others
-    const nameOf = (g) => mode === 'folder' ? g.title : mode === 'sugg' || mode === 'person' ? g.key : g.key === 'rest' ? '' : g.suggest || '';
+    const nameOf = (g) => mode === 'folder' ? g.label : mode === 'sugg' || mode === 'person' ? g.key : g.key === 'rest' ? '' : g.suggest || '';
     const [field, sign] = GSORT_OF[fui.gsort] || GSORT_OF.count;
     const last = (g) => g.key === 'rest' || (mode === 'sugg' && !g.key) ? 2 : field === 'name' && !nameOf(g) ? 1 : 0;
-    const latest = (g) => g.faces.reduce((m, f) => (f.dk || '') > m ? f.dk : m, '');
+    const latest = (g) => g.items.reduce((m, f) => (f.dk || '') > m ? f.dk : m, '');
     const order = field === 'name' ? (a, b) => sign * NAME_ORDER.compare(nameOf(a), nameOf(b))
-      : field === 'recent' ? (a, b) => sign * PLAIN_ORDER.compare(latest(a), latest(b)) : (a, b) => sign * (a.faces.length - b.faces.length);
+      : field === 'recent' ? (a, b) => sign * PLAIN_ORDER.compare(latest(a), latest(b)) : (a, b) => sign * (a.items.length - b.items.length);
     groups = groups.map((g, i) => ({ g, i })).sort((a, b) => last(a.g) - last(b.g) || order(a.g, b.g) || a.i - b.i).map(x => x.g);
   }
-  for (const g of groups) g.faces.sort(cmp);
+  if (!groups) return [{ key: 'all', label: '', items: [...list].sort(cmp), all: true }];
+  for (const g of groups) g.items.sort(cmp);
   return groups;
 }
-// What the window shows: faces of the chosen kind, their groups, and the order of the viewer (faces or photos).
+// What the window shows: faces of the chosen kind found by the search, their groups, and the order of the viewer.
 function facesModel() {
+  const q = fold(fui.q.trim());
+  const found = (f) => !q || fold([f.name, f.sugg, f.it.name, f.it.rel].filter(Boolean).join(' ')).includes(q);
   if (fui.mode === 'named') {
     const all = namedFaces();
     const people = new Map(); for (const f of all) people.set(f.name, (people.get(f.name) || 0) + 1);
     if (fui.who && !people.has(fui.who)) fui.who = '';
-    const list = fui.who ? all.filter(f => f.name === fui.who) : all;
+    const list = all.filter(f => (!fui.who || f.name === fui.who) && found(f));
     const groups = faceGroupsOf(list);
-    const order = groups.flatMap(g => g.faces);
+    const order = groups.flatMap(g => g.items);
     return { named: true, all, people, list, groups, order, photos: [...new Set(order.map(f => f.it))], counts: {} };
   }
   const all = unknownFaces();
   const counts = { todo: 0, sugg: 0, nosugg: 0, ign: 0 };
   for (const f of all) { if (f.ign) counts.ign++; else { counts.todo++; counts[f.sugg ? 'sugg' : 'nosugg']++; } }
-  const list = all.filter(f => fui.show === 'ign' ? f.ign : !f.ign && (fui.show === 'todo' || (fui.show === 'sugg') === !!f.sugg));
+  const list = all.filter(f => (fui.show === 'ign' ? f.ign : !f.ign && (fui.show === 'todo' || (fui.show === 'sugg') === !!f.sugg)) && found(f));
   const groups = faceGroupsOf(list);
-  const order = groups.flatMap(g => g.faces);
-  const photos = [...new Set(order.map(f => f.it))];
-  return { all, counts, list, groups, order, photos };
+  const order = groups.flatMap(g => g.items);
+  return { all, counts, list, groups, order, photos: [...new Set(order.map(f => f.it))] };
 }
+// Photos view: one card per photo of a group, standing for its faces in that group.
+function photoCards(faces) {
+  const per = new Map();
+  for (const f of faces) { let e = per.get(f.it); if (!e) per.set(f.it, e = { id: 'p' + f.it.id, it: f.it, dk: f.dk, faces: [] }); e.faces.push(f); }
+  return [...per.values()];
+}
+// The window: the same list engine, floating bar, sheets and group headers as the photo grid.
 function renderFaces() {
   const d = facesDlg; if (!d) return;
   const m = facesModel();
   if (faceViewDlg) renderFaceViewer(m);
-  const y = d.scrollTop;
-  const { counts, list, groups } = m;
-  const named = !!m.named;
+  const { counts, list } = m;
+  const named = !!m.named, photos = fui.by === 'photo';
   const byId = new Map(list.map(f => [f.id, f]));
   for (const id of [...fui.sel]) if (!byId.has(id)) fui.sel.delete(id);
-  const setPref = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.more.clear(); fui.groups = 40; fui.folded.clear(); renderFaces(); d.scrollTop = 0; };
-  // Groups fold by their title; Tout replier / Tout déplier (key: grouping + group)
-  const fk = (g) => fui.group + '\u0001' + g.key;
-  const allFolded = groups.length > 0 && groups.every(g => fui.folded.has(fk(g)));
-  const foldAll = groups.length > 1 ? h('button', { class: 'ghost gfold' + (allFolded ? ' folded' : ''), 'data-k': 'foldall', onclick: () => {
-    for (const g of groups) allFolded ? fui.folded.delete(fk(g)) : fui.folded.add(fk(g));
-    renderFaces(); d.scrollTop = 0;
-  } }, icon('chevdown'), h('span', {}, allFolded ? 'Tout déplier' : 'Tout replier')) : null;
-  const pick = (k, all, label) => {
-    const s = h('select', { 'data-k': k, onchange: () => setPref(k, s.value) },
-      Object.entries(all).map(([v, l]) => h('option', { value: v, selected: fui[k] === v || null }, k === 'show' ? `${l} (${counts[v]})` : l)));
-    return h('label', { class: 'ufpick' }, h('span', {}, label), s);
+  const keepY = facesList ? facesList.host.scrollTop : 0;
+  const setPref = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); facesList.host.scrollTop = 0; };
+  // Items of the list: faces, or photos standing for their faces; selected when all their faces are
+  const groups = m.groups.map(g => photos ? { ...g, faces: g.items, items: photoCards(g.items) } : { ...g, faces: g.items });
+  const facesOf = (x) => x.faces || [x];
+  const isSel = (x) => facesOf(x).every(f => fui.sel.has(f.id));
+  // Selection by card ids for the shared click (a photo card adds / removes all its faces)
+  const selProxy = { has: (id) => { const x = cardsById.get(id); return !!x && isSel(x); }, clear: () => fui.sel.clear(),
+    add: (id) => { for (const f of facesOf(cardsById.get(id))) fui.sel.add(f.id); }, delete: (id) => { for (const f of facesOf(cardsById.get(id))) fui.sel.delete(f.id); } };
+  const cardsById = new Map(); for (const g of groups) for (const x of g.items) cardsById.set(x.id, x);
+  const allFaces = groups.flatMap(g => g.faces);
+  const refreshSel = () => {
+    for (const c of $$('.card', host)) { const x = cardsById.get(c.dataset.id); if (!x) continue; const on = isSel(x); c.classList.toggle('sel', on); $('.chk', c).textContent = on ? '✓' : ''; }
+    host.classList.toggle('has-sel', fui.sel.size > 0);
+    $$('.ghead', host).forEach((hd, i) => { const g = groups[i]; if (g) setGroupHeadSel(hd, g.items.every(isSel)); });
+    drawBar(); updateBar();
   };
-  // Identified: one person or all
-  const whoPick = () => {
-    const names = [...m.people.keys()].sort((a, b) => NAME_ORDER.compare(a, b));
-    return pick('who', Object.fromEntries([['', `Toutes (${m.all.length})`], ...names.map(n => [n, `${n} (${m.people.get(n)})`])]), 'Personne');
+  // A card: a face (its head zoomed, or the analysis thumbnail) or a photo with its number of faces
+  const card = (x, pos) => {
+    const f = photos ? null : x, it = x.it, on = isSel(x);
+    const img = photos ? h('img', { src: it.thumbUrl || ((it.faceScan || [])[0] || {}).thumb || '', alt: '', loading: 'lazy' })
+      : named ? cropImg(f) : h('img', { src: f.thumb, alt: '', loading: 'lazy' });
+    const c = h('div', { class: 'card' + (photos ? ' fphoto' : ' fcard' + (named ? ' named' : '')) + (on ? ' sel' : ''), 'data-id': x.id, 'data-pos': pos, tabindex: 0,
+      'data-ck': named && f ? cropKey(it, f.rect) : null, title: f ? (named ? `${f.name} · ${it.name}` : it.name + (f.sugg ? ` · ${f.sugg} ?` : '')) : it.name,
+      onclick: (e) => {
+        const kind = cardClick(e, facesList.order, x, Number(c.dataset.pos), selProxy, fui.anchor);
+        if (kind === 'plain') { openFaceViewer(photos ? 'photo' : 'face', photos ? it.id : f.id); return; }
+        refreshSel();
+      } },
+      h('div', { class: 'thumb' }, img, h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, on ? '✓' : ''),
+        photos ? h('span', { class: 'vid', title: 'Visages' }, plural(x.faces.length, 'visage')) : null),
+      h('div', { class: 'cap' },
+        h('div', { class: 'nm' }, f ? (named ? f.name : f.sugg ? `${f.sugg} ?` : it.name) : it.name),
+        h('div', { class: 'dt' }, f && (named || f.sugg) ? it.name : (it.meta ? fmtDate(cur(it, 'date'), cur(it, 'offset')) : ''))));
+    if (named && f && !faceCrops.has(c.dataset.ck)) cropWatch(c, it);
+    return c;
   };
-  // Analysis: photos not analysed yet, switch for the automatic one
-  const run = h('div', { class: 'ufrun row wrap' }, h('span', { class: 't small' }));
-  const runBtn = h('button', { class: 'ghost hidden' });
-  run.append(runBtn);
-  facePending().then(todo => {
-    if (!d.isConnected) return;
-    if (faceRun.on) { runBtn.replaceChildren(icon('close'), h('span', {}, 'Arrêter')); runBtn.onclick = () => { faceRun.stop = true; }; runBtn.classList.remove('hidden'); facesProgress(); return; }
-    if (!todo.length) return;
-    $('.t', run).textContent = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
-    runBtn.replaceChildren(icon('face'), h('span', {}, 'Analyser')); runBtn.classList.remove('hidden');
-    runBtn.onclick = () => { faceScanRun(todo); renderFaces(); };
-  });
-  const auto = h('label', { class: 'switch ufauto' }, h('span', { class: 't' }, 'Analyse automatique',
-    h('small', {}, state.phone || apkIndex() ? 'la nuit, avec la mise à jour de l\'index' : 'des nouvelles photos d\'un dossier ouvert')),
-    h('input', { type: 'checkbox', checked: faceAutoOn() || null, onchange: (e) => { lsSet('pm.faceAuto', e.target.checked ? '1' : '0'); if (e.target.checked) faceAutoSoon(); } }));
-  const syncGroupBtn = (gel) => {
-    if (!gel) return; const ids = gel.dataset.ids.split(',');
-    const btn = $('.ufall', gel); if (btn) btn.classList.toggle('on', ids.every(id => fui.sel.has(id)));
-    const n = ids.filter(id => fui.sel.has(id)).length;
-    $$('.ufgact .cnt', gel).forEach(c => { c.textContent = ` (${n || ids.length})`; });
-  };
-  // A face: touch = viewer; its round button = selection. Identified: the head zoomed, its name unless grouped by person.
-  const tile = (f) => {
-    const b = named
-      ? h('div', { class: 'uface named' + (fui.sel.has(f.id) ? ' on' : ''), 'data-id': f.id, 'data-ck': cropKey(f.it, f.rect), title: `${f.name} · ${f.it.name}`, role: 'button' },
-        cropImg(f), fui.group !== 'person' ? h('span', { class: 'sg' }, f.name) : null)
-      : h('div', { class: 'uface' + (fui.sel.has(f.id) ? ' on' : ''), 'data-id': f.id, title: f.it.name + (f.sugg ? ` · ${f.sugg} ?` : ''), role: 'button' },
-        h('img', { src: f.thumb, alt: '', loading: 'lazy' }), f.sugg && fui.group !== 'sugg' ? h('span', { class: 'sg' }, f.sugg) : null);
-    if (named && !faceCrops.has(b.dataset.ck)) cropWatch(b, f.it);
-    const ck = h('button', { class: 'ck', title: 'Sélectionner' }, icon('check'));
-    ck.onclick = (e) => { e.stopPropagation(); fui.sel.has(f.id) ? fui.sel.delete(f.id) : fui.sel.add(f.id); b.classList.toggle('on', fui.sel.has(f.id)); syncGroupBtn(b.closest('.ufgroup')); drawBar(); };
-    b.append(ck);
-    b.onclick = () => openFaceViewer('face', f.id);
-    return b;
-  };
-  // A photo (Photos view): touch = viewer
-  const ptile = (it, n) => h('div', { class: 'uphoto', role: 'button', 'data-id': it.id, title: it.name, onclick: () => openFaceViewer('photo', it.id) },
-    h('img', { src: it.thumbUrl || ((it.faceScan || [])[0] || {}).thumb || '', alt: '', loading: 'lazy' }), h('span', { class: 'n' }, String(n)));
-  const groupEl = (g) => {
-    const shown = fui.more.get(g.key) || 48;
-    const ids = g.faces.map(f => f.id);
-    const folded = fui.folded.has(fk(g));
-    const el = h('div', { class: 'card2 ufgroup' + (folded ? ' folded' : ''), 'data-key': g.key, 'data-ids': ids.join(',') });
-    const fold = () => { folded ? fui.folded.delete(fk(g)) : fui.folded.add(fk(g)); renderFaces(); };
-    const allBtn = h('button', { class: 'ufall' + (ids.every(id => fui.sel.has(id)) ? ' on' : ''), title: 'Sélectionner tout le groupe', onclick: () => {
-      const on = !ids.every(id => fui.sel.has(id));
-      for (const id of ids) on ? fui.sel.add(id) : fui.sel.delete(id);
-      $$('.uface', el).forEach(t => t.classList.toggle('on', fui.sel.has(t.dataset.id)));
-      allBtn.classList.toggle('on', on); syncGroupBtn(el); drawBar();
-    } }, icon('check'));
-    // Group of a proposed person: the faces checked in it (all of them when none is) are, or are not, that person
+  // Group of a proposed person: the faces checked in it (all of them when none is) are, or are not, that person
+  const quick = (g, folded) => {
+    if (!g.suggest || named || fui.show === 'ign' || folded) return null;
     const targets = () => { const s = g.faces.filter(f => fui.sel.has(f.id)); return s.length ? s : g.faces; };
     const done = (fs) => { for (const f of fs) fui.sel.delete(f.id); renderFaces(); };
-    const quick = g.suggest && fui.show !== 'ign' && !folded ? h('div', { class: 'ufgact row wrap' },
+    const n = () => ` (${targets().length})`;
+    return h('div', { class: 'ufgact row wrap', 'data-key': g.key },
       h('button', { class: 'ufok', onclick: () => {
-        const fs = targets(), n = nameFaces(fs, g.suggest);
-        if (n) toast(`${plural(fs.length, 'visage')} « ${g.suggest} » sur ${plural(n, 'photo')}.`, 'ok');
+        const fs = targets(), nn = nameFaces(fs, g.suggest);
+        if (nn) toast(`${plural(fs.length, 'visage')} « ${g.suggest} » sur ${plural(nn, 'photo')}.`, 'ok');
         done(fs);
-      } }, icon('check'), h('span', {}, `C'est ${g.suggest}`), h('span', { class: 'cnt' })),
+      } }, icon('check'), h('span', {}, `C'est ${g.suggest}`), h('span', { class: 'cnt' }, n())),
       h('button', { class: 'ghost ufno', onclick: () => { const fs = targets(); rejectFaces(fs); done(fs); } },
-        icon('close'), h('span', {}, `Ce n'est pas ${g.suggest}`), h('span', { class: 'cnt' })),
+        icon('close'), h('span', {}, `Ce n'est pas ${g.suggest}`), h('span', { class: 'cnt' }, n())),
       h('button', { class: 'ghost ufign', onclick: () => { const fs = targets(); ignoreFaces(fs, true); done(fs); } },
-        h('span', {}, 'Ignorer'), h('span', { class: 'cnt' }))) : null;
-    let tiles, total;
-    if (fui.by === 'photo') {
-      const per = new Map(); for (const f of g.faces) per.set(f.it, (per.get(f.it) || 0) + 1);
-      total = per.size; tiles = [...per].slice(0, shown).map(([it, n]) => ptile(it, n));
-    } else { total = g.faces.length; tiles = g.faces.slice(0, shown).map(tile); }
-    el.append(h('div', { class: 'ufhead' }, allBtn,
-      h('span', { class: 'grow uftitle', role: 'button', title: folded ? 'Déplier' : 'Replier', onclick: fold }, g.title ? h('b', {}, g.title) : null,
-        h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : ''))),
-      h('button', { class: 'icon uffold', title: folded ? 'Déplier' : 'Replier', onclick: fold }, icon('chevdown'))), quick || '',
-      h('div', { class: 'ufaces' + (fui.by === 'photo' ? ' photos' : '') }, ...tiles,
-        total > shown ? h('button', { class: 'ghost ufmore', onclick: () => { fui.more.set(g.key, shown + 96); renderFaces(); } }, `+ ${total - shown}`) : null));
-    syncGroupBtn(el);
-    return el;
+        h('span', {}, 'Ignorer'), h('span', { class: 'cnt' }, n())));
   };
-  // Action bar: what the selection becomes
+  // Selection bar: what the checked faces become
   const bar = h('div', { class: 'ufbar' });
-  const dl = h('datalist', { id: 'dl-ufaces' }, knownPeople().map(n => h('option', { value: n })));
   const chosen = () => list.filter(f => fui.sel.has(f.id));
   const drawBar = () => {
     const sel = chosen(), n = sel.length, withS = sel.filter(f => f.sugg).length;
-    const allSel = n === list.length && n > 0;
-    const toggleAll = h('button', { class: 'ghost', onclick: () => {
-      if (allSel) fui.sel.clear(); else for (const f of list) fui.sel.add(f.id);
-      $$('.uface', d).forEach(t => t.classList.toggle('on', fui.sel.has(t.dataset.id)));
-      $$('.ufgroup', d).forEach(syncGroupBtn); drawBar();
-    } }, allSel ? 'Tout désélectionner' : 'Tout sélectionner');
-    if (!n) { bar.replaceChildren(h('div', { class: 'row' }, h('span', { class: 'small muted grow' }, ''), list.length ? toggleAll : null)); return; }
-    const name = h('input', { type: 'text', list: 'dl-ufaces', placeholder: named ? 'Nouveau nom' : 'Nom', class: 'grow' });
+    bar.classList.toggle('hidden', !n);
+    if (!n) { bar.textContent = ''; return; }
+    for (const el of $$('.ufgact .cnt', host)) { const g = groups.find(x => x.key === el.closest('.ufgact').dataset.key); if (g) { const s = g.faces.filter(f => fui.sel.has(f.id)).length; el.textContent = ` (${s || g.faces.length})`; } }
+    const name = h('input', { type: 'text', list: 'dl-people', placeholder: named ? 'Nouveau nom' : 'Nom', class: 'grow' });
+    const head = h('div', { class: 'row' }, h('b', { class: 'grow' }, `${plural(n, 'visage')} sélectionné${n > 1 ? 's' : ''}`),
+      h('button', { class: 'ghost', onclick: () => { fui.sel.clear(); refreshSel(); } }, 'Tout désélectionner'));
+    const go = () => {
+      const v = name.value.trim(); if (!v) { name.focus(); return; }
+      const nn = named ? renameFaces(sel, v) : nameFaces(sel, v); fui.sel.clear();
+      toast(`${plural(sel.length, 'visage')} ${named ? `renommé${sel.length > 1 ? 's' : ''} ` : ''}« ${v} » sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
+    };
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     if (named) {
-      const go = () => {
-        const v = name.value.trim(); if (!v) { name.focus(); return; }
-        const nn = renameFaces(sel, v); fui.sel.clear();
-        toast(`${plural(sel.length, 'visage')} renommé${sel.length > 1 ? 's' : ''} « ${v} » sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
-      };
-      name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-      bar.replaceChildren(
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, `${plural(n, 'visage')} sélectionné${n > 1 ? 's' : ''}`), toggleAll),
-        h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Renommer')),
+      bar.replaceChildren(head, h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Renommer')),
         h('div', { class: 'row wrap' },
           h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => {
             const nn = unnameFaces(sel); fui.sel.clear();
@@ -5364,20 +5411,13 @@ function renderFaces() {
           h('button', { class: 'ghost', onclick: () => viewFacePhotos(sel) }, icon('eye'), 'Voir les photos')));
       return;
     }
-    const go = () => {
-      const v = name.value.trim(); if (!v) { name.focus(); return; }
-      const nn = nameFaces(sel, v); fui.sel.clear();
-      toast(`${plural(sel.length, 'visage')} « ${v} » sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
-    };
-    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     const accept = () => {
-      const by = new Map(); for (const f of sel) if (f.sugg) { if (!by.has(f.sugg)) by.set(f.sugg, []); by.get(f.sugg).push(f); }
-      let photos = 0; for (const [nm, fs] of by) photos += nameFaces(fs, nm);
+      const byN = new Map(); for (const f of sel) if (f.sugg) { if (!byN.has(f.sugg)) byN.set(f.sugg, []); byN.get(f.sugg).push(f); }
+      let ph = 0; for (const [nm, fs] of byN) ph += nameFaces(fs, nm);
       for (const f of sel) if (f.sugg) fui.sel.delete(f.id);
-      toast(`${plural(withS, 'proposition')} acceptée${withS > 1 ? 's' : ''} sur ${plural(photos, 'photo')}.`, 'ok'); renderFaces();
+      toast(`${plural(withS, 'proposition')} acceptée${withS > 1 ? 's' : ''} sur ${plural(ph, 'photo')}.`, 'ok'); renderFaces();
     };
-    bar.replaceChildren(
-      h('div', { class: 'row' }, h('b', { class: 'grow' }, `${plural(n, 'visage')} sélectionné${n > 1 ? 's' : ''}`), toggleAll),
+    bar.replaceChildren(head,
       fui.show === 'ign' ? null : h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Nommer')),
       h('div', { class: 'row wrap' },
         withS && fui.show !== 'ign' ? h('button', { class: 'ghost', onclick: accept }, icon('check'), `Accepter ${withS > 1 ? 'les propositions' : 'la proposition'} (${withS})`) : null,
@@ -5386,25 +5426,116 @@ function renderFaces() {
           : h('button', { class: 'ghost', onclick: () => { ignoreFaces(sel, true); fui.sel.clear(); renderFaces(); } }, icon('close'), 'Ignorer'),
         h('button', { class: 'ghost', onclick: () => viewFacePhotos(sel) }, icon('eye'), 'Voir les photos')));
   };
-  drawBar();
-  const shownGroups = groups.slice(0, fui.groups);
-  const seg = h('div', { class: 'seg ufby' }, ...[['face', 'Visages'], ['photo', 'Photos']].map(([k, l]) =>
-    h('button', { class: fui.by === k ? 'on' : '', 'data-by': k, onclick: () => setPref('by', k) }, l)));
-  const modeSeg = h('div', { class: 'seg ufmode' }, ...[['todo', 'À identifier'], ['named', 'Identifiées']].map(([k, l]) =>
-    h('button', { class: fui.mode === k ? 'on' : '', 'data-mode': k, onclick: () => { if (fui.mode !== k) setFacesMode(k); } }, l)));
+  // Analysis: photos not analysed yet (automatic analysis: Paramètres)
+  const run = h('div', { class: 'ufrun row wrap hidden' }, h('span', { class: 't small' }));
+  const runBtn = h('button', { class: 'ghost hidden' });
+  run.append(runBtn);
+  if (!named) facePending().then(todo => {
+    if (!d.isConnected) return;
+    if (faceRun.on) { runBtn.replaceChildren(icon('close'), h('span', {}, 'Arrêter')); runBtn.onclick = () => { faceRun.stop = true; }; runBtn.classList.remove('hidden'); run.classList.remove('hidden'); facesProgress(); return; }
+    if (!todo.length) return;
+    $('.t', run).textContent = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
+    runBtn.replaceChildren(icon('face'), h('span', {}, 'Analyser')); runBtn.classList.remove('hidden'); run.classList.remove('hidden');
+    runBtn.onclick = () => { faceScanRun(todo); renderFaces(); };
+  });
+  // Bar of the filters and grouping (as above the grid)
+  const fkeys = groups.length > 1 || !groups[0]?.all ? groups.filter(g => !g.all).map(g => fui.group + '\u0001' + g.key) : [];
+  const grouped = fkeys.length > 0, filtered = named ? !!fui.who : fui.show !== 'todo';
+  const what = named ? (fui.who || 'Toutes les personnes') : FUI_SHOW[fui.show];
+  const fbar = h('div', { class: 'facetbar' + (grouped || filtered ? '' : ' hidden') }, ...facetBarKids({
+    text: [what, grouped ? `Regroupés par ${(named ? FUI_GROUP_N : FUI_GROUP)[fui.group].toLowerCase()}` : '', plural(list.length, 'visage')].filter(Boolean).join(' · '),
+    onOpen: openFacesFilter, foldAll: grouped ? foldAllBtn(fkeys, fui.folded, () => { facesList.host.scrollTop = 0; renderFaces(); }) : null,
+    onClear: () => { if (named) fui.who = ''; else { fui.show = 'todo'; lsSet(fuiPfx() + 'show', 'todo'); } setPref('group', 'none'); } }));
+  // The list, its fast scroll and floating bar
+  const host = h('div', { class: 'plist' });
+  const fast = fastScrollEl();
+  const fb = floatBar({ buttons: [
+    FB.search('Rechercher par personne, proposition, nom de fichier ou dossier', { onclick: () => { fui.searchOpen = true; updateBar(); $('input', fb).focus(); } }),
+    FB.filter(named ? 'Une personne ou toutes' : 'Visages à identifier, avec ou sans proposition, ignorés', { onclick: openFacesFilter }),
+    FB.group('Regrouper et trier', { onclick: openFacesGroups }),
+    FB.view('Visages ou photos, grille ou liste, taille', { onclick: openFacesView }),
+    FB.all('Sélectionner tous les visages affichés', { onclick: () => { const all = allFaces.length && allFaces.every(f => fui.sel.has(f.id)); if (all) fui.sel.clear(); else for (const f of allFaces) fui.sel.add(f.id); refreshSel(); } })] });
+  const input = $('input', fb); input.value = fui.q;
+  input.oninput = () => { fui.q = input.value; renderFaces(); };
+  input.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); } };
+  const closeSearch = () => { fui.searchOpen = false; if (fui.q) { fui.q = ''; renderFaces(); } else updateBar(); };
+  $('.fsearch button', fb).onclick = closeSearch;
+  const updateBar = () => {
+    const open = fui.searchOpen || !!fui.q;
+    $('.fsearch', fb).classList.toggle('hidden', !open);
+    const sb = $('[data-k="search"]', fb); sb.classList.toggle('hidden', open); sb.classList.toggle('on', !!fui.q);
+    const fl = $('[data-k="filter"]', fb); fl.classList.toggle('on', filtered); $('.fcount', fl).textContent = filtered ? '1' : '';
+    const g = $('[data-k="group"]', fb); g.classList.toggle('on', grouped);
+    $('span:not(.ic)', g).replaceChildren(...(grouped ? [(named ? FUI_GROUP_N : FUI_GROUP)[fui.group]] : fbLabel('Regrouper', 'Grouper')));
+    const all = allFaces.length > 0 && allFaces.every(f => fui.sel.has(f.id)), b = $('[data-k="all"]', fb);
+    b.classList.toggle('on', all);
+    b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucun') : fbLabel('Tout sélectionner', 'Tout'))));
+    requestAnimationFrame(() => facesList && fsUpdate(facesList, false));
+  };
   const sub = named ? (m.all.length ? `${plural(m.all.length, 'visage')} · ${plural(m.people.size, 'personne')}` : 'Aucun visage identifié')
     : counts.todo ? `${plural(counts.todo, 'visage')} à identifier · ${counts.sugg} avec proposition` : 'Aucun visage à identifier';
-  d.replaceChildren(
-    sheetHead('Personnes', sub),
-    modeSeg, seg,
-    named ? h('div', { class: 'ufopts' }, whoPick(), pick('group', FUI_GROUP_N, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), fuiGsortOn() ? pick('gsort', FUI_GSORT, 'Ordre des groupes') : null, foldAll)
-      : h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), fuiGsortOn() ? pick('gsort', FUI_GSORT, 'Ordre des groupes') : null, foldAll),
-    named ? '' : run, dl,
-    h('div', { class: 'pendbody' }, ...shownGroups.map(groupEl),
-      groups.length > shownGroups.length ? h('button', { class: 'ghost ufmore', onclick: () => { fui.groups += 40; renderFaces(); } }, `${plural(groups.length - shownGroups.length, 'autre groupe')}`) : null),
-    named ? '' : auto, bar,
+  const modeSeg = segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], fui.mode, (k) => { if (fui.mode !== k) setFacesMode(k); }, { attr: 'mode' });
+  modeSeg.classList.add('ufmode');
+  d.replaceChildren(sheetHead('Personnes', sub), modeSeg, run, fbar,
+    h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n }))),
+    h('div', { class: 'ufwrap' }, host, fast, fb), bar,
     h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, 'Fermer')));
-  d.scrollTop = y;
+  const L = facesList = makeList(host, { fast, bar: () => fb, label: (x) => sortIsName(fui.sort) ? (x.it.name || '').charAt(0).toUpperCase() : monthOfKey(x.dk) });
+  setupFastScroll(L);
+  listReset(L);
+  if (!list.length) host.append(h('div', { class: 'empty' }, icon('face', 'hero'), h('div', { class: 'big' }, fui.q ? 'Aucun visage ne correspond à la recherche.' : named ? 'Aucun visage identifié.' : 'Aucun visage à identifier.')));
+  else if (groups.length === 1 && groups[0].all) for (const x of groups[0].items) listCard(L, x, card);
+  else listGroups(L, groups, { folded: fui.folded, fkey: (g) => fui.group + '\u0001' + g.key, isSel, card, redraw: renderFaces,
+    selTitle: 'Sélectionner les visages de ce groupe (Ctrl+clic : les ajouter à la sélection)', after: quick,
+    onSelect: (g, e) => {
+      const add = e.ctrlKey || e.metaKey, all = g.faces.every(f => fui.sel.has(f.id));
+      if (!add) fui.sel.clear();
+      if (add && all) for (const f of g.faces) fui.sel.delete(f.id); else for (const f of g.faces) fui.sel.add(f.id);
+      refreshSel();
+    } });
+  listFinish(L, keepY);
+  host.scrollTop = keepY;
+  host.classList.toggle('has-sel', fui.sel.size > 0);
+  drawBar(); updateBar();
+}
+// Sheets of the Personnes window: the same as the photo grid's
+function facesSheet(id, body) {
+  if ($('#' + id)) return;
+  const d = openSheet({ id });
+  const draw = () => { d.replaceChildren(...body(d, draw)); };
+  draw(); d.showModal();
+}
+function openFacesFilter() {
+  facesSheet('ufilterdlg', (d, draw) => {
+    const m = facesModel(), named = !!m.named;
+    const pick = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); draw(); };
+    const sec = named
+      ? sheetSec('Personne', h('div', { class: 'fchips', id: 'uf-who' }, fchip(!fui.who, 'Toutes', () => pick('who', ''), { n: m.all.length, k: '' }),
+          ...[...m.people.keys()].sort((a, b) => NAME_ORDER.compare(a, b)).map(n => fchip(fui.who === n, n, () => pick('who', fui.who === n ? '' : n), { n: m.people.get(n), k: n }))))
+      : sheetSec('Afficher', h('div', { class: 'fchips', id: 'uf-show' },
+          ...Object.entries(FUI_SHOW).map(([k, l]) => fchip(fui.show === k, l, () => pick('show', k), { n: m.counts[k], k }))));
+    return [sheetHead('Filtres', plural(m.list.length, 'visage')), sec,
+      h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), `Voir ${plural(m.list.length, 'visage')}`))];
+  });
+}
+function openFacesGroups() {
+  facesSheet('ugroupdlg', (d, draw) => {
+    const all = fui.mode === 'named' ? FUI_GROUP_N : FUI_GROUP;
+    const set = (k, v) => { fui[k] = v; lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); draw(); };
+    return groupSheetBody({ count: plural(facesModel().list.length, 'visage'),
+      groups: Object.entries(all).filter(([k]) => k !== 'none'), group: fui.group === 'none' ? '' : fui.group, onGroup: (k) => set('group', k || 'none'),
+      byName: sortIsName(fui.sort), desc: sortIsDesc(fui.sort), onSort: (n, ds) => set('sort', sortOf(n, ds)),
+      gsort: fuiGsortOn() ? { value: fui.gsort, options: Object.entries(FUI_GSORT), onPick: (k) => set('gsort', k) } : null,
+      close: () => d.close() });
+  });
+}
+function openFacesView() {
+  facesSheet('uviewdlg', (d, draw) => {
+    const set = (v) => { fui.by = v; lsSet(fuiPfx() + 'by', v); fui.folded.clear(); renderFaces(); draw(); };
+    const body = viewSheetBody(d, { extra: [sheetSec('Afficher', segBtns([['face', 'Visages'], ['photo', 'Photos']], fui.by, set, { id: 'ufby-seg', attr: 'by' }))] });
+    setTimeout(applyThumbs, 0);
+    return body;
+  });
 }
 function viewFacePhotos(faces) {
   const items = [...new Set(faces.map(f => f.it))];
@@ -5467,10 +5598,14 @@ function renderFaceViewer(m) {
     wrap.style.aspectRatio = `${W} / ${H}`; wrap.style.width = `min(100%, ${mw}px, ${(mh * W / H).toFixed(2)}vh)`;
   };
   { const mw = it.meta && it.meta.width, mh = it.meta && it.meta.height; if (mw && mh) (o >= 5 ? fit(mh, mw) : fit(mw, mh)); }
+  // Same frames as on the photos (.faces .face): named, to identify (.unnamed), current (.sel)
+  const layer = h('div', { class: 'faces' }, faceBoxBtn());
+  wrap.append(layer);
+  const FCLS = { named: 'face', todo: 'face unnamed', cur: 'face sel' };
   const box = (r, cls, label, onclick) => {
     const q = mapRect(storedToDisp, o, r);
-    wrap.append(h('div', { class: 'ufbox ' + cls, style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, onclick },
-      label ? h('span', {}, label) : null));
+    layer.append(h('div', { class: FCLS[cls], style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, title: label || null,
+      onclick: onclick ? (e) => { e.stopPropagation(); onclick(); } : null }, label ? h('span', {}, label) : null));
   };
   const pickFace = (f) => () => {
     if (v.mode === 'face') { const i = m.order.indexOf(f); if (i >= 0) { v.pos = i; v.key = f.id; } } else v.face = f.id;
@@ -6201,8 +6336,7 @@ function renderPhonebar() {
   const st = phone.status;
   const info = !st ? '' : !st.perm ? 'Accès aux photos refusé' : st.running ? `Lecture ${st.done} / ${st.total}` : '';
   bar.replaceChildren(...[
-    h('div', { class: 'seg' }, ...Object.entries(PHONE_VIEWS).map(([k, label]) => h('button', { class: cur === k ? 'on' : '',
-      onclick: () => { if (!state.phone) phoneOpen(k); else phoneGo({ view: k, album: null }); } }, label))),
+    segBtns(Object.entries(PHONE_VIEWS), cur, (k) => { if (!state.phone) phoneOpen(k); else phoneGo({ view: k, album: null }); }),
     info ? h('span', { class: 'pstat' + (st.running ? ' busy' : '') }, info) : null,
     h('button', { class: 'icon', title: 'Index du téléphone', onclick: openPhoneSettings }, icon('more'))].filter(Boolean));
 }
@@ -6421,13 +6555,27 @@ function phoneBack() {
 // Boot
 // ---------------------------------------------------------------------------
 function boot() {
-  fillIcons(); applyTheme(); applyThumbs();
+  const fast = fastScrollEl(); fast.id = 'fastscroll';
+  $('#mapview').after(fast, floatBar({ id: 'fbar', cls: 'hidden', scopes: true, ids: { scopes: 'fscopes', search: 'fsearch', input: 'filter', close: 'btn-search-close' },
+    buttons: [FB.search('Rechercher par nom, titre, auteur, mot-clé ou lieu', { id: 'btn-search' }),
+      FB.filter('Filtrer les photos (règles, valeurs manquantes, note, période, lieu…)', { id: 'btn-filter' }),
+      FB.group('Regrouper et trier les photos', { id: 'btn-group' }),
+      FB.view('Affichage : grille ou liste, taille des vignettes', { id: 'btn-view' }),
+      { id: 'btn-map', k: 'map', icon: 'map', lg: 'Carte', title: 'Carte des photos du dossier (M)' },
+      FB.all('Sélectionner toutes les photos affichées (Ctrl+A)', { id: 'btn-all' })] }));
+  gridList = makeList($('#grid'), { fast: $('#fastscroll'), bar: () => $('#fbar'), label: fsLabel, on: () => state.view === 'grid' });
+  fillIcons(); applyTheme(); applyThumbs(); applyFaceBoxes();
   searchIn = new Set(lsJson('pm.searchIn', []).filter(k => SEARCH_IN[k]));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   $('#btn-open').onclick = openFolder;
   $('#btn-open-top').onclick = openFolder;
   const more = $('#moredlg');
-  $('#btn-more').onclick = () => more.showModal();
+  $('#btn-more').onclick = () => {
+    $('#opt-faceauto').checked = faceAutoOn();
+    $('#faceauto-note').textContent = state.phone || apkIndex() ? 'la nuit, avec la mise à jour de l\'index' : 'des nouvelles photos d\'un dossier ouvert';
+    more.showModal();
+  };
+  $('#opt-faceauto').onchange = (e) => { lsSet('pm.faceAuto', e.target.checked ? '1' : '0'); if (e.target.checked) faceAutoSoon(); };
   more.addEventListener('click', (e) => {
     if (e.target === more) return more.close();
     const act = e.target.closest('[data-act]'); if (act) {
@@ -6445,7 +6593,7 @@ function boot() {
   $('#btn-people').onclick = () => openPeople();
   $('#btn-map').onclick = () => { closeLibrary(); setView(state.view === 'map' ? 'grid' : 'map'); };
   $('#btn-view').onclick = openViewSheet;
-  setupFastScroll(); setupToTop();
+  setupFastScroll(gridList); setupToTop();
   // Search fields: the keyboard's Search / Enter key closes the keyboard on a touch screen
   document.addEventListener('keydown', (e) => {
     const t = e.target;
@@ -6973,21 +7121,13 @@ function libTags(body) {
   for (const it of state.items) for (const t of cur(it, 'tags') || []) exact.add(t);
   const scope = state.items.length ? libUi.scope : 'all';
   const source = [...exact].filter(t => scope === 'all' || usage.has(t));
-  const root = new Map();
-  for (const t of source) {
-    let node = root; const parts = t.split('/');
-    parts.forEach((p, i) => {
-      if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() });
-      node = node.get(p).kids;
-    });
-  }
+  const root = pathTree(source);
   const allNodes = [];
   const nodeOf = new Map();
   const walk = (m) => { for (const n of m.values()) { allNodes.push(n.path); nodeOf.set(n.path, n); walk(n.kids); } };
   walk(root);
-  const q = libUi.filter.trim().toLocaleLowerCase('fr');
-  const matches = (n) => !q || n.path.toLocaleLowerCase('fr').includes(q) || [...n.kids.values()].some(matches);
-  const sortKeys = (m) => [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr'));
+  const q = libUi.filter.trim();
+  const matches = treeMatcher(q);
   const total = (n) => [...n.kids.values()].reduce((s, k) => s + 1 + total(k), 0);
   const nUsed = (path) => (usage.get(path) || new Set()).size;
 
@@ -7036,41 +7176,42 @@ function libTags(body) {
       { icon: 'trash', label: kids ? 'Supprimer avec ses sous-mots-clés' : 'Supprimer', danger: true, run: () => remove(n) },
     ]);
   };
-  const draw = (m) => h('ul', { class: 'tree' }, sortKeys(m).map(k => m.get(k)).filter(matches).map(n => {
-    const hasKids = n.kids.size > 0, open = hasKids && (libUi.open.has(n.path) || !!q || scope === 'used');
-    const toggle = () => { if (libUi.open.has(n.path)) libUi.open.delete(n.path); else libUi.open.add(n.path); renderLibrary(); };
-    let label;
-    const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p));
-    if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group'), title: n.path },
-      h('input', { type: 'checkbox', checked: pick.has(n.path) || covered || null, disabled: covered || null, onchange: (e) => togglePick(n.path, e.target.checked) }),
-      h('span', { class: 'nm' }, leafOf(n.path)), hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
-    else if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
-    else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide ou « / » = premier niveau) :`),
-      inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }));
-    else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
-      inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Sous-mot-clé' }));
-    else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
-      hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
-    const editing = isEditing('tags', n.path);
-    const row = h('div', { class: 'node' + (pick && (pick.has(n.path) || covered) ? ' on' : ''), draggable: editing || (pick && !pick.has(n.path)) ? null : 'true',
-      onclick: (e) => { if (!editing && !pick && hasKids && e.target.closest('.lbl')) toggle(); } },
-      h('button', { class: 'tw' + (hasKids ? '' : ' none'), title: hasKids ? (open ? 'Replier' : 'Déplier') : '', onclick: hasKids ? (e) => { e.stopPropagation(); toggle(); } : null },
-        hasKids ? icon(open ? 'chevdown' : 'chevron') : null),
-      label,
-      editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
-      editing || pick ? null : moreBtn('Actions', () => menu(n)));
-    row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
-    row.addEventListener('dragend', () => { libUi.drag = null; });
-    dropOn(row, n.path);
-    return h('li', {}, row, open ? draw(n.kids) : null);
-  }));
+  const draw = (m) => treeList(m, { matches, isOpen: (n) => libUi.open.has(n.path) || !!q || scope === 'used',
+    onToggle: (n) => { if (libUi.open.has(n.path)) libUi.open.delete(n.path); else libUi.open.add(n.path); renderLibrary(); },
+    node: (n, hasKids) => {
+      const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = isEditing('tags', n.path);
+      return { cls: pick && (pick.has(n.path) || covered) ? ' on' : '',
+        attrs: { draggable: editing || (pick && !pick.has(n.path)) ? null : 'true',
+          onclick: (e) => { if (!editing && !pick && hasKids && e.target.closest('.lbl')) { if (libUi.open.has(n.path)) libUi.open.delete(n.path); else libUi.open.add(n.path); renderLibrary(); } } },
+        after: (row) => {
+          row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
+          row.addEventListener('dragend', () => { libUi.drag = null; });
+          dropOn(row, n.path);
+        } };
+    },
+    row: (n, open, hasKids) => {
+      let label;
+      const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p));
+      if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group'), title: n.path },
+        h('input', { type: 'checkbox', checked: pick.has(n.path) || covered || null, disabled: covered || null, onchange: (e) => togglePick(n.path, e.target.checked) }),
+        h('span', { class: 'nm' }, leafOf(n.path)), hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
+      else if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
+      else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide ou « / » = premier niveau) :`),
+        inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }));
+      else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
+        inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Sous-mot-clé' }));
+      else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
+        hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
+      const editing = isEditing('tags', n.path);
+      return [label,
+        editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
+        editing || pick ? null : moreBtn('Actions', () => menu(n))].filter(Boolean);
+    } });
   const search = h('input', { type: 'search', value: libUi.filter, placeholder: 'Chercher un mot-clé' });
   search.addEventListener('input', () => { libUi.filter = search.value; const pos = search.selectionStart; renderLibrary(); const s = libDialog.querySelector('.libbody input[type=search]'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } });
   const usedCount = [...exact].filter(t => usage.has(t)).length;
-  const seg = h('div', { class: 'seg' },
-    h('button', { class: scope === 'all' ? 'on' : '', onclick: () => { libUi.scope = 'all'; renderLibrary(); } }, `Tous (${exact.size})`),
-    h('button', { class: scope === 'used' ? 'on' : '', disabled: !state.items.length || null, title: state.items.length ? '' : 'Ouvrez d\'abord un dossier',
-      onclick: () => { libUi.scope = 'used'; renderLibrary(); } }, `Dans le dossier ouvert (${usedCount})`));
+  const seg = segBtns([['all', `Tous (${exact.size})`], ['used', `Dans le dossier ouvert (${usedCount})`, state.items.length ? null : 'Ouvrez d\'abord un dossier', !state.items.length]],
+    scope, (v) => { libUi.scope = v; renderLibrary(); });
   const tree = source.length ? h('div', { class: 'card2' }, draw(root))
     : h('p', { class: 'intro' }, scope === 'used' ? 'Aucun mot-clé sur les photos du dossier ouvert.' : 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
   const pickBar = () => {
@@ -7092,8 +7233,7 @@ function libTags(body) {
     libAddRow('Nouveau mot-clé', (v) => { const t = cleanPath(v); addKnownTag(t); const p = t.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }),
     seg,
     h('div', { class: 'row find' }, h('label', { class: 'searchbox' }, icon('search'), search),
-      h('button', { class: 'ghost', title: 'Tout déplier', onclick: () => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); } }, icon('chevdown'), 'Tout déplier'),
-      h('button', { class: 'ghost', title: 'Tout replier', onclick: () => { libUi.open.clear(); renderLibrary(); } }, icon('chevron'), 'Tout replier'),
+      ...treeFoldBtns(() => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); }, () => { libUi.open.clear(); renderLibrary(); }),
       source.length && !libUi.pick ? h('button', { class: 'ghost', title: 'Sélectionner plusieurs mots-clés', onclick: () => startPick() }, icon('selectall'), 'Sélectionner') : null),
     tree, source.length ? rootZone : null, libUi.pick ? pickBar() : null,
     h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));

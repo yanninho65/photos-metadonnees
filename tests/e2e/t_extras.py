@@ -219,20 +219,28 @@ async def main():
             by('D.jpg').faceScan = [P(0.3, -1, 4), P(0.7, 1, 5)];
             for (const n of ['A.heic', 'B.heic', 'D.jpg', 'IMG-20251225-WA0001.jpg', '20261120_184512.heic']) by(n).faceScanned = true; }}""")
         await pg.evaluate("__photoMeta.openUnknownFaces()")
-        await pg.wait_for_selector('#facesdlg[open] .ufgroup')
-        sizes = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.querySelectorAll('.uface').length)")
+        # Personnes window: the grid's list engine (cards after their group header), sheets of the floating bar
+        SIZES = "(() => { const out = []; for (const el of document.querySelector('#facesdlg .plist').children) { if (el.classList.contains('ghead')) out.push(0); else if (el.classList.contains('card') && out.length) out[out.length - 1]++; } return out; })()"
+        HEADS = "[...document.querySelectorAll('#facesdlg .ghead .gt > span')].map(s => s.textContent)"
+        COUNT = "document.querySelectorAll('#facesdlg .plist .card').length"
+        async def sheet(btn, dlg, sel):
+            await pg.click(f'#facesdlg .fbar [data-k="{btn}"]')
+            await pg.click(f'#{dlg} {sel}')
+            await pg.click(f'#{dlg} .frow button')
+        await pg.wait_for_selector('#facesdlg[open] .plist .ghead')
+        sizes = await pg.evaluate(SIZES)
         print('face groups:', sizes)
         assert sizes == [3, 2], sizes
-        # fold all / unfold all, one group by its title
-        await pg.click('#facesdlg .ufopts button[data-k="foldall"]')
-        assert await pg.evaluate("document.querySelectorAll('#facesdlg .ufgroup.folded').length") == 2
-        assert 'Tout déplier' in await pg.inner_text('#facesdlg .ufopts button[data-k="foldall"]')
-        await pg.click('#facesdlg .ufopts button[data-k="foldall"]')
-        await pg.click('#facesdlg .ufgroup >> nth=1 >> .uftitle')
-        assert await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.classList.contains('folded'))") == [False, True]
-        await pg.click('#facesdlg .ufgroup >> nth=1 >> .uffold')
+        # fold all / unfold all, one group by its header
+        await pg.click('#facesdlg .facetbar button[data-k="foldall"]')
+        assert await pg.evaluate("document.querySelectorAll('#facesdlg .ghead.folded').length") == 2
+        assert 'Tout déplier' in await pg.inner_text('#facesdlg .facetbar button[data-k="foldall"]')
+        await pg.click('#facesdlg .facetbar button[data-k="foldall"]')
+        await pg.click('#facesdlg .ghead >> nth=1')
+        assert await pg.evaluate("[...document.querySelectorAll('#facesdlg .ghead')].map(g => g.classList.contains('folded'))") == [False, True]
+        await pg.click('#facesdlg .ghead >> nth=1')
         # viewer, one face at a time: the people already on the photo, warning for a name already there
-        await pg.click('#facesdlg .ufgroup >> nth=0 >> .uface >> nth=0')
+        await pg.click('#facesdlg .plist .card >> nth=0')
         assert 'Visage 1 / 5' in await pg.inner_text('#faceviewdlg .ufnav'), await pg.inner_text('#faceviewdlg .ufnav')
         for _ in range(5):
             if 'A.heic' in await pg.inner_text('#faceviewdlg .ufinfo'): break
@@ -241,73 +249,72 @@ async def main():
         await pg.fill('#faceviewdlg .ufact input', 'marine')
         assert 'déjà' in await pg.inner_text('#faceviewdlg .ufwarn')
         await pg.click('#faceviewdlg .ufnav button:has-text("Fermer")')
-        # photos view: whole photos with their faces
-        await pg.click('#facesdlg .ufby button[data-by="photo"]')
-        assert await pg.evaluate("document.querySelectorAll('#facesdlg .uphoto').length") == 3
-        await pg.click('#facesdlg .uphoto >> nth=0')
+        # photos view: whole photos with their faces (same frames as on the photos)
+        await sheet('view', 'uviewdlg', '#ufby-seg button[data-by="photo"]')
+        assert await pg.evaluate("document.querySelectorAll('#facesdlg .card.fphoto').length") == 3
+        await pg.click('#facesdlg .card.fphoto >> nth=0')
         assert 'Photo 1 / 3' in await pg.inner_text('#faceviewdlg .ufnav')
-        boxes = await pg.evaluate("document.querySelectorAll('#faceviewdlg .ufbox.todo, #faceviewdlg .ufbox.cur').length")
+        boxes = await pg.evaluate("document.querySelectorAll('#faceviewdlg .faces .face.unnamed, #faceviewdlg .faces .face.sel').length")
         assert boxes in (1, 2), boxes
         await pg.click('#faceviewdlg .ufnav button:has-text("Fermer")')
-        await pg.click('#facesdlg .ufby button[data-by="face"]')
-        # two faces of the first group, named from the action bar
-        await pg.click('#facesdlg .ufgroup >> nth=0 >> .uface >> nth=0 >> .ck')
-        await pg.click('#facesdlg .ufgroup >> nth=0 >> .uface >> nth=1 >> .ck')
-        assert 'sélectionnés' in await pg.inner_text('#facesdlg .ufbar')
+        await sheet('view', 'uviewdlg', '#ufby-seg button[data-by="face"]')
+        # two faces of the first group (Shift range from the first), named from the selection bar
+        await pg.click('#facesdlg .plist .card >> nth=0 >> .chk')
+        await pg.click('#facesdlg .plist .card >> nth=1', modifiers=['Shift'])
+        assert '2 visages sélectionnés' in await pg.inner_text('#facesdlg .ufbar'), await pg.inner_text('#facesdlg .ufbar')
         await pg.fill('#facesdlg .ufbar input', 'Céleste')
         await pg.click('#facesdlg .ufbar button:text-is("Nommer")')
         named = await pg.evaluate(f"""() => {{ const by = {by}; return ['A.heic', 'B.heic', 'D.jpg'].map(n => [(by(n).edits.faces || []).filter(f => f.name).map(f => f.name), (by(n).edits.tags || by(n).meta.tags).filter(t => t.startsWith('Personnes/'))]); }}""")
         print('named:', named)
         assert sum(len(x[0]) for x in named) == 2 and all(('Personnes/Céleste' in x[1]) == ('Céleste' in x[0]) for x in named), named
-        sizes = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup')].map(g => g.querySelectorAll('.uface').length)")
-        assert sum(sizes) == 3, sizes
-        # the third face of that person now has a proposition: accepted from its group
-        heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
+        assert sum(await pg.evaluate(SIZES)) == 3
+        # the third face of that person now has a proposition
+        heads = await pg.evaluate(HEADS)
         print('heads:', heads)
         assert 'Ressemble à Céleste' in heads, heads
-        # by proposed person: every face thought to be Céleste, named at once
-        await pg.select_option('#facesdlg select[data-k="group"]', 'sugg')
-        heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
+        # by proposed person: every face thought to be Céleste
+        await sheet('group', 'ugroupdlg', '#facet-group [data-k="sugg"]')
+        heads = await pg.evaluate(HEADS)
         print('by proposed person:', heads)
         assert heads[0] == 'Peut-être Céleste' and heads[-1] == 'Sans proposition', heads
         # order of the groups: by name and by latest photo keep "Sans proposition" last
         for o in ('name', 'recent', 'count'):
-            await pg.select_option('#facesdlg select[data-k="gsort"]', o)
-            heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
+            await sheet('group', 'ugroupdlg', f'#gsort-chips [data-k="{o}"]')
+            heads = await pg.evaluate(HEADS)
             assert heads[0] == 'Peut-être Céleste' and heads[-1] == 'Sans proposition', (o, heads)
         # a folded group hides its « C'est … » buttons
-        await pg.click('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .uffold')
-        assert await pg.locator('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .ufgact').count() == 0
-        await pg.click('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .uffold')
+        await pg.locator('#facesdlg .ghead', has_text='Peut-être Céleste').click()
+        assert await pg.locator('#facesdlg .ufgact[data-key="Céleste"]').count() == 0
+        await pg.locator('#facesdlg .ghead', has_text='Peut-être Céleste').click()
         # "Ce n'est pas Céleste": the proposal goes (kept with the analysis), then the face is named from the bar
-        fid = await pg.get_attribute('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .uface', 'data-id')
-        await pg.click('#facesdlg .ufgroup:has(b:text-is("Peut-être Céleste")) .ufno')
-        heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
+        fid = await pg.evaluate("document.querySelector('#facesdlg .ufgact[data-key=\"Céleste\"]').nextElementSibling.dataset.id")
+        await pg.click('#facesdlg .ufgact[data-key="Céleste"] .ufno')
+        heads = await pg.evaluate(HEADS)
         assert 'Peut-être Céleste' not in heads, heads
         no = await pg.evaluate(f"(() => {{ const [id, i] = '{fid}'.split(':').map(Number); return __photoMeta.state.byId.get(id).faceScan[i].no; }})()")
         assert no == ['Céleste'], no
-        await pg.click(f'#facesdlg .uface[data-id="{fid}"] .ck')
+        await pg.click(f'#facesdlg .card[data-id="{fid}"] .chk')
         await pg.fill('#facesdlg .ufbar input', 'Céleste')
         await pg.click('#facesdlg .ufbar button:text-is("Nommer")')
         named = await pg.evaluate(f"() => {{ const by = {by}; return ['A.heic', 'B.heic', 'D.jpg'].reduce((n, x) => n + (by(x).edits.faces || []).filter(f => f.name === 'Céleste').length, 0); }}")
         assert named == 3, named
         # by month, then ignore one face and bring it back
-        await pg.select_option('#facesdlg select[data-k="group"]', 'month')
-        heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufgroup .ufhead b')].map(b => b.textContent)")
+        await sheet('group', 'ugroupdlg', '#facet-group [data-k="month"]')
+        heads = await pg.evaluate(HEADS)
         print('by month:', heads)
         assert len(heads) >= 1 and all(h for h in heads), heads
-        await pg.click('#facesdlg .uface >> nth=0 >> .ck')
+        await pg.click('#facesdlg .plist .card >> nth=0 >> .chk')
         await pg.click('#facesdlg .ufbar button:has-text("Ignorer")')
-        left = await pg.evaluate("document.querySelectorAll('#facesdlg .uface').length")
+        left = await pg.evaluate(COUNT)
         assert left == 1, left
         assert len(await pg.evaluate("__photoMeta.lib().nofaces ? Object.keys(__photoMeta.lib().nofaces) : []")) == 1
-        await pg.select_option('#facesdlg select[data-k="show"]', 'ign')
-        assert await pg.evaluate("document.querySelectorAll('#facesdlg .uface').length") == 1
-        await pg.click('#facesdlg .uface >> nth=0 >> .ck')
+        await sheet('filter', 'ufilterdlg', '#uf-show [data-k="ign"]')
+        assert await pg.evaluate(COUNT) == 1
+        await pg.click('#facesdlg .plist .card >> nth=0 >> .chk')
         await pg.click('#facesdlg .ufbar button:has-text("Rétablir")')
-        await pg.select_option('#facesdlg select[data-k="show"]', 'todo')
-        assert await pg.evaluate("document.querySelectorAll('#facesdlg .uface').length") == 2
-        await pg.select_option('#facesdlg select[data-k="group"]', 'like')
+        await sheet('filter', 'ufilterdlg', '#uf-show [data-k="todo"]')
+        assert await pg.evaluate(COUNT) == 2
+        await sheet('group', 'ugroupdlg', '#facet-group [data-k="like"]')
         await pg.click('#facesdlg .frow button:has-text("Fermer")')
 
         # --- Save everything and read back a couple of values
