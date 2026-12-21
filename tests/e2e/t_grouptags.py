@@ -80,7 +80,7 @@ async def main():
         t = await pg.inner_text('#facet-grouptags .grouptree')
         assert 'Londres' in t and 'France' not in t, t
         await pg.click('#groupdlg .frow button:has-text("Fermer")')
-        bar = await pg.inner_text('#facetbar')
+        bar = await pg.get_attribute('#btn-group', 'title')
         print('bar:', bar)
         assert 'Regroupées par mot-clé (Lieux, Ville)' in bar, bar
         assert await pg.evaluate("localStorage.getItem('pm.groupTags')") == '["Lieux","Ville"]'
@@ -100,9 +100,8 @@ async def main():
         await pg.set_viewport_size({'width': 400, 'height': 800})
         await pg.click('#btn-group'); await pg.wait_for_selector('#facet-grouptags')
         await pg.screenshot(path='tests/output/grouptags_phone.png')
-        await pg.click('#groupdlg .frow button:has-text("Fermer")')
-        # clearing everything clears the branches
-        await pg.click('#facetbar button[title="Retirer les filtres et les groupes"]')
+        # « Annuler le regroupement » (in the sheet) clears the branches
+        await pg.click('#groupdlg [data-k=ungroup]')
         assert await pg.evaluate("localStorage.getItem('pm.groupTags')") == '[]'
         assert not logs, logs
         print('OK')

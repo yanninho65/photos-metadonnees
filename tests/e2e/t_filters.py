@@ -88,7 +88,7 @@ async def main():
         assert await pg.evaluate('__photoMeta.state.selected.size') == 2
         assert '2 photos' in await pg.inner_text('#panel')
         assert 'Aucune photo ne correspond' in await pg.inner_text('#grid')
-        await pg.click('#facetbar button[title="Retirer les filtres et les groupes"]')
+        await pg.click('#facetbar button[title="Retirer les filtres"]')
         assert len(await shown(pg)) == 4 and await pg.is_hidden('#facetbar')
 
         # --- Grouping by keyword: A in two groups, D in "Sans mot-clé"; people keywords are not keywords
@@ -104,7 +104,8 @@ async def main():
         await pg.click('#grid .ghead:has(.gt > span:text-is("Famille")) .gsel')
         sel = await pg.evaluate("__photoMeta.state.items.filter(i => __photoMeta.state.selected.has(i.id)).map(i => i.name).sort()")
         assert sel == ['IMG_0001.heic', 'PHOTO_0003.jpg'], sel
-        assert 'Sélectionnées' in await pg.inner_text('#grid .ghead:has(.gt > span:text-is("Famille"))')
+        assert await pg.get_attribute('#grid .ghead:has(.gt > span:text-is("Famille")) .gsel', 'aria-pressed') == 'true'
+        assert (await pg.inner_text('#grid .ghead:has(.gt > span:text-is("Famille")) .gsel')).strip() == ''
         assert '2 photos' in await pg.inner_text('#panel')
         # a photo shown twice is selected on both cards
         assert await pg.locator('#grid .card.sel').count() == 3

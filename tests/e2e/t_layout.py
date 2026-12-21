@@ -81,7 +81,7 @@ async def main():
         cb = await pg.locator('.card >> nth=0').bounding_box()
         print('phone grid', gb, 'card', cb)
         assert gb['width'] > 350 and cb['width'] > 120
-        assert await pg.is_visible('#mtabs') and await pg.is_hidden('#panel')
+        assert await pg.is_visible('#fbar') and await pg.is_hidden('#panel')
         # Many cards (more than the screen holds) must keep their height: thumbnail + name, not squeezed to fit the grid
         squeezed = await pg.evaluate("""() => { const g = document.querySelector('#grid'), c = g.querySelector('.card');
             const extra = Array.from({ length: 40 }, () => g.appendChild(c.cloneNode(true)));
@@ -122,11 +122,14 @@ async def main():
         # Check box selects without leaving the grid
         await pg.tap('.card >> nth=1 >> .chk')
         assert await pg.is_hidden('#panel')
-        assert 'Modifier (1)' in await pg.inner_text('#tab-edit')
+        assert (await pg.inner_text('#tab-edit')).split() == ['Modifier', '(1)']
         # Tapping a photo opens the edit panel
         await pg.tap('.card >> nth=0')
         await pg.wait_for_timeout(800)
         assert await pg.is_visible('#panel') and await pg.is_hidden('#left')
+        assert (await pg.inner_text('#tab-edit')).strip() == 'Photos'
+        await pg.tap('#tab-edit'); assert await pg.is_visible('#left') and await pg.is_hidden('#panel')
+        await pg.tap('#tab-edit'); assert await pg.is_visible('#panel')
         pb = await pg.locator('#panel').bounding_box()
         assert pb['width'] > 380, pb
         await pg.screenshot(path='tests/output/layout_phone_edit.png')

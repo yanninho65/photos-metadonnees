@@ -23,8 +23,13 @@ async def main():
         await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("localStorage.removeItem('pm.recursive'); localStorage.removeItem('pm.sort'); localStorage.removeItem('pm.group')")
         await pg.reload(); await pg.wait_for_function('window.__photoMeta')
-        assert await pg.is_hidden('#fbar'), 'no folder: no floating bar'
-        assert await pg.is_visible('#subdirs') and not await pg.is_checked('#opt-recursive')
+        assert await pg.is_visible('#btn-more') and await pg.is_hidden('#btn-search') and await pg.is_hidden('#btn-all'), 'no folder: Vue and Paramètres only'
+        async def subdirs(want=None):
+            await pg.click('#btn-view'); await pg.wait_for_selector('#viewdlg[open]')
+            if want is not None: assert await pg.is_checked('#opt-recursive') == want
+            else: await pg.click('#subdirs')
+            await pg.click('#viewdlg .frow button')
+        await subdirs(False)
         await pg.evaluate("""async () => {
             const root = await navigator.storage.getDirectory();
             try { await root.removeEntry('fb', { recursive: true }); } catch {}
@@ -38,21 +43,21 @@ async def main():
         assert await pg.is_visible('#fbar')
 
         # --- Sous-dossiers: on → the folder is read again with its sub-folder, remembered; off → back to 2
-        await pg.click('#subdirs')
+        await subdirs()
         await wait_count(pg, 3)
         assert await names(pg) == ['IMG_0001.heic', 'PHOTO_0003.jpg', 'sous/IMG_0002.heic'], await names(pg)
         assert await pg.evaluate("localStorage.getItem('pm.recursive')") == '1'
-        await pg.click('#subdirs')
+        await subdirs()
         await wait_count(pg, 2)
         # pending edits: asks, and refusing keeps the folder, the edits and the switch as they were
         await pg.evaluate("() => { const M = __photoMeta, it = M.state.items[0]; M.setEdit(it, 'title', 'Essai'); M.afterEdit([it]); }")
-        await pg.click('#subdirs'); await pg.wait_for_timeout(300)
+        await subdirs(); await pg.wait_for_timeout(300)
         assert dialogs and 'ne sont pas enregistrées' in dialogs[-1], dialogs
-        assert not await pg.is_checked('#opt-recursive')
+        await subdirs(False)
         assert await pg.evaluate("__photoMeta.state.items.length") == 2
         assert await pg.evaluate("__photoMeta.state.items[0].edits.title") == 'Essai'
         await pg.evaluate("() => { const M = __photoMeta, it = M.state.items[0]; M.setEdit(it, 'title', it.meta.title); M.afterEdit([it]); }")
-        await pg.click('#subdirs')
+        await subdirs()
         await wait_count(pg, 3)
 
         # --- Search: opens a field in the bar, filters, Escape clears and closes
@@ -101,18 +106,20 @@ async def main():
         assert (await pg.inner_text('#btn-filter')).strip() == 'Filtrer'
         await pg.screenshot(path='output/floatbar_desktop.png')
         # Tout replier / Tout déplier (groups)
-        await pg.click('#facetbar [data-k=foldall]')
+        await pg.click('#foldslot [data-k=foldall]')
         assert await pg.evaluate("document.querySelectorAll('#grid .card').length") == 0 and await pg.evaluate("document.querySelectorAll('#grid .ghead.folded').length") == 2
-        assert 'Tout déplier' in await pg.inner_text('#facetbar [data-k=foldall]')
-        await pg.click('#facetbar [data-k=foldall]')
+        assert 'Tout déplier' in await pg.inner_text('#foldslot [data-k=foldall]')
+        await pg.click('#foldslot [data-k=foldall]')
         assert await pg.evaluate("document.querySelectorAll('#grid .card').length") == 3
-        assert 'Tout replier' in await pg.inner_text('#facetbar [data-k=foldall]')
+        assert 'Tout replier' in await pg.inner_text('#foldslot [data-k=foldall]')
         # Filters: sections fold one by one (title) or all at once, remembered
         await pg.click('#btn-filter'); await pg.wait_for_selector('dialog[open] .foldbar')
         d = 'dialog[open]'
         nsec = await pg.evaluate(f"document.querySelectorAll('{d} .fsec.foldable').length"); assert nsec >= 3, nsec
         await pg.click(f'{d} #facet-rules > .flabel')
         assert await pg.is_hidden(f'{d} #facet-rules .rule, {d} #facet-rules button:not(.flabel)') or await pg.evaluate(f"document.querySelector('{d} #facet-rules').classList.contains('closed')")
+        assert 'Tout déplier' in await pg.inner_text(f'{d} .foldbar button')  # one section folded: unfold all first
+        await pg.click(f'{d} .foldbar button')
         await pg.click(f'{d} .foldbar button')
         assert await pg.evaluate(f"document.querySelectorAll('{d} .fsec.closed').length") == nsec
         assert 'Tout déplier' in await pg.inner_text(f'{d} .foldbar button')
@@ -122,10 +129,22 @@ async def main():
         await pg.keyboard.press('Escape')
 
         # --- Carte: folder map from the floating bar, same button goes back to the thumbnails
-        await pg.click('#btn-map')
-        assert await pg.evaluate("document.body.classList.contains('mapv')") and await pg.eval_on_selector('#btn-map', 'e => e.classList.contains("on")')
-        await pg.click('#btn-map')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=map]')
+        assert await pg.evaluate("document.body.classList.contains('mapv')") and await pg.eval_on_selector('#btn-view', 'e => e.classList.contains("on")')
+        await pg.click('#tab-photos')
         assert not await pg.evaluate("document.body.classList.contains('mapv')")
+
+        # --- Size and type: sort, groups, filter, captions under the photos
+        await pg.click('#btn-group'); await pg.click('#sort-seg button:text-is("Taille")'); await pg.click('#facet-group [data-k=type]'); await pg.click('#groupdlg [data-k=close]')
+        sizes = await pg.evaluate("__photoMeta.visibleItems().map(i => i.size)")
+        assert all(sizes) and sizes == sorted(sizes), sizes
+        assert await pg.eval_on_selector_all('#grid .ghead .gt', "es => es.map(e => e.textContent)") == ['Photo']
+        await pg.click('#btn-view'); await pg.click('#caps-chips [data-k=size]'); await pg.click('#caps-chips [data-k=type]'); await pg.click('#caps-chips [data-k=date]'); await pg.click('#viewdlg .frow button')
+        assert await pg.evaluate("[...document.querySelectorAll('#grid .card')].every(c => / (Ko|Mo)$/.test(c.querySelector('[data-k=size]').textContent) && /^Photo · (JPG|HEIC)$/.test(c.querySelector('[data-k=type]').textContent) && !c.querySelector('.dt'))")
+        await pg.evaluate("__photoMeta.setFacet({ has: { type: 'Vidéo' } })"); assert await pg.evaluate("__photoMeta.visibleItems().length") == 0
+        await pg.evaluate("__photoMeta.setFacet({ has: { type: '' }, rules: { any: false, list: [{ f: 'size', op: 'gte', v: '1000' }] } })"); assert await pg.evaluate("__photoMeta.visibleItems().length") == 0
+        await pg.click('#facetbar button[title="Retirer les filtres"]')
+        assert await pg.evaluate("__photoMeta.visibleItems().length") == 3 and await pg.evaluate("__photoMeta.facet.group") == 'type'  # groups stay
 
         # --- Hidden in the large view
         await pg.click('#grid .card >> nth=0')
@@ -139,13 +158,15 @@ async def main():
         await pg.wait_for_timeout(200)
         box = await pg.locator('#fbar').bounding_box()
         assert box['x'] >= 0 and box['x'] + box['width'] <= 380 and box['y'] + box['height'] <= 780, box
-        for bid in ['#btn-search', '#btn-filter', '#btn-group', '#btn-view', '#btn-map', '#btn-all']:
+        for bid in ['#btn-search', '#btn-filter', '#btn-group', '#btn-view', '#tab-photos', '#btn-more', '#btn-all']:
             bb = await pg.locator(bid).bounding_box()
-            assert bb['width'] >= 52 and bb['height'] >= 48, (bid, bb)
+            assert bb['width'] >= 34 and bb['height'] >= 48, (bid, bb)
         await pg.evaluate("() => { const M = __photoMeta, it = M.state.items[0]; M.setEdit(it, 'title', 'Essai'); M.afterEdit([it]); }")
         await pg.wait_for_timeout(100)
         fb, sg = await pg.locator('#fbar').bounding_box(), await pg.locator('#savegroup').bounding_box()
-        assert fb['y'] + fb['height'] <= sg['y'] + 1, (fb, sg)
+        mb = await pg.locator('#tab-edit').bounding_box()
+        assert sg['y'] + sg['height'] <= fb['y'] + 1 and mb['y'] + mb['height'] <= fb['y'] + 1, (fb, sg, mb)
+        assert sg['x'] >= 0 and sg['x'] + sg['width'] <= mb['x'] and mb['x'] + mb['width'] <= 380, (sg, mb)
         await pg.screenshot(path='output/floatbar_phone.png')
         await pg.click('#btn-search')
         # Field chips wrap on several lines (no sideways scrolling), all visible

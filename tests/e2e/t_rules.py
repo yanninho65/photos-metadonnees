@@ -91,6 +91,7 @@ async def main():
         await pg.keyboard.press('ArrowRight')
         assert 'IMG_0001.heic' not in await pg.inner_text('#simpledlg')
         await pg.keyboard.press('Escape')
+        await pg.wait_for_function("!document.querySelector('#simpledlg')")
         await pg.keyboard.press('v')
         await pg.wait_for_selector('#simpledlg[open]')
         await pg.keyboard.press('Escape')

@@ -49,7 +49,7 @@ async def main():
         await pg.screenshot(path='tests/output/facescan_photo.png')
         await pg.keyboard.press('Escape')
         await pg.click('#facesdlg .fbar [data-k="view"]'); await pg.click('#uviewdlg #ufby-seg button[data-by="face"]'); await pg.click('#uviewdlg .frow button')
-        await pg.click('#facesdlg .frow button:has-text("Fermer")')
+        await pg.click('#facesdlg .fbar [data-k="photos"]')
         await pg.click('#btn-save')
         await pg.wait_for_function("[...document.querySelectorAll('.toast')].some(t => /enregistrée/.test(t.textContent))", timeout=120000)
         await pg.wait_for_function("!__photoMeta.state.loading", timeout=60000)

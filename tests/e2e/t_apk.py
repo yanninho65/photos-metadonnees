@@ -14,9 +14,9 @@ async def main():
         await pg.evaluate("""async () => { await __photoMeta.engines(); const fs = __mockFs;
           for (const n of ['PHOTO_0003.jpg','IMG_0001.heic','IMG_0002.heic']) fs.set('Camera/'+n, { data: new Uint8Array(await (await fetch('fixtures/'+n)).arrayBuffer()), mtime: 1766000000000 });
           fs.set('Camera', { dir: true }); }""")
-        await pg.evaluate("document.querySelector('#opt-recursive') && (document.querySelector('#opt-recursive').checked = true)"); await pg.click('#btn-open');
+        await pg.evaluate("__photoMeta.state.recursive = true"); await pg.click('#btn-open');
         await pg.wait_for_timeout(500)
-        await pg.evaluate("document.querySelector('#opt-recursive') && (document.querySelector('#opt-recursive').checked = true)")
+        await pg.evaluate("__photoMeta.state.recursive = true")
         await pg.wait_for_function("document.querySelector('#status').textContent.includes('photos')", timeout=60000)
         await pg.wait_for_timeout(3000)
         print('status', await pg.evaluate("document.querySelector('#status').textContent"))

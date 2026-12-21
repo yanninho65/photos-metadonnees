@@ -27,10 +27,10 @@ async def main():
         by = "n => __photoMeta.state.items.find(i => i.name === n)"
         names = lambda: pg.evaluate("[...document.querySelectorAll('#grid .card .nm')].map(e => e.textContent)")
 
-        # --- Bottom bar: Personnes + Paramètres, no Grande photo
-        tabs = await pg.evaluate("[...document.querySelectorAll('#mtabs .tab')].filter(t => getComputedStyle(t).display !== 'none').map(t => t.innerText.trim())")
+        # --- One bar at the bottom
+        tabs = await pg.evaluate("[...document.querySelectorAll('#fbar .fb')].filter(t => getComputedStyle(t).display !== 'none').map(t => t.querySelector('.lg') ? t.querySelector('.lg').textContent : t.innerText.trim())")
         print('tabs:', tabs)
-        assert tabs == ['Ouvrir', 'Personnes', 'Bibliothèque', 'Paramètres'], tabs
+        assert tabs == ['Photos', 'Rechercher', 'Filtrer', 'Regrouper', 'Vue', 'Tout sélectionner', 'Paramètres'], tabs
         await pg.click('#btn-more')
         assert (await pg.inner_text('#moredlg .sheethead')).strip() == 'Paramètres'
         assert await pg.locator('#moredlg [data-act=faces], #moredlg [data-act=big]').count() == 0
@@ -64,7 +64,7 @@ async def main():
         print('date asc/desc:', d_asc, d_desc)
         # B.heic has no date: last both ways
         assert d_asc[:3] == d_desc[:3][::-1] and d_asc[3] == d_desc[3] == 'B.heic', (d_asc, d_desc)
-        await pg.click('#groupdlg .frow button')
+        await pg.click('#groupdlg .frow [data-k=close]')
 
         # --- Identified faces: three people on three photos
         await pg.evaluate(f"""() => {{ const M = __photoMeta, by = {by};
@@ -72,23 +72,23 @@ async def main():
             M.setFaces(by('B.heic'), [{{ name: 'Céleste', x: 0.3, y: 0.3, w: 0.2, h: 0.25 }}]);
             M.setFaces(by('C.jpg'), [{{ name: 'Yann', x: 0.4, y: 0.1, w: 0.2, h: 0.3 }}]);
             M.afterEdit(M.state.items); }}""")
-        await pg.click('#btn-people')
+        await pg.click('#btn-view'); await pg.click('#people-seg button[data-mode="todo"]')
         await pg.wait_for_selector('#facesdlg[open]')
-        assert (await pg.inner_text('#facesdlg .sheethead')).startswith('Personnes')
+        assert (await pg.inner_text('#facesdlg .appbar')).startswith('Personnes')
         # Whole window
         size = await pg.evaluate("(() => { const r = document.querySelector('#facesdlg').getBoundingClientRect(); return [r.width, r.height, innerWidth, innerHeight]; })()")
         assert size[0] == size[2] and size[1] == size[3], size
-        await pg.click('#facesdlg .ufmode button[data-mode="named"]')
+        await pg.click('#facesdlg .fbar [data-k="view"]'); await pg.click('#people-seg button[data-mode="named"]')
         await pg.wait_for_selector('#facesdlg .card.fcard.named')
         heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ghead .gt > span')].map(s => s.textContent)")
-        print('people:', heads, await pg.inner_text('#facesdlg .sheethead'))
+        print('people:', heads, await pg.inner_text('#facesdlg .appbar'))
         assert heads == ['Céleste', 'Marine', 'Yann'], heads
         await pg.click('#facesdlg .fbar [data-k="group"]')
         await pg.click('#ugroupdlg #gsort-chips [data-k="namez"]')
         heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ghead .gt > span')].map(s => s.textContent)")
         assert heads == ['Yann', 'Marine', 'Céleste'], heads
         await pg.click('#ugroupdlg #gsort-chips [data-k="count"]')
-        await pg.click('#ugroupdlg .frow button')
+        await pg.click('#ugroupdlg .frow [data-k=close]')
         heads = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ghead .gt > span')].map(s => s.textContent)")
         assert heads[0] == 'Céleste', heads
         # Crops drawn from the large pictures (tiles seen), kept in the store
@@ -125,7 +125,7 @@ async def main():
         fid = await pg.evaluate(f"() => {{ const by = {by}; return by('B.heic').id + ':n0'; }}")
         await pg.click(f'#facesdlg .card[data-id="{fid}"] .chk')
         await pg.fill('#facesdlg .ufbar input', 'Lucie')
-        await pg.click('#facesdlg .ufbar button:text-is("Renommer")')
+        await pg.click('#facesdlg .ufbar [data-k=name]')
         tags = await pg.evaluate(f"() => {{ const by = {by}; return by('B.heic').edits.tags; }}")
         print('B tags:', tags)
         assert 'Personnes/Lucie' in tags and 'Personnes/Céleste' not in tags, tags
@@ -149,21 +149,21 @@ async def main():
         assert not await pg.locator('#faceviewdlg[open]').count()
         assert 'null' not in await pg.inner_text('#facesdlg')
         # Tab remembered; the panel button opens « À identifier »
-        await pg.click('#facesdlg .frow button:has-text("Fermer")')
+        await pg.click('#facesdlg .fbar [data-k="photos"]')
         assert await pg.evaluate("localStorage.getItem('pm.uf.mode')") == 'named'
         await pg.evaluate("__photoMeta.openPeople()")
-        await pg.wait_for_selector('#facesdlg .ufmode button.on[data-mode="named"]')
-        await pg.click('#facesdlg .frow button:has-text("Fermer")')
+        await pg.wait_for_selector('#facesdlg .plist .card.named')
+        await pg.click('#facesdlg .fbar [data-k="photos"]')
         # Faces to identify: sort options both ways
         await pg.evaluate("__photoMeta.openUnknownFaces()")
-        await pg.wait_for_selector('#facesdlg .ufmode button.on[data-mode="todo"]')
+        await pg.wait_for_function("document.querySelector('#facesdlg .stat').textContent.includes('identifier')")
         await pg.click('#facesdlg .fbar [data-k="group"]')
         opts = await pg.evaluate("[...document.querySelectorAll('#ugroupdlg #sort-seg button, #ugroupdlg #sortdir-seg button')].map(b => b.textContent)")
-        assert opts == ['Nom', 'Date', 'Croissant', 'Décroissant'], opts
+        assert opts == ['Nom', 'Date', 'Taille', 'Croissant', 'Décroissant'], opts
         await pg.click('#ugroupdlg #sort-seg button:text-is("Nom")')
         assert await pg.evaluate("localStorage.getItem('pm.uf.sort')") == 'namez'
-        await pg.click('#ugroupdlg .frow button')
-        await pg.click('#facesdlg .frow button:has-text("Fermer")')
+        await pg.click('#ugroupdlg .frow [data-k=close]')
+        await pg.click('#facesdlg .fbar [data-k="photos"]')
         # Face frames: hidden / shown on every photo at once
         aid = await pg.evaluate(f"() => {{ const by = {by}; return by('A.heic').id; }}")
         await pg.click(f'#grid .card[data-id="{aid}"]')

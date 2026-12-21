@@ -46,6 +46,9 @@ async def open_folder(pg, name):
         await __photoMeta.loadFolder(d); }""", [NAMES, name])
     await pg.wait_for_function("document.querySelector('#status').textContent.includes('2 photos')", timeout=90000)
 
+async def unfold(pg):  # one button: « Tout déplier » when something is folded
+    if await pg.locator('#libdlg button:has-text("Tout déplier")').count(): await pg.click('#libdlg button:has-text("Tout déplier")')
+
 async def lib_go(pg, label):
     await pg.evaluate("__photoMeta.openLibrary()")
     await pg.click(f'#libdlg .libtile:has-text("{label}")')
@@ -73,7 +76,7 @@ async def main():
             # ---- Device A
             ctxA, a = await device(b, logs)
             assert not await a.is_checked('#opt-backup'), 'Copie des originaux must be off by default'
-            await a.click('#btn-lib')
+            await a.click('#btn-more'); await a.click('#btn-lib')
             await a.screenshot(path='tests/output/library_home.png')
             await a.click('#libdlg .libtile:has-text("Sauvegarde en ligne")')
             await a.screenshot(path='tests/output/library_sync_setup.png')
@@ -120,7 +123,7 @@ async def main():
             assert sheet('Modèles de renommage')[1] == ['Voyage', '[AAAA]-[MM]-[JJ] Voyage [n]', '5']
 
             await lib_go(a, 'Mots-clés')
-            await a.click('#libdlg button:has-text("Tout déplier")')
+            await unfold(a)
             await a.screenshot(path='tests/output/library_tags.png')
             # Usage in the open folder, "Dans le dossier ouvert", "Voir les photos"
             assert await a.inner_text('#libdlg .node:has(> .lbl:text-matches("^Paris$")) .use') == '2 photos'
@@ -185,7 +188,7 @@ async def main():
             await a.fill('#libdlg .inline input', 'Animaux'); await a.press('#libdlg .inline input', 'Enter')
             await answer_save(a, False)
             assert await a.evaluate("!!__photoMeta.lib().tags['Animaux/Lion'] && __photoMeta.lib().tags['Lion'].del === 1")
-            await a.click('#libdlg button:has-text("Tout déplier")')
+            await unfold(a)
             await a.screenshot(path='tests/output/library_editor.png')
             # Rename a parent level: every keyword below follows, and the open photos too (confirmed)
             await sheet_do(a, node('Lieux'), 'Renommer')

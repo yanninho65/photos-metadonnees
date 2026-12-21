@@ -84,27 +84,21 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 18
 .switch input:checked { background: var(--accent); border-color: var(--accent); }
 .switch input:checked::after { left: 23px; background: #fff; }
 
-/* App bar: large title */
-header#appbar { display: flex; align-items: flex-end; gap: 10px; padding: 18px 22px 10px; }
-#appbar .titles { flex: 1; min-width: 0; }
-#appbar h1 { font-size: 30px; line-height: 1.15; margin: 0; font-weight: 700; letter-spacing: -.01em; }
-#appbar .sub { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
-/* Sub-folders switch next to the folder name (changing it reads the folder again) */
-.minisw { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 5px; border-radius: 999px; background: var(--surface2); color: var(--ink);
-  font-size: 13px; font-weight: 600; cursor: pointer; user-select: none; }
-.minisw input { appearance: none; -webkit-appearance: none; margin: 0; width: 30px; height: 18px; border-radius: 9px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; flex: none; }
-.minisw input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
-.minisw input:checked { background: var(--accent); }
-.minisw input:checked::after { left: 14px; }
-body.shared #subdirs { display: none; }
-#folder-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50vw; }
+/* App bar (photos, Personnes): title, then on the same line the folder, the counts and the reading state, buttons */
+.appbar { display: flex; align-items: center; gap: 8px; padding: 12px 22px 8px; }
+.appbar .titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
+.appbar h1 { font-size: 28px; line-height: 1.15; margin: 0; font-weight: 700; letter-spacing: -.01em; }
+.appbar .sub { color: var(--muted); font-size: 14px; display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; }
+.hbtn { flex: none; background: var(--surface2); color: var(--ink); padding: 6px 14px; min-height: 38px; font-size: 14px; }
+#foldslot { display: contents; }
+#folder-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
 #folder-name:empty { display: none; }
-#status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#folder-name { flex-shrink: 4; }
+.appbar .stat { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #btn-dest { display: none; }
 body.shared #btn-dest { display: inline-flex; }
 body.shared #btn-dest.inplace { display: none; }
 body.shared #row-backup { display: none; }
-#btn-open-top { display: none; }
 #compat { background: var(--danger-tonal); color: var(--danger); padding: 10px 22px; }
 
 /* Main area */
@@ -117,16 +111,15 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 #fbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 30; max-width: calc(100% - 32px); }
 .fbar {
   background: var(--raised); border-radius: 28px; box-shadow: 0 8px 28px rgba(0,0,0,.22), 0 0 0 1px var(--line); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
-#fbar.hidden, .fbar.hidden, body.big #fbar, body.m-edit #fbar { display: none; }
+body.big #fbar { display: none; }
 .fsearch { display: flex; align-items: center; gap: 4px; }
 .fsearch.hidden { display: none; }
 .fscopes { padding: 2px 4px 0; gap: 6px; flex-wrap: wrap; max-width: 640px; }
 .fscopes.hidden { display: none; }
 .fscopes .fchip { flex: none; min-height: 34px; padding: 5px 12px; font-size: 13.5px; }
 .gfold { flex: none; background: var(--surface2); color: var(--ink); padding: 6px 12px; min-height: 34px; gap: 4px; font-size: 13.5px; }
-.facetbar .gfold { background: var(--surface); }
-.gfold .ic { transition: transform .15s; }
-.gfold.folded .ic { transform: rotate(-90deg); }
+.gfold .ic { width: 19px; height: 19px; }
+.tfold { display: contents; }
 .foldbar { display: flex; justify-content: flex-end; padding: 0 12px 4px; }
 .fsec.foldable > .flabel { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; outline: none; border-radius: 10px; }
 .fsec.foldable > .flabel:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
@@ -148,18 +141,26 @@ main { flex: 1; display: flex; min-height: 0; gap: 0; }
 .fb .sh { display: none; }
 /* Narrow thumbnail column (phone, or computer with the panel): buttons with the icon above a short label */
 #left { container: left / inline-size; }
-@container left (max-width: 760px) {
-  #fbar { width: min(100% - 20px, 520px); }
+@container left (max-width: 940px) {
+  .fbar { width: min(100% - 16px, 560px); }
   .fscopes { gap: 5px; }
   .fscopes .fchip { min-height: 32px; padding: 4px 10px; font-size: 13px; }
-  .fbtns .fb { flex: 1 1 0; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 11.5px; line-height: 1.15; font-weight: 600; min-height: 52px; border-radius: 20px; }
+  .fbtns { gap: 0; }
+  .fbtns .fb { flex: 1 0 auto; flex-direction: column; gap: 2px; padding: 6px 3px; font-size: 11px; line-height: 1.15; font-weight: 600; min-height: 52px; border-radius: 20px; }
   .fbtns .fb span:not(.ic):not(.fcount) { white-space: normal; text-align: center; max-width: 100%; }
   .fbtns .fcount { position: absolute; top: 3px; left: calc(50% + 6px); }
+  .fbtns .fb[data-k=group] { flex: 1 1 0; min-width: 48px; }
   .fb .lg { display: none; }
   .fb .sh { display: inline; }
-  #fbar.albums .fbtns .fb { padding: 6px 18px; }
 }
-#fbar.albums .fbtns .fb:not(#btn-search), #fbar.albums #fsearch:not(.hidden) + .fbtns { display: none; }
+.fbar.bare :is([data-k=search], [data-k=filter], [data-k=group], [data-k=all]), .fbar.albums :is([data-k=filter], [data-k=group], [data-k=all]) { display: none; }
+/* Over the bar: Enregistrer… (when something changed) and, on a phone, the blue Modifier / Photos button */
+#actions { position: fixed; right: 16px; bottom: 14px; z-index: 50; display: flex; align-items: center; justify-content: flex-end; gap: 6px; pointer-events: none; }
+#actions > * { pointer-events: auto; }
+#savegroup { display: flex; gap: 6px; align-items: center; background: var(--raised); padding: 6px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
+#savegroup button { padding: 10px 14px; font-size: 14px; }
+body:not(.dirty) #savegroup, body.ufpick #savegroup, #tab-edit { display: none; }
+body.dirty #panel { padding-bottom: 90px; }
 /* Fast scroll handle on the right of a long grid (shown while scrolling or dragging) */
 .fastscroll { position: absolute; right: 2px; width: 34px; z-index: 25; pointer-events: none; opacity: 0; transition: opacity .25s; }
 .fastscroll.hidden { display: none; }
@@ -195,7 +196,8 @@ body.mapv #mapview { margin-bottom: 84px; }
 .ghead .gt .ic { color: var(--accent); flex: none; }
 .ghead.none .gt { color: var(--muted); }
 .ghead .gn { background: var(--surface2); color: var(--muted); border-radius: 999px; font-size: 12.5px; padding: 2px 9px; font-weight: 600; flex: none; }
-.ghead .gsel { margin-left: auto; flex: none; background: var(--surface2); color: var(--ink); padding: 5px 12px; min-height: 32px; font-size: 13.5px; }
+.ghead .gsel { margin-left: auto; flex: none; background: var(--surface2); color: var(--ink); padding: 0; width: 36px; height: 36px; min-height: 0; }
+.ghead .gsel .ic { width: 19px; height: 19px; }
 .ghead .gsel.on { background: var(--tonal); color: var(--accent); }
 .fsec { padding: 6px 14px 4px; }
 .flabel { font-weight: 700; padding: 8px 0 4px; }
@@ -260,6 +262,7 @@ html[data-layout="list"][data-thumbs="l"] .plist { --lt: 120px; gap: 8px; }
 [data-layout="list"] .pin { left: 4px; bottom: 3px; font-size: 13px; }
 .cap .nn { color: var(--dirty); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap .dt, .cap .tg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap:empty { display: none; }
 .cap .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 50px 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .empty .big { font-size: 20px; color: var(--ink); font-weight: 600; margin: 8px 0 4px; }
@@ -375,23 +378,11 @@ body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 .pactions .pinfo { word-break: normal; overflow-wrap: anywhere; }
 @media (min-width: 801px) { body.big #panel .preview .pimg { display: none; } }
 
-/* Bottom bar: big icon buttons; on a phone it is the navigation (Photos / Modifier / Bibliothèque / Plus) */
-#mtabs { display: flex; align-items: center; gap: 4px; padding: 6px 16px; padding-bottom: calc(6px + env(safe-area-inset-bottom));
-  background: var(--surface); box-shadow: 0 -1px 0 var(--line); min-height: var(--bar-h); }
-#mtabs .tab { flex-direction: column; gap: 3px; background: transparent; color: var(--ink); font-weight: 600; font-size: 12px;
-  padding: 6px 12px; min-width: 86px; border-radius: 18px; }
-#mtabs .tab .ic { width: 26px; height: 26px; }
-@media (hover: hover) { #mtabs .tab:hover { background: var(--surface2); filter: none; } }
-#mtabs .tab.on { color: var(--accent); }
-#mtabs { position: relative; z-index: 45; }
-#mtabs .tab.on .ic { background: var(--tonal); border-radius: 14px; width: 54px; padding: 0 14px; box-sizing: border-box; }
-#btn-lib { position: relative; }
-#btn-lib[data-sync]:not([data-sync=""])::after { content: ''; position: absolute; top: 6px; right: calc(50% - 20px); width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); }
-#btn-lib[data-sync="ok"]::after { background: var(--ok); }
-#btn-lib[data-sync="busy"]::after { background: #f59e0b; }
-#btn-lib[data-sync="err"]::after { background: var(--danger); }
-#savegroup { display: flex; gap: 8px; align-items: center; margin-left: auto; }
-#savegroup button { padding: 12px 22px; font-size: 15px; }
+[data-sync]:not([data-sync=""]) > .ic { position: relative; }
+[data-sync]:not([data-sync=""]) > .ic::after { content: ''; position: absolute; top: -3px; right: -4px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); }
+[data-sync="ok"] > .ic::after { background: var(--ok); }
+[data-sync="busy"] > .ic::after { background: #f59e0b; }
+[data-sync="err"] > .ic::after { background: var(--danger); }
 .m-only { display: none !important; }
 
 /* Sheets (Plus, action menus) and the library window */
@@ -407,7 +398,7 @@ dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 
 .sheetbtn .ic { color: var(--accent); }
 .sheetbtn.danger { color: var(--danger); background: transparent; }
 .sheetbtn.danger .ic { color: var(--danger); }
-.sheetbtn .note { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: normal; }
+.sheetbtn .note { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sheetbtn.cancel { justify-content: center; color: var(--accent); font-weight: 600; margin-top: 4px; }
 .sheetsec { background: var(--surface); border-radius: 20px; padding: 2px 14px; margin: 8px 4px; }
 .sheetsec + .sheetsec { margin-top: 10px; }
@@ -416,11 +407,11 @@ dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 
 .seg button.on { background: var(--raised); color: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .seg button:disabled { opacity: .4; }
 
-/* The library opens above the bottom bar, which stays visible and usable (non-modal dialog). */
-#libdlg { position: fixed; inset: 20px 0 calc(var(--bar-real, var(--bar-h)) + 16px) 0; margin: 0 auto; width: min(920px, 96vw); height: auto; max-height: none;
+/* The library is not modal: Enregistrer stays usable over it. */
+#libdlg { position: fixed; inset: 20px 0; margin: 0 auto; width: min(920px, 96vw); height: auto; max-height: none;
   border-radius: 30px; display: none; flex-direction: column; overflow: hidden; z-index: 40; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 #libdlg[open] { display: flex; }
-#libscrim { position: fixed; left: 0; right: 0; top: 0; bottom: var(--bar-real, var(--bar-h)); background: rgba(0,0,0,.45); z-index: 39; }
+#libscrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 39; }
 .libhead { display: flex; align-items: center; gap: 8px; padding: 16px 18px 6px; }
 .libhead h2 { margin: 0; font-size: 28px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .libstatus { padding: 0 22px 8px; color: var(--muted); font-size: 13px; }
@@ -584,24 +575,22 @@ input[type=date]:focus { border-color: var(--accent); }
 .pasterow { padding: 8px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
 .pasterow:last-child { border-bottom: none; }
 .pasterow .small { overflow-wrap: anywhere; }
-/* Personnes window: the photo grid's list (.plist), facet bar and floating bar, then the selection bar */
-/* Full window (computer and phone), like the photo grid */
-#facesdlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; padding: calc(10px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom)); }
+/* Personnes window: whole screen, same background, header, filter bar, list and floating bar as the photo grid */
+#facesdlg { position: fixed; inset: 0; z-index: 38; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; padding: 0; background: var(--bg); }
 #facesdlg[open] { display: flex; flex-direction: column; overflow: hidden; }
 #facesdlg > * { flex: none; }
 #facesdlg .ufwrap { position: relative; flex: 1; min-height: 0; display: flex; container: left / inline-size; }
-#facesdlg .plist { padding: 4px 12px 96px; }
-#facesdlg .ufwrap > .fbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 30; max-width: calc(100% - 24px); }
-#facesdlg .facetbar { margin: 0 12px 8px; }
-.ufmode { margin: 0 10px 8px; }
-.ufrun { padding: 0 12px 6px; min-height: 0; align-items: center; }
-.ufrun .t { flex: 1; color: var(--muted); }
-.ufgact { grid-column: 1 / -1; margin: 0 0 4px; gap: 6px; }
-.ufgact button { min-height: 36px; padding: 6px 12px; }
-.ufgact .cnt { opacity: .75; }
+#facesdlg .plist.has-sel { padding-bottom: 210px; }
+.dock { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.dock > * { pointer-events: auto; }
 .fcard .thumb img, .fphoto .thumb img { object-fit: cover; }
 .fcard.named .thumb > img { position: absolute; inset: 0; }
 .ufbar { background: var(--raised); border-top: 1px solid var(--line); padding: 8px 12px 4px; display: flex; flex-direction: column; gap: 6px; }
+.dock .ufbar { width: min(100% - 16px, 560px); border: 0; border-radius: 26px; padding: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.22), 0 0 0 1px var(--line); }
+.dock .ufbar.hidden { display: none; }
+.ufbar .row { margin: 0; flex-wrap: nowrap; }
+.ufbar .acts button { flex: 1 1 auto; min-width: 0; padding: 8px 6px; font-size: 14px; }
+.ufbar .acts .ic { width: 18px; height: 18px; }
 .ufbar .row { gap: 8px; align-items: center; }
 .ufnav { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; position: sticky; top: -10px; background: var(--raised); z-index: 2; }
 .ufnav .c { text-align: center; font-weight: 600; }
@@ -610,7 +599,15 @@ input[type=date]:focus { border-color: var(--accent); }
 .ufzoom { width: min(220px, 44vw); aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: var(--thumb); flex: none; }
 .ufzoom img, .ufzoom canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ufpic { position: relative; width: min(100%, 420px); aspect-ratio: 4 / 3; line-height: 0; flex: none; }
-.ufpic img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 12px; }
+.ufpic { overflow: hidden; border-radius: 12px; touch-action: pan-y; }
+.ufpic.zoomed { touch-action: none; cursor: grab; }
+.ufpic .zin { position: absolute; inset: 0; transform-origin: 0 0; }
+.ufpic .face { border-width: calc(2px / var(--z, 1)); }
+.ufpic .face span { font-size: calc(12px / var(--z, 1)); }
+.ufpic .zbtn { right: 46px; }
+.ufpic.zoomed .zbtn { background: var(--accent); color: var(--accent-ink); }
+.ufzoom { cursor: zoom-in; }
+.ufpic img { width: 100%; height: 100%; object-fit: cover; display: block; user-select: none; -webkit-user-drag: none; }
 .ufinfo { text-align: center; padding: 8px 4px 2px; overflow-wrap: anywhere; }
 .ufpeople { padding: 6px 10px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ufpeople .chips { margin: 0; }
@@ -640,19 +637,8 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 .mvthumbs .mt.sel { border-color: var(--accent); }
 .mvthumbs .mt img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 
-/* Desktop: everything in the bottom bar */
-@media (min-width: 801px) {
-  #mtabs .tab.d-hide { display: none; }
-}
-
 /* Phone layout: one view at a time (photos or edit panel), switched by the bottom bar */
 /* Phone index (Android app): Galerie / Albums / Dossiers */
-#phonebar { display: flex; align-items: center; gap: 8px; margin: 0 22px 8px; }
-#phonebar .seg { flex: 1; margin: 0; max-width: 460px; }
-#phonebar .pstat { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#phonebar .pstat.busy { color: var(--accent); }
-#phonebar button.icon { flex: none; }
-body.big #phonebar, body.mapv #phonebar { display: none; }
 .ptitle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; }
 .ptitle .t { font-weight: 700; font-size: 17px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ptitle .gn, .frow2 .gn { background: var(--surface2); color: var(--muted); border-radius: 999px; font-size: 12.5px; padding: 2px 9px; font-weight: 600; flex: none; }
@@ -690,23 +676,35 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
 .xrow .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .gridend { grid-column: 1 / -1; height: 1px; }
 @media (max-width: 800px) {
-  #phonebar { margin: 0 12px 8px; }
   .vbar .rawlbl { display: none; }
   dialog.sheet.raw { height: 92vh; }
   .rawtools input[type=search] { flex: 1 1 100%; }
   .rawtools .rawnum { margin-right: auto; }
   body { height: 100dvh; }
-  header#appbar { padding: 22px 16px 8px; }
-  #btn-open-top { display: inline-flex; }
-  #fbar { width: calc(100% - 20px); bottom: 10px; border-radius: 26px; padding: 4px; }
-  #fbar.albums:has(#fsearch.hidden) { width: auto; }
-  body.dirty #fbar { bottom: 74px; }
-  body.dirty #grid { padding-bottom: 152px; }
-  body.mapv #mapview { margin-bottom: 76px; }
-  body.dirty.mapv #mapview { margin-bottom: 140px; }
+  .appbar { padding: 8px 14px 6px; gap: 6px; }
+  .appbar .titles { gap: 9px; }
+  .appbar h1 { font-size: 22px; }
+  .appbar .sub { font-size: 13px; gap: 7px; }
+  .hbtn { padding: 0; width: 38px; }
+  .hbtn > span:not(.ic) { display: none; }
+  .hbtn.ufrun { width: auto; padding: 0 10px; font-size: 13px; }
+  .hbtn.ufrun > .t { display: inline; }
+  .hbtn.ufrun .ic { width: 19px; height: 19px; }
+  .fbar { border-radius: 26px; padding: 4px; }
+  #fbar, .dock { bottom: calc(8px + env(safe-area-inset-bottom)); }
+  /* Naming (keyboard open): only the pictures and the field */
+  #facesdlg.typing :is(.appbar, .facetbar, .fbar), .faceview.typing :is(.ufzoom, .ufinfo) { display: none; }
+  .faceview.typing .ufpic { max-width: 56vw; }
+  .ufzoom { width: 104px; }
+  dialog.sheet.wide { width: 100vw; }
+  .ufact .row:has(.ufyes) { flex-wrap: nowrap; }
+  .ufact .row:has(.ufyes) button { flex: 1 1 0; min-width: 0; padding: 6px 10px; font-size: 14.5px; white-space: normal; line-height: 1.2; }
+  body.mapv #mapview { margin-bottom: 78px; }
+  body.mapv:is(.dirty, .hassel) #mapview { margin-bottom: 138px; }
+  body.mapv:not(.hassel):not(.m-edit) #tab-edit { display: none; }
   #pickbar, .facetbar { margin: 0 16px 10px; }
   .facetbar .refresh span { display: none; }
-  .plist { padding: 2px 12px 88px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plist { padding: 2px 12px 140px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   [data-thumbs="s"] .plist { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   [data-thumbs="l"] .plist { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   [data-thumbs="s"] .cap { padding: 5px 7px 6px; font-size: 11.5px; }
@@ -728,18 +726,17 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
   .mvbar [data-k=place] span:not(.ic) { display: inline; }
   .m-only { display: inherit !important; }
   .d-only { display: none !important; }
-  #mtabs { padding: 4px 6px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); gap: 0; }
-  #mtabs .tab { flex: 1; min-width: 0; padding: 6px 2px; }
-  #savegroup { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 12px); margin: 0;
-    background: var(--raised); padding: 6px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 50; }
-  body:not(.dirty) #savegroup { display: none; }
-  #savegroup button { padding: 11px 18px; }
-  #savegroup { gap: 6px; max-width: calc(100vw - 12px); }
-  #savegroup button { padding: 11px 13px; font-size: 14px; white-space: nowrap; }
-  #savegroup #btn-pending { padding: 11px 12px; }
-  #savegroup #btn-pending span:not(.ic) { display: none; }
+  #actions { left: 10px; right: 10px; bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)); }
+  body.m-edit #actions, body.big #actions, body.over:not(.ufopen) #actions { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #savegroup { margin-right: auto; gap: 4px; padding: 4px; }
+  #savegroup button { padding: 9px 12px; white-space: nowrap; }
+  #savegroup :is(#btn-pending, #btn-revert) span:not(.ic), #btn-save .ic { display: none; }
+  #tab-edit { display: inline-flex; min-height: 48px; padding: 10px 18px; font-size: 15px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  body.dirty:not(.m-edit) #tab-edit .ml { display: none; }
+  body.dirty #tab-edit { padding: 10px 14px; }
+  body.over #tab-edit, body.noitems #tab-edit { display: none; }
   #toasts { bottom: calc(var(--bar-h) + 84px); }
-  #libdlg { inset: 0 0 var(--bar-real, var(--bar-h)) 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
+  #libdlg { inset: 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
   #libscrim { display: none; }
   body.dirty #libdlg .libbody { padding-bottom: 100px; }
   .libhead h2 { font-size: 30px; }
@@ -758,19 +755,19 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
 </style>
 </head>
 <body>
-<header id="appbar">
+<header id="appbar" class="appbar">
   <div class="titles">
     <h1>Photos</h1>
-    <div class="sub"><span id="folder-name"></span><label id="subdirs" class="minisw" title="Inclure les photos des sous-dossiers"><input type="checkbox" id="opt-recursive"><span>Sous-dossiers</span></label><span id="status"></span></div>
+    <div class="sub"><span id="folder-name"></span><span id="status" class="stat"></span></div>
   </div>
   <button id="btn-dest" class="ghost" title="Dossier des copies"></button>
-  <button id="btn-install" class="ghost hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)"><i data-ic="install"></i>Installer</button>
-  <button id="btn-open-top" class="icon" title="Ouvrir un dossier"><i data-ic="folder"></i></button>
+  <button id="btn-install" class="ghost hbtn hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)"><i data-ic="install"></i><span>Installer</span></button>
+  <span id="foldslot"></span>
+  <button id="btn-open" class="ghost hbtn" title="Ouvrir un dossier de photos"><i data-ic="folder"></i><span>Ouvrir</span></button>
 </header>
 <div id="compat" class="hidden"></div>
 <main>
   <div id="left">
-    <div id="phonebar" class="hidden"></div>
     <div id="pickbar" class="hidden"></div>
     <div id="facetbar" class="facetbar hidden"></div>
     <div id="grid" class="plist"></div>
@@ -779,36 +776,35 @@ body.big #phonebar, body.mapv #phonebar { display: none; }
   </div>
   <aside id="panel"></aside>
 </main>
-<nav id="mtabs">
-  <button id="btn-open" class="tab d-only" title="Ouvrir un dossier de photos"><i data-ic="folder"></i><span>Ouvrir</span></button>
-  <button id="tab-photos" class="tab m-only on"><i data-ic="photos"></i><span>Photos</span></button>
-  <button id="tab-edit" class="tab m-only"><i data-ic="edit"></i><span>Modifier</span></button>
-  <button id="btn-people" class="tab" title="Visages à identifier et personnes identifiées"><i data-ic="person"></i><span>Personnes</span></button>
-  <button id="btn-lib" class="tab" title="Mots-clés, personnes, auteurs, modèles de renommage et de lieux, sauvegarde en ligne"><i data-ic="library"></i><span>Bibliothèque</span></button>
-  <button id="btn-more" class="tab" title="Paramètres"><i data-ic="settings"></i><span>Paramètres</span></button>
+<div id="actions">
   <div id="savegroup">
     <button id="btn-pending" class="ghost" title="Voir la liste des modifications en attente et en annuler certaines"><i data-ic="list"></i><span>Modifications</span></button>
     <button id="btn-revert" class="ghost" title="Annuler toutes les modifications non enregistrées"><i data-ic="undo"></i><span>Annuler tout</span></button>
     <button id="btn-save" class="save" title="Enregistrer les modifications dans les fichiers (Ctrl+S)"><i data-ic="check"></i><span>Enregistrer</span></button>
   </div>
-</nav>
+  <button id="tab-edit"></button>
+</div>
 <dialog id="moredlg" class="sheet">
   <div class="sheethead">Paramètres</div>
   <div class="sheetacts">
-    <button class="sheetbtn" data-act="csv"><i data-ic="install"></i>Exporter en CSV<span class="note">photos affichées ou sélection</span></button>
-    <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
+    <button id="btn-lib" class="sheetbtn" data-act="lib"><i data-ic="library"></i>Bibliothèque</button>
+  </div>
+  <div class="sheetsec fsec">
+    <div class="flabel">Thème</div>
+    <div class="seg" id="theme-seg"><button data-theme="auto">Automatique</button><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div>
+  </div>
+  <div class="sheetsec fsec hidden" id="phone-set"></div>
+  <div class="sheetsec fsec">
+    <div class="flabel">Ordre des rubriques</div>
+    <div class="seg"><button data-act="order-panel">Modifier</button><button data-act="order-simple">Simple</button></div>
   </div>
   <div class="sheetsec">
     <label class="switch" id="row-backup"><span class="t">Copie des originaux<small>Garder une copie des fichiers d'origine</small></span><input type="checkbox" id="opt-backup"></label>
-    <label class="switch" id="row-faceauto"><span class="t">Analyse automatique des visages<small id="faceauto-note"></small></span><input type="checkbox" id="opt-faceauto"></label>
+    <label class="switch" id="row-faceauto"><span class="t">Analyse automatique des visages<small>des nouvelles photos d'un dossier ouvert</small></span><input type="checkbox" id="opt-faceauto"></label>
   </div>
   <div class="sheetacts">
-    <button class="sheetbtn" data-act="order-panel"><i data-ic="list"></i>Ordre des rubriques<span class="note">vue normale</span></button>
-    <button class="sheetbtn" data-act="order-simple"><i data-ic="list"></i>Ordre des rubriques<span class="note">vue simple</span></button>
-  </div>
-  <div class="sheetsec">
-    <div style="padding: 12px 4px 2px; font-weight: 600">Thème</div>
-    <div class="seg" id="theme-seg"><button data-theme="auto">Automatique</button><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div>
+    <button class="sheetbtn" data-act="csv"><i data-ic="install"></i>Exporter en CSV<span class="note">photos affichées ou sélection</span></button>
+    <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
   </div>
   <button class="sheetbtn cancel" data-act="close">Fermer</button>
 </dialog>

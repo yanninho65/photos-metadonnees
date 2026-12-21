@@ -36,7 +36,7 @@ async def main():
         await pg.wait_for_function('__photoMeta.state.phone && __photoMeta.state.items.length === 6', timeout=30000)
         P = '__photoMeta'
         # Galerie: every photo, newest first, grouped by month
-        st = await pg.evaluate(f"({{ view: {P}.phone.view, sort: {P}.state.sort, group: {P}.facet.group, cards: document.querySelectorAll('#grid .card').length, light: {P}.state.items.every(i => i.meta.light), bar: document.querySelector('#phonebar .seg').innerText }})")
+        st = await pg.evaluate(f"({{ view: {P}.phone.view, sort: {P}.state.sort, group: {P}.facet.group, cards: document.querySelectorAll('#grid .card').length, light: {P}.state.items.every(i => i.meta.light), bar: [...document.querySelectorAll('#fbar .fb')].map(b => b.dataset.k).join() }})")
         print('gallery', st)
         assert st['view'] == 'gallery' and st['cards'] == 6 and st['light'] and st['sort'] == 'recent' and st['group'] == 'month', st
         rich = await pg.evaluate(f"(() => {{ const it = {P}.state.items.find(i => i.name === 'rich.jpg'); return {{ tags: it.meta.tags, title: it.meta.title, gps: it.meta.gps, faces: it.meta.faces.map(f => f.name), rating: it.meta.rating, zone: it.meta.offset, author: it.meta.author }}; }})()")
@@ -48,7 +48,7 @@ async def main():
         print('search', n); assert n == 1
         await pg.click('#btn-search-close')
         # Albums
-        await pg.click('#phonebar .seg button:has-text("Albums")')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]')
         tiles = await pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)")
         print('albums', tiles); assert sorted(tiles) == ['Camera', 'Movies', 'Screenshots'], tiles
         # Albums: the floating bar has only the search, which filters the albums; the keyboard's Search key closes the keyboard
@@ -78,12 +78,12 @@ async def main():
         assert await pg.is_hidden('#totop'), 'back-to-top arrow hides the bubble while dragging'
         await pg.screenshot(path='tests/output/phone_albums_fastscroll.png')
         await pg.mouse.up()
-        await pg.click('#phonebar .seg button:has-text("Galerie")'); await pg.click('#phonebar .seg button:has-text("Albums")')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=gallery]'); await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]')
         await pg.click('.album:has-text("Camera")')
         n = await pg.evaluate("document.querySelectorAll('#grid .card').length"); print('album Camera', n); assert n == 4
         assert await pg.evaluate(f"{P}.back()") and await pg.evaluate("document.querySelectorAll('.album').length") == 3
         # Dossiers: tree, navigation, checked folders, exclusion
-        await pg.click('#phonebar .seg button:has-text("Dossiers")')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=folders]')
         await pg.wait_for_selector('.frow2')
         rows_ = await pg.evaluate("[...document.querySelectorAll('.frow2 .fname .t')].map(e => e.textContent)")
         print('root folders', rows_); assert rows_ == ['Android', 'DCIM', 'Movies', 'Pictures'], rows_
@@ -109,11 +109,11 @@ async def main():
         assert await pg.is_hidden('.frows') and await pg.is_visible('.pfolders .crumbs')
         assert await pg.evaluate("localStorage.getItem('pm.phone.fhide')") == '1'
         await pg.screenshot(path='tests/output/phone_folders_folded.png')
-        await pg.click('#phonebar .seg button:has-text("Galerie")'); await pg.click('#phonebar .seg button:has-text("Dossiers")')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=gallery]'); await pg.click('#btn-view'); await pg.click('#place-chips [data-k=folders]')
         assert await pg.is_hidden('.frows')
         await pg.click('.pfolders .ftoggle'); assert await pg.is_visible('.frow2:has-text("DCIM")')
         # Selection is read in full by ExifTool, then saved over the original; the app reads it again
-        await pg.click('#phonebar .seg button:has-text("Galerie")')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=gallery]')
         await pg.evaluate("__photoMeta.engines()")
         await pg.evaluate(f"(() => {{ const it = {P}.state.items.find(i => i.name === 'PHOTO_0003.jpg'); {P}.state.selected.add(it.id); }})()")
         await pg.evaluate(f"{P}.hydrate({P}.state.items.filter(i => {P}.state.selected.has(i.id)))")
@@ -130,8 +130,8 @@ async def main():
         assert await pg.evaluate(f"{P}.state.items.filter(i => i.edits && Object.keys(i.edits).length).length") == 0
         assert await pg.evaluate(f"{P}.state.items.find(i => i.name === 'IMG_0001.heic').meta.title") == 'Depuis la galerie'
         await pg.screenshot(path='tests/output/phone_gallery.png')
-        await pg.click('#phonebar .seg button:has-text("Dossiers")'); await pg.screenshot(path='tests/output/phone_folders.png')
-        await pg.click('#phonebar .seg button:has-text("Albums")'); await pg.screenshot(path='tests/output/phone_albums.png')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=folders]'); await pg.screenshot(path='tests/output/phone_folders.png')
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]'); await pg.screenshot(path='tests/output/phone_albums.png')
         print('errs', errs); assert not errs, errs
         print('t_phone OK')
         await b.close()

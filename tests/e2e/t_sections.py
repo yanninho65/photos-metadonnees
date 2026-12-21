@@ -81,7 +81,7 @@ async def main():
         await pg.click('#panel .secttools button:has-text("Tout replier")')
         n_open = await pg.evaluate("[...document.querySelectorAll('#panel section[data-title]')].filter(s => !s.classList.contains('closed')).length")
         assert n_open == 0, n_open
-        assert await pg.is_disabled('#panel .secttools button:has-text("Tout replier")')
+        assert await pg.locator('#panel .secttools [data-k=foldall]').count() == 1 and 'Tout déplier' in await pg.inner_text('#panel .secttools [data-k=foldall]')
         top = await pg.eval_on_selector(sec('Renommer'), 'e => e.getBoundingClientRect().top')
         print('Renommer top when all folded:', top); assert top < 1000
         await pg.click(f'{sec("Mots-clés")} h3')

@@ -66,11 +66,11 @@ async def main():
         await tap('type a letter', "const f = document.querySelector('#filter'); f.value = 'p'; f.dispatchEvent(new Event('input'))")
         await tap('clear search', "const f = document.querySelector('#filter'); f.value = ''; f.dispatchEvent(new Event('input'))")
         await tap('close search', "document.querySelector('#btn-search-close').click()")
-        await tap('Albums', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Albums').click()")
+        await tap('Albums', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=albums]').click())")
         await tap('open album', "document.querySelector('.album').click()")
-        await tap('Galerie', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Galerie').click()")
-        await tap('Dossiers', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Dossiers').click()")
-        await tap('Galerie again', "[...document.querySelectorAll('#phonebar .seg button')].find(b => b.textContent === 'Galerie').click()")
+        await tap('Galerie', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=gallery]').click())")
+        await tap('Dossiers', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=folders]').click())")
+        await tap('Galerie again', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=gallery]').click())")
         # A photo read in full (as when opened): the next taps recompute the lists once
         hyd = "const P = __photoMeta, it = P.state.items[7]; P.setEdit(it, 'rating', it.meta.rating);"
         await tap('tap photo after a read', hyd + "document.querySelectorAll('#grid .card')[8].click()")

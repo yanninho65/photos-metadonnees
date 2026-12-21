@@ -781,7 +781,7 @@ function addItem(props) {
 async function loadFolder(dir) {
   resetItems(dir, false);
   $('#folder-name').textContent = dir.name;
-  const recursive = $('#opt-recursive').checked;
+  const recursive = state.recursive;
   const found = [];
   async function scan(d, rel) {
     for await (const [name, handle] of d.entries()) {
@@ -1089,7 +1089,7 @@ async function readAllMeta(items, { propose = true } = {}) {
       const miss = [];
       items.forEach((it, i) => {
         const c = hits[i], st = stats.get(it.id);
-        if (st) it.stat = st;
+        if (st) { it.stat = st; it.size = st.size; }
         if (c && st && c.v === META_CACHE_V && c.size === st.size && c.mtime === st.mtime && c.meta) takeMeta(it, c.meta);
         else miss.push(it);
       });
@@ -1107,7 +1107,7 @@ async function readAllMeta(items, { propose = true } = {}) {
     let bytes = 0;
     while (i < items.length && chunk.length < READ_MAX && bytes < READ_BYTES) {
       const it = items[i++]; chunk.push(it);
-      try { const file = await fileOf(it); files.push({ key: it.id, ext: it.ext, file }); bytes += file.size || 0; } catch (e) { /* file vanished */ }
+      try { const file = await fileOf(it); files.push({ key: it.id, ext: it.ext, file }); it.size = file.size; bytes += file.size || 0; } catch (e) { /* file vanished */ }
     }
     setStatus(`Lecture des métadonnées ${i} / ${items.length}…`);
     let res = [];
@@ -1273,6 +1273,8 @@ const ICONS = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   chevron: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
   chevdown: '<path d="M5.5 9l6.5 6.5L18.5 9"/>',
+  foldall: '<path d="M7 3.5l5 5 5-5M7 20.5l5-5 5 5M4 12h16"/>',
+  unfoldall: '<path d="M7 8l5-5 5 5M7 16l5 5 5-5M4 12h16"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
   author: '<path d="M12 20h8.5"/><path d="M16.2 3.8a2.3 2.3 0 0 1 3.2 3.2L7.5 18.9 3.5 20l1.1-4z"/>',
   rename: '<path d="M4 7V5h16v2M12 5v14M8.5 19h7"/>',
@@ -1348,7 +1350,7 @@ function searchText(it) {
 // thousands of photos would otherwise filter, sort and group them several times). Key: the view; dropped when dataVer moves.
 const viewMemos = new Map(); let viewMemosVer = -1;
 // Which photos of the phone are shown (view, album, folder, checked folders, sub-folders); 0 for a folder
-const scopeSig = () => state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], $('#opt-recursive').checked] : 0;
+const scopeSig = () => state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], state.recursive] : 0;
 function viewMemo() {
   if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
   const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules,
@@ -1388,8 +1390,8 @@ function sortedScope() {
   let list = state.phone ? phoneScope() : state.items;
   if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
   // After a change, the old order is kept when the same photos have the same sort keys (most edits)
-  const byDate = state.sort === 'date' || state.sort === 'recent';
-  const keys = list.map(it => (byDate ? dateKey(it) : '') + '\u0000' + it.rel + '/' + it.name);
+  const by = sortField(state.sort);
+  const keys = list.map(it => (by === 'date' ? dateKey(it) : by === 'size' ? it.size || 0 : '') + '\u0000' + it.rel + '/' + it.name);
   if (!(m && m.k === k && m.items === state.items && m.pick === state.pick && m.raw.length === list.length
     && list.every((it, i) => it === m.raw[i] && keys[i] === m.keys[i]))) {
     sortedMemo = { k, items: state.items, pick: state.pick, raw: list === state.items ? [...list] : list, keys, list: sortList(list) };
@@ -1408,6 +1410,7 @@ function sortList(list) {
     return rows.map(r => r.it);
   }
   list = [...list];
+  if (sortField(state.sort) === 'size') { const k = sortIsDesc(state.sort) ? -1 : 1; list.sort((a, b) => k * ((a.size || 0) - (b.size || 0)) || NAME_ORDER.compare(a.name, b.name)); return list; }
   {
     const key = new Map(list.map(it => [it, it.rel + '/' + it.name]));
     const k = state.sort === 'namez' ? -1 : 1;
@@ -1415,8 +1418,8 @@ function sortList(list) {
   }
   return list;
 }
-// Grid sort (pm.sort): 'name' / 'namez' (Z → A), 'date' (oldest first) / 'recent' (newest first).
-const SORTS = ['name', 'namez', 'date', 'recent'];
+// Grid sort (pm.sort): 'name' / 'namez' (Z → A), 'date' (oldest first) / 'recent' (newest first), 'size' (smallest first) / 'sizez'.
+const SORTS = ['name', 'namez', 'date', 'recent', 'size', 'sizez'];
 const byName = () => sortIsName(state.sort);
 const sortDesc = () => sortIsDesc(state.sort);
 // Photos in display order (grouped: order of first appearance in the groups), each once.
@@ -1478,23 +1481,21 @@ function groupHead(g, o) {
     h('span', { class: 'gchev' }, icon('chevdown')),
     h('span', { class: 'gt', title: g.label }, o.icon ? icon(o.icon) : null, h('span', {}, g.label)),
     h('span', { class: 'gn' }, String(g.n ?? g.items.length)),
-    h('button', { class: 'gsel ghost' + (o.allSel ? ' on' : ''), title: o.selTitle || 'Sélectionner ce groupe (Ctrl+clic : l\'ajouter à la sélection)',
+    h('button', { class: 'gsel ghost' + (o.allSel ? ' on' : ''), 'aria-label': 'Sélectionner ce groupe', 'aria-pressed': String(!!o.allSel), title: o.selTitle || 'Sélectionner ce groupe (Ctrl+clic : l\'ajouter à la sélection)',
       onclick: (e) => { e.stopPropagation(); o.onSelect(e); } }, ...gselContent(o.allSel)));
 }
-const gselContent = (all) => [icon(all ? 'check' : 'selectall'), h('span', {}, all ? 'Sélectionnées' : 'Sélectionner')];
+const gselContent = (all) => [icon(all ? 'check' : 'selectall')];
 function setGroupHeadSel(head, all) {
   const b = $('.gsel', head); if (!b) return;
-  b.classList.toggle('on', all); b.replaceChildren(...gselContent(all));
+  b.classList.toggle('on', all); b.setAttribute('aria-pressed', String(!!all)); b.replaceChildren(...gselContent(all));
 }
-// Grouped list: o: { folded: Set, fkey(g), icon, isSel(item), onSelect(g, e), redraw(), card(item, pos), after(g, folded), selTitle }
+// Grouped list: o: { folded: Set, fkey(g), icon, isSel(item), onSelect(g, e), redraw(), card(item, pos), selTitle }
 function listGroups(L, groups, o) {
   for (const g of groups) {
     const fkey = o.fkey(g), folded = o.folded.has(fkey);
     listRow(L, () => groupHead(g, { folded, icon: o.icon, allSel: g.items.every(o.isSel), selTitle: o.selTitle,
       onFold: () => { folded ? o.folded.delete(fkey) : o.folded.add(fkey); const y = L.host.scrollTop; o.redraw(); L.host.scrollTop = y; },
       onSelect: (e) => o.onSelect(g, e) }));
-    const extra = o.after && o.after(g, folded);
-    if (extra) listRow(L, () => extra);
     if (!folded) for (const it of g.items) listCard(L, it, o.card);
   }
 }
@@ -1650,15 +1651,17 @@ const GROUPS = {
   year: { label: 'Année', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date'));
     return p ? [{ key: String(p[0]), label: String(p[0]), sort: String(p[0]) }] : []; } },
   camera: { label: 'Appareil', icon: 'camera', none: 'Appareil inconnu', keys: it => camOf(it) ? [{ key: camOf(it), label: camOf(it) }] : [] },
+  type: { label: 'Type', icon: 'photos', none: 'Sans type', keys: it => { const t = typeOf(it); return [{ key: t, label: t, sort: RULE_FIELDS.type.values.indexOf(t) }]; } },
+  format: { label: 'Format', icon: 'raw', none: 'Sans format', keys: it => [{ key: formatOf(it), label: formatOf(it) }] },
   folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || rootName(), sort: it.rel || '' }] },
 };
 
 // "Afficher seulement": photos WITH a value (minimum rating, period, keyword or person, camera, around a place).
-const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', tags: [], words: [], camera: null, near: null });
+const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', tags: [], words: [], camera: null, near: null, type: '' });
 facet.has = HAS_EMPTY();
 function hasCount() {
   const x = facet.has;
-  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.camera != null ? 1 : 0) + (x.near ? 1 : 0);
+  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.camera != null ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0);
 }
 function kmBetween(a, b) {
   const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad;
@@ -1692,12 +1695,14 @@ function matchesHas(it) {
   for (const t of x.tags) if (!hasTag(it, t)) return false;
   for (const w of x.words || []) if (hasWord(it, w.q) === !!w.not) return false;
   if (x.camera != null && camOf(it) !== x.camera) return false;
+  if (x.type && typeOf(it) !== x.type) return false;
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
   return true;
 }
 const facetMatch = (it) => matchesMissing(it) && matchesHas(it) && matchesRules(it);
 const facetFiltering = () => facet.missing.size > 0 || hasCount() > 0 || ruleCount() > 0;
-const clearFacet = () => setFacet({ missing: [], any: false, has: null, rules: null, group: '', tagRoots: [] });
+const clearFacet = () => setFacet({ missing: [], any: false, has: null, rules: null, group: '', tagRoots: [] }); // a saved filter taken off
+const clearFilters = () => setFacet({ missing: [], any: false, has: null, rules: null });
 
 // Rules: field + condition + value, all of them or at least one (facet.rules = { any, list: [{ f, op, v }] }).
 // Text is compared without case or accents. A rule whose condition needs a value and has none is ignored.
@@ -1706,6 +1711,7 @@ const RULE_KINDS = {
   list: [['has', 'contient'], ['not', 'ne contient pas'], ['is', 'a'], ['isnot', 'n\'a pas'], ['empty', 'aucun'], ['filled', 'au moins un']],
   date: [['after', 'après le'], ['before', 'avant le'], ['on', 'le'], ['empty', 'absente'], ['filled', 'présente']],
   num: [['gte', 'au moins'], ['lte', 'au plus'], ['eq', 'égale à'], ['empty', 'aucune'], ['filled', 'présente']],
+  mo: [['gte', 'au moins (Mo)'], ['lte', 'au plus (Mo)']],
   enum: [['is', 'est'], ['isnot', 'n\'est pas']],
   bool: [['filled', 'présente'], ['empty', 'absente']],
 };
@@ -1727,6 +1733,8 @@ const RULE_FIELDS = {
   offset: { label: 'Fuseau horaire', kind: 'text', get: it => { const o = cur(it, 'offset'); const m = o ? offsetToMin(normOffset(o)) : null; return m != null ? fmtOff(m) : (o || ''); } },
   rating: { label: 'Note', kind: 'num', get: it => Number(cur(it, 'rating')) || 0 },
   type: { label: 'Type', kind: 'enum', values: ['Photo', 'Photo animée', 'Vidéo'], get: it => isVideo(it) ? 'Vidéo' : it.meta && it.meta.motion && cur(it, 'motion') !== false ? 'Photo animée' : 'Photo' },
+  format: { label: 'Format', kind: 'text', get: it => formatOf(it) },
+  size: { label: 'Taille', kind: 'mo', get: it => (it.size || 0) / 1048576 },
   name: { label: 'Nom du fichier', kind: 'text', get: it => it.name },
   folder: { label: 'Dossier', kind: 'text', get: it => it.rel || rootName() },
 };
@@ -1751,8 +1759,8 @@ function ruleTest(it, r) {
     }
     return true;
   }
-  if (F.kind === 'num') {
-    const n = Number(raw) || 0, w = Number(r.v);
+  if (F.kind === 'num' || F.kind === 'mo') {
+    const n = Number(raw) || 0, w = Number(String(r.v ?? '').replace(',', '.'));
     return r.op === 'empty' ? !n : r.op === 'filled' ? n > 0 : r.op === 'gte' ? n >= w : r.op === 'lte' ? n <= w : n === w;
   }
   const t = fold(String(raw || ''));
@@ -1929,6 +1937,7 @@ function facetSummary(f = facet) {
   for (const w of x.words) parts.push(`${w.not ? 'Sans mot-clé contenant' : 'Mot-clé contenant'} « ${w.q} »`);
   const rules = ((f.rules && f.rules.list) || []).filter(ruleActive);
   if (rules.length) parts.push(rules.map(filterRuleText).join(f.rules.any ? ' ou ' : ' et '));
+  if (x.type) parts.push('Type : ' + x.type.toLowerCase());
   if (x.camera != null) parts.push('Appareil : ' + camLabel(x.camera));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
   if (f.group && GROUPS[f.group]) {
@@ -1942,20 +1951,22 @@ function renderFacetbar() {
   const bar = $('#facetbar'); if (!bar) return;
   bar.textContent = '';
   // Phone mode: not over a list of albums, nor in a folder with no photo of its own
-  const on = facetActive() && state.items.length > 0 && !(state.phone && ((phone.view === 'albums' && phone.album == null) || !phoneScope().length));
+  const stale = facet.group || facetFiltering() ? facetStale() : 0;
+  const on = (facetFiltering() || stale > 0) && state.items.length > 0 && !(state.phone && ((phone.view === 'albums' && phone.album == null) || !phoneScope().length));
   bar.classList.toggle('hidden', !on);
   updateFilterButton();
+  $('#foldslot').replaceChildren(...[facet.group && state.items.length ? foldAllButton() : null].filter(Boolean));
   if (!on) return;
-  const n = filteredItems().length, stale = facetStale();
+  const n = filteredItems().length;
   bar.append(...facetBarKids({ text: `${facetSummary()} · ${plural(n, 'photo')}`, onOpen: openFilters,
     extra: stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
-    foldAll: facet.group ? foldAllButton() : null, onClear: () => clearFacet() }));
+    onClear: facetFiltering() ? clearFilters : null }));
 }
-// Bar above a list when it is filtered or grouped: summary (opens the filters), extra button, fold all, clear.
+// Bar above a list when it is filtered: summary (opens the filters), extra button, clear the filters.
 function facetBarKids(o) {
   return [icon('filter'), h('button', { class: 't', title: 'Modifier les filtres', onclick: o.onOpen }, o.text),
-    o.extra, o.foldAll, h('button', { class: 'icon', title: 'Retirer les filtres et les groupes', onclick: o.onClear }, icon('close'))].filter(Boolean);
+    o.extra, o.onClear ? h('button', { class: 'icon', title: 'Retirer les filtres', onclick: o.onClear }, icon('close')) : null].filter(Boolean);
 }
 // Grouped grid: fold or unfold every group at once.
 function foldAllButton() {
@@ -1964,10 +1975,13 @@ function foldAllButton() {
 // Fold or unfold every group of a list at once (keys: fold keys of its groups)
 function foldAllBtn(keys, folded, redraw) {
   if (!keys.length) return null;
-  const allFolded = keys.every(k => folded.has(k));
-  return h('button', { class: 'ghost gfold' + (allFolded ? ' folded' : ''), 'data-k': 'foldall', title: allFolded ? 'Déplier tous les groupes' : 'Replier tous les groupes',
-    onclick: () => { for (const k of keys) allFolded ? folded.delete(k) : folded.add(k); redraw(); } },
-    icon('chevdown'), h('span', {}, allFolded ? 'Tout déplier' : 'Tout replier'));
+  return foldBtn(keys.some(k => folded.has(k)), (open) => { for (const k of keys) open ? folded.delete(k) : folded.add(k); redraw(); }, 'hbtn');
+}
+// The one fold button of every list, sheet, tree and panel: something folded (any) → unfold all, else fold all.
+function foldBtn(any, run, cls = '') {
+  const t = any ? 'Tout déplier' : 'Tout replier';
+  return h('button', { class: 'ghost gfold' + (cls ? ' ' + cls : ''), 'data-k': 'foldall', title: t, 'aria-label': t, onclick: () => run(any) },
+    icon(any ? 'unfoldall' : 'foldall'), h('span', {}, t));
 }
 function updateFilterButton() {
   const b = $('#btn-filter'); if (!b) return;
@@ -1976,22 +1990,27 @@ function updateFilterButton() {
   const c = $('.fcount', b); if (c) c.textContent = n ? String(n) : '';
   updateFloatbar();
 }
-// Floating bar over the thumbnails (#fbar): search, Filtrer, Regrouper (with the sort), Vue, Carte, select / deselect all.
+// The only bar of the page (#fbar, over the thumbnails): Photos, search, Filtrer, Regrouper (with the sort), Vue (what is
+// shown and how), select / deselect all, Paramètres. The Personnes window has the same one. On a phone the blue button
+// above it (#tab-edit) opens the edit view and comes back.
 let searchOpen = false;
 function updateFloatbar() {
   const bar = $('#fbar'); if (!bar) return;
   requestAnimationFrame(() => fsUpdate(gridList, false));
-  // Albums (phone): only the search, which filters the albums by name.
+  // Albums (phone): the search filters the albums by name; no filters, groups nor selection. Nothing open: Vue and Paramètres.
   const albums = !!(state.phone && phone.view === 'albums' && phone.album == null);
-  bar.classList.toggle('hidden', !state.items.length);
+  bar.classList.toggle('bare', !state.items.length); document.body.classList.toggle('noitems', !state.items.length || albums);
   bar.classList.toggle('albums', albums);
-  const open = searchOpen || !!state.filter;
+  const open = state.items.length > 0 && (searchOpen || !!state.filter);
   $('#fsearch').classList.toggle('hidden', !open);
   renderSearchIn(open && !albums);
   $('#btn-search').classList.toggle('on', !!state.filter);
+  $('#tab-photos').classList.toggle('on', state.view === 'grid');
+  $('#btn-view').classList.toggle('on', state.view === 'map');
   $('#btn-search').classList.toggle('hidden', open);
   const g = $('#btn-group');
   g.classList.toggle('on', !!facet.group);
+  g.title = facet.group ? facetSummary({ group: facet.group, tags: facet.tagRoots }) : 'Regrouper et trier les photos';
   $('span:not(.ic)', g).replaceChildren(...(facet.group && GROUPS[facet.group] ? [GROUPS[facet.group].label] : fbLabel('Regrouper', 'Grouper')));
   const vis = state.items.length ? visibleItems() : [];
   const all = vis.length > 0 && vis.every(it => state.selected.has(it.id));
@@ -2000,6 +2019,12 @@ function updateFloatbar() {
   b.title = all ? 'Désélectionner toutes les photos' : 'Sélectionner toutes les photos affichées (Ctrl+A)';
   b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucune') : fbLabel('Tout sélectionner', 'Tout'))));
 }
+// Height of the floating bar in use (it grows with the search): the buttons over it (#actions) follow (--fbar-h).
+function placeActions() {
+  const fb = (facesDlg && $('.fbar', facesDlg)) || $('#fbar');
+  if (fb && fb.offsetHeight) document.documentElement.style.setProperty('--fbar-h', fb.offsetHeight + 'px');
+}
+const fbarRO = new ResizeObserver(placeActions);
 // Floating bar over a list (photo grid, Personnes): search box (+ scope chips), then buttons.
 // o: { id, cls, scopes, ids: { scopes, search, input, close }, buttons: [{ id, k, icon, lg, sh, title, count, onclick }] }
 function floatBar(o) {
@@ -2016,10 +2041,12 @@ function floatBar(o) {
 // Buttons shared by the floating bars
 const FB = {
   search: (title, x) => ({ k: 'search', icon: 'search', lg: 'Rechercher', sh: 'Chercher', title, ...x }),
+  photos: (title, x) => ({ k: 'photos', icon: 'photos', lg: 'Photos', title, ...x }),
   filter: (title, x) => ({ k: 'filter', icon: 'filter', lg: 'Filtrer', title, count: true, ...x }),
   group: (title, x) => ({ k: 'group', icon: 'group', lg: 'Regrouper', sh: 'Grouper', title, ...x }),
   view: (title, x) => ({ k: 'view', icon: 'grid', lg: 'Vue', title, ...x }),
   all: (title, x) => ({ k: 'all', icon: 'selectall', lg: 'Tout sélectionner', sh: 'Tout', title, ...x }),
+  settings: (x) => ({ k: 'settings', icon: 'settings', lg: 'Paramètres', title: 'Paramètres et bibliothèque', onclick: openSettings, ...x }),
 };
 // Floating-bar label: long text, short text on a phone (CSS .lg / .sh).
 function fbLabel(lg, sh) { return [h('span', { class: 'lg' }, lg), h('span', { class: 'sh' }, sh)]; }
@@ -2059,6 +2086,7 @@ const fastScrollEl = () => h('div', { class: 'fastscroll hidden' }, h('div', { c
 function fsLabel(it) {
   if (!it) return '';
   if (byName()) return (it.name || '').charAt(0).toUpperCase();
+  if (sortField(state.sort) === 'size') return fmtSize(it.size);
   return monthOfKey(dateKey(it));
 }
 function monthOfKey(k) { const m = /^(\d{4}):(\d{2})/.exec(k || ''); return m ? monthLabel(+m[1], +m[2]) : 'Sans date'; }
@@ -2135,33 +2163,36 @@ function setupFastScroll(L) {
 }
 // "Regrouper" sheet of a list (photo grid, Personnes): grouping, then sort by name or date and direction, then the
 // order of the groups when the list has one. o: { count, groups: [[key, label]], group, onGroup(k), extra (section),
-// byName, desc, onSort(byName, desc), gsort: { value, options: [[key, label]], onPick(k) } | null, close() }
+// sort (value), onSort(value), gsort: { value, options: [[key, label]], onPick(k) } | null, close() }
 function groupSheetBody(o) {
   return [sheetHead('Regrouper', o.count),
     sheetSec('Regrouper par', h('div', { class: 'fchips', id: 'facet-group' },
-      fchip(!o.group, 'Aucun', () => o.onGroup('')),
       ...o.groups.map(([k, l]) => fchip(o.group === k, l, () => o.onGroup(k), { k })))),
     o.extra || null,
     sheetSec('Trier par',
-      segBtns([['name', 'Nom'], ['date', 'Date']], o.byName ? 'name' : 'date', (v) => o.onSort(v === 'name', o.desc), { id: 'sort-seg' }),
-      segBtns([['asc', 'Croissant', o.byName ? 'A → Z' : 'Les plus anciennes d\'abord'], ['desc', 'Décroissant', o.byName ? 'Z → A' : 'Les plus récentes d\'abord']],
-        o.desc ? 'desc' : 'asc', (v) => o.onSort(o.byName, v === 'desc'), { id: 'sortdir-seg', attr: 'dir', style: 'margin-top:8px' })),
+      segBtns([['name', 'Nom'], ['date', 'Date'], ['size', 'Taille']], sortField(o.sort), (v) => o.onSort(sortOf(v, sortIsDesc(o.sort))), { id: 'sort-seg' }),
+      segBtns([['asc', 'Croissant', SORT_TIP[sortField(o.sort)][0]], ['desc', 'Décroissant', SORT_TIP[sortField(o.sort)][1]]],
+        sortIsDesc(o.sort) ? 'desc' : 'asc', (v) => o.onSort(sortOf(sortField(o.sort), v === 'desc')), { id: 'sortdir-seg', attr: 'dir', style: 'margin-top:8px' })),
     o.gsort ? sheetSec('Ordre des groupes', h('div', { class: 'fchips', id: 'gsort-chips' },
       ...o.gsort.options.map(([k, l]) => fchip(o.gsort.value === k, l, () => o.gsort.onPick(k), { k })))) : null,
-    h('div', { class: 'frow' }, h('button', { onclick: o.close }, icon('check'), 'Fermer'))].filter(Boolean);
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', 'data-k': 'ungroup', disabled: !o.group || null, onclick: () => o.onGroup('') }, 'Annuler le regroupement'),
+      h('button', { 'data-k': 'close', onclick: o.close }, icon('check'), 'Fermer'))].filter(Boolean);
 }
-// Sort values shared by the lists: name / namez (Z → A), date (oldest first) / recent (newest first).
-const sortOf = (name, desc) => name ? (desc ? 'namez' : 'name') : (desc ? 'recent' : 'date');
-const sortIsName = (v) => v === 'name' || v === 'namez', sortIsDesc = (v) => v === 'namez' || v === 'recent';
+const SORT_TIP = { name: ['A → Z', 'Z → A'], date: ['Les plus anciennes d\'abord', 'Les plus récentes d\'abord'], size: ['Les plus légères d\'abord', 'Les plus lourdes d\'abord'] };
+// Sort values shared by the lists: name / namez (Z → A), date (oldest first) / recent (newest first), size / sizez (largest first).
+const SORT_OF = { name: ['name', 'namez'], date: ['date', 'recent'], size: ['size', 'sizez'] };
+const sortOf = (field, desc) => SORT_OF[field][desc ? 1 : 0];
+const sortField = (v) => Object.keys(SORT_OF).find(f => SORT_OF[f].includes(v)) || 'name';
+const sortIsName = (v) => sortField(v) === 'name', sortIsDesc = (v) => Object.values(SORT_OF).some(x => x[1] === v);
 let groupDialog = null;
 function openGroups() {
   if (groupDialog && groupDialog.open) return;
   groupTreeUi.q = ''; groupTreeUi.top = 0;
   const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
   const draw = () => d.replaceChildren(...groupSheetBody({ count: plural(filteredItems().length, 'photo'),
-    groups: Object.entries(GROUPS).map(([k, g]) => [k, g.label]), group: facet.group, onGroup: (k) => { setFacet({ group: k }); draw(); },
+    groups: Object.entries(GROUPS).map(([k, g]) => [k, g.label]), group: facet.group, onGroup: (k) => { setFacet(k ? { group: k } : { group: '', tagRoots: [] }); draw(); },
     extra: facet.group === 'tag' ? groupTagSection(draw) : null,
-    byName: byName(), desc: sortDesc(), onSort: (n, ds) => { const v = sortOf(n, ds); state.sort = v; lsSet('pm.sort', v); renderGrid(); draw(); },
+    sort: state.sort, onSort: (v) => { state.sort = v; lsSet('pm.sort', v); renderGrid(); draw(); },
     close: () => d.close() }));
   draw();
   d.showModal();
@@ -2196,9 +2227,13 @@ function treeList(m, o) {
     return h('li', {}, row, open ? treeList(n.kids, o) : null);
   }));
 }
-// « Tout déplier » / « Tout replier » of a tree
-const treeFoldBtns = (unfold, fold) => [h('button', { class: 'ghost', title: 'Tout déplier', onclick: unfold }, icon('chevdown'), 'Tout déplier'),
-  h('button', { class: 'ghost', title: 'Tout replier', onclick: fold }, icon('chevron'), 'Tout replier')];
+// Fold button of a tree: paths() = its nodes that have sub-nodes, open = Set of the open ones; .refresh() after a change
+function treeFoldBtn(paths, open, redraw) {
+  const box = h('span', { class: 'tfold' });
+  box.refresh = () => { const ps = paths(); box.replaceChildren(foldBtn(ps.some(p => !open.has(p)), (o) => { for (const p of ps) o ? open.add(p) : open.delete(p); redraw(); })); };
+  box.refresh();
+  return box;
+}
 // "Regrouper par mot-clé": branches of the keyword tree to group by (any level; none checked = every keyword).
 let groupTreeOpen = null;
 const groupTreeUi = { q: '', top: 0 };
@@ -2222,7 +2257,9 @@ function groupTagSection(redraw) {
   };
   let q = groupTreeUi.q;
   const treeBox = h('div', { class: 'picktree grouptree', onscroll: () => { groupTreeUi.top = treeBox.scrollTop; } });
+  const foldAll = treeFoldBtn(() => treeBranches(root), groupTreeOpen, () => { saveOpen(); render(); });
   const render = () => {
+    foldAll.refresh();
     const top = treeBox.scrollTop; treeBox.textContent = '';
     const matches = treeMatcher(q);
     const tree = () => treeList(root, { matches, isOpen: (n) => !!q.trim() || groupTreeOpen.has(n.path),
@@ -2243,18 +2280,16 @@ function groupTagSection(redraw) {
     h('div', { class: 'flabel' }, 'Mots-clés à regrouper'),
     h('div', { class: 'fchips' }, chip),
     h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search),
-      ...treeFoldBtns(() => { treeBranches(root).forEach(p => groupTreeOpen.add(p)); saveOpen(); render(); }, () => { groupTreeOpen.clear(); saveOpen(); render(); })),
+      foldAll),
     treeBox);
 }
-// Sub-folders switch (header): remembered, and the open folder is read again with or without them.
+// Sub-folders switch (Vue sheet): remembered, and the open folder is read again with or without them.
 async function onRecursiveChange(e) {
-  const box = e.target;
-  lsSet('pm.recursive', box.checked ? '1' : '0');
+  const box = e.target, set = (on) => { state.recursive = box.checked = on; lsSet('pm.recursive', on ? '1' : '0'); };
+  set(box.checked);
   if (state.phone) { renderGrid(); return; }
   if (!state.root || state.shared) return;
-  if (dirtyCount() && !confirm('Des modifications ne sont pas enregistrées et seront perdues. Relire le dossier quand même ?')) {
-    box.checked = !box.checked; lsSet('pm.recursive', box.checked ? '1' : '0'); return;
-  }
+  if (dirtyCount() && !confirm('Des modifications ne sont pas enregistrées et seront perdues. Relire le dossier quand même ?')) { set(!box.checked); return; }
   await loadFolder(state.root);
 }
 
@@ -2305,10 +2340,10 @@ function rulesSection() {
         h('option', { value: '' }, '…'), [1, 2, 3, 4, 5].map(n => h('option', { value: String(n), selected: String(n) === String(r.v) || null }, '★'.repeat(n))));
       else {
         const dl = 'dl-rule-' + i;
-        const inp = h('input', { type: F.kind === 'date' ? 'date' : 'text', value: r.v || '', placeholder: 'Valeur', class: 'grow', list: F.kind === 'date' ? null : dl, 'aria-label': 'Valeur' });
+        const inp = h('input', { type: F.kind === 'date' ? 'date' : F.kind === 'mo' ? 'number' : 'text', min: F.kind === 'mo' ? 0 : null, step: F.kind === 'mo' ? 'any' : null, value: r.v || '', placeholder: 'Valeur', class: 'grow', list: F.kind === 'date' || F.kind === 'mo' ? null : dl, 'aria-label': 'Valeur' });
         inp.addEventListener('change', () => upd({ v: inp.value }));
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); upd({ v: inp.value }); } });
-        val = F.kind === 'date' ? inp : h('span', { class: 'grow rval' }, inp, h('datalist', { id: dl }, ruleSuggestions(r.f).slice(0, 400).map(x => h('option', { value: x }))));
+        val = F.kind === 'date' || F.kind === 'mo' ? inp : h('span', { class: 'grow rval' }, inp, h('datalist', { id: dl }, ruleSuggestions(r.f).slice(0, 400).map(x => h('option', { value: x }))));
       }
     }
     const n = ruleActive(r) ? loaded.filter(it => ruleTest(it, r)).length : null;
@@ -2368,7 +2403,7 @@ function renderFilters() {
         (v) => { setFacet({ any: v === 'any' }); renderFilters(); }, { id: 'facet-any' })),
     hasFilterSection(chip),
     h('div', { class: 'frow' },
-      h('button', { class: 'ghost', disabled: !facetActive() || null, onclick: () => { clearFacet(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
+      h('button', { class: 'ghost', disabled: !facetFiltering() || null, onclick: () => { clearFilters(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
       h('button', { onclick: () => d.close() }, icon('check'), `Voir ${plural(n, 'photo')}`)));
   foldableSections(d, 'pm.filterFold', renderFilters);
   d.scrollTop = y;
@@ -2389,11 +2424,8 @@ function foldableSections(d, key, redraw) {
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lab.click(); } } });
     lab.setAttribute('role', 'button'); lab.setAttribute('aria-expanded', String(!closed));
   });
-  const all = titles.every(t => folded.has(t));
   const head = d.querySelector('.sheethead');
-  const bar = h('div', { class: 'foldbar' }, h('button', { class: 'ghost gfold' + (all ? ' folded' : ''), 'data-k': 'foldall',
-    onclick: () => { for (const t of titles) all ? folded.delete(t) : folded.add(t); save(); } },
-    icon('chevdown'), h('span', {}, all ? 'Tout déplier' : 'Tout replier')));
+  const bar = h('div', { class: 'foldbar' }, foldBtn(titles.some(t => folded.has(t)), (open) => { for (const t of titles) open ? folded.delete(t) : folded.add(t); save(); }));
   if (head) head.after(bar); else d.prepend(bar);
 }
 // "Remonter" arrow: shown at the bottom right of any list scrolled down by more than its height (grid, sheets,
@@ -2409,8 +2441,10 @@ function setupToTop() {
     if (btn.parentNode !== host) host.append(btn);
     const r = el.getBoundingClientRect();
     let bottom = r.bottom;
-    if (el.id === 'grid') { const fb = $('#fbar'); if (fb && fb.offsetParent) bottom = Math.min(bottom, fb.getBoundingClientRect().top - 4); }
-    btn.style.left = (r.right - 52 - (el.id === 'grid' ? 38 : 10)) + 'px';
+    const list = el.matches('.plist');
+    // Lists: above the floating bar, the selection bar and the buttons over it
+    if (list) for (const x of [$('.dock, .fbar', el.parentElement), ...$$('#actions > *')]) if (x && x.getClientRects().length) bottom = Math.min(bottom, x.getBoundingClientRect().top - 4);
+    btn.style.left = (r.right - 52 - (list ? 38 : 10)) + 'px';
     btn.style.top = (bottom - 54) + 'px';
   };
   document.addEventListener('scroll', (e) => {
@@ -2475,6 +2509,9 @@ function hasFilterSection(chip) {
     h('div', { class: 'fsub' }, 'Avec une note d\'au moins'),
     h('div', { class: 'fchips', id: 'facet-rating' }, chip(!x.minRating, 'Toutes', null, () => set({ minRating: 0 })),
       ...[1, 2, 3, 4, 5].map(r => chip(x.minRating === r, '★'.repeat(r), ratingN(r), () => set({ minRating: x.minRating === r ? 0 : r }), `Note de ${r} étoile${r > 1 ? 's' : ''} ou plus`))),
+    h('div', { class: 'fsub' }, 'De type'),
+    h('div', { class: 'fchips', id: 'facet-type' }, chip(!x.type, 'Tous', null, () => set({ type: '' })),
+      ...RULE_FIELDS.type.values.map(t => chip(x.type === t, t, loaded.filter(it => typeOf(it) === t).length, () => set({ type: x.type === t ? '' : t })))),
     h('div', { class: 'fsub' }, 'Prises entre'),
     h('div', { class: 'row wrap', id: 'facet-dates' }, from, h('span', { class: 'small muted' }, 'et'), to,
       x.from || x.to ? h('button', { class: 'icon', title: 'Toutes les dates', onclick: () => set({ from: '', to: '' }) }, icon('close')) : null),
@@ -2501,6 +2538,7 @@ function showPhotos(items, label) {
   state.pick = { label, ids: new Set(items.map(i => i.id)) };
   state.selected.clear(); for (const it of items) state.selected.add(it.id); state.anchor = items[0].id;
   if (libDialog && libDialog.open) libDialog.close();
+  if (facesDlg) facesDlg.close();
   if (state.view === 'big') setView('grid');
   if (isMobile()) setMobileTab(false);
   renderGrid(); renderPanel();
@@ -2517,6 +2555,33 @@ function renderPickbar() {
     h('button', { class: 'icon', title: 'Afficher toutes les photos', onclick: clearPick }, icon('close')));
 }
 
+// What is written under the photos (Vue ▸ Infos sous les photos, pm.caps), in this order; an empty value takes no line.
+const CAPTIONS = {
+  name: { label: 'Nom' }, date: { label: 'Date' },
+  title: { label: 'Titre', get: it => cur(it, 'title') || '' },
+  tags: { label: 'Mots-clés', get: it => keywordsOf(it).map(leafOf).join(' · ') },
+  people: { label: 'Personnes', get: it => peopleOf(it).join(' · ') },
+  sublocation: { label: 'Lieu', get: it => placeOf(it, 'sublocation') },
+  city: { label: 'Ville', get: it => placeOf(it, 'city') },
+  country: { label: 'Pays', get: it => placeOf(it, 'country') },
+  size: { label: 'Taille', get: it => fmtSize(it.size) },
+  type: { label: 'Type', get: it => `${typeOf(it)} · ${formatOf(it)}` },
+  camera: { label: 'Appareil', get: it => camOf(it) },
+  author: { label: 'Auteur', get: it => (cur(it, 'author') || []).join(' ; ') },
+  rating: { label: 'Note', get: it => '★'.repeat(Number(cur(it, 'rating')) || 0) },
+  folder: { label: 'Dossier', get: it => it.rel || rootName() },
+};
+const CAPTIONS_DEFAULT = ['name', 'date', 'title', 'tags', 'people'];
+let capMemo = null;
+function captions() {
+  if (!capMemo) { const v = lsJson('pm.caps', null), on = new Set(Array.isArray(v) ? v : CAPTIONS_DEFAULT); capMemo = Object.keys(CAPTIONS).filter(k => on.has(k)); }
+  return capMemo;
+}
+function captionSec(redraw) {
+  const on = captions();
+  return sheetSec('Infos sous les photos', h('div', { class: 'fchips', id: 'caps-chips' }, ...Object.entries(CAPTIONS).map(([k, c]) => fchip(on.includes(k), c.label, () => {
+    lsSet('pm.caps', JSON.stringify(on.includes(k) ? on.filter(x => x !== k) : [...on, k])); capMemo = null; renderGrid(); redraw(); }, { k }))));
+}
 // plan: plannedNames(), computed here only when the photo is being renamed (and not given).
 function fillCard(card, it, plan) {
   card.textContent = '';
@@ -2528,7 +2593,6 @@ function fillCard(card, it, plan) {
     it.thumbUrl = null; it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); } })
     : h('div', { class: 'ph' }, it.thumbState === 3 ? (isVideo(it) ? 'Vidéo (aperçu indisponible)' : 'Aperçu indisponible') : '…');
   const newName = it.rename != null ? (plan || plannedNames()).get(it.id) : null;
-  const tags = cur(it, 'tags') || [];
   card.append(
     h('div', { class: 'thumb' }, img,
       h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, state.selected.has(it.id) ? '✓' : ''),
@@ -2537,12 +2601,12 @@ function fillCard(card, it, plan) {
       it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
         title: cur(it, 'motion') === false ? 'Photo animée : le mouvement sera supprimé à l\'enregistrement' : 'Photo animée' }, '◉ Animée') : null,
       isVideo(it) ? h('span', { class: 'vid', title: 'Vidéo' }, '▶' + (it.meta && it.meta.duration ? ' ' + fmtDuration(it.meta.duration) : '')) : null),
-    h('div', { class: 'cap' },
-      h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name),
-      newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null,
-      h('div', { class: 'dt' }, it.meta ? fmtDate(cur(it, 'date'), cur(it, 'offset')) : 'lecture…'),
-      cur(it, 'title') ? h('div', { class: 'tt' }, cur(it, 'title')) : null,
-      tags.length ? h('div', { class: 'tg' }, tags.map(t => t.split('/').pop()).join(' · ')) : null));
+    h('div', { class: 'cap' }, ...captions().flatMap(k => {
+      if (k === 'name') return [h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name)];
+      if (k === 'date') return [h('div', { class: 'dt' }, it.meta ? fmtDate(cur(it, 'date'), cur(it, 'offset')) : 'lecture…')];
+      const v = CAPTIONS[k].get(it);
+      return v ? [h('div', { class: k === 'title' ? 'tt' : 'tg', 'data-k': k, title: v }, v)] : [];
+    }), newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null));
 }
 
 // A photo can have several cards (grouped by keyword, person, author…).
@@ -2626,6 +2690,7 @@ function renderPanel() {
       faceLayer(it))));
     const info = [it.rel ? it.rel + '/' + it.name : it.name];
     if (it.meta && it.meta.camera) info.push(it.meta.camera);
+    if (it.size) info.push(fmtSize(it.size));
     if (it.meta && it.meta.width) info.push(`${it.meta.width} × ${it.meta.height}`);
     if (it.meta && it.meta.duration) info.push(fmtDuration(it.meta.duration));
     const bigOn = state.view === 'big' && !isMobile();
@@ -2753,7 +2818,7 @@ function openOrder(kind) {
   const render = () => {
     const o = userOrder(kind);
     const move = (i, j) => { const n = [...o]; n.splice(j, 0, n.splice(i, 1)[0]); setUserOrder(kind, n); render(); };
-    d.replaceChildren(sheetHead('Ordre des rubriques', kind === 'panel' ? 'Vue normale' : 'Vue simple'),
+    d.replaceChildren(sheetHead('Ordre des rubriques', kind === 'panel' ? 'Modifier' : 'Simple'),
       h('div', { class: 'sheetsec orderlist' }, ...o.map((t, i) => h('div', { class: 'orderrow', 'data-t': t },
         h('span', { class: 'grow' }, t),
         h('button', { class: 'more', title: 'Monter', 'data-k': 'up', disabled: i === 0 || null, onclick: () => move(i, i - 1) }, icon('chevdown', 'up')),
@@ -2792,23 +2857,17 @@ function section(title, ...kids) {
   return h('section', { class: closed ? 'closed' : null, 'data-title': title }, head, h('div', { class: 'sbody' }, ...kids));
 }
 function sectionTools() {
-  const all = (open) => { $$('#panel section[data-title]').forEach(s => setSectionOpen(s, open)); saveCollapsed(); updateSectionTools(); };
   const items = sel();
   return h('div', { class: 'secttools' },
-    items.length === 1 ? h('button', { class: 'text', 'data-k': 'copy', onclick: () => copyMeta(items[0]), title: 'Copier les métadonnées de cette photo pour les coller sur d\'autres (Ctrl+Maj+C)' }, icon('copy'), 'Copier') : null,
-    items.length ? h('button', { class: 'text', 'data-k': 'simple', onclick: () => openSimple(items[0]), title: 'Toutes les données modifiables de la photo sur un seul écran (V)' }, icon('eye'), 'Vue simple') : null,
-    items.length === 1 ? h('button', { class: 'text', 'data-k': 'raw', onclick: () => openRaw(items[0]), title: 'Afficher toutes les métadonnées du fichier, onglet par onglet (EXIF, IPTC, XMP…), sans les modifier (I)' }, icon('raw'), 'Brut') : null,
-    clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Coller les métadonnées de ${clip.from} (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
-    h('span', { class: 'grow' }),
-    h('button', { class: 'text', 'data-k': 'fold', onclick: () => all(false), title: 'Replier toutes les sections pour atteindre vite celle du bas' }, icon('chevron'), 'Tout replier'),
-    h('button', { class: 'text', 'data-k': 'unfold', onclick: () => all(true) }, icon('chevdown'), 'Tout déplier'));
+    items.length === 1 ? h('button', { class: 'text', 'data-k': 'copy', onclick: () => copyMeta(items[0]), title: 'Copier toutes les données de cette photo (Ctrl+Maj+C)' }, icon('copy'), 'Copier') : null,
+    clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Choisir les données de ${clip.from} à coller (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
+    items.length ? h('button', { class: 'text', 'data-k': 'simple', onclick: () => openSimple(items[0]), title: 'Toutes les données modifiables de la photo sur un seul écran (V)' }, icon('eye'), 'Simple') : null,
+    items.length === 1 ? h('button', { class: 'text', 'data-k': 'raw', onclick: () => openRaw(items[0]), title: 'Toutes les métadonnées du fichier, onglet par onglet (EXIF, IPTC, XMP…), sans les modifier (I)' }, icon('raw'), 'Détail') : null,
+    h('span', { class: 'grow' }), h('span', { class: 'tfold' }));
 }
 function updateSectionTools() {
-  const secs = $$('#panel section[data-title]');
-  const nClosed = secs.filter(s => s.classList.contains('closed')).length;
-  const f = $('#panel .secttools [data-k=fold]'), u = $('#panel .secttools [data-k=unfold]');
-  if (f) f.disabled = nClosed === secs.length;
-  if (u) u.disabled = nClosed === 0;
+  const box = $('#panel .secttools .tfold'), secs = $$('#panel section[data-title]'); if (!box) return;
+  box.replaceChildren(...(secs.length ? [foldBtn(secs.some(x => x.classList.contains('closed')), (open) => { secs.forEach(x => setSectionOpen(x, open)); saveCollapsed(); updateSectionTools(); })] : []));
 }
 function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'valeurs différentes'); }
 
@@ -3438,7 +3497,9 @@ function openTagPicker(items = sel()) {
     q = ''; search.value = ''; render(); updateSum();
     const b = boxes.get(t); if (b) b.scrollIntoView({ block: 'nearest' });
   };
+  const foldAll = treeFoldBtn(() => treeBranches(pathTree(paths)), pickOpen, () => { savePickOpen(); render(); });
   const render = () => {
+    foldAll.refresh();
     const top = treeBox.scrollTop;
     boxes.clear(); treeBox.textContent = '';
     const root = pathTree(paths), matches = treeMatcher(q);
@@ -3463,10 +3524,9 @@ function openTagPicker(items = sel()) {
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); const b = $('.pickcreate', treeBox); if (b) b.click(); }
   });
-  const nodesWithKids = () => treeBranches(pathTree(paths));
   d.append(sheetHead('Choisir des mots-clés', `Cochez pour ajouter, décochez pour retirer · ${plural(N, 'photo')}`),
     h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search),
-      ...treeFoldBtns(() => { nodesWithKids().forEach(p => pickOpen.add(p)); savePickOpen(); render(); }, () => { pickOpen.clear(); savePickOpen(); render(); })),
+      foldAll),
     treeBox,
     h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => { done = true; d.close(); } }, 'Annuler'), okBtn));
   render(); updateSum(); savePickOpen();
@@ -4315,6 +4375,14 @@ async function writeFile(handle, data) {
 }
 
 // " (98 Mo, vidéo)" for a large video, so a longer save is expected.
+// "850 Ko", "3,4 Mo", "24 Mo", "1,2 Go"; '' when not known yet
+function fmtSize(n) {
+  if (!n) return '';
+  const f = (x, u) => `${x < 10 ? x.toFixed(1).replace('.', ',').replace(',0', '') : Math.round(x)} ${u}`;
+  return n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} Ko` : n < 1073741824 ? f(n / 1048576, 'Mo') : f(n / 1073741824, 'Go');
+}
+const typeOf = (it) => RULE_FIELDS.type.get(it);
+const formatOf = (it) => ({ JPEG: 'JPG', HEIF: 'HEIC', HIF: 'HEIC', TIFF: 'TIF' })[it.ext.toUpperCase()] || it.ext.toUpperCase();
 async function sizeNote(it) {
   if (!isVideo(it)) return '';
   try { const mb = (await fileOf(it)).size / 1048576; return mb >= 20 ? ` (${Math.round(mb)} Mo, vidéo)` : ''; } catch { return ''; }
@@ -4553,11 +4621,15 @@ function setMobileTab(edit) {
   if (!edit) queueViewer();
 }
 function updateTabs() {
-  const n = state.selected.size, edit = document.body.classList.contains('m-edit'), libOpen = !!(libDialog && libDialog.open);
-  $('#tab-photos').classList.toggle('on', !edit && !libOpen);
-  $('#tab-edit').classList.toggle('on', edit && !libOpen);
-  $('#btn-lib').classList.toggle('on', libOpen);
-  $('#tab-edit span:not(.ic)').textContent = n ? `Modifier (${n})` : 'Modifier';
+  const n = state.selected.size, edit = document.body.classList.contains('m-edit');
+  // Library or Personnes open over the photos: no « Modifier » button
+  document.body.classList.toggle('over', !!((libDialog && libDialog.open) || facesDlg));
+  document.body.classList.toggle('ufopen', !!facesDlg);
+  document.body.classList.toggle('hassel', n > 0);
+  placeActions();
+  const b = $('#tab-edit');
+  b.title = edit ? 'Revenir aux photos' : 'Modifier les photos sélectionnées';
+  b.replaceChildren(icon(edit ? 'back' : 'edit'), h('span', { class: 'ml' }, edit ? 'Photos' : 'Modifier'), !edit && n ? h('span', { class: 'n' }, ` (${n})`) : '');
 }
 
 function setView(v) {
@@ -4571,7 +4643,7 @@ function setView(v) {
   const tt = $('#totop'); if (tt) tt.classList.add('hidden');
   document.body.classList.toggle('big', v === 'big');
   document.body.classList.toggle('mapv', v === 'map');
-  $('#btn-map').classList.toggle('on', v === 'map');
+  updateFloatbar();
   if (v === 'map' || wasMap) renderFolderMap();
   renderViewer(); renderPanel();
   if (v === 'grid') {
@@ -4607,8 +4679,8 @@ function renderViewer() {
     h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, icon('grid'), 'Vignettes'),
     h('span', { class: 'vname', title: it ? it.name : '' }, it ? it.name : ''),
     h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : ''),
-    it ? h('button', { class: 'ghost', 'data-k': 'simple', onclick: () => openSimple(it), title: 'Toutes les données modifiables de la photo (V)' }, icon('eye'), h('span', { class: 'rawlbl' }, 'Vue simple')) : null,
-    it ? h('button', { class: 'ghost', 'data-k': 'raw', onclick: () => openRaw(it), title: 'Toutes les métadonnées du fichier, onglet par onglet (I)' }, icon('raw'), h('span', { class: 'rawlbl' }, 'Métadonnées brutes')) : null));
+    it ? h('button', { class: 'ghost', 'data-k': 'simple', onclick: () => openSimple(it), title: 'Toutes les données modifiables de la photo (V)' }, icon('eye'), h('span', { class: 'rawlbl' }, 'Simple')) : null,
+    it ? h('button', { class: 'ghost', 'data-k': 'raw', onclick: () => openRaw(it), title: 'Toutes les métadonnées du fichier, onglet par onglet (I)' }, icon('raw'), h('span', { class: 'rawlbl' }, 'Détail')) : null));
   const stage = h('div', { class: 'stage' });
   v.append(stage);
   if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); return; }
@@ -4677,7 +4749,32 @@ function applyThumbs() {
   for (const b of document.querySelectorAll('#layout-seg button')) b.classList.toggle('on', b.dataset.layout === l);
   const vi = $('#btn-view .ic'); if (vi) vi.replaceWith(icon(l === 'list' ? 'list' : 'grid'));
 }
-// "Vue" (floating bar): grid or list, thumbnail size.
+// First sections of every Vue sheet: which photos (Galerie, on the phone Albums / Dossiers, Carte), with or without the
+// sub-folders, or which people. One tap goes there from anywhere.
+function placeSecs(d) {
+  const ph = apkIndex(), cur = facesDlg ? '' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
+  const go = (k) => { d.close(); goPlace(k); };
+  const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['map', 'Carte']]
+      .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
+    sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
+      h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
+  sheetSec('Personnes', segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], facesDlg ? fui.mode : '', (k) => { d.close(); openPeople(k); }, { attr: 'mode', id: 'people-seg' }))];
+}
+function goPlace(k) {
+  if (facesDlg) facesDlg.close();
+  closeLibrary();
+  if (k === 'map') { if (state.items.length) setView('map'); return; }
+  if (state.view !== 'grid') setView('grid');
+  if (apkIndex()) { if (!state.phone) phoneOpen(k); else phoneGo({ view: k, album: null }); }
+}
+// "Photos" of the bar: back to the thumbnails; already there, to the top of the list.
+function showGrid() {
+  const there = state.view === 'grid' && !facesDlg && !(libDialog && libDialog.open);
+  if (facesDlg) facesDlg.close();
+  closeLibrary();
+  if (state.view !== 'grid') setView('grid'); else if (there) $('#grid').scrollTop = 0;
+}
 // "Vue" sheet of a list: o: { extra (sections first), big (offer « Grande photo »), close }. Layout and size are
 // shared by every list (pm.layout, pm.thumbs).
 function viewSheetBody(d, o = {}) {
@@ -4685,17 +4782,17 @@ function viewSheetBody(d, o = {}) {
     if (v === 'big') { d.close(); setView('big'); return; }
     lsSet(key, v); applyThumbs();
   }, { id, attr });
-  return [sheetHead('Vue'), ...(o.extra || []),
+  return [sheetHead('Vue'), ...placeSecs(d), ...(o.extra || []),
     sheetSec('Affichage', seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste'],
       ...(o.big ? [['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']] : [])])),
-    sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])),
-    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer'))];
+    sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])), o.caps || null,
+    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer'))].filter(Boolean);
 }
 function openViewSheet() {
   if ($('#viewdlg')) return;
   const d = openSheet({ id: 'viewdlg' });
-  d.replaceChildren(...viewSheetBody(d, { big: true }));
-  applyThumbs();
+  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, { big: true, caps: captionSec(draw) })); applyThumbs(); d.scrollTop = y; };
+  draw();
   d.showModal();
 }
 
@@ -4736,7 +4833,7 @@ function copyMeta(it) {
     tags: tags.filter(t => !isPersonTag(t)), people: tags.filter(isPersonTag),
     gps: cur(it, 'gps') ? { ...cur(it, 'gps') } : null, place: { ...(cur(it, 'place') || {}) } } };
   const n = CLIP_FIELDS.filter(([k]) => clipHas(k, clip.v[k])).length;
-  toast(`Métadonnées de ${it.name} copiées (${n} champ${n > 1 ? 's' : ''}). Sélectionnez d'autres photos puis « Coller ».`, 'ok');
+  toast(`Métadonnées de ${it.name} copiées (${n} champ${n > 1 ? 's' : ''}). Sélectionnez d'autres photos puis « Coller » : vous choisirez quoi coller.`, 'ok');
   renderPanel();
 }
 function pasteMeta(items) {
@@ -4772,6 +4869,8 @@ function pasteMeta(items) {
     toast(`${ks.length} champ${ks.length > 1 ? 's' : ''} collé${ks.length > 1 ? 's' : ''} sur ${plural(items.length, 'photo')}.`, 'ok');
   };
   d.append(sheetHead('Coller les métadonnées', `De ${clip.from} sur ${plural(items.length, 'photo')} sélectionnée${items.length > 1 ? 's' : ''}`),
+    avail.length ? h('div', { class: 'foldbar' }, h('button', { class: 'ghost gfold', 'data-k': 'allfields', onclick: () => {
+      const cs = $$('input[data-k]', d), on = !cs.every(c => c.checked); cs.forEach(c => { c.checked = on; }); } }, icon('selectall'), 'Tout / rien')) : null,
     h('div', { class: 'sheetsec pastebody' }, avail.length ? boxes : h('div', { class: 'small muted' }, 'La photo copiée n\'a aucune métadonnée à coller.')),
     avail.some(([k]) => k === 'tags' || k === 'people') ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' },
       h('span', { class: 't' }, 'Remplacer les mots-clés', h('small', {}, 'Sinon ils sont ajoutés à ceux de chaque photo')), replace)) : null,
@@ -5092,7 +5191,7 @@ const fui = { mode: 'todo', show: 'todo', group: 'like', sort: 'recent', gsort: 
 const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
 const FUI_GROUP = { like: 'Ressemblance', sugg: 'Personne proposée', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
 const FUI_GROUP_N = { person: 'Personne', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
-const FUI_SORT = { date: 1, recent: 1, name: 1, namez: 1 };
+const FUI_SORT = Object.fromEntries(SORTS.map(k => [k, 1]));
 const FUI_SORT_OLD = { old: 'date', new: 'recent' }; // values kept before the grid's
 // Order of the groups (groupings by likeness, proposed person, person, folder; days and months follow the date order)
 const FUI_GSORT = { countasc: 'Nombre de visages (croissant)', count: 'Nombre de visages (décroissant)', name: 'Nom (croissant)', namez: 'Nom (décroissant)',
@@ -5108,15 +5207,27 @@ function fuiLoad() {
   for (const [k, def, all] of defs) { let v = lsGet(fuiPfx() + k, def); if (k === 'sort') v = FUI_SORT_OLD[v] || v; fui[k] = all[v] ? v : def; }
   fui.who = ''; fui.q = ''; fui.searchOpen = false; fui.sel.clear(); fui.anchor = { id: null, pos: null }; fui.folded.clear();
 }
+// Header of the window: same as the photos' (title, counts beside it, buttons on the right)
+const facesHead = (sub, ...btns) => h('header', { class: 'appbar' }, h('div', { class: 'titles' }, h('h1', {}, 'Personnes'), h('div', { class: 'sub' }, h('span', { class: 'stat', title: sub }, sub))), ...btns);
+// Phone: while a name is typed the keyboard takes half of the screen, so what is not needed is hidden (.typing). The
+// buttons keep the focus in the field: nothing moves under the finger before the tap is taken.
+const isField = (el, sel) => !!el && el.matches && el.matches(sel);
+function typingMode(d, sel) {
+  d.addEventListener('focusin', (e) => d.classList.toggle('typing', isField(e.target, sel)));
+  d.addEventListener('focusout', (e) => { if (isField(e.target, sel) && !isField(e.relatedTarget, sel)) d.classList.remove('typing'); });
+  d.addEventListener('mousedown', (e) => { if (d.classList.contains('typing') && e.target.closest('button')) e.preventDefault(); });
+}
 function openUnknownFaces() { return openPeople('todo'); }
 async function openPeople(mode) {
   if (!state.items.length) return toast(state.phone ? 'Aucune photo dans l\'index.' : 'Ouvrez d\'abord un dossier.');
   mode = mode || (lsGet('pm.uf.mode', 'todo') === 'named' ? 'named' : 'todo');
   if (facesDlg && facesDlg.open) { if (mode !== fui.mode) setFacesMode(mode); return; }
   fui.mode = mode; fuiLoad(); fui.v = null;
-  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } closeFaceViewer(); } });
-  d.append(sheetHead('Personnes', 'Lecture…'));
-  d.showModal();
+  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', backdrop: false, onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } closeFaceViewer(); document.body.classList.remove('ufpick'); updateTabs(); } });
+  d.append(facesHead('Lecture…'));
+  typingMode(d, '.ufbar input');
+  d.show(); // not modal: « Enregistrer » stays usable over it
+  updateTabs();
   await Promise.all([faceLoad(), mode === 'named' ? loadCrops() : null]);
   if (facesDlg === d) renderFaces();
 }
@@ -5235,12 +5346,13 @@ async function cropNext() {
 }
 function facesProgress() {
   const el = facesDlg && $('.ufrun', facesDlg); if (!el) return;
-  $('.t', el).textContent = faceRun.on ? `Analyse ${faceRun.done} / ${faceRun.total}…` + (faceRun.found ? ` · ${plural(faceRun.found, 'visage')} trouvé${faceRun.found > 1 ? 's' : ''}` : '') : '';
+  if (faceRun.on) { $('.t', el).textContent = `${faceRun.done} / ${faceRun.total}`; el.title = `Analyse en cours, ${plural(faceRun.found, 'visage')} trouvé${faceRun.found > 1 ? 's' : ''} : toucher pour arrêter`; }
 }
 // Groups of faces, in the shape of the grid's groups: { key, label, items (faces), suggest, none }.
 function faceGroupsOf(list) {
   const nm = sortIsName(fui.sort), desc = sortIsDesc(fui.sort);
-  const cmp = nm ? (a, b) => (desc ? -1 : 1) * NAME_ORDER.compare(a.it.name, b.it.name) || a.i - b.i
+  const cmp = sortField(fui.sort) === 'size' ? (a, b) => (desc ? -1 : 1) * ((a.it.size || 0) - (b.it.size || 0)) || a.i - b.i
+    : nm ? (a, b) => (desc ? -1 : 1) * NAME_ORDER.compare(a.it.name, b.it.name) || a.i - b.i
     : (a, b) => (desc ? -1 : 1) * PLAIN_ORDER.compare(a.dk, b.dk) || a.i - b.i;
   const by = (keyOf, labelOf) => {
     const m = new Map();
@@ -5367,96 +5479,65 @@ function renderFaces() {
     if (named && f && !faceCrops.has(c.dataset.ck)) cropWatch(c, it);
     return c;
   };
-  // Group of a proposed person: the faces checked in it (all of them when none is) are, or are not, that person
-  const quick = (g, folded) => {
-    if (!g.suggest || named || fui.show === 'ign' || folded) return null;
-    const targets = () => { const s = g.faces.filter(f => fui.sel.has(f.id)); return s.length ? s : g.faces; };
-    const done = (fs) => { for (const f of fs) fui.sel.delete(f.id); renderFaces(); };
-    const n = () => ` (${targets().length})`;
-    return h('div', { class: 'ufgact row wrap', 'data-key': g.key },
-      h('button', { class: 'ufok', onclick: () => {
-        const fs = targets(), nn = nameFaces(fs, g.suggest);
-        if (nn) toast(`${plural(fs.length, 'visage')} « ${g.suggest} » sur ${plural(nn, 'photo')}.`, 'ok');
-        done(fs);
-      } }, icon('check'), h('span', {}, `C'est ${g.suggest}`), h('span', { class: 'cnt' }, n())),
-      h('button', { class: 'ghost ufno', onclick: () => { const fs = targets(); rejectFaces(fs); done(fs); } },
-        icon('close'), h('span', {}, `Ce n'est pas ${g.suggest}`), h('span', { class: 'cnt' }, n())),
-      h('button', { class: 'ghost ufign', onclick: () => { const fs = targets(); ignoreFaces(fs, true); done(fs); } },
-        h('span', {}, 'Ignorer'), h('span', { class: 'cnt' }, n())));
-  };
-  // Selection bar: what the checked faces become
-  const bar = h('div', { class: 'ufbar' });
+  // Over the floating bar: what the checked faces become (name; then accept the proposals, ignore, open on one line)
+  const bar = h('div', { class: 'ufbar hidden' });
   const chosen = () => list.filter(f => fui.sel.has(f.id));
   const drawBar = () => {
-    const sel = chosen(), n = sel.length, withS = sel.filter(f => f.sugg).length;
-    bar.classList.toggle('hidden', !n);
+    const sel = chosen(), n = sel.length, ign = !named && fui.show === 'ign';
+    bar.classList.toggle('hidden', !n); document.body.classList.toggle('ufpick', n > 0);
     if (!n) { bar.textContent = ''; return; }
-    for (const el of $$('.ufgact .cnt', host)) { const g = groups.find(x => x.key === el.closest('.ufgact').dataset.key); if (g) { const s = g.faces.filter(f => fui.sel.has(f.id)).length; el.textContent = ` (${s || g.faces.length})`; } }
+    const byN = new Map(); for (const f of sel) if (f.sugg) { if (!byN.has(f.sugg)) byN.set(f.sugg, []); byN.get(f.sugg).push(f); }
+    const withS = [...byN.values()].reduce((a, l) => a + l.length, 0);
     const name = h('input', { type: 'text', list: 'dl-people', placeholder: named ? 'Nouveau nom' : 'Nom', class: 'grow' });
-    const head = h('div', { class: 'row' }, h('b', { class: 'grow' }, `${plural(n, 'visage')} sélectionné${n > 1 ? 's' : ''}`),
-      h('button', { class: 'ghost', onclick: () => { fui.sel.clear(); refreshSel(); } }, 'Tout désélectionner'));
+    const done = (msg) => { fui.sel.clear(); if (msg) toast(msg, 'ok'); renderFaces(); };
     const go = () => {
       const v = name.value.trim(); if (!v) { name.focus(); return; }
-      const nn = named ? renameFaces(sel, v) : nameFaces(sel, v); fui.sel.clear();
-      toast(`${plural(sel.length, 'visage')} ${named ? `renommé${sel.length > 1 ? 's' : ''} ` : ''}« ${v} » sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
+      const nn = named ? renameFaces(sel, v) : nameFaces(sel, v);
+      done(`${plural(n, 'visage')} ${named ? `renommé${n > 1 ? 's' : ''} ` : ''}« ${v} » sur ${plural(nn, 'photo')}.`);
     };
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-    if (named) {
-      bar.replaceChildren(head, h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Renommer')),
-        h('div', { class: 'row wrap' },
-          h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => {
-            const nn = unnameFaces(sel); fui.sel.clear();
-            toast(`Nom retiré de ${plural(sel.length, 'visage')} sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
-          } }, icon('close'), 'Retirer le nom'),
-          h('button', { class: 'ghost', onclick: () => viewFacePhotos(sel) }, icon('eye'), 'Voir les photos')));
-      return;
-    }
+    const btn = (k, ic, label, onclick, o = {}) => h('button', { class: o.cls || 'ghost', 'data-k': k, title: o.title || null, onclick }, icon(ic), h('span', {}, label));
     const accept = () => {
-      const byN = new Map(); for (const f of sel) if (f.sugg) { if (!byN.has(f.sugg)) byN.set(f.sugg, []); byN.get(f.sugg).push(f); }
-      let ph = 0; for (const [nm, fs] of byN) ph += nameFaces(fs, nm);
-      for (const f of sel) if (f.sugg) fui.sel.delete(f.id);
+      let ph = 0; for (const [nm, fs] of byN) { ph += nameFaces(fs, nm); for (const f of fs) fui.sel.delete(f.id); }
       toast(`${plural(withS, 'proposition')} acceptée${withS > 1 ? 's' : ''} sur ${plural(ph, 'photo')}.`, 'ok'); renderFaces();
     };
-    bar.replaceChildren(head,
-      fui.show === 'ign' ? null : h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Nommer')),
-      h('div', { class: 'row wrap' },
-        withS && fui.show !== 'ign' ? h('button', { class: 'ghost', onclick: accept }, icon('check'), `Accepter ${withS > 1 ? 'les propositions' : 'la proposition'} (${withS})`) : null,
-        fui.show === 'ign'
-          ? h('button', { class: 'ghost', onclick: () => { ignoreFaces(sel, false); fui.sel.clear(); renderFaces(); } }, icon('undo'), 'Rétablir')
-          : h('button', { class: 'ghost', onclick: () => { ignoreFaces(sel, true); fui.sel.clear(); renderFaces(); } }, icon('close'), 'Ignorer'),
-        h('button', { class: 'ghost', onclick: () => viewFacePhotos(sel) }, icon('eye'), 'Voir les photos')));
+    bar.replaceChildren(...[
+      ign ? null : h('div', { class: 'row' }, name, h('button', { 'data-k': 'name', onclick: go }, `${named ? 'Renommer' : 'Nommer'} (${n})`)),
+      h('div', { class: 'row acts' }, ...[
+        withS && !ign && !named ? btn('accept', 'check', `Accepter (${withS})`, accept, { cls: 'save', title: [...byN].map(([k, l]) => `${k} (${l.length})`).join(', ') }) : null,
+        named ? btn('unname', 'close', 'Retirer le nom', () => { const nn = unnameFaces(sel); done(`Nom retiré de ${plural(n, 'visage')} sur ${plural(nn, 'photo')}.`); }, { cls: 'ghost danger' })
+          : ign ? btn('restore', 'undo', 'Rétablir', () => { ignoreFaces(sel, false); done(); }) : btn('ignore', 'close', 'Ignorer', () => { ignoreFaces(sel, true); done(); }),
+        btn('open', 'eye', 'Ouvrir', () => viewFacePhotos(sel), { title: 'Voir les photos de ces visages' })].filter(Boolean))].filter(Boolean));
   };
-  // Analysis: photos not analysed yet (automatic analysis: Paramètres)
-  const run = h('div', { class: 'ufrun row wrap hidden' }, h('span', { class: 't small' }));
-  const runBtn = h('button', { class: 'ghost hidden' });
-  run.append(runBtn);
+  // Header button: photos not analysed yet (automatic analysis: Paramètres), or progress and stop
+  const run = h('button', { class: 'ghost hbtn ufrun hidden' }, icon('face'), h('span', { class: 't' }));
   if (!named) facePending().then(todo => {
-    if (!d.isConnected) return;
-    if (faceRun.on) { runBtn.replaceChildren(icon('close'), h('span', {}, 'Arrêter')); runBtn.onclick = () => { faceRun.stop = true; }; runBtn.classList.remove('hidden'); run.classList.remove('hidden'); facesProgress(); return; }
-    if (!todo.length) return;
-    $('.t', run).textContent = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
-    runBtn.replaceChildren(icon('face'), h('span', {}, 'Analyser')); runBtn.classList.remove('hidden'); run.classList.remove('hidden');
-    runBtn.onclick = () => { faceScanRun(todo); renderFaces(); };
+    if (!d.isConnected || (!faceRun.on && !todo.length)) return;
+    run.classList.remove('hidden');
+    if (faceRun.on) { run.firstChild.replaceWith(icon('close')); run.onclick = () => { faceRun.stop = true; }; facesProgress(); return; }
+    $('.t', run).textContent = `Analyser (${todo.length})`; run.title = `${plural(todo.length, 'photo')} pas encore analysée${todo.length > 1 ? 's' : ''}`;
+    run.onclick = () => { faceScanRun(todo); renderFaces(); };
   });
-  // Bar of the filters and grouping (as above the grid)
+  // Bar of the filters (as above the grid); fold button in the header
   const fkeys = groups.length > 1 || !groups[0]?.all ? groups.filter(g => !g.all).map(g => fui.group + '\u0001' + g.key) : [];
   const grouped = fkeys.length > 0, filtered = named ? !!fui.who : fui.show !== 'todo';
   const what = named ? (fui.who || 'Toutes les personnes') : FUI_SHOW[fui.show];
-  const fbar = h('div', { class: 'facetbar' + (grouped || filtered ? '' : ' hidden') }, ...facetBarKids({
-    text: [what, grouped ? `Regroupés par ${(named ? FUI_GROUP_N : FUI_GROUP)[fui.group].toLowerCase()}` : '', plural(list.length, 'visage')].filter(Boolean).join(' · '),
-    onOpen: openFacesFilter, foldAll: grouped ? foldAllBtn(fkeys, fui.folded, () => { facesList.host.scrollTop = 0; renderFaces(); }) : null,
-    onClear: () => { if (named) fui.who = ''; else { fui.show = 'todo'; lsSet(fuiPfx() + 'show', 'todo'); } setPref('group', 'none'); } }));
+  const fbar = h('div', { class: 'facetbar' + (filtered ? '' : ' hidden') }, ...facetBarKids({
+    text: `${what} · ${plural(list.length, 'visage')}`, onOpen: openFacesFilter, onClear: () => named ? setPref('who', '') : setPref('show', 'todo') }));
+  const foldAll = grouped ? foldAllBtn(fkeys, fui.folded, () => { facesList.host.scrollTop = 0; renderFaces(); }) : null;
   // The list, its fast scroll and floating bar
   const host = h('div', { class: 'plist' });
   const fast = fastScrollEl();
   const fb = floatBar({ buttons: [
+    FB.photos('Revenir aux photos', { onclick: showGrid }),
     FB.search('Rechercher par personne, proposition, nom de fichier ou dossier', { onclick: () => { fui.searchOpen = true; updateBar(); $('input', fb).focus(); } }),
     FB.filter(named ? 'Une personne ou toutes' : 'Visages à identifier, avec ou sans proposition, ignorés', { onclick: openFacesFilter }),
     FB.group('Regrouper et trier', { onclick: openFacesGroups }),
-    FB.view('Visages ou photos, grille ou liste, taille', { onclick: openFacesView }),
-    FB.all('Sélectionner tous les visages affichés', { onclick: () => { const all = allFaces.length && allFaces.every(f => fui.sel.has(f.id)); if (all) fui.sel.clear(); else for (const f of allFaces) fui.sel.add(f.id); refreshSel(); } })] });
+    FB.view('À identifier ou identifiées, visages ou photos, grille ou liste, taille', { onclick: openFacesView }),
+    FB.all('Sélectionner tous les visages affichés', { onclick: () => { const all = allFaces.length && allFaces.every(f => fui.sel.has(f.id)); if (all) fui.sel.clear(); else for (const f of allFaces) fui.sel.add(f.id); refreshSel(); } }),
+    FB.settings()] });
   const input = $('input', fb); input.value = fui.q;
-  input.oninput = () => { fui.q = input.value; renderFaces(); };
+  input.oninput = () => { fui.q = input.value; const at = input.selectionStart; renderFaces(); const i2 = $('.fsearch input', facesDlg); i2.focus(); i2.setSelectionRange(at, at); };
   input.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); } };
   const closeSearch = () => { fui.searchOpen = false; if (fui.q) { fui.q = ''; renderFaces(); } else updateBar(); };
   $('.fsearch button', fb).onclick = closeSearch;
@@ -5473,20 +5554,20 @@ function renderFaces() {
     requestAnimationFrame(() => facesList && fsUpdate(facesList, false));
   };
   const sub = named ? (m.all.length ? `${plural(m.all.length, 'visage')} · ${plural(m.people.size, 'personne')}` : 'Aucun visage identifié')
-    : counts.todo ? `${plural(counts.todo, 'visage')} à identifier · ${counts.sugg} avec proposition` : 'Aucun visage à identifier';
-  const modeSeg = segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], fui.mode, (k) => { if (fui.mode !== k) setFacesMode(k); }, { attr: 'mode' });
-  modeSeg.classList.add('ufmode');
-  d.replaceChildren(sheetHead('Personnes', sub), modeSeg, run, fbar,
+    : counts.todo ? `${counts.todo} à identifier · ${counts.sugg} proposé${counts.sugg > 1 ? 's' : ''}` : 'Aucun visage à identifier';
+  const dock = h('div', { class: 'dock' }, bar, fb);
+  d.replaceChildren(facesHead(sub, ...[run, foldAll].filter(Boolean)), fbar,
     h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n }))),
-    h('div', { class: 'ufwrap' }, host, fast, fb), bar,
-    h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, 'Fermer')));
-  const L = facesList = makeList(host, { fast, bar: () => fb, label: (x) => sortIsName(fui.sort) ? (x.it.name || '').charAt(0).toUpperCase() : monthOfKey(x.dk) });
+    h('div', { class: 'ufwrap' }, host, fast, dock));
+  d.classList.remove('typing');
+  fbarRO.disconnect(); fbarRO.observe($('#fbar')); fbarRO.observe(fb);
+  const L = facesList = makeList(host, { fast, bar: () => dock, label: (x) => sortIsName(fui.sort) ? (x.it.name || '').charAt(0).toUpperCase() : sortField(fui.sort) === 'size' ? fmtSize(x.it.size) : monthOfKey(x.dk) });
   setupFastScroll(L);
   listReset(L);
   if (!list.length) host.append(h('div', { class: 'empty' }, icon('face', 'hero'), h('div', { class: 'big' }, fui.q ? 'Aucun visage ne correspond à la recherche.' : named ? 'Aucun visage identifié.' : 'Aucun visage à identifier.')));
   else if (groups.length === 1 && groups[0].all) for (const x of groups[0].items) listCard(L, x, card);
   else listGroups(L, groups, { folded: fui.folded, fkey: (g) => fui.group + '\u0001' + g.key, isSel, card, redraw: renderFaces,
-    selTitle: 'Sélectionner les visages de ce groupe (Ctrl+clic : les ajouter à la sélection)', after: quick,
+    selTitle: 'Sélectionner les visages de ce groupe (Ctrl+clic : les ajouter à la sélection)',
     onSelect: (g, e) => {
       const add = e.ctrlKey || e.metaKey, all = g.faces.every(f => fui.sel.has(f.id));
       if (!add) fui.sel.clear();
@@ -5524,7 +5605,7 @@ function openFacesGroups() {
     const set = (k, v) => { fui[k] = v; lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); draw(); };
     return groupSheetBody({ count: plural(facesModel().list.length, 'visage'),
       groups: Object.entries(all).filter(([k]) => k !== 'none'), group: fui.group === 'none' ? '' : fui.group, onGroup: (k) => set('group', k || 'none'),
-      byName: sortIsName(fui.sort), desc: sortIsDesc(fui.sort), onSort: (n, ds) => set('sort', sortOf(n, ds)),
+      sort: fui.sort, onSort: (v) => set('sort', v),
       gsort: fuiGsortOn() ? { value: fui.gsort, options: Object.entries(FUI_GSORT), onPick: (k) => set('gsort', k) } : null,
       close: () => d.close() });
   });
@@ -5553,6 +5634,7 @@ function openFaceViewer(mode, key) {
   fui.v = { mode, key, pos: 0, face: null, it: null };
   if (!faceViewDlg) {
     const d = faceViewDlg = openSheet({ cls: 'wide faceview', id: 'faceviewdlg', onClose: () => { if (faceViewDlg === d) faceViewDlg = null; dropViewerBig(); fui.v = null; } });
+    typingMode(d, '.ufact input');
     d.addEventListener('keydown', (e) => {
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepFaceViewer(e.key === 'ArrowLeft' ? -1 : 1); }
@@ -5560,6 +5642,39 @@ function openFaceViewer(mode, key) {
     d.showModal();
   }
   renderFaceViewer(facesModel());
+}
+// Zoom of a picture in its frame: z = { k (1 = whole, up to 8), x, y (offset, in frames) }; inner moves in wrap.
+// Returns set(k, x, y). A drag or a pinch never counts as a tap on what is under it.
+function zoomPic(wrap, inner, z) {
+  const set = (k, x, y) => {
+    z.k = Math.min(8, Math.max(1, k)); z.x = Math.min(0, Math.max(1 - z.k, x)); z.y = Math.min(0, Math.max(1 - z.k, y));
+    inner.style.transform = z.k > 1 ? `translate(${z.x * 100}%, ${z.y * 100}%) scale(${z.k})` : '';
+    inner.style.setProperty('--z', z.k); wrap.classList.toggle('zoomed', z.k > 1);
+  };
+  const at = (e) => { const b = wrap.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
+  const around = (k, [cx, cy]) => { k = Math.min(8, Math.max(1, k)); set(k, cx - (cx - z.x) * k / z.k, cy - (cy - z.y) * k / z.k); };
+  const pts = new Map(); let moved = false;
+  wrap.addEventListener('wheel', (e) => { e.preventDefault(); around(z.k * Math.exp(-e.deltaY / 400), at(e)); }, { passive: false });
+  wrap.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) around(z.k > 1 ? 1 : 3, at(e)); });
+  wrap.addEventListener('pointerdown', (e) => { if (!pts.size) moved = false; pts.set(e.pointerId, at(e)); });
+  wrap.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const q = at(e);
+    if (pts.size === 1) {
+      if (z.k === 1 || (!moved && Math.hypot((q[0] - p[0]) * wrap.clientWidth, (q[1] - p[1]) * wrap.clientHeight) < 6)) return;
+      set(z.k, z.x + q[0] - p[0], z.y + q[1] - p[1]);
+    } else {
+      const r = [...pts].find(([id]) => id !== e.pointerId)[1], len = (a) => Math.hypot((a[0] - r[0]) * wrap.clientWidth, (a[1] - r[1]) * wrap.clientHeight);
+      around(z.k * len(q) / Math.max(1, len(p)), [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2]);
+      set(z.k, z.x + (q[0] - p[0]) / 2, z.y + (q[1] - p[1]) / 2);
+    }
+    if (!moved) { moved = true; for (const id of pts.keys()) try { wrap.setPointerCapture(id); } catch { /* gone */ } }
+    pts.set(e.pointerId, q);
+  });
+  for (const t of ['pointerup', 'pointercancel']) wrap.addEventListener(t, (e) => pts.delete(e.pointerId));
+  wrap.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  set(z.k, z.x, z.y);
+  return set;
 }
 function dropViewerBig() {
   const it = fui.v && fui.v.it;
@@ -5590,17 +5705,27 @@ function renderFaceViewer(m) {
   const people = peopleOf(it);
   // The photo with its faces: named ones (solid), the ones to identify (dashed), the current one
   const img = h('img', { src: it.bigSrc || it.thumbUrl || curF.thumb, alt: '' });
-  const wrap = h('div', { class: 'ufpic' }, img);
+  const wrap = h('div', { class: 'ufpic' });
   // The frame has exactly the picture's proportions (the face boxes are placed in % of it)
   const fit = (W, H) => {
     if (!W || !H) return;
-    const [mw, mh] = v.mode === 'face' ? [420, 34] : [960, 52];
+    const [mw, mh] = v.mode === 'face' ? [560, 42] : [960, 52];
     wrap.style.aspectRatio = `${W} / ${H}`; wrap.style.width = `min(100%, ${mw}px, ${(mh * W / H).toFixed(2)}vh)`;
   };
   { const mw = it.meta && it.meta.width, mh = it.meta && it.meta.height; if (mw && mh) (o >= 5 ? fit(mh, mw) : fit(mw, mh)); }
   // Same frames as on the photos (.faces .face): named, to identify (.unnamed), current (.sel)
-  const layer = h('div', { class: 'faces' }, faceBoxBtn());
-  wrap.append(layer);
+  const layer = h('div', { class: 'faces' });
+  // The photo zooms (pinch, wheel, double tap, button) and is dragged; kept while the same face is shown
+  if (!v.z || v.z.id !== curF.id) v.z = { id: curF.id, k: 1, x: 0, y: 0 };
+  const zq = mapRect(storedToDisp, o, curF.rect), zin = h('div', { class: 'zin' }, img, layer);
+  const zbtn = h('button', { class: 'fbtoggle zbtn', title: 'Zoomer sur le visage / voir toute la photo', onclick: (e) => { e.stopPropagation(); zoomFace(); } }, icon('search'));
+  wrap.append(zin, zbtn, faceBoxBtn());
+  const zoom1 = zoomPic(wrap, zin, v.z);
+  const zoomFace = () => {
+    if (v.z.k > 1) { zoom1(1, 0, 0); return; }
+    const k = Math.min(8, Math.max(1.6, 0.45 / Math.max(zq.w, zq.h)));
+    zoom1(k, 0.5 - (zq.x + zq.w / 2) * k, 0.5 - (zq.y + zq.h / 2) * k);
+  };
   const FCLS = { named: 'face', todo: 'face unnamed', cur: 'face sel' };
   const box = (r, cls, label, onclick) => {
     const q = mapRect(storedToDisp, o, r);
@@ -5622,7 +5747,7 @@ function renderFaceViewer(m) {
     for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), pickFace(f));
   }
   // Face mode: the face zoomed (drawn from the large picture once it is loaded)
-  const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom' }, m.named ? h('img', { src: faceCrops.get(cropKey(it, curF.rect)) || '', alt: '' }) : h('img', { src: curF.thumb, alt: '' })) : null;
+  const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom', title: 'Zoomer sur le visage dans la photo', onclick: () => zoomFace() }, m.named ? h('img', { src: faceCrops.get(cropKey(it, curF.rect)) || '', alt: '' }) : h('img', { src: curF.thumb, alt: '' })) : null;
   const drawZoom = () => {
     if (!zoom || !img.naturalWidth || fui.v !== v || v.face !== curF.id) return;
     const q = mapRect(storedToDisp, o, curF.rect), W = img.naturalWidth, H = img.naturalHeight;
@@ -5653,6 +5778,7 @@ function renderFaceViewer(m) {
     renderFaces();
   };
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(name.value); } });
+  d.classList.remove('typing');
   const total = seq.length;
   const nav = h('div', { class: 'ufnav' },
     h('button', { class: 'ghost', onclick: closeFaceViewer }, icon('close'), h('span', {}, 'Fermer')),
@@ -5666,7 +5792,7 @@ function renderFaceViewer(m) {
     warn,
     h('div', { class: 'row wrap' },
       h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => { unnameFaces([curF]); toast(`Nom « ${curF.name} » retiré · ${it.name}`, 'ok'); renderFaces(); } }, icon('close'), 'Retirer le nom'),
-      h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir la photo'))) : null;
+      h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir'))) : null;
   d.replaceChildren(
     h('datalist', { id: 'dl-ufview' }, knownPeople().map(n => h('option', { value: n }))),
     nav,
@@ -5685,7 +5811,7 @@ function renderFaceViewer(m) {
       h('div', { class: 'row wrap' },
         ign ? h('button', { class: 'ghost', onclick: () => { ignoreFaces([curF], false); renderFaces(); } }, icon('undo'), 'Rétablir')
           : h('button', { class: 'ghost', onclick: () => { ignoreFaces([curF], true); renderFaces(); } }, icon('close'), 'Ignorer'),
-        h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir la photo'))));
+        h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir'))));
   showWarn();
   if (!isMobile() && !ign) setTimeout(() => { if (name.isConnected) { name.focus(); if (m.named) name.select(); } }, 0);
 }
@@ -5846,6 +5972,7 @@ function exportCsv() {
     ['Pays', it => placeOf(it, 'country')], ['Code pays', it => placeOf(it, 'countryCode')], ['Appareil', it => camOf(it)],
     ['Largeur', it => (it.meta && it.meta.width) || ''], ['Hauteur', it => (it.meta && it.meta.height) || ''],
     ['Durée (s)', it => (it.meta && it.meta.duration) ? Math.round(it.meta.duration) : ''], ['Photo animée', it => it.meta && it.meta.motion ? 'oui' : ''],
+    ['Type', it => typeOf(it)], ['Taille (octets)', it => it.size || ''],
     ['Non enregistré', it => isDirty(it) ? 'oui' : '']];
   const cell = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = [cols.map(c => c[0]).join(';'), ...items.map(it => cols.map(c => cell(it.meta ? c[1](it) : (c[0] === 'Fichier' || c[0] === 'Dossier' ? c[1](it) : ''))).join(';'))];
@@ -5939,7 +6066,7 @@ function renderRaw() {
   const list = rawList(), idx = list.indexOf(it);
   d.textContent = '';
   d.append(h('div', { class: 'rawhead' },
-    h('div', { class: 'sheethead grow' }, 'Métadonnées brutes', h('small', { class: 'rawname' }, it ? it.name : '')),
+    h('div', { class: 'sheethead grow' }, 'Détail', h('small', { class: 'rawname' }, it ? it.name : '')),
     h('button', { class: 'more', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => rawStep(-1) }, '‹'),
     h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => rawStep(1) }, '›'),
     h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))));
@@ -6043,6 +6170,7 @@ function simpleRows(it) {
     ['Fuseau horaire', offMin != null ? fmtOff(offMin) : (off || ''), pend('offset')],
     ['Appareil', camOf(it)],
     ['Type', type, pend('motion')],
+    ['Taille', [fmtSize(it.size), it.meta && it.meta.width ? `${it.meta.width} × ${it.meta.height}` : ''].filter(Boolean).join(' · ')],
     ['Note', r ? '★'.repeat(r) + '☆'.repeat(5 - r) : '', pend('rating')],
     ['Titre', cur(it, 'title') || '', pend('title')],
     ['Légende', cur(it, 'desc') || '', pend('desc')],
@@ -6057,7 +6185,7 @@ function simpleRows(it) {
     ['Position GPS', g ? `${g.lat}, ${g.lon}${g.alt != null ? ` · ${g.alt} m` : ''}` : '', pend('gps')],
   ];
 }
-const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Appareil', 'Type', 'Note', 'Titre', 'Légende',
+const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Appareil', 'Type', 'Taille', 'Note', 'Titre', 'Légende',
   'Auteur', 'Copyright', 'Mots-clés', 'Personnes', 'Lieu', 'Ville', 'Région', 'Pays', 'Position GPS'];
 // Simple-view row -> panel section that edits it (rows without one are not editable).
 const SIMPLE_EDIT = { 'Fichier': 'Renommer', 'Date et heure': 'Date et heure de prise de vue', 'Fuseau horaire': 'Fuseau horaire',
@@ -6079,8 +6207,8 @@ function renderSimple() {
   const text = rows.map(([k, v]) => `${k} : ${Array.isArray(v) ? v.join(' ; ') : v}`).join('\n');
   d.replaceChildren(
     h('div', { class: 'rawhead' },
-      h('div', { class: 'sheethead grow' }, 'Vue simple', h('small', { class: 'rawname' }, idx >= 0 ? `${idx + 1} / ${list.length}` : '')),
-      h('button', { class: 'more', title: 'Copier', onclick: () => copyText(text, 'Texte') }, icon('copy')),
+      h('div', { class: 'sheethead grow' }, 'Simple', h('small', { class: 'rawname' }, idx >= 0 ? `${idx + 1} / ${list.length}` : '')),
+      h('button', { class: 'more', title: 'Copier toutes les données (à coller sur d\'autres photos)', onclick: () => { copyMeta(it); if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {}); } }, icon('copy')),
       h('button', { class: 'more', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => simpleStep(-1) }, '‹'),
       h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => simpleStep(1) }, '›'),
       h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))),
@@ -6130,7 +6258,7 @@ let lastTags = []; // keywords added last, for R
 const SHORTCUTS = [
   ['1 … 5', 'Note de 1 à 5 étoiles sur la sélection'], ['0', 'Retirer la note'],
   ['← →', 'Photo précédente / suivante (vignettes et grande photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
-  ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Métadonnées brutes de la photo (EXIF, IPTC, XMP…)'], ['V', 'Vue simple : toutes les données modifiables de la photo'],
+  ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Détail de la photo (EXIF, IPTC, XMP…)'], ['V', 'Simple : toutes les données modifiables de la photo'],
   ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
   ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['?', 'Cette liste']];
 function openShortcuts() {
@@ -6209,7 +6337,7 @@ function phoneProps(r) {
   if (meta.video && !meta.duration && dur) meta.duration = dur / 1000;
   const relp = String(rel || '').replace(/\/$/, '');
   const ms = mtime * 1000;
-  return { mid, name, origName: name, ext: extOf(name).toLowerCase(), rel: relp, dirKey: relp || '.', file: null,
+  return { mid, name, origName: name, size: size || 0, ext: extOf(name).toLowerCase(), rel: relp, dirKey: relp || '.', file: null,
     fileDate: localDt(taken || ms), fileHandle: window.PhotosMetaApk.mediaHandle({ uri, name, mime, mtime: ms, size }),
     dirHandle: null, src: { media: uri, name }, meta, thumbUrl: `/fs/thumb?u=${encodeURIComponent(uri)}&v=${mtime}`, thumbState: 2 };
 }
@@ -6245,10 +6373,9 @@ async function phoneOpen(view) {
     if (lsGet('pm.group', null) == null) { facet.group = 'month'; lsSet('pm.group', 'month'); }
   }
   if (view) phoneSetView(view);
-  renderPhonebar(); renderGrid(); renderPanel(); updateSaveButton();
+  renderGrid(); renderPanel(); updateSaveButton();
   setStatus('Lecture de l\'index…');
   phone.status = await idx('idxStatus').catch(() => null);
-  renderPhonebar();
   await phonePull();
   setStatus(phoneCount());
   if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
@@ -6262,9 +6389,9 @@ function phoneGo(change) {
   lsSet('pm.phone.view', phone.view); lsSet('pm.phone.album', JSON.stringify(phone.album)); lsSet('pm.phone.path', phone.path);
   state.selected.clear();
   const grid = $('#grid');
-  renderPhonebar(); renderGrid(); grid.scrollTop = 0; renderPanel();
+  renderGrid(); grid.scrollTop = 0; renderPanel();
 }
-const phoneCount = () => countText() + (phone.status && phone.status.running ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
+const phoneCount = () => countText() + (!phone.status ? '' : !phone.status.perm ? ' · accès refusé' : phone.status.running ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
 
 // Rows changed since phone.seq (all of them the first time), by pages.
 async function phonePull() {
@@ -6306,7 +6433,6 @@ function onIndexEvent(m) {
   const perm = phone.status && phone.status.perm;
   phone.status = { ...(phone.status || {}), ...m };
   if (!state.phone) return;
-  renderPhonebar();
   if ('perm' in m && m.perm !== perm) renderGrid();
   if (!m.running || Date.now() - phone.lastPull > 5000) phonePull();
   else setStatus(phoneCount());
@@ -6314,7 +6440,7 @@ function onIndexEvent(m) {
 
 // The photos of the current view (before search, filters and sorting).
 function phoneScope() {
-  const sub = $('#opt-recursive').checked;
+  const sub = state.recursive;
   const inDir = (rel, d) => d === '' ? (sub || rel === '') : (rel === d || (sub && rel.startsWith(d + '/')));
   switch (phone.view) {
     case 'albums': return phone.album == null ? [] : state.items.filter(it => inDir(it.rel, phone.album));
@@ -6325,20 +6451,6 @@ function phoneScope() {
     }
     default: return state.items;
   }
-}
-
-// Bar above the photos: Galerie / Albums / Dossiers, state of the index, settings.
-function renderPhonebar() {
-  const bar = $('#phonebar'); if (!bar) return;
-  bar.classList.toggle('hidden', !apkIndex());
-  if (!apkIndex()) return;
-  const cur = state.phone ? (phone.view === 'checked' ? 'folders' : phone.view) : '';
-  const st = phone.status;
-  const info = !st ? '' : !st.perm ? 'Accès aux photos refusé' : st.running ? `Lecture ${st.done} / ${st.total}` : '';
-  bar.replaceChildren(...[
-    segBtns(Object.entries(PHONE_VIEWS), cur, (k) => { if (!state.phone) phoneOpen(k); else phoneGo({ view: k, album: null }); }),
-    info ? h('span', { class: 'pstat' + (st.running ? ' busy' : '') }, info) : null,
-    h('button', { class: 'icon', title: 'Index du téléphone', onclick: openPhoneSettings }, icon('more'))].filter(Boolean));
 }
 
 // Top of the grid in phone mode: title of an album or of checked folders, folder path and sub-folders,
@@ -6469,32 +6581,30 @@ async function setExcluded(rel, on) {
   phonePull();
 }
 
-// Settings of the index: state, nightly update, excluded folders, read everything again.
-async function openPhoneSettings() {
-  const d = openSheet({ id: 'phonedlg' });
-  const draw = async () => {
-    const st = phone.status = await idx('idxStatus').catch(() => phone.status) || {};
-    await refreshFolders(true);
-    const when = st.last ? new Date(st.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
-    d.replaceChildren(sheetHead('Index du téléphone', st.running ? `Lecture ${st.done} / ${st.total}` : `${plural(st.count || 0, 'fichier')} · ${when}`),
-      h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Mise à jour la nuit', h('small', {}, 'téléphone en charge')),
-        h('input', { type: 'checkbox', checked: !!st.bg, onchange: (e) => idx('idxBackground', { on: e.target.checked }).catch(err => toast(err.message, 'error')) }))),
-      h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Analyse des visages la nuit',
-        h('small', {}, st.facesAt ? `${plural(st.facesN || 0, 'photo')} analysée${st.facesN > 1 ? 's' : ''} · ${new Date(st.facesAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : 'avec la mise à jour')),
-        h('input', { type: 'checkbox', checked: faceAutoOn() || null, onchange: (e) => lsSet('pm.faceAuto', e.target.checked ? '1' : '0') }))),
-      h('div', { class: 'sheetsec' }, h('div', { class: 'flabel' }, 'Dossiers exclus'),
-        phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
-          h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure'))))
-          : h('div', { class: 'note' }, 'Aucun')),
-      h('div', { class: 'sheetacts' },
-        h('button', { class: 'sheetbtn', onclick: () => { d.close(); openUnknownFaces(); } }, icon('face'), 'Visages à identifier'),
-        h('button', { class: 'sheetbtn', onclick: () => { idx('idxSync').catch(() => {}); d.close(); } }, icon('sync'), 'Mettre à jour'),
-        h('button', { class: 'sheetbtn', onclick: () => {
+// Paramètres ▸ Téléphone: state of the index, nightly update and face analysis, excluded folders, read again.
+async function drawPhoneSettings() {
+  const box = $('#phone-set'); box.classList.toggle('hidden', !apkIndex()); $('#row-faceauto').classList.toggle('hidden', apkIndex());
+  if (!apkIndex()) return;
+  const draw = () => {
+    const st = phone.status || {}, close = () => $('#moredlg').close(), dt = (t) => new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+    const sw = (label, note, on, onchange) => h('label', { class: 'switch' }, h('span', { class: 't' }, label, h('small', {}, note)), h('input', { type: 'checkbox', checked: on || null, onchange }));
+    box.replaceChildren(h('div', { class: 'flabel' }, 'Téléphone'),
+      h('div', { class: 'small muted' }, st.running ? `Lecture ${st.done} / ${st.total}` : `${plural(st.count || 0, 'fichier')} · ${st.last ? dt(st.last) : '—'}`),
+      sw('Mise à jour la nuit', 'téléphone en charge', !!st.bg, (e) => idx('idxBackground', { on: e.target.checked }).catch(err => toast(err.message, 'error'))),
+      sw('Analyse des visages la nuit', st.facesAt ? `${plural(st.facesN || 0, 'photo')} analysée${st.facesN > 1 ? 's' : ''} · ${dt(st.facesAt)}` : 'avec la mise à jour', faceAutoOn(),
+        (e) => lsSet('pm.faceAuto', e.target.checked ? '1' : '0')),
+      h('div', { class: 'fsub' }, 'Dossiers exclus'),
+      phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
+        h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure')))) : h('div', { class: 'small' }, 'Aucun'),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'ghost', onclick: () => { idx('idxSync').catch(() => {}); close(); } }, icon('sync'), 'Mettre à jour'),
+        h('button', { class: 'ghost', onclick: () => {
           if (!confirm('Relire toutes les photos du téléphone ?')) return;
-          idx('idxReset').catch(e => toast(e.message, 'error')); d.close(); } }, icon('undo'), 'Tout relire')),
-      h('button', { class: 'sheetbtn cancel', onclick: () => d.close() }, 'Fermer'));
+          idx('idxReset').catch(e => toast(e.message, 'error')); close(); } }, icon('undo'), 'Tout relire')));
   };
-  d.showModal();
+  draw();
+  phone.status = await idx('idxStatus').catch(() => phone.status) || phone.status;
+  await refreshFolders(true);
   draw();
 }
 
@@ -6556,31 +6666,26 @@ function phoneBack() {
 // ---------------------------------------------------------------------------
 function boot() {
   const fast = fastScrollEl(); fast.id = 'fastscroll';
-  $('#mapview').after(fast, floatBar({ id: 'fbar', cls: 'hidden', scopes: true, ids: { scopes: 'fscopes', search: 'fsearch', input: 'filter', close: 'btn-search-close' },
-    buttons: [FB.search('Rechercher par nom, titre, auteur, mot-clé ou lieu', { id: 'btn-search' }),
+  $('#mapview').after(fast, floatBar({ id: 'fbar', cls: 'bare', scopes: true, ids: { scopes: 'fscopes', search: 'fsearch', input: 'filter', close: 'btn-search-close' },
+    buttons: [FB.photos('Revenir aux photos, ou en haut de la liste', { id: 'tab-photos', onclick: showGrid }),
+      FB.search('Rechercher par nom, titre, auteur, mot-clé ou lieu', { id: 'btn-search' }),
       FB.filter('Filtrer les photos (règles, valeurs manquantes, note, période, lieu…)', { id: 'btn-filter' }),
       FB.group('Regrouper et trier les photos', { id: 'btn-group' }),
-      FB.view('Affichage : grille ou liste, taille des vignettes', { id: 'btn-view' }),
-      { id: 'btn-map', k: 'map', icon: 'map', lg: 'Carte', title: 'Carte des photos du dossier (M)' },
-      FB.all('Sélectionner toutes les photos affichées (Ctrl+A)', { id: 'btn-all' })] }));
+      FB.view('Galerie, carte ou personnes ; grille ou liste ; taille', { id: 'btn-view' }),
+      FB.all('Sélectionner toutes les photos affichées (Ctrl+A)', { id: 'btn-all' }), FB.settings({ id: 'btn-more' })] }));
+  fbarRO.observe($('#fbar'));
   gridList = makeList($('#grid'), { fast: $('#fastscroll'), bar: () => $('#fbar'), label: fsLabel, on: () => state.view === 'grid' });
   fillIcons(); applyTheme(); applyThumbs(); applyFaceBoxes();
   searchIn = new Set(lsJson('pm.searchIn', []).filter(k => SEARCH_IN[k]));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   $('#btn-open').onclick = openFolder;
-  $('#btn-open-top').onclick = openFolder;
   const more = $('#moredlg');
-  $('#btn-more').onclick = () => {
-    $('#opt-faceauto').checked = faceAutoOn();
-    $('#faceauto-note').textContent = state.phone || apkIndex() ? 'la nuit, avec la mise à jour de l\'index' : 'des nouvelles photos d\'un dossier ouvert';
-    more.showModal();
-  };
   $('#opt-faceauto').onchange = (e) => { lsSet('pm.faceAuto', e.target.checked ? '1' : '0'); if (e.target.checked) faceAutoSoon(); };
   more.addEventListener('click', (e) => {
     if (e.target === more) return more.close();
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
-      ({ csv: exportCsv, keys: openShortcuts,
+      ({ lib: () => openLibrary(), csv: exportCsv, keys: openShortcuts,
         'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
@@ -6590,8 +6695,6 @@ function boot() {
   $('#btn-revert').onclick = revertAll;
   $('#btn-pending').onclick = openPending;
   $('#btn-all').onclick = toggleSelectAll;
-  $('#btn-people').onclick = () => openPeople();
-  $('#btn-map').onclick = () => { closeLibrary(); setView(state.view === 'map' ? 'grid' : 'map'); };
   $('#btn-view').onclick = openViewSheet;
   setupFastScroll(gridList); setupToTop();
   // Search fields: the keyboard's Search / Enter key closes the keyboard on a touch screen
@@ -6599,15 +6702,7 @@ function boot() {
     const t = e.target;
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
-  $('#tab-photos').onclick = () => { closeLibrary(); setMobileTab(false); };
-  $('#tab-edit').onclick = () => { closeLibrary(); setMobileTab(true); };
-  // Any other button of the bottom bar (except Save / Undo) leaves the library.
-  $('#mtabs').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (b && b.id !== 'btn-lib' && b.id !== 'btn-more' && !b.closest('#savegroup')) closeLibrary();
-  }, true);
-  // Real height of the bottom bar (safe area included), used to place the library above it.
-  new ResizeObserver(() => document.documentElement.style.setProperty('--bar-real', $('#mtabs').getBoundingClientRect().height + 'px')).observe($('#mtabs'));
+  $('#tab-edit').onclick = () => setMobileTab(!document.body.classList.contains('m-edit'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
   mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
@@ -6617,13 +6712,12 @@ function boot() {
   $('#btn-search-close').onclick = () => setSearchOpen(false);
   $('#btn-filter').onclick = openFilters;
   $('#btn-group').onclick = openGroups;
-  $('#opt-recursive').checked = lsGet('pm.recursive', '0') === '1';
-  $('#opt-recursive').onchange = onRecursiveChange;
+  state.recursive = lsGet('pm.recursive', '0') === '1';
   facet.group = GROUPS[lsGet('pm.group', '')] ? lsGet('pm.group', '') : '';
   try { const r = JSON.parse(lsGet('pm.groupTags', '[]')); facet.tagRoots = Array.isArray(r) ? r.filter(x => typeof x === 'string' && x) : []; } catch { facet.tagRoots = []; }
   document.addEventListener('keydown', (e) => {
-    if (document.querySelector('dialog[open]')) { // dialogs (library, sheets) handle their own keys
-      if (e.key === 'Escape' && libDialog && libDialog.open && !document.querySelector('dialog.sheet[open]')) { e.preventDefault(); closeLibrary(); }
+    if (document.querySelector('dialog[open]')) { // sheets handle their own keys; library and Personnes are not modal
+      if (e.key === 'Escape' && !document.querySelector('dialog:modal')) { e.preventDefault(); if (libDialog && libDialog.open) closeLibrary(); else if (facesDlg) facesDlg.close(); }
       return;
     }
     const tag = (e.target.tagName || '').toLowerCase();
@@ -6646,7 +6740,6 @@ function boot() {
     $('#compat').classList.remove('hidden');
   }
   setupInstall();
-  $('#btn-lib').onclick = () => { if (libDialog && libDialog.open) closeLibrary(); else openLibrary(); };
   lib(); setupSync();
   if (NIGHT) { nightRun(); return; }
   renderGrid(); renderPanel(); updateSaveButton();
@@ -6658,10 +6751,16 @@ function boot() {
   const apk = window.PhotosMetaApk;
   if (apk && apk.ready) {
     apk.onIndex = onIndexEvent;
-    apk.ready.then(() => { renderPhonebar(); if (apkIndex() && !state.items.length && !state.shared) phoneOpen(); });
+    apk.ready.then(() => { if (apkIndex() && !state.items.length && !state.shared) phoneOpen(); });
   }
   // Start the engines early so the first folder opens faster.
   setTimeout(() => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error')), 300);
+}
+
+function openSettings() {
+  $('#opt-faceauto').checked = faceAutoOn();
+  drawPhoneSettings();
+  $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
 }
 
 // Night (Android app, IndexWorker after the index update): the page is loaded off screen with ?nuit=1&fin=<ms>; it
@@ -6800,7 +6899,7 @@ function syncPending() { return !!syncUrl() && sync.rev !== libRev; }
 function updateSyncBadge() {
   const b = $('#btn-lib'); if (!b) return;
   const st = !syncUrl() ? '' : sync.busy ? 'busy' : sync.error ? 'err' : syncPending() ? 'busy' : 'ok';
-  b.dataset.sync = st;
+  b.dataset.sync = st; $('#btn-more').dataset.sync = st === 'err' ? st : '';
   b.title = !syncUrl() ? 'Mots-clés, personnes, auteurs, modèles de renommage et de lieux (sauvegarde en ligne non configurée)'
     : sync.error ? 'Sauvegarde en ligne : ' + sync.error
     : sync.at ? 'Sauvegarde en ligne : à jour (' + new Date(sync.at).toLocaleString('fr-FR') + ')' : 'Sauvegarde en ligne configurée';
@@ -6839,7 +6938,7 @@ const LIB_SECTIONS = [
 ];
 function openLibrary(tab) {
   if (!libDialog) {
-    // Not modal: the bottom bar stays visible and usable below it (a scrim covers the rest on a computer).
+    // Not modal: « Enregistrer » stays usable over it (a scrim covers the rest on a computer).
     libDialog = h('dialog', { id: 'libdlg' });
     libDialog.addEventListener('close', () => { libUi.edit = null; $('#libscrim')?.remove(); updateTabs(); if (state.selected.size) renderPanel(); });
     document.body.append(libDialog);
@@ -7233,7 +7332,7 @@ function libTags(body) {
     libAddRow('Nouveau mot-clé', (v) => { const t = cleanPath(v); addKnownTag(t); const p = t.split('/'); for (let i = 1; i < p.length; i++) libUi.open.add(p.slice(0, i).join('/')); }),
     seg,
     h('div', { class: 'row find' }, h('label', { class: 'searchbox' }, icon('search'), search),
-      ...treeFoldBtns(() => { allNodes.forEach(p => libUi.open.add(p)); renderLibrary(); }, () => { libUi.open.clear(); renderLibrary(); }),
+      treeFoldBtn(() => treeBranches(root), libUi.open, renderLibrary),
       source.length && !libUi.pick ? h('button', { class: 'ghost', title: 'Sélectionner plusieurs mots-clés', onclick: () => startPick() }, icon('selectall'), 'Sélectionner') : null),
     tree, source.length ? rootZone : null, libUi.pick ? pickBar() : null,
     h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
@@ -7466,4 +7565,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

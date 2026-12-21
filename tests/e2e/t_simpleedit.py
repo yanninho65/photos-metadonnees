@@ -74,7 +74,7 @@ async def main():
         await pg.click('#btn-more'); await pg.click('#moredlg [data-act="order-simple"]')
         await pg.wait_for_selector('#orderdlg[open]')
         row = '#orderdlg .orderrow[data-t="Mots-clés"]'
-        for _ in range(11): await pg.click(f'{row} button[data-k="up"]')
+        for _ in range(12): await pg.click(f'{row} button[data-k="up"]')
         assert await pg.locator('#orderdlg .orderrow').first.get_attribute('data-t') == 'Mots-clés'
         await pg.click('#orderdlg button.cancel')
         await pg.evaluate("__photoMeta.openSimple()")
