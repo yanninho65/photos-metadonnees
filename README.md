@@ -77,9 +77,20 @@ Yann's standing wishes:
   until **Appliquer**, create from search).
 - **Location**: map, paste coords, online address search (Nominatim → Photon) + offline cities, reverse geocoding,
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
-- **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Visages inconnus**
-  (group unnamed faces by likeness, name a group), **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
+- **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
   selection too; for regions written for another orientation). Unnamed regions are not written.
+- **Visages à identifier** (`openUnknownFaces()`, `#facesdlg`; from Personnes, ⋮ menu, phone ⋮ sheet): unnamed faces
+  found by the analysis. Views Visages (tiles; round `.ck` = selection) / Photos (`.uphoto`); Afficher (à identifier,
+  avec/sans proposition, ignorés), Regrouper (ressemblance, proposition, dossier, jour, mois, aucun), Trier (récentes,
+  anciennes, nom); prefs `pm.uf.show/group/sort/by`. Group header: select all, « ✓ X » names the group. Bar: Nommer,
+  accept proposals, Ignorer/Rétablir, Voir les photos. Viewer (`fui.v`, tile tap): face zoom + photo with boxes
+  (named / to do / current), ‹ › and arrow keys, « C'est X », name, people already on the photo + duplicate warning
+  (confirm); after naming, the next one. Escape / Back key → list.
+- **Face analysis** (`faceScanRun()`, one photo at a time; `withFaceApi()` users wait only for the photo in progress):
+  results per photo in IndexedDB `photos-meta-faces` (`st` base → stamp `size:mtime`, `scan` base → faces with 80 px
+  thumb); base = `m:<mid>` (phone) or `cacheKeyOf()`; `'*'` = saved here (`faceKeepScans()` in `saveAll`), next stamp
+  taken. Auto (`pm.faceAuto`, default on, off under webdriver): computer `faceAutoSoon()` after `readAllMeta`; phone at
+  night (`nightRun()`, see Android). Ignored faces: library `nofaces`, key `name#x,y` (match ±0.02).
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, arrows, swipe), folder map (M or Carte; select zone, place photos by drag), raw
@@ -90,7 +101,8 @@ Yann's standing wishes:
   line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, installable PWA,
   share target.
 - **Library** (bottom bar): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos),
-  faces, authors, rename/place templates, filters, saved keyword changes; online backup to a Google Sheet.
+  faces, authors, rename/place templates, filters, saved keyword changes, ignored faces; online backup to a Google Sheet
+  (`sync.old` = labels of collections the deployed script lacks → « Copier le script » notice).
 
 ## Metadata written
 
@@ -170,7 +182,8 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Speed | `dataVer`, `touch(it)`, `viewMemos`, `searchFolded()` (`it.sf`), `groupKeysOf()` (`it.gk`), `monthLabel()`, `facetStale()` (`staleMemo`, `facet.sigMemo/sigV`), `panelStale`/`panelHidden()`, `peopleRootV` | see Data model |
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
-| Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()`, `findFaces()`, `detectFacesFor()`, `learnFromFolder()`, `scanFacesFor()`, `unknownFaceGroups()`, `nameFaceGroup()`, `openUnknownFaces()` | no faces on videos |
+| Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; `NIGHT` (`?nuit=1`) forces the CPU backend |
+| Faces to identify | `faceTx()`, `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `fui`, `facesModel()`, `faceGroupsOf()`, `renderFaces()`, `openFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer()` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `askSaveTagRule()`, `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
 | Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
@@ -181,7 +194,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Shared | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf` (retries stale `getFile`, ≤ 200 MB in memory), `ensureDest`, `chooseDest`, `saveShared`, `inPlaceOf`, `saveInPlace` | dest folder in IndexedDB `photos-meta/kv/dest` |
 | Save | `saveAll()`, `saveShared()`, `endSave()`, `clearEdits()` | backup → write → rename → re-read; phone mode: `hydrate()` first, saved via `saveShared`/`saveInPlace` (no `it.file` kept), then `phoneAfterSave()` |
 | Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `renderPhonebar()`, `phoneGridTop()`, `albumTiles()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `openPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
-| Boot | `boot()`, `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
+| Boot | `boot()` (`NIGHT` → `nightRun()` only), `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
 
 ## Data model
 
@@ -197,7 +210,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
   edit view opens. Mixed values: `common()` → "valeurs différentes", written only if typed.
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
 - Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.`; library `pm.lib`; backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
-- Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
+- Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
 - Backup: page POSTs `{ key, action: 'sync', lib }` as `text/plain`; script merges under lock, JSON in 40,000-char cells of hidden "Données" sheet.
 - ExifTool JSON groups: `IFD0:…`, `ExifIFD:…` on read; `EXIF:…` is enough on write.
 
@@ -213,6 +226,10 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 
 ## Android app
 
+- `MediaFiles.kt`: `/fs/read`, `/fs/thumb` (`intercept()`), `entry()`, `openOriginal()`, `hasOriginal()`; used by both WebViews.
+- `NightFaces.kt`: `IndexWorker` after `sync()` (≤ 9 min in all, app not on screen: `MainActivity.visible`) loads
+  `index.html?nuit=1&fin=<ms>` in an off-screen WebView with ops `hello`, `shared`, `idx*` and `night` (`{n, why}` →
+  `PhotoIndex.noteFaces()`, status `facesAt`/`facesN` shown in the phone ⋮ sheet).
 - `MainActivity.kt`: WebView on `https://appassets.androidplatform.net/assets/index.html`; permissions `READ_MEDIA_IMAGES/VIDEO`, `ACCESS_MEDIA_LOCATION` (user must allow **all** photos). Folder picker `ACTION_OPEN_DOCUMENT_TREE`. Read `GET /fs/read?u=` via `MediaStore.setRequireOriginal()` (GPS kept); `GET /fs/thumb?u=&v=` = `loadThumbnail` JPEG (immutable cache). Write: temp file → `openOutputStream(uri,"wt")`. Shared/Open-with URIs → `media` via `mediaUriOf()`/`normalizeMedia()`. In place (Android 11+): `createWriteRequest` (`REQ_WRITE`), `writeBegin/End`, `renameMedia` (`_1` on clash), `backupMedia` (`_originaux/`). Ops `askPerm`, `appSettings`, `idx*` (below; `RawJson` result for rows). Back key → `__photoMeta.back()`. Edge to edge insets. MediaStore `ContentObserver` while visible → sync 3 s later; sync on start and after permission.
 - `PhotoIndex.kt` (singleton): SQLite `index.db` — `media(id=MediaStore _ID, uri, rel "DCIM/Camera/", name, mime, size, mtime s, gen, taken ms, w, h, dur, meta JSON, seq, parser)`, `gone(id, seq)`, `excl(rel)`, `kv(seq, version, last, bg)`. `sync()`: one at a time (`again`); new `MediaStore.getVersion` → `clearAll()`; lists Files (images+videos, `indexable()`: page extensions, no hidden/`_originaux`/excluded folder); reads rows whose size/mtime/generation/`MetaReader.VERSION` changed (3 threads, newest first, batches of 100), deletes vanished → `gone`. Every row/gone gets `seq` (under `dbLock`). Events `{event:'idx', running, done, total, …status}`. `rows(after, limit)`, `folders()` (MediaStore counts, excluded too), `reindex(uris)`, `reset()`, `setExcluded()`, `setBackground()` → `IndexWorker` (WorkManager, daily, charging + idle, on by default).
 - `MetaReader.kt` + `Xmp.kt` (pure Kotlin, JVM-tested): headers only (`ChannelSrc` 64 KB pages) → map with ExifTool `-G1 -n -struct` names of `READ_TAGS` (JPEG APP1/APP13 + Samsung trailer, TIFF/DNG, HEIC `iinf/iloc/idat`, PNG `eXIf/iTXt`, WebP, MP4/MOV `mvhd`, `udta` (`XMP_`, `©xyz`, `meta/ilst`), Apple `keys`, XMP `uuid`); XMP namespaces → groups (`GROUPS`, `RENAMED`), structures with capitalized fields, ISO dates → `YYYY:MM:DD hh:mm:ss±hh:mm`. Change it → bump `VERSION` (all files re-read).
@@ -230,6 +247,7 @@ python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
 for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll; do python3 tests/e2e/$t.py; done
+python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
@@ -243,14 +261,16 @@ python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,0
 ```
 
 - `mock_native.js`: phone index served when `window.__mockIndex` is set (rows, gone, excl, `hidden`, `extraFolders`), by pages (`more`).
-- `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` needs portraits in `tests/fixtures/faces/`. OSM tiles may be blocked in the sandbox (not needed).
+- `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` and
+  `t_facescan.py` need photos with faces in `tests/fixtures/faces/` (not committed; face-api's `demo/sample1-6.jpg` from
+  raw.githubusercontent.com work for `t_facescan.py`). OSM tiles may be blocked in the sandbox (not needed).
 - Refactoring check: `t_same.py` compares `base.html` (published page) and `new.html` served with `fixtures/` → must print `EQUIVALENT`.
 - ExifTool update: change `config.exiftool`, build (checks version), tests, push, run `pages.yml`.
 
 ## Limitations
 
 File System Access API needed (Edge/Chrome); no IPTC in HEIC; videos MP4/MOV/M4V/3GP only, held in memory while
-written; phone index = files present on the phone (MediaStore), no extended XMP, faces detected only on demand; RAW = DNG only; browser on Android gets blank GPS (use the app); library in browser profile unless backed up;
+written; phone index = files present on the phone (MediaStore), no extended XMP, faces analysed at night (≤ 9 min, newest first) or on demand; RAW = DNG only; browser on Android gets blank GPS (use the app); library in browser profile unless backed up;
 Sheet is rewritten (edit in page); motion photos tested on Samsung/Pixel-like files.
 
 Bundled: ExifTool (Artistic/GPL), zeroperl-ts, libheif-js (LGPL-3.0), Leaflet (BSD-2), face-api (MIT, TF.js Apache-2.0).
