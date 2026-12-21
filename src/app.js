@@ -1249,7 +1249,7 @@ function searchText(it) {
 const viewMemos = new Map(); let viewMemosVer = -1;
 function viewMemo() {
   if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
-  const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, [...facet.missing], facet.any, facet.has, facet.rules,
+  const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules,
     facet.keepVer, state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], $('#opt-recursive').checked] : 0, peopleRoot()]);
   let m = viewMemos.get(sig);
   if (!m || m.items !== state.items || m.pick !== state.pick) {
@@ -1408,7 +1408,7 @@ function renderGrid() {
 // keep: ids that matched once; an edited photo stays shown until "Actualiser" (so filling the
 // missing value on a selection does not make it vanish while it is being edited).
 // sig: group keys of each photo when the grid was drawn (to tell when a grouped grid is out of date).
-const facet = { missing: new Set(), any: false, group: '', keep: new Set(), keepVer: 0, folded: new Set(), sig: new Map(), sigV: new Map(), sigMemo: null };
+const facet = { missing: new Set(), any: false, group: '', tagRoots: [], keep: new Set(), keepVer: 0, folded: new Set(), sig: new Map(), sigV: new Map(), sigMemo: null };
 function clearKeep() { facet.keep.clear(); facet.keepVer++; }
 let gridOrder = [];
 const placeOf = (it, k) => String((cur(it, 'place') || {})[k] || '').trim();
@@ -1459,7 +1459,8 @@ const placeGroup = (k, withCountry) => (it) => {
 const rootName = () => state.root ? state.root.name : state.shared ? 'Photos partagées' : 'Dossier';
 // Grouping: keys(it) gives the groups of a photo ({ key, label, sort? }); a photo can be in several.
 const GROUPS = {
-  tag: { label: 'Mot-clé', icon: 'tag', none: 'Sans mot-clé', keys: it => keywordsOf(it).map(t => ({ key: t, label: t.split('/').join(' › ') })) },
+  tag: { label: 'Mot-clé', icon: 'tag', none: () => facet.tagRoots.length ? 'Sans mot-clé dans ' + facet.tagRoots.map(r => r.split('/').join(' › ')).join(', ') : 'Sans mot-clé',
+    keys: it => tagGroupKeys(keywordsOf(it)) },
   person: { label: 'Personne', icon: 'person', none: 'Sans personne', keys: it => peopleOf(it).map(n => ({ key: n, label: n })) },
   sublocation: { label: 'Lieu', icon: 'place', none: 'Sans lieu', keys: it => {
     const v = placeOf(it, 'sublocation'); if (!v) return [];
@@ -1528,7 +1529,7 @@ function matchesHas(it) {
 }
 const facetMatch = (it) => matchesMissing(it) && matchesHas(it) && matchesRules(it);
 const facetFiltering = () => facet.missing.size > 0 || hasCount() > 0 || ruleCount() > 0;
-const clearFacet = () => setFacet({ missing: [], any: false, has: null, rules: null, group: '' });
+const clearFacet = () => setFacet({ missing: [], any: false, has: null, rules: null, group: '', tagRoots: [] });
 
 // Rules: field + condition + value, all of them or at least one (facet.rules = { any, list: [{ f, op, v }] }).
 // Text is compared without case or accents. A rule whose condition needs a value and has none is ignored.
@@ -1621,11 +1622,39 @@ function ruleSuggestions(f) {
   if (f === 'tags') for (const t of allKnownTags()) out.add(t);
   return [...out].sort((a, b) => a.localeCompare(b, 'fr'));
 }
+// Keyword groups of a photo. facet.tagRoots (chosen branches of the keyword tree, any level): only keywords in those
+// branches make groups, labelled from the branch down (with the branch name when several are chosen); a keyword that
+// is only the parent of a more precise one of the same photo is left out, and so is a chosen branch's own keyword
+// (a chosen keyword without sub-keywords is a group of its own).
+let branchMemo = null;
+function tagBranches() { // keywords that have sub-keywords (open photos and library)
+  if (branchMemo && branchMemo.v === dataVer && branchMemo.items === state.items) return branchMemo.set;
+  const set = new Set(), add = (t) => { const p = t.split('/'); for (let i = 1; i < p.length; i++) set.add(p.slice(0, i).join('/')); };
+  for (const it of state.items) for (const t of cur(it, 'tags') || []) add(t);
+  for (const t of allKnownTags()) add(t);
+  branchMemo = { v: dataVer, items: state.items, set };
+  return set;
+}
+function tagGroupKeys(tags) {
+  const R = facet.tagRoots, B = R.length ? tagBranches() : null;
+  if (!R.length) return tags.map(t => ({ key: t, label: t.split('/').join(' › ') }));
+  const hit = [];
+  for (const t of tags) {
+    let best = null;
+    for (const r of R) if (under(t, r) && !(t === r && B.has(r)) && (!best || r.length > best.length)) best = r;
+    if (best) hit.push([t, best]);
+  }
+  return hit.filter(([t]) => !hit.some(([x]) => x.startsWith(t + '/'))).map(([t, r]) => {
+    const base = R.length > 1 || t === r ? r.slice(0, r.lastIndexOf('/') + 1) : r + '/';
+    return { key: t, label: t.slice(base.length).split('/').join(' › ') };
+  });
+}
+const groupRootsSig = () => facet.group === 'tag' && facet.tagRoots.length ? facet.tagRoots.map(r => (tagBranches().has(r) ? '+' : '') + r).join('\u0002') : '';
 // Kept per photo until it or the grouping changes.
 function groupKeysOf(it) {
   const def = GROUPS[facet.group];
   if (!def || !it.meta && facet.group !== 'folder') return [];
-  const k = facet.group + '|' + (it.v || 0) + '|' + peopleRoot() + '|' + rootName();
+  const k = facet.group + '|' + groupRootsSig() + '|' + (it.v || 0) + '|' + peopleRoot() + '|' + rootName();
   if (it.gk && it.gk[0] === k) return it.gk[1];
   const seen = new Set();
   const keys = def.keys(it).filter(g => !seen.has(g.key) && seen.add(g.key));
@@ -1657,14 +1686,15 @@ function computeGroups(list) {
   const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
     : GROUP_ORDER.compare(String(a.sort), String(b.sort)));
   if (state.sort === 'recent' && (facet.group === 'month' || facet.group === 'year')) out.reverse();
-  if (none.length) out.push({ key: '\u0000none', label: GROUPS[facet.group].none || 'Autres', items: none, none: true });
+  if (none.length) out.push({ key: '\u0000none', label: noneLabel(GROUPS[facet.group]), items: none, none: true });
   return out;
 }
+function noneLabel(def) { return (typeof def.none === 'function' ? def.none() : def.none) || 'Autres'; }
 function facetActive() { return facetFiltering() || !!facet.group; }
 // Photos shown although they no longer match (edited since), and photos whose groups changed.
 let staleMemo = null;
 function facetStale() {
-  const k = dataVer + '|' + facet.keepVer + '|' + facet.group;
+  const k = dataVer + '|' + facet.keepVer + '|' + facet.group + '|' + groupRootsSig();
   if (staleMemo && staleMemo.k === k && staleMemo.sig === facet.sigMemo) return staleMemo.n;
   staleMemo = { k, sig: facet.sigMemo, n: countStale() };
   return staleMemo.n;
@@ -1682,6 +1712,7 @@ function setFacet(change) {
   if ('has' in change) facet.has = change.has ? { ...facet.has, ...change.has } : HAS_EMPTY();
   if ('rules' in change) facet.rules = change.rules ? { ...facet.rules, ...change.rules } : RULES_EMPTY();
   if ('group' in change) { facet.group = GROUPS[change.group] ? change.group : ''; lsSet('pm.group', facet.group); }
+  if ('tagRoots' in change) { facet.tagRoots = [...new Set(change.tagRoots || [])].sort(); lsSet('pm.groupTags', JSON.stringify(facet.tagRoots)); }
   clearKeep();
   // Selected photos that are no longer shown leave the selection (edits never reach hidden photos by surprise).
   const shown = new Set(filteredItems().map(i => i.id));
@@ -1725,7 +1756,10 @@ function facetSummary(f = facet) {
   if (rules.length) parts.push(rules.map(filterRuleText).join(f.rules.any ? ' ou ' : ' et '));
   if (x.camera != null) parts.push('Appareil : ' + camLabel(x.camera));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
-  if (f.group && GROUPS[f.group]) parts.push('Regroupées par ' + GROUPS[f.group].label.toLowerCase());
+  if (f.group && GROUPS[f.group]) {
+    const roots = f.group === 'tag' ? (f === facet ? facet.tagRoots : f.tags || []) : [];
+    parts.push('Regroupées par ' + GROUPS[f.group].label.toLowerCase() + (roots.length ? ' (' + roots.map(r => r.split('/').join(' › ')).join(', ') + ')' : ''));
+  }
   return parts.join(' · ');
 }
 function renderFacetbar() {
@@ -1903,6 +1937,7 @@ function setupFastScroll() {
 let groupDialog = null;
 function openGroups() {
   if (groupDialog && groupDialog.open) return;
+  groupTreeUi.q = ''; groupTreeUi.top = 0;
   const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
   const draw = () => {
     const chip = (on, label, onclick) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick },
@@ -1914,6 +1949,7 @@ function openGroups() {
         h('div', { class: 'fchips', id: 'facet-group' },
           chip(!facet.group, 'Aucun', () => { setFacet({ group: '' }); draw(); }),
           ...Object.entries(GROUPS).map(([k, g]) => chip(facet.group === k, g.label, () => { setFacet({ group: k }); draw(); })))),
+      facet.group === 'tag' ? groupTagSection(draw) : null,
       h('div', { class: 'sheetsec fsec' },
         h('div', { class: 'flabel' }, 'Trier par'),
         h('div', { class: 'seg', id: 'sort-seg' },
@@ -1924,6 +1960,63 @@ function openGroups() {
   };
   draw();
   d.showModal();
+}
+// "Regrouper par mot-clé": branches of the keyword tree to group by (any level; none checked = every keyword).
+let groupTreeOpen = null;
+const groupTreeUi = { q: '', top: 0 };
+function groupTagSection(redraw) {
+  if (!groupTreeOpen) { try { groupTreeOpen = new Set(JSON.parse(lsGet('pm.groupTreeOpen', '[]'))); } catch { groupTreeOpen = new Set(); } }
+  const saveOpen = () => lsSet('pm.groupTreeOpen', JSON.stringify([...groupTreeOpen]));
+  const R = facet.tagRoots;
+  const count = new Map(); // path -> photos with a keyword in it
+  for (const it of filteredItems()) {
+    const seen = new Set();
+    for (const t of keywordsOf(it)) { const p = t.split('/'); for (let i = 1; i <= p.length; i++) seen.add(p.slice(0, i).join('/')); }
+    for (const p of seen) count.set(p, (count.get(p) || 0) + 1);
+  }
+  for (const r of R) { const p = r.split('/'); for (let i = 1; i < p.length; i++) groupTreeOpen.add(p.slice(0, i).join('/')); if (!count.has(r)) count.set(r, 0); }
+  const root = new Map();
+  for (const t of count.keys()) {
+    let node = root; const parts = t.split('/');
+    parts.forEach((p, i) => { if (!node.has(p)) node.set(p, { path: parts.slice(0, i + 1).join('/'), kids: new Map() }); node = node.get(p).kids; });
+  }
+  const covered = (p) => R.some(r => p.startsWith(r + '/'));
+  const toggle = (p) => {
+    const on = R.includes(p);
+    setFacet({ tagRoots: on ? R.filter(r => r !== p) : [...R.filter(r => !r.startsWith(p + '/')), p] });
+    redraw();
+  };
+  let q = groupTreeUi.q;
+  const treeBox = h('div', { class: 'picktree grouptree', onscroll: () => { groupTreeUi.top = treeBox.scrollTop; } });
+  const render = () => {
+    const top = treeBox.scrollTop; treeBox.textContent = '';
+    const ql = q.trim().toLocaleLowerCase('fr');
+    const matches = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(matches);
+    const drawTree = (m) => h('ul', { class: 'tree' }, [...m.keys()].sort((a, b) => a.localeCompare(b, 'fr')).map(k => m.get(k)).filter(matches).map(n => {
+      const kids = n.kids.size > 0, open = kids && (!!ql || groupTreeOpen.has(n.path)), cov = covered(n.path);
+      const box = h('input', { type: 'checkbox', checked: R.includes(n.path) || cov || null, disabled: cov || null, onchange: () => toggle(n.path) });
+      return h('li', {}, h('div', { class: 'node' },
+        h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? () => {
+          if (groupTreeOpen.has(n.path)) groupTreeOpen.delete(n.path); else groupTreeOpen.add(n.path); saveOpen(); render(); } : null },
+          kids ? icon(open ? 'chevdown' : 'chevron') : null),
+        h('label', { class: 'lbl', title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), h('span', { class: 'cnt' }, String(count.get(n.path) || 0)))),
+        open ? drawTree(n.kids) : null);
+    }));
+    if (root.size && [...root.values()].some(matches)) treeBox.append(drawTree(root));
+    else treeBox.append(h('p', { class: 'intro' }, root.size ? 'Aucun mot-clé ne correspond.' : 'Aucun mot-clé.'));
+    treeBox.scrollTop = top;
+  };
+  const search = h('input', { type: 'search', placeholder: 'Chercher un mot-clé', 'aria-label': 'Chercher un mot-clé', value: q });
+  search.addEventListener('input', () => { q = groupTreeUi.q = search.value; treeBox.scrollTop = 0; render(); });
+  render();
+  requestAnimationFrame(() => { treeBox.scrollTop = groupTreeUi.top; });
+  const chip = h('button', { class: 'fchip' + (R.length ? '' : ' on'), 'aria-pressed': String(!R.length), onclick: () => { setFacet({ tagRoots: [] }); redraw(); } },
+    R.length ? null : icon('check'), h('span', {}, 'Tous les mots-clés'));
+  return h('div', { class: 'sheetsec fsec', id: 'facet-grouptags' },
+    h('div', { class: 'flabel' }, 'Mots-clés à regrouper'),
+    h('div', { class: 'fchips' }, chip),
+    h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search)),
+    treeBox);
 }
 // Sub-folders switch (header): remembered, and the open folder is read again with or without them.
 async function onRecursiveChange(e) {
@@ -1940,20 +2033,20 @@ async function onRecursiveChange(e) {
 // Saved filters (library collection 'filters', synchronized online): { f: { missing, any, has, group }, s: summary }.
 const facetSnapshot = () => ({ missing: [...facet.missing].sort(), any: !!facet.any, has: JSON.parse(JSON.stringify({ ...HAS_EMPTY(), ...facet.has })),
   rules: { any: !!facet.rules.any, list: facet.rules.list.filter(ruleActive).map(r => ({ f: r.f, op: r.op, v: RULE_NOVALUE.has(r.op) ? '' : String(r.v).trim() })) },
-  group: facet.group || '' });
+  group: facet.group || '', ...(facet.group === 'tag' && facet.tagRoots.length ? { tags: [...facet.tagRoots] } : {}) });
 // Saved before the rules existed: "keyword containing" texts become rules.
 function savedFilterOf(e) {
   const f = JSON.parse(JSON.stringify(e.f)), has = { ...HAS_EMPTY(), ...(f.has || {}) };
   const rules = f.rules && Array.isArray(f.rules.list) ? f.rules : RULES_EMPTY();
   for (const w of has.words || []) rules.list.push({ f: 'tags', op: w.not ? 'not' : 'has', v: w.q });
   has.words = [];
-  return { missing: f.missing || [], any: !!f.any, has, rules, group: f.group || '' };
+  return { missing: f.missing || [], any: !!f.any, has, rules, group: f.group || '', ...(f.group === 'tag' && Array.isArray(f.tags) && f.tags.length ? { tags: [...f.tags] } : {}) };
 }
 const sameFilter = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function applySavedFilter(name) {
   const e = lib().filters[name]; if (!e || e.del || !e.f) return;
   const f = savedFilterOf(e);
-  setFacet({ missing: f.missing, any: f.any, has: f.has, rules: { any: !!f.rules.any, list: f.rules.list.map(r => ({ ...r })) }, group: f.group });
+  setFacet({ missing: f.missing, any: f.any, has: f.has, rules: { any: !!f.rules.any, list: f.rules.list.map(r => ({ ...r })) }, group: f.group, tagRoots: f.tags || [] });
   if (filterDialog) renderFilters();
 }
 function saveFilter(name) {
@@ -5457,6 +5550,7 @@ function boot() {
   $('#opt-recursive').checked = lsGet('pm.recursive', '0') === '1';
   $('#opt-recursive').onchange = onRecursiveChange;
   facet.group = GROUPS[lsGet('pm.group', '')] ? lsGet('pm.group', '') : '';
+  try { const r = JSON.parse(lsGet('pm.groupTags', '[]')); facet.tagRoots = Array.isArray(r) ? r.filter(x => typeof x === 'string' && x) : []; } catch { facet.tagRoots = []; }
   document.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) { // dialogs (library, sheets) handle their own keys
       if (e.key === 'Escape' && libDialog && libDialog.open && !document.querySelector('dialog.sheet[open]')) { e.preventDefault(); closeLibrary(); }
@@ -6229,4 +6323,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { restartEt, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { restartEt, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
