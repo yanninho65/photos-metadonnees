@@ -60,6 +60,10 @@ button.ghost.danger, button.danger { background: var(--danger-tonal); color: var
 button.save { background: var(--accent); color: var(--accent-ink); }
 button.text { background: transparent; color: var(--accent); padding: 8px 10px; }
 button.icon { background: transparent; color: var(--ink); padding: 0; width: 42px; height: 42px; min-height: 0; }
+.sugglist { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; width: 100%; }
+button.suggitem { background: var(--surface2); color: var(--ink); font-weight: 500; padding: 6px 14px; min-height: 36px; border-radius: 999px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.suggitem.on { background: var(--tonal); color: var(--accent); outline: 2px solid var(--accent); }
 @media (hover: hover) { button.icon:hover { background: var(--surface2); filter: none; } }
 
 /* Fields */

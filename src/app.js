@@ -626,10 +626,60 @@ function h(tag, attrs = {}, ...kids) {
     if (k === 'class') el.className = v;
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'text') el.textContent = v;
+    else if (k === 'list' && tag === 'input') { el.dataset.suggest = v; attachSuggest(el); }
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
   return el;
+}
+// Suggestions for a text field with a datalist (h(): `list`), instead of the browser's list, which on a phone covers
+// the keyboard with every value: only once something is typed, a few matches (start of the value, then of a word,
+// then anywhere; accents and case ignored) as chips under the field's row. Completes the text after the last « ; ».
+const SUGG_MAX = 8;
+function attachSuggest(inp) {
+  let box = null, hits = [], at = -1;
+  const part = () => { const v = inp.value, i = v.lastIndexOf(';'); return { head: i < 0 ? '' : v.slice(0, i + 1) + ' ', q: v.slice(i + 1).trim() }; };
+  const hide = () => { if (box) box.remove(); box = null; hits = []; at = -1; };
+  const pick = (v) => {
+    inp.value = part().head + v; hide();
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const draw = () => {
+    const items = hits.map((v, i) => h('button', { type: 'button', class: 'suggitem' + (i === at ? ' on' : ''), role: 'option', title: v,
+      onpointerdown: (e) => e.preventDefault(), onclick: () => pick(v) }, v.split('/').join(' › ')));
+    if (!box) {
+      box = h('div', { class: 'sugglist', role: 'listbox' });
+      let anchor = inp.closest('.row, .inline, label') || inp;
+      while (anchor.parentElement && /flex/.test(getComputedStyle(anchor.parentElement).display)
+        && !getComputedStyle(anchor.parentElement).flexDirection.startsWith('column')) anchor = anchor.parentElement;
+      anchor.after(box);
+    }
+    box.replaceChildren(...items);
+  };
+  const update = () => {
+    const dl = document.getElementById(inp.dataset.suggest), q = fold(part().q);
+    if (!dl || !q || document.activeElement !== inp) return hide();
+    const found = [];
+    for (const o of dl.options) {
+      const v = o.value, f = fold(v), i = f.indexOf(q);
+      if (!v || i < 0) continue;
+      found.push([i === 0 ? 0 : /[\s/\-'’(.,]/.test(f[i - 1]) ? 1 : 2, v]);
+    }
+    found.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1], 'fr'));
+    hits = found.slice(0, SUGG_MAX).map(x => x[1]);
+    if (!hits.length || (hits.length === 1 && fold(hits[0]) === q)) return hide();
+    at = -1; draw();
+  };
+  inp.setAttribute('autocomplete', 'off');
+  inp.addEventListener('input', (e) => { if (e.isTrusted) update(); });
+  inp.addEventListener('focus', update);
+  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) hide(); }, 150));
+  inp.addEventListener('keydown', (e) => {
+    if (!box) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length + 1) % (hits.length + 1); if (at === hits.length) at = -1; draw(); }
+    else if (e.key === 'Enter' && at >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(hits[at]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); hide(); }
+  });
 }
 // Bottom sheet dialog (class "sheet" + cls), removed from the page when closed. A click on the backdrop
 // closes it (unless backdrop is false). The caller fills it, then calls d.showModal().
