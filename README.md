@@ -56,7 +56,8 @@ Yann's standing wishes:
   touch keyboard blurs any `input[type=search]`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
   (rating, period, keywords/people, camera, around a place 1–100 km), "sans" (missing value chips with counts).
-  Saved filters (**Mes filtres**, library + backup). Edited photos stay until **Actualiser (n)**. Sheet sections fold
+  Saved filters (**Mes filtres**, library + backup). An edit refreshes the filtered/grouped grid at once
+  (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
 - **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, folder; sticky headers,
   select/fold a group, Tout replier/déplier in the facet bar; a photo appears in each of its groups. Keyword grouping:
