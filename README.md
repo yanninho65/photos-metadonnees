@@ -42,11 +42,13 @@ Yann's standing wishes:
 | List of cards drawn while scrolled, groups, Shift ranges | `makeList(host, {fast, bar, label, on})`, `listReset`, `listCard`, `listRow`, `listGroups(L, groups, {folded, fkey, isSel(item), onSelect, card, redraw})`, `listFinish`, `listFind`, `cardClick(e, list, it, pos, sel, anchor)` |
 | Group header (fold, count, icon-only select) | `groupHead`, `setGroupHeadSel` |
 | Fold / unfold all: always **one** button (something folded → unfold all, else fold all) | `foldBtn(any, run(open), cls)`; groups `foldAllBtn(keys, folded, redraw)`, trees `treeFoldBtn(paths, openSet, redraw)` (`.refresh()`), sheets `foldableSections()`, panel `updateSectionTools()` |
-| Header (one line: title, counts + reading state beside it, buttons `.hbtn` icon-only on phone) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
+| Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)` (per list) |
 | The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
-| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue Modifier ↔ Photos); height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = `.ufbar` (selection) + bar |
+| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ Photos); height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = `.ufbar` (selection) + bar |
 | Filter summary bar (only when filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
+| Height of every window | `--sheet-max` (whole screen but a strip), last row (`.frow` / `.cancel`) sticky: never hide the bottom while there is room above |
+| One line on phone | fold button as icon beside search or tools (`.secttools`, `.picktools`, `.find`), `.foldbar` on the title's line |
 | Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places + Sous-dossiers + people, extra sections, Grille/Liste, size, captions) |
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
@@ -73,7 +75,7 @@ Yann's standing wishes:
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by card
   position when ≥ 40 cards (`fsByCards()`, bubble = month or first letter), else by scroll ratio (albums: bubble = album
-  name). Back-to-top arrow (`#totop`, hidden while dragging the handle) for any list scrolled down (grid, sheets,
+  name). Back-to-top arrow (`#totop`, centred over the bar and what floats there, hidden while dragging the handle) for any list scrolled down (grid, sheets,
   panel; put inside the open dialog).
 - **Bar** (`#fbar`, hidden in large view; `.bare` = nothing open): Photos (`showGrid()`: back, or top of the list), Rechercher (field chips `#fscopes`: Tout or
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
