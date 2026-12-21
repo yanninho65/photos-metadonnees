@@ -82,7 +82,8 @@ Yann's standing wishes:
 - **Visages à identifier** (`openUnknownFaces()`, `#facesdlg`; from Personnes, ⋮ menu, phone ⋮ sheet): unnamed faces
   found by the analysis. Views Visages (tiles; round `.ck` = selection) / Photos (`.uphoto`); Afficher (à identifier,
   avec/sans proposition, ignorés), Regrouper (ressemblance, personne proposée « Peut-être X », dossier, jour, mois,
-  aucun; Photos: all but ressemblance), Trier (récentes, anciennes, nom); prefs `pm.uf.show/group/sort/by`. Group
+  aucun; Photos: all but ressemblance), Trier (récentes, anciennes, nom); prefs `pm.uf.show/group/sort/by`. Groups
+  fold by title / `.uffold` (`fui.folded`, key grouping + group, session only), Tout replier/déplier (`foldall`). Group
   header: select all; group with a proposed person: « C'est X » / « Ce n'est pas X » / Ignorer on its checked faces
   (all if none; `.ufgact`, counts). « Ce n'est pas X » = `rejectFaces()`: `faceScan[i].no` (stored), never proposed
   again. Bar: Nommer, accept proposals, Ignorer/Rétablir, Voir les photos. Viewer: own window `#faceviewdlg`
