@@ -311,11 +311,15 @@ function parseFaces(o) {
     if ([w, hh, x, y].every(Number.isFinite)) faces.push(faceObj(r.Name, x, y, w, hh));
   }
   if (!faces.length) {
+    // Microsoft (Windows Photo Gallery / Photos) regions are relative to the image as shown (after Orientation)
+    const orient = Number(o['IFD0:Orientation']) || 1;
     const mp = o['XMP-MP:RegionInfoMP'];
     const regs = mp && mp.Regions ? (Array.isArray(mp.Regions) ? mp.Regions : [mp.Regions]) : [];
     for (const r of regs) {
       const v = String(r.Rectangle || '').split(',').map(Number);
-      if (v.length === 4 && v.every(Number.isFinite)) faces.push(faceObj(r.PersonDisplayName, ...v));
+      if (v.length !== 4 || !v.every(Number.isFinite)) continue;
+      const s = mapRect(dispToStored, orient, { x: v[0], y: v[1], w: v[2], h: v[3] });
+      faces.push(faceObj(r.PersonDisplayName, s.x, s.y, s.w, s.h));
     }
   }
   return faces;
@@ -494,7 +498,10 @@ function buildArgs(item) {
       const dims = W && H ? `AppliedToDimensions={W=${W},H=${H},Unit=pixel},` : '';
       const mwg = named.map(f => `{Area={X=${num(f.x + f.w / 2)},Y=${num(f.y + f.h / 2)},W=${num(f.w)},H=${num(f.h)},Unit=normalized},Name=${structEsc(f.name)},Type=Face}`);
       a.push(`-XMP-mwg-rs:RegionInfo={${dims}RegionList=[${mwg.join(',')}]}`);
-      const mp = named.map(f => `{Rectangle=${structEsc(`${num(f.x)}, ${num(f.y)}, ${num(f.w)}, ${num(f.h)}`)},PersonDisplayName=${structEsc(f.name)}}`);
+      // Microsoft regions: relative to the image as shown (after Orientation), as Windows reads them
+      const o = (item.meta && item.meta.orientation) || 1;
+      const mp = named.map(f => { const r = clampRect(mapRect(storedToDisp, o, f));
+        return `{Rectangle=${structEsc(`${num(r.x)}, ${num(r.y)}, ${num(r.w)}, ${num(r.h)}`)},PersonDisplayName=${structEsc(f.name)}}`; });
       a.push(`-XMP-MP:RegionInfoMP={Regions=[${mp.join(',')}]}`);
     }
   }
@@ -3651,9 +3658,10 @@ function personTag(name) { return `${peopleRoot()}/${name}`; }
 
 const faceUi = { draw: false, sel: -1, itemId: null };
 
-// Orientation: JPEG/PNG/WebP are shown rotated by the browser according to EXIF Orientation;
-// HEIC is shown as decoded by libheif (its own rotation box), so no EXIF rotation applies.
-function dispOrient(it) { return BROWSER_IMG.includes(it.ext) && it.meta ? (it.meta.orientation || 1) : 1; }
+// Orientation of the shown picture against the stored one (MWG regions are relative to the stored image): JPEG/PNG/WebP
+// are rotated by the browser according to EXIF Orientation, HEIC by libheif (its rotation box, which EXIF Orientation
+// mirrors).
+function dispOrient(it) { return (BROWSER_IMG.includes(it.ext) || HEIF_EXTS.includes(it.ext)) && it.meta ? (it.meta.orientation || 1) : 1; }
 function storedToDisp(o, x, y) {
   switch (o) { case 2: return [1 - x, y]; case 3: return [1 - x, 1 - y]; case 4: return [x, 1 - y];
     case 5: return [y, x]; case 6: return [1 - y, x]; case 7: return [1 - y, 1 - x]; case 8: return [y, 1 - x]; default: return [x, y]; }
@@ -3759,6 +3767,25 @@ function setFaceName(it, i, name) {
   if (name && faces[i].desc) learnFace(name, faces[i].desc);
   setFaces(it, faces); afterEdit([it]);
 }
+// Face frames placed for another orientation of the picture: turned as shown (k: 6 = ↻ 90°, 3 = 180°, 8 = ↺ 90°).
+function rotateFaces(items, k) {
+  const done = [];
+  for (const it of items) {
+    const faces = cur(it, 'faces') || [];
+    if (isVideo(it) || !faces.length) continue;
+    const o = dispOrient(it);
+    setFaces(it, faces.map(f => ({ ...f, ...clampRect(mapRect(dispToStored, o, mapRect(storedToDisp, k, mapRect(storedToDisp, o, f)))) })));
+    done.push(it);
+  }
+  if (done.length) afterEdit(done);
+}
+function rotateFacesRow(items) {
+  if (!items.some(it => (cur(it, 'faces') || []).length)) return null;
+  const b = (k, label, title) => h('button', { class: 'ghost', title, onclick: () => rotateFaces(items, k) }, label);
+  return h('div', { class: 'row wrap facerot' }, h('span', { class: 'small muted' }, 'Pivoter les cadres'),
+    b(8, '↺ 90°', 'Tourner les cadres des visages d\'un quart de tour à gauche'), b(3, '180°', 'Retourner les cadres des visages'),
+    b(6, '↻ 90°', 'Tourner les cadres des visages d\'un quart de tour à droite'));
+}
 function removeFace(it, i) {
   const faces = (cur(it, 'faces') || []).filter((_, j) => j !== i);
   faceUi.sel = -1; setFaces(it, faces); afterEdit([it]);
@@ -3789,6 +3816,7 @@ function sectionPeople(it) {
   return section('Personnes',
     faces.length ? rows : h('div', { class: 'small muted' }, 'Aucun visage identifié sur cette photo.'), dl,
     unnamed ? h('div', { class: 'small multi' }, `${unnamed} visage(s) sans nom : ils ne seront pas enregistrés tant qu'ils n'ont pas de nom.`) : null,
+    rotateFacesRow([it]),
     h('div', { class: 'row wrap' }, drawBtn,
       h('button', { class: 'ghost', onclick: () => detectFacesFor([it]) }, 'Détecter les visages'),
       h('button', { class: 'ghost', onclick: learnFromFolder, title: 'Apprendre les visages déjà nommés (par exemple dans digiKam) pour proposer des noms' }, 'Apprendre du dossier'),
@@ -3804,6 +3832,7 @@ function sectionPeopleMulti(items) {
       .map(([n, c]) => h('span', { class: 'chip', style: 'padding-right:10px' }, n, h('span', { class: 'cnt' }, ` ${c}`))))
       : h('div', { class: 'small muted' }, 'Aucune personne identifiée dans la sélection.'),
     h('div', { class: 'small muted' }, 'Pour nommer les visages, sélectionnez une seule photo.'),
+    rotateFacesRow(items),
     h('div', { class: 'row wrap' },
       h('button', { class: 'ghost', onclick: () => detectFacesFor(items) }, `Détecter les visages (${items.length} photos)`),
       h('button', { class: 'ghost', onclick: learnFromFolder }, 'Apprendre du dossier'),
@@ -6323,4 +6352,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { restartEt, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, scanFacesFor, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
