@@ -81,11 +81,14 @@ Yann's standing wishes:
   selection too; for regions written for another orientation). Unnamed regions are not written.
 - **Visages à identifier** (`openUnknownFaces()`, `#facesdlg`; from Personnes, ⋮ menu, phone ⋮ sheet): unnamed faces
   found by the analysis. Views Visages (tiles; round `.ck` = selection) / Photos (`.uphoto`); Afficher (à identifier,
-  avec/sans proposition, ignorés), Regrouper (ressemblance, proposition, dossier, jour, mois, aucun), Trier (récentes,
-  anciennes, nom); prefs `pm.uf.show/group/sort/by`. Group header: select all, « ✓ X » names the group. Bar: Nommer,
-  accept proposals, Ignorer/Rétablir, Voir les photos. Viewer (`fui.v`, tile tap): face zoom + photo with boxes
-  (named / to do / current), ‹ › and arrow keys, « C'est X », name, people already on the photo + duplicate warning
-  (confirm); after naming, the next one. Escape / Back key → list.
+  avec/sans proposition, ignorés), Regrouper (ressemblance, personne proposée « Peut-être X », dossier, jour, mois,
+  aucun; Photos: all but ressemblance), Trier (récentes, anciennes, nom); prefs `pm.uf.show/group/sort/by`. Group
+  header: select all; group with a proposed person: « C'est X » / « Ce n'est pas X » / Ignorer on its checked faces
+  (all if none; `.ufgact`, counts). « Ce n'est pas X » = `rejectFaces()`: `faceScan[i].no` (stored), never proposed
+  again. Bar: Nommer, accept proposals, Ignorer/Rétablir, Voir les photos. Viewer: own window `#faceviewdlg`
+  (`faceViewDlg`, `fui.v`, tile tap): face zoom + photo with boxes (named / to do / current), ‹ › and arrow keys,
+  « C'est X » / « Ce n'est pas X », name, people already on the photo + duplicate warning (confirm); after naming,
+  the next one.
 - **Face analysis** (`faceScanRun()`, one photo at a time; `withFaceApi()` users wait only for the photo in progress):
   results per photo in IndexedDB `photos-meta-faces` (`st` base → stamp `size:mtime`, `scan` base → faces with 80 px
   thumb); base = `m:<mid>` (phone) or `cacheKeyOf()`; `'*'` = saved here (`faceKeepScans()` in `saveAll`), next stamp
@@ -183,7 +186,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
 | Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; `NIGHT` (`?nuit=1`) forces the CPU backend |
-| Faces to identify | `faceTx()`, `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `fui`, `facesModel()`, `faceGroupsOf()`, `renderFaces()`, `openFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer()` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
+| Faces to identify | `faceTx()`, `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `facesModel()`, `faceGroupsOf()`, `renderFaces()` (list, and the viewer if open), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `askSaveTagRule()`, `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
 | Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
