@@ -1086,7 +1086,7 @@ async function readAllMeta(items, { propose = true } = {}) {
   }
   state.loading = false;
   setStatus(countText());
-  if (state.sort !== 'name' || facetActive()) renderGrid();
+  if (!byName() || facetActive()) renderGrid();
   renderPanel();
   if (propose) proposeTagRules(all);
   if (useCache) faceAutoSoon();
@@ -1254,6 +1254,7 @@ const ICONS = {
   paste: '<rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/><path d="M9 11h6M9 15h4"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/>',
   zone: '<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.4A7.5 7.5 0 0 0 7 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.4h4l.4-2.4a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4z"/>',
   face: '<circle cx="12" cy="12" r="8.5"/><path d="M9 10h.01M15 10h.01M8.5 14.5a4.5 4.5 0 0 0 7 0"/>',
 };
 function icon(name, cls = '') {
@@ -1346,10 +1347,15 @@ function computeFiltered() {
   list = [...list];
   {
     const key = new Map(list.map(it => [it, it.rel + '/' + it.name]));
-    list.sort((a, b) => NAME_ORDER.compare(key.get(a), key.get(b)));
+    const k = state.sort === 'namez' ? -1 : 1;
+    list.sort((a, b) => k * NAME_ORDER.compare(key.get(a), key.get(b)));
   }
   return list;
 }
+// Grid sort (pm.sort): 'name' / 'namez' (Z → A), 'date' (oldest first) / 'recent' (newest first).
+const SORTS = ['name', 'namez', 'date', 'recent'];
+const byName = () => state.sort === 'name' || state.sort === 'namez';
+const sortDesc = () => state.sort === 'namez' || state.sort === 'recent';
 // Photos in display order (grouped: order of first appearance in the groups), each once.
 function visibleItems() {
   const list = filteredItems();
@@ -1744,7 +1750,7 @@ function computeGroups(list) {
   }
   const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
     : GROUP_ORDER.compare(String(a.sort), String(b.sort)));
-  if (state.sort === 'recent' && (facet.group === 'month' || facet.group === 'year')) out.reverse();
+  if (sortDesc() && (facet.group === 'month' || facet.group === 'year')) out.reverse();
   if (none.length) out.push({ key: '\u0000none', label: noneLabel(GROUPS[facet.group]), items: none, none: true });
   return out;
 }
@@ -1912,7 +1918,7 @@ const FS_MIN = 40;
 const fs = { drag: false, timer: 0 };
 function fsLabel(it) {
   if (!it) return '';
-  if (state.sort === 'name') return (it.name || '').charAt(0).toUpperCase();
+  if (byName()) return (it.name || '').charAt(0).toUpperCase();
   const m = /^(\d{4}):(\d{2})/.exec(dateKey(it));
   if (!m) return 'Sans date';
   return monthLabel(+m[1], +m[2]);
@@ -2001,7 +2007,8 @@ function openGroups() {
   const draw = () => {
     const chip = (on, label, onclick) => h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick },
       on ? icon('check') : null, h('span', {}, label));
-    const setSort = (v) => { state.sort = v; lsSet('pm.sort', v); renderGrid(); draw(); };
+    const setSort = (name, desc) => { const v = name ? (desc ? 'namez' : 'name') : (desc ? 'recent' : 'date'); state.sort = v; lsSet('pm.sort', v); renderGrid(); draw(); };
+    const nm = byName(), ds = sortDesc();
     d.replaceChildren(sheetHead('Regrouper', plural(filteredItems().length, 'photo')),
       h('div', { class: 'sheetsec fsec' },
         h('div', { class: 'flabel' }, 'Regrouper par'),
@@ -2012,9 +2019,11 @@ function openGroups() {
       h('div', { class: 'sheetsec fsec' },
         h('div', { class: 'flabel' }, 'Trier par'),
         h('div', { class: 'seg', id: 'sort-seg' },
-          h('button', { class: state.sort === 'name' ? 'on' : '', onclick: () => setSort('name') }, 'Nom'),
-          h('button', { class: state.sort === 'date' ? 'on' : '', onclick: () => setSort('date') }, 'Date'),
-          h('button', { class: state.sort === 'recent' ? 'on' : '', onclick: () => setSort('recent') }, 'Récentes'))),
+          h('button', { class: nm ? 'on' : '', onclick: () => setSort(true, ds) }, 'Nom'),
+          h('button', { class: nm ? '' : 'on', onclick: () => setSort(false, ds) }, 'Date')),
+        h('div', { class: 'seg', id: 'sortdir-seg', style: 'margin-top:8px' },
+          h('button', { class: ds ? '' : 'on', 'data-dir': 'asc', title: nm ? 'A → Z' : 'Les plus anciennes d\'abord', onclick: () => setSort(nm, false) }, 'Croissant'),
+          h('button', { class: ds ? 'on' : '', 'data-dir': 'desc', title: nm ? 'Z → A' : 'Les plus récentes d\'abord', onclick: () => setSort(nm, true) }, 'Décroissant'))),
       h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer')));
   };
   draw();
@@ -4495,11 +4504,13 @@ function openViewSheet() {
   const d = openSheet({ id: 'viewdlg' });
   const seg = (id, key, attr, opts) => h('div', { class: 'seg', id, onclick: (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset[attr] === 'big') { d.close(); setView('big'); return; }
     lsSet(key, b.dataset[attr]); applyThumbs();
-  } }, opts.map(([v, label]) => h('button', { ['data-' + attr]: v }, label)));
+  } }, opts.map(([v, label, title]) => h('button', { ['data-' + attr]: v, title }, label)));
   d.replaceChildren(sheetHead('Vue'),
     h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, 'Affichage'),
-      seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste']])),
+      seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste'],
+        ['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']])),
     h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, 'Taille des vignettes'),
       seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])),
     h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer')));
@@ -4605,8 +4616,8 @@ let faceDbP = null, faceStP = null;
 function faceTx(stores, mode) {
   if (!faceDbP) {
     faceDbP = new Promise((res, rej) => {
-      const rq = indexedDB.open('photos-meta-faces', 1);
-      rq.onupgradeneeded = () => { rq.result.createObjectStore('st'); rq.result.createObjectStore('scan'); };
+      const rq = indexedDB.open('photos-meta-faces', 2);
+      rq.onupgradeneeded = () => { for (const n of ['st', 'scan', 'crop']) if (!rq.result.objectStoreNames.contains(n)) rq.result.createObjectStore(n); };
       rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
     });
     faceDbP.catch(() => { faceDbP = null; });
@@ -4686,7 +4697,10 @@ async function faceLoad() {
     const gone = [...st.keys()].filter(k => k.startsWith('m:') && !phone.byMid.has(Number(k.slice(2))));
     if (gone.length) {
       for (const k of gone) st.delete(k);
-      try { const tx = await faceTx(['st', 'scan'], 'readwrite'); for (const k of gone) { tx.objectStore('st').delete(k); tx.objectStore('scan').delete(k); } } catch { /* cache only */ }
+      try {
+        const tx = await faceTx(['st', 'scan', 'crop'], 'readwrite');
+        for (const k of gone) { tx.objectStore('st').delete(k); tx.objectStore('scan').delete(k); tx.objectStore('crop').delete(IDBKeyRange.bound(k + '|', k + '|\uffff')); }
+      } catch { /* cache only */ }
     }
   }
 }
@@ -4887,27 +4901,152 @@ function rejectFaces(faces) {
 }
 
 // --- The window: the faces (or the photos that have some) by group, and a viewer to go through them one by one
+// Two tabs (fui.mode): 'todo' = faces to identify, 'named' = faces already named in the photos (by person, to check
+// and correct). Settings kept per tab: pm.uf.* (to identify), pm.pf.* (identified); pm.uf.mode = last tab.
 let facesDlg = null, faceViewDlg = null;
-const fui = { show: 'todo', group: 'like', sort: 'new', gsort: 'count', by: 'face', sel: new Set(), more: new Map(), groups: 40, v: null, folded: new Set() };
+const fui = { mode: 'todo', show: 'todo', group: 'like', sort: 'new', gsort: 'count', by: 'face', who: '', sel: new Set(), more: new Map(), groups: 40, v: null, folded: new Set() };
 const FUI_SHOW = { todo: 'À identifier', sugg: 'Avec proposition', nosugg: 'Sans proposition', ign: 'Ignorés' };
 const FUI_GROUP = { like: 'Ressemblance', sugg: 'Personne proposée', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
-const FUI_SORT = { new: 'Plus récentes', old: 'Plus anciennes', name: 'Nom de fichier' };
-// Order of the groups (groupings by likeness, proposed person, folder; days and months follow the date order)
-const FUI_GSORT = { count: 'Plus de visages', name: 'Nom', recent: 'Photo la plus récente' };
-const fuiGsortOn = () => ['like', 'sugg', 'folder'].includes(fui.by === 'photo' && fui.group === 'like' ? 'none' : fui.group);
+const FUI_GROUP_N = { person: 'Personne', folder: 'Dossier', day: 'Jour', month: 'Mois', none: 'Aucun' };
+const FUI_SORT = { old: 'Date (croissant)', new: 'Date (décroissant)', name: 'Nom de fichier (croissant)', namez: 'Nom de fichier (décroissant)' };
+// Order of the groups (groupings by likeness, proposed person, person, folder; days and months follow the date order)
+const FUI_GSORT = { countasc: 'Nombre de visages (croissant)', count: 'Nombre de visages (décroissant)', name: 'Nom (croissant)', namez: 'Nom (décroissant)',
+  recentasc: 'Dernière photo (croissant)', recent: 'Dernière photo (décroissant)' };
+const GSORT_OF = { count: ['count', -1], countasc: ['count', 1], name: ['name', 1], namez: ['name', -1], recent: ['recent', -1], recentasc: ['recent', 1] };
+const fuiGsortOn = () => ['like', 'sugg', 'folder', 'person'].includes(fui.by === 'photo' && fui.group === 'like' ? 'none' : fui.group);
 const DAY_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-async function openUnknownFaces() {
+const fuiPfx = () => fui.mode === 'named' ? 'pm.pf.' : 'pm.uf.';
+function fuiLoad() {
+  const by = { face: 1, photo: 1 };
+  const defs = fui.mode === 'named' ? [['group', 'person', FUI_GROUP_N], ['sort', 'new', FUI_SORT], ['gsort', 'name', FUI_GSORT], ['by', 'face', by]]
+    : [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['gsort', 'count', FUI_GSORT], ['by', 'face', by]];
+  for (const [k, def, all] of defs) { const v = lsGet(fuiPfx() + k, def); fui[k] = all[v] ? v : def; }
+  fui.who = ''; fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.folded.clear();
+}
+function openUnknownFaces() { return openPeople('todo'); }
+async function openPeople(mode) {
   if (!state.items.length) return toast(state.phone ? 'Aucune photo dans l\'index.' : 'Ouvrez d\'abord un dossier.');
-  if (facesDlg && facesDlg.open) return;
-  for (const [k, def, all] of [['show', 'todo', FUI_SHOW], ['group', 'like', FUI_GROUP], ['sort', 'new', FUI_SORT], ['gsort', 'count', FUI_GSORT], ['by', 'face', { face: 1, photo: 1 }]]) {
-    const v = lsGet('pm.uf.' + k, def); fui[k] = all[v] ? v : def;
-  }
-  fui.sel.clear(); fui.more.clear(); fui.groups = 40; fui.v = null; fui.folded.clear();
+  mode = mode || (lsGet('pm.uf.mode', 'todo') === 'named' ? 'named' : 'todo');
+  if (facesDlg && facesDlg.open) { if (mode !== fui.mode) setFacesMode(mode); return; }
+  fui.mode = mode; fuiLoad(); fui.v = null;
   const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', onClose: () => { if (facesDlg === d) facesDlg = null; closeFaceViewer(); } });
-  d.append(sheetHead('Visages à identifier', 'Lecture…'));
+  d.append(sheetHead('Personnes', 'Lecture…'));
   d.showModal();
-  await faceLoad();
+  await Promise.all([faceLoad(), mode === 'named' ? loadCrops() : null]);
   if (facesDlg === d) renderFaces();
+}
+async function setFacesMode(mode) {
+  fui.mode = mode; lsSet('pm.uf.mode', mode); fuiLoad(); closeFaceViewer();
+  if (mode === 'named') await loadCrops();
+  if (facesDlg) { renderFaces(); facesDlg.scrollTop = 0; }
+}
+
+// --- Identified faces: the named regions of the open photos, with a zoom on each head (crops kept on this device,
+// IndexedDB 'photos-meta-faces' / 'crop', key `base|x,y,w,h`; drawn from the thumbnail at once, then from the large
+// picture when the tile is seen).
+function namedFaces() {
+  const out = [];
+  for (const it of state.items) {
+    if (!it.meta || isVideo(it)) continue;
+    const fs = cur(it, 'faces'); if (!fs || !fs.length) continue;
+    const dk = dateKey(it);
+    fs.forEach((f, i) => { if (f.name) out.push({ id: `${it.id}:n${i}`, it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, name: f.name, dk }); });
+  }
+  return out;
+}
+// Corrections: new name for named faces (several photos at once), or name removed (the region goes, as in the panel).
+function renameFaces(faces, name) {
+  name = String(name || '').trim().replace(/\//g, '-');
+  if (!name || !faces.length) return 0;
+  const byItem = new Map();
+  for (const f of faces) { if (!byItem.has(f.it)) byItem.set(f.it, []); byItem.get(f.it).push(f); }
+  for (const [it, list] of byItem) {
+    const cf = (cur(it, 'faces') || []).map(x => ({ ...x }));
+    for (const f of list) if (cf[f.i] && cf[f.i].name === f.name) cf[f.i].name = name;
+    setFaces(it, cf);
+  }
+  afterEdit([...byItem.keys()]);
+  return byItem.size;
+}
+function unnameFaces(faces) {
+  const byItem = new Map();
+  for (const f of faces) { if (!byItem.has(f.it)) byItem.set(f.it, new Set()); byItem.get(f.it).add(f.i); }
+  for (const [it, idx] of byItem) setFaces(it, (cur(it, 'faces') || []).filter((f, i) => !(idx.has(i) && f.name)));
+  afterEdit([...byItem.keys()]);
+  return byItem.size;
+}
+const faceCrops = new Map(); let faceCropsP = null;
+const cropKey = (it, r) => (faceBase(it) || 'id:' + it.id) + '|' + [r.x, r.y, r.w, r.h].map(v => (+v).toFixed(4)).join(',');
+function loadCrops() {
+  if (!faceCropsP) faceCropsP = (async () => {
+    try {
+      const s = (await faceTx('crop', 'readonly')).objectStore('crop');
+      const [k, v] = await Promise.all([idbReq(s.getAllKeys()), idbReq(s.getAll())]);
+      k.forEach((x, i) => { if (!faceCrops.has(x)) faceCrops.set(x, v[i]); });
+    } catch (e) { console.warn('crops', e); }
+  })();
+  return faceCropsP;
+}
+// Square around the face (1.5 × its size), in pixels of a picture shown as is (orientation applied).
+function cropBox(it, r, W, H) {
+  const q = mapRect(storedToDisp, dispOrient(it), r);
+  const S = Math.max(q.w * W, q.h * H) * 1.5;
+  return { S, x: (q.x + q.w / 2) * W - S / 2, y: (q.y + q.h / 2) * H - S / 2 };
+}
+// Tile picture: the crop if known, else the thumbnail placed so that the face fills the tile.
+function cropImg(f) {
+  const u = faceCrops.get(cropKey(f.it, f.rect));
+  if (u) return h('img', { src: u, alt: '' });
+  if (!f.it.thumbUrl) return h('img', { alt: '', style: 'visibility:hidden' });
+  const img = h('img', { src: f.it.thumbUrl, alt: '', style: 'visibility:hidden' });
+  img.onload = () => {
+    const W = img.naturalWidth, H = img.naturalHeight, b = cropBox(f.it, f.rect, W, H);
+    img.style.cssText = `position:absolute;object-fit:fill;max-width:none;width:${W / b.S * 100}%;height:${H / b.S * 100}%;left:${-b.x / b.S * 100}%;top:${-b.y / b.S * 100}%`;
+  };
+  return img;
+}
+const cropQ = []; let cropBusy = false, cropIO = null;
+function cropWatch(el, it) {
+  if (!cropIO) cropIO = new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { cropIO.unobserve(e.target); const x = e.target._it; if (x && !cropQ.includes(x)) cropQ.push(x); }
+    cropNext();
+  });
+  el._it = it; cropIO.observe(el);
+}
+async function cropNext() {
+  if (cropBusy) return;
+  cropBusy = true;
+  try {
+    while (cropQ.length && facesDlg && fui.mode === 'named') {
+      const it = cropQ.shift();
+      const want = (cur(it, 'faces') || []).filter(f => f.name && !faceCrops.has(cropKey(it, f)));
+      if (!want.length) continue;
+      while (faceBusy || faceWant) await sleep(150); // detection first
+      const kept = !!it.bigUrl;
+      try {
+        const img = new Image(); img.src = await bigPreviewUrl(it); await img.decode();
+        const put = [];
+        for (const f of want) {
+          const b = cropBox(it, f, img.naturalWidth, img.naturalHeight);
+          const c = document.createElement('canvas'); c.width = c.height = 128;
+          const g = c.getContext('2d'); g.fillStyle = '#777'; g.fillRect(0, 0, 128, 128);
+          g.drawImage(img, b.x, b.y, b.S, b.S, 0, 0, 128, 128);
+          const k = cropKey(it, f), u = c.toDataURL('image/jpeg', 0.8);
+          faceCrops.set(k, u); if (!k.startsWith('id:')) put.push([k, u]);
+        }
+        if (put.length) try { const s = (await faceTx('crop', 'readwrite')).objectStore('crop'); for (const [k, u] of put) s.put(u, k); } catch { /* cache only */ }
+        const done = new Set(want.map(f => cropKey(it, f)));
+        if (facesDlg) for (const t of $$('.uface.named', facesDlg)) {
+          if (!done.has(t.dataset.ck)) continue;
+          const im = $('img', t); if (im) im.replaceWith(h('img', { src: faceCrops.get(t.dataset.ck), alt: '' }));
+        }
+      } catch (e) { console.warn('crop', it.name, e); }
+      finally {
+        if (!kept && it.bigUrl && !state.selected.has(it.id) && !(fui.v && fui.v.it === it)) { const u = it.bigUrl; it.bigUrl = null; it.bigSrc = null; u.then(x => URL.revokeObjectURL(x)).catch(() => {}); }
+      }
+      await sleep(0);
+    }
+  } finally { cropBusy = false; }
 }
 function facesProgress() {
   const el = facesDlg && $('.ufrun', facesDlg); if (!el) return;
@@ -4915,6 +5054,7 @@ function facesProgress() {
 }
 function faceGroupsOf(list) {
   const cmp = fui.sort === 'name' ? (a, b) => NAME_ORDER.compare(a.it.name, b.it.name) || a.i - b.i
+    : fui.sort === 'namez' ? (a, b) => NAME_ORDER.compare(b.it.name, a.it.name) || a.i - b.i
     : fui.sort === 'old' ? (a, b) => PLAIN_ORDER.compare(a.dk, b.dk) || a.i - b.i : (a, b) => PLAIN_ORDER.compare(b.dk, a.dk) || a.i - b.i;
   const by = (keyOf, labelOf) => {
     const m = new Map();
@@ -4937,6 +5077,9 @@ function faceGroupsOf(list) {
       groups = by(f => f.sugg || '', (k) => k ? `Peut-être ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key }))
         .sort((a, b) => (!a.key - !b.key) || b.faces.length - a.faces.length);
       break;
+    case 'person':
+      groups = by(f => f.name, (k) => k);
+      break;
     case 'folder':
       groups = by(f => f.it.rel || '', (k) => k || (state.root ? state.root.name : 'Stockage interne')).sort((a, b) => NAME_ORDER.compare(a.key, b.key));
       break;
@@ -4953,11 +5096,12 @@ function faceGroupsOf(list) {
   }
   if (fuiGsortOn()) {
     // Groups without a name (no proposed person, older faces) stay after the others
-    const nameOf = (g) => mode === 'folder' ? g.title : mode === 'sugg' ? g.key : g.key === 'rest' ? '' : g.suggest || '';
-    const last = (g) => g.key === 'rest' || (mode === 'sugg' && !g.key) ? 2 : fui.gsort === 'name' && !nameOf(g) ? 1 : 0;
+    const nameOf = (g) => mode === 'folder' ? g.title : mode === 'sugg' || mode === 'person' ? g.key : g.key === 'rest' ? '' : g.suggest || '';
+    const [field, sign] = GSORT_OF[fui.gsort] || GSORT_OF.count;
+    const last = (g) => g.key === 'rest' || (mode === 'sugg' && !g.key) ? 2 : field === 'name' && !nameOf(g) ? 1 : 0;
     const latest = (g) => g.faces.reduce((m, f) => (f.dk || '') > m ? f.dk : m, '');
-    const order = fui.gsort === 'name' ? (a, b) => NAME_ORDER.compare(nameOf(a), nameOf(b))
-      : fui.gsort === 'recent' ? (a, b) => PLAIN_ORDER.compare(latest(b), latest(a)) : (a, b) => b.faces.length - a.faces.length;
+    const order = field === 'name' ? (a, b) => sign * NAME_ORDER.compare(nameOf(a), nameOf(b))
+      : field === 'recent' ? (a, b) => sign * PLAIN_ORDER.compare(latest(a), latest(b)) : (a, b) => sign * (a.faces.length - b.faces.length);
     groups = groups.map((g, i) => ({ g, i })).sort((a, b) => last(a.g) - last(b.g) || order(a.g, b.g) || a.i - b.i).map(x => x.g);
   }
   for (const g of groups) g.faces.sort(cmp);
@@ -4965,6 +5109,15 @@ function faceGroupsOf(list) {
 }
 // What the window shows: faces of the chosen kind, their groups, and the order of the viewer (faces or photos).
 function facesModel() {
+  if (fui.mode === 'named') {
+    const all = namedFaces();
+    const people = new Map(); for (const f of all) people.set(f.name, (people.get(f.name) || 0) + 1);
+    if (fui.who && !people.has(fui.who)) fui.who = '';
+    const list = fui.who ? all.filter(f => f.name === fui.who) : all;
+    const groups = faceGroupsOf(list);
+    const order = groups.flatMap(g => g.faces);
+    return { named: true, all, people, list, groups, order, photos: [...new Set(order.map(f => f.it))], counts: {} };
+  }
   const all = unknownFaces();
   const counts = { todo: 0, sugg: 0, nosugg: 0, ign: 0 };
   for (const f of all) { if (f.ign) counts.ign++; else { counts.todo++; counts[f.sugg ? 'sugg' : 'nosugg']++; } }
@@ -4980,9 +5133,10 @@ function renderFaces() {
   if (faceViewDlg) renderFaceViewer(m);
   const y = d.scrollTop;
   const { counts, list, groups } = m;
+  const named = !!m.named;
   const byId = new Map(list.map(f => [f.id, f]));
   for (const id of [...fui.sel]) if (!byId.has(id)) fui.sel.delete(id);
-  const setPref = (k, v) => { fui[k] = v; lsSet('pm.uf.' + k, v); fui.more.clear(); fui.groups = 40; fui.folded.clear(); renderFaces(); d.scrollTop = 0; };
+  const setPref = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.more.clear(); fui.groups = 40; fui.folded.clear(); renderFaces(); d.scrollTop = 0; };
   // Groups fold by their title; Tout replier / Tout déplier (key: grouping + group)
   const fk = (g) => fui.group + '\u0001' + g.key;
   const allFolded = groups.length > 0 && groups.every(g => fui.folded.has(fk(g)));
@@ -4994,6 +5148,11 @@ function renderFaces() {
     const s = h('select', { 'data-k': k, onchange: () => setPref(k, s.value) },
       Object.entries(all).map(([v, l]) => h('option', { value: v, selected: fui[k] === v || null }, k === 'show' ? `${l} (${counts[v]})` : l)));
     return h('label', { class: 'ufpick' }, h('span', {}, label), s);
+  };
+  // Identified: one person or all
+  const whoPick = () => {
+    const names = [...m.people.keys()].sort((a, b) => NAME_ORDER.compare(a, b));
+    return pick('who', Object.fromEntries([['', `Toutes (${m.all.length})`], ...names.map(n => [n, `${n} (${m.people.get(n)})`])]), 'Personne');
   };
   // Analysis: photos not analysed yet, switch for the automatic one
   const run = h('div', { class: 'ufrun row wrap' }, h('span', { class: 't small' }));
@@ -5016,10 +5175,14 @@ function renderFaces() {
     const n = ids.filter(id => fui.sel.has(id)).length;
     $$('.ufgact .cnt', gel).forEach(c => { c.textContent = ` (${n || ids.length})`; });
   };
-  // A face: touch = viewer; its round button = selection
+  // A face: touch = viewer; its round button = selection. Identified: the head zoomed, its name unless grouped by person.
   const tile = (f) => {
-    const b = h('div', { class: 'uface' + (fui.sel.has(f.id) ? ' on' : ''), 'data-id': f.id, title: f.it.name + (f.sugg ? ` · ${f.sugg} ?` : ''), role: 'button' },
-      h('img', { src: f.thumb, alt: '', loading: 'lazy' }), f.sugg && fui.group !== 'sugg' ? h('span', { class: 'sg' }, f.sugg) : null);
+    const b = named
+      ? h('div', { class: 'uface named' + (fui.sel.has(f.id) ? ' on' : ''), 'data-id': f.id, 'data-ck': cropKey(f.it, f.rect), title: `${f.name} · ${f.it.name}`, role: 'button' },
+        cropImg(f), fui.group !== 'person' ? h('span', { class: 'sg' }, f.name) : null)
+      : h('div', { class: 'uface' + (fui.sel.has(f.id) ? ' on' : ''), 'data-id': f.id, title: f.it.name + (f.sugg ? ` · ${f.sugg} ?` : ''), role: 'button' },
+        h('img', { src: f.thumb, alt: '', loading: 'lazy' }), f.sugg && fui.group !== 'sugg' ? h('span', { class: 'sg' }, f.sugg) : null);
+    if (named && !faceCrops.has(b.dataset.ck)) cropWatch(b, f.it);
     const ck = h('button', { class: 'ck', title: 'Sélectionner' }, icon('check'));
     ck.onclick = (e) => { e.stopPropagation(); fui.sel.has(f.id) ? fui.sel.delete(f.id) : fui.sel.add(f.id); b.classList.toggle('on', fui.sel.has(f.id)); syncGroupBtn(b.closest('.ufgroup')); drawBar(); };
     b.append(ck);
@@ -5028,7 +5191,7 @@ function renderFaces() {
   };
   // A photo (Photos view): touch = viewer
   const ptile = (it, n) => h('div', { class: 'uphoto', role: 'button', 'data-id': it.id, title: it.name, onclick: () => openFaceViewer('photo', it.id) },
-    h('img', { src: it.thumbUrl || (it.faceScan[0] || {}).thumb || '', alt: '', loading: 'lazy' }), h('span', { class: 'n' }, String(n)));
+    h('img', { src: it.thumbUrl || ((it.faceScan || [])[0] || {}).thumb || '', alt: '', loading: 'lazy' }), h('span', { class: 'n' }, String(n)));
   const groupEl = (g) => {
     const shown = fui.more.get(g.key) || 48;
     const ids = g.faces.map(f => f.id);
@@ -5062,7 +5225,7 @@ function renderFaces() {
     el.append(h('div', { class: 'ufhead' }, allBtn,
       h('span', { class: 'grow uftitle', role: 'button', title: folded ? 'Déplier' : 'Replier', onclick: fold }, g.title ? h('b', {}, g.title) : null,
         h('small', {}, ` ${plural(g.faces.length, 'visage')}` + (fui.by === 'photo' ? ` · ${plural(total, 'photo')}` : ''))),
-      h('button', { class: 'icon uffold', title: folded ? 'Déplier' : 'Replier', onclick: fold }, icon('chevdown'))), quick,
+      h('button', { class: 'icon uffold', title: folded ? 'Déplier' : 'Replier', onclick: fold }, icon('chevdown'))), quick || '',
       h('div', { class: 'ufaces' + (fui.by === 'photo' ? ' photos' : '') }, ...tiles,
         total > shown ? h('button', { class: 'ghost ufmore', onclick: () => { fui.more.set(g.key, shown + 96); renderFaces(); } }, `+ ${total - shown}`) : null));
     syncGroupBtn(el);
@@ -5081,7 +5244,25 @@ function renderFaces() {
       $$('.ufgroup', d).forEach(syncGroupBtn); drawBar();
     } }, allSel ? 'Tout désélectionner' : 'Tout sélectionner');
     if (!n) { bar.replaceChildren(h('div', { class: 'row' }, h('span', { class: 'small muted grow' }, ''), list.length ? toggleAll : null)); return; }
-    const name = h('input', { type: 'text', list: 'dl-ufaces', placeholder: 'Nom', class: 'grow' });
+    const name = h('input', { type: 'text', list: 'dl-ufaces', placeholder: named ? 'Nouveau nom' : 'Nom', class: 'grow' });
+    if (named) {
+      const go = () => {
+        const v = name.value.trim(); if (!v) { name.focus(); return; }
+        const nn = renameFaces(sel, v); fui.sel.clear();
+        toast(`${plural(sel.length, 'visage')} renommé${sel.length > 1 ? 's' : ''} « ${v} » sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
+      };
+      name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      bar.replaceChildren(
+        h('div', { class: 'row' }, h('b', { class: 'grow' }, `${plural(n, 'visage')} sélectionné${n > 1 ? 's' : ''}`), toggleAll),
+        h('div', { class: 'row' }, name, h('button', { onclick: go }, 'Renommer')),
+        h('div', { class: 'row wrap' },
+          h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => {
+            const nn = unnameFaces(sel); fui.sel.clear();
+            toast(`Nom retiré de ${plural(sel.length, 'visage')} sur ${plural(nn, 'photo')}.`, 'ok'); renderFaces();
+          } }, icon('close'), 'Retirer le nom'),
+          h('button', { class: 'ghost', onclick: () => viewFacePhotos(sel) }, icon('eye'), 'Voir les photos')));
+      return;
+    }
     const go = () => {
       const v = name.value.trim(); if (!v) { name.focus(); return; }
       const nn = nameFaces(sel, v); fui.sel.clear();
@@ -5108,14 +5289,19 @@ function renderFaces() {
   const shownGroups = groups.slice(0, fui.groups);
   const seg = h('div', { class: 'seg ufby' }, ...[['face', 'Visages'], ['photo', 'Photos']].map(([k, l]) =>
     h('button', { class: fui.by === k ? 'on' : '', 'data-by': k, onclick: () => setPref('by', k) }, l)));
+  const modeSeg = h('div', { class: 'seg ufmode' }, ...[['todo', 'À identifier'], ['named', 'Identifiées']].map(([k, l]) =>
+    h('button', { class: fui.mode === k ? 'on' : '', 'data-mode': k, onclick: () => { if (fui.mode !== k) setFacesMode(k); } }, l)));
+  const sub = named ? (m.all.length ? `${plural(m.all.length, 'visage')} · ${plural(m.people.size, 'personne')}` : 'Aucun visage identifié')
+    : counts.todo ? `${plural(counts.todo, 'visage')} à identifier · ${counts.sugg} avec proposition` : 'Aucun visage à identifier';
   d.replaceChildren(
-    sheetHead('Visages à identifier', counts.todo ? `${plural(counts.todo, 'visage')} · ${counts.sugg} avec proposition` : 'Aucun visage à identifier'),
-    seg,
-    h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), fuiGsortOn() ? pick('gsort', FUI_GSORT, 'Ordre des groupes') : null, foldAll),
-    run, dl,
+    sheetHead('Personnes', sub),
+    modeSeg, seg,
+    named ? h('div', { class: 'ufopts' }, whoPick(), pick('group', FUI_GROUP_N, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), fuiGsortOn() ? pick('gsort', FUI_GSORT, 'Ordre des groupes') : null, foldAll)
+      : h('div', { class: 'ufopts' }, pick('show', FUI_SHOW, 'Afficher'), pick('group', FUI_GROUP, 'Regrouper'), pick('sort', FUI_SORT, 'Trier'), fuiGsortOn() ? pick('gsort', FUI_GSORT, 'Ordre des groupes') : null, foldAll),
+    named ? '' : run, dl,
     h('div', { class: 'pendbody' }, ...shownGroups.map(groupEl),
       groups.length > shownGroups.length ? h('button', { class: 'ghost ufmore', onclick: () => { fui.groups += 40; renderFaces(); } }, `${plural(groups.length - shownGroups.length, 'autre groupe')}`) : null),
-    auto, bar,
+    named ? '' : auto, bar,
     h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, 'Fermer')));
   d.scrollTop = y;
 }
@@ -5124,7 +5310,7 @@ function viewFacePhotos(faces) {
   closeFaceViewer();
   if (facesDlg) facesDlg.close();
   if (state.phone && phone.view !== 'gallery') phoneGo({ view: 'gallery', album: null });
-  showPhotos(items, 'Visages à identifier');
+  showPhotos(items, fui.mode === 'named' ? 'Personnes identifiées' : 'Visages à identifier');
 }
 
 // Viewer: one face (zoomed, with its whole photo) or one photo with all its faces to identify, previous / next.
@@ -5185,13 +5371,22 @@ function renderFaceViewer(m) {
     wrap.append(h('div', { class: 'ufbox ' + cls, style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, onclick },
       label ? h('span', {}, label) : null));
   };
-  for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
-  for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), () => {
+  const pickFace = (f) => () => {
     if (v.mode === 'face') { const i = m.order.indexOf(f); if (i >= 0) { v.pos = i; v.key = f.id; } } else v.face = f.id;
     renderFaceViewer(m);
-  });
+  };
+  if (m.named) {
+    (cur(it, 'faces') || []).forEach((f, i) => {
+      if (!f.name) return;
+      const lf = faces.find(x => x.i === i);
+      box(f, lf && lf.id === curF.id ? 'cur' : 'named', lf && lf.id === curF.id ? '' : f.name, lf ? pickFace(lf) : null);
+    });
+  } else {
+    for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
+    for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), pickFace(f));
+  }
   // Face mode: the face zoomed (drawn from the large picture once it is loaded)
-  const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom' }, h('img', { src: curF.thumb, alt: '' })) : null;
+  const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom' }, m.named ? h('img', { src: faceCrops.get(cropKey(it, curF.rect)) || '', alt: '' }) : h('img', { src: curF.thumb, alt: '' })) : null;
   const drawZoom = () => {
     if (!zoom || !img.naturalWidth || fui.v !== v || v.face !== curF.id) return;
     const q = mapRect(storedToDisp, o, curF.rect), W = img.naturalWidth, H = img.naturalHeight;
@@ -5205,7 +5400,9 @@ function renderFaceViewer(m) {
   // What to do with the current face
   const name = h('input', { type: 'text', list: 'dl-ufview', placeholder: 'Nom', class: 'grow' });
   const warn = h('div', { class: 'ufwarn small' });
-  const dup = (n) => people.some(p => p.toLocaleLowerCase('fr') === String(n || '').trim().toLocaleLowerCase('fr'));
+  const low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
+  const dup = (n) => (!m.named || low(n) !== low(curF.name)) && people.some(p => low(p) === low(n));
+  if (m.named) name.value = curF.name;
   const showWarn = () => {
     const n = name.value.trim() || curF.sugg;
     warn.textContent = n && dup(n) ? `${n} est déjà sur cette photo.` : '';
@@ -5214,6 +5411,7 @@ function renderFaceViewer(m) {
   const give = (n) => {
     n = String(n || '').trim(); if (!n) { name.focus(); return; }
     if (dup(n) && !confirm(`${n} est déjà sur cette photo. Nommer quand même ce visage « ${n} » ?`)) return;
+    if (m.named) { if (n !== curF.name) { renameFaces([curF], n); toast(`« ${curF.name} » → « ${n} » · ${it.name}`, 'ok'); renderFaces(); } return; }
     nameFaces([curF], n);
     toast(`« ${n} » · ${it.name}`, 'ok');
     renderFaces();
@@ -5225,7 +5423,14 @@ function renderFaceViewer(m) {
     h('span', { class: 'grow c' }, `${v.mode === 'face' ? 'Visage' : 'Photo'} ${pos + 1} / ${total}`),
     h('button', { class: 'icon', title: 'Précédent', disabled: pos === 0 || null, onclick: () => stepFaceViewer(-1) }, icon('back')),
     h('button', { class: 'icon fwd', title: 'Suivant', disabled: pos >= total - 1 || null, onclick: () => stepFaceViewer(1) }, icon('back')));
-  const ign = fui.show === 'ign';
+  const ign = !m.named && fui.show === 'ign';
+  const act = m.named ? h('div', { class: 'ufact' },
+    v.mode === 'photo' && faces.length > 1 ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length} sur cette photo`) : null,
+    h('div', { class: 'row' }, name, h('button', { onclick: () => give(name.value) }, 'Renommer')),
+    warn,
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => { unnameFaces([curF]); toast(`Nom « ${curF.name} » retiré · ${it.name}`, 'ok'); renderFaces(); } }, icon('close'), 'Retirer le nom'),
+      h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir la photo'))) : null;
   d.replaceChildren(
     h('datalist', { id: 'dl-ufview' }, knownPeople().map(n => h('option', { value: n }))),
     nav,
@@ -5234,7 +5439,7 @@ function renderFaceViewer(m) {
     h('div', { class: 'ufpeople' }, h('span', { class: 'small muted' }, 'Sur cette photo :'),
       people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip', style: 'padding-right:12px' }, p)))
         : h('span', { class: 'small' }, ' aucune personne identifiée')),
-    h('div', { class: 'ufact' },
+    act || h('div', { class: 'ufact' },
       v.mode === 'photo' && faces.length > 1 ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length} à identifier sur cette photo`) : null,
       curF.sugg && !ign ? h('div', { class: 'row' },
         h('button', { class: 'ufyes grow', onclick: () => give(curF.sugg) }, icon('check'), h('span', {}, `C'est ${curF.sugg}`)),
@@ -5246,7 +5451,7 @@ function renderFaceViewer(m) {
           : h('button', { class: 'ghost', onclick: () => { ignoreFaces([curF], true); renderFaces(); } }, icon('close'), 'Ignorer'),
         h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), 'Ouvrir la photo'))));
   showWarn();
-  if (!isMobile() && !ign) setTimeout(() => { if (name.isConnected) name.focus(); }, 0);
+  if (!isMobile() && !ign) setTimeout(() => { if (name.isConnected) { name.focus(); if (m.named) name.select(); } }, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -6126,7 +6331,7 @@ function boot() {
     if (e.target === more) return more.close();
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
-      ({ big: () => setView('big'), faces: openUnknownFaces, csv: exportCsv, keys: openShortcuts,
+      ({ csv: exportCsv, keys: openShortcuts,
         'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
@@ -6136,7 +6341,7 @@ function boot() {
   $('#btn-revert').onclick = revertAll;
   $('#btn-pending').onclick = openPending;
   $('#btn-all').onclick = toggleSelectAll;
-  $('#btn-big').onclick = () => setView('big');
+  $('#btn-people').onclick = () => openPeople();
   $('#btn-map').onclick = () => { closeLibrary(); setView(state.view === 'map' ? 'grid' : 'map'); };
   $('#btn-view').onclick = openViewSheet;
   setupFastScroll(); setupToTop();
@@ -6156,7 +6361,7 @@ function boot() {
   new ResizeObserver(() => document.documentElement.style.setProperty('--bar-real', $('#mtabs').getBoundingClientRect().height + 'px')).observe($('#mtabs'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
   mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
-  state.sort = ['date', 'recent'].includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
+  state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   $('#filter').onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSearchOpen(false); } };
   $('#btn-search').onclick = () => setSearchOpen(true);
@@ -7020,4 +7225,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

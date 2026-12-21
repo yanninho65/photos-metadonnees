@@ -34,7 +34,7 @@ async def main():
         # --- Desktop: large view
         pg, errs = await open_page(b, viewport={'width': 1400, 'height': 900})
         await pg.click('.card >> nth=0')
-        await pg.click('#btn-big')
+        await pg.click('#btn-view'); await pg.click('#layout-seg button[data-layout="big"]')
         await pg.wait_for_function("(() => { const i = document.querySelector('#viewer .stage img'); return i && i.naturalWidth > 400; })()", timeout=30000)
         assert await pg.is_hidden('#grid')
         assert await pg.is_visible('#panel')
@@ -66,7 +66,7 @@ async def main():
         await pg.keyboard.press('Escape')
         assert await pg.is_visible('#grid')
         await pg.keyboard.press('Control+a')
-        await pg.click('#btn-big')
+        await pg.click('#btn-view'); await pg.click('#layout-seg button[data-layout="big"]')
         await pg.wait_for_timeout(300)
         assert 'sélectionnées' in await pg.inner_text('#viewer .vbar')
         await pg.click('#viewer .navbtn.nxt')
@@ -115,7 +115,8 @@ async def main():
         await pg.click('#btn-view'); await pg.click('#layout-seg button[data-layout="grid"]'); await pg.click('#viewdlg .frow button')
         # Menu ⋮: no Ouvrir un dossier (already at the top) nor Carte (floating bar)
         await pg.click('#btn-more')
-        assert await pg.locator('#moredlg [data-act=open], #moredlg [data-act=map]').count() == 0
+        assert await pg.locator('#moredlg [data-act=open], #moredlg [data-act=map], #moredlg [data-act=big], #moredlg [data-act=faces]').count() == 0
+        assert (await pg.inner_text('#btn-more')).strip() == 'Paramètres'
         await pg.click('#moredlg [data-act=close]')
         await pg.screenshot(path='tests/output/layout_phone_grid.png')
         # Check box selects without leaving the grid
