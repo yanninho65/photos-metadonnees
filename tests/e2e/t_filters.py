@@ -1,5 +1,5 @@
 """Grid filters ("Filtres"): photos missing a value (people, keywords, place parts, time zone…),
-combining criteria, photos staying shown after an edit until "Actualiser", and grouping
+combining criteria, edited photos leaving the list at once (still selected), and grouping
 (keyword, city, time zone) with group headers that select and fold."""
 import asyncio, sys
 from playwright.async_api import async_playwright
@@ -78,15 +78,15 @@ async def main():
         assert 'Sans : fuseau horaire · 2 photos' in await pg.inner_text('#facetbar'), await pg.inner_text('#facetbar')
         assert (await pg.inner_text('#btn-filter')).replace('\n', '') == 'Filtrer1'
 
-        # Select all, set a time zone: the photos stay shown, "Actualiser" appears, then they go
+        # Select all, set a time zone: the photos leave the list at once, still selected
         await pg.keyboard.press('Control+a')
         assert await pg.evaluate('__photoMeta.state.selected.size') == 2
         await pg.evaluate("""() => { const M = __photoMeta; const its = M.state.items.filter(i => M.state.selected.has(i.id));
             for (const it of its) M.setEdit(it, 'offset', '+02:00'); M.afterEdit(its); }""")
-        assert await shown(pg) == ['PHOTO_0003.jpg', 'PXL_0007.MP.jpg']
-        assert 'Actualiser (2)' in await pg.inner_text('#facetbar'), await pg.inner_text('#facetbar')
-        await pg.click('#facetbar .refresh')
         assert await shown(pg) == [], await shown(pg)
+        assert 'Actualiser' not in await pg.inner_text('#facetbar'), await pg.inner_text('#facetbar')
+        assert await pg.evaluate('__photoMeta.state.selected.size') == 2
+        assert '2 photos' in await pg.inner_text('#panel')
         assert 'Aucune photo ne correspond' in await pg.inner_text('#grid')
         await pg.click('#facetbar button[title="Retirer les filtres et les groupes"]')
         assert len(await shown(pg)) == 4 and await pg.is_hidden('#facetbar')
@@ -113,11 +113,10 @@ async def main():
         assert await pg.eval_on_selector('#grid .ghead >> nth=0', 'e => e.classList.contains("folded")')
         await pg.click('#grid .ghead:has(.gt > span:text-is("Famille")) .gt')
         assert await pg.locator('#grid .card').count() == 5
-        # edit a keyword: group bar says it is out of date
+        # edit a keyword: the photo moves to its new group at once
         await pg.evaluate("""() => { const M = __photoMeta, d = M.state.items.find(i => i.name === 'PXL_0007.MP.jpg');
             M.setEdit(d, 'tags', ['Famille']); M.afterEdit([d]); }""")
-        assert 'Actualiser (1)' in await pg.inner_text('#facetbar')
-        await pg.click('#facetbar .refresh')
+        assert 'Actualiser' not in await pg.inner_text('#facetbar')
         heads = await pg.eval_on_selector_all('#grid .ghead', "es => es.map(e => e.querySelector('.gt').textContent + '=' + e.querySelector('.gn').textContent)")
         assert heads == ['Famille=3', 'Lieux › Paris=1', 'Sans mot-clé=1'], heads
         # Shift+click range in display order

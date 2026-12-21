@@ -1330,7 +1330,7 @@ function computeFiltered() {
   if (f) { const scope = [...searchIn].join() + '|' + peopleRoot(); list = list.filter(it => searchFolded(it, scope).includes(f)); }
   if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
-    return facet.keep.has(it.id); // edited since: stays shown until "Actualiser"
+    return facet.keep.has(it.id); // changed since (not by an edit): stays shown until "Actualiser"
   });
   const C = PLAIN_ORDER.compare;
   if (state.sort === 'date' || state.sort === 'recent') {
@@ -1462,8 +1462,8 @@ function renderGrid() {
 // Filters ("Filtres"): photos missing a value, and grouping of the grid
 // ---------------------------------------------------------------------------
 // missing: keys of MISSING (photos lacking ALL of them, or at least one when `any`).
-// keep: ids that matched once; an edited photo stays shown until "Actualiser" (so filling the
-// missing value on a selection does not make it vanish while it is being edited).
+// keep: ids that matched once; a photo changed outside an edit (re-read after saving, phone index) stays shown until
+// "Actualiser". Edits refresh the grid at once (afterEdit).
 // sig: group keys of each photo when the grid was drawn (to tell when a grouped grid is out of date).
 const facet = { missing: new Set(), any: false, group: '', tagRoots: [], keep: new Set(), keepVer: 0, folded: new Set(), sig: new Map(), sigV: new Map(), sigMemo: null };
 function clearKeep() { facet.keep.clear(); facet.keepVer++; }
@@ -2658,7 +2658,9 @@ function afterEdit(items) {
   for (const it of items) touch(it);
   const edited = new Set(items);
   refreshCards(state.items.filter(i => i.rename != null || edited.has(i)));
-  if (facetActive()) renderFacetbar();
+  // Filtered or grouped grid: an edited photo that no longer matches leaves at once (it stays selected, so the panel
+  // can go on editing it); a photo whose groups changed moves.
+  if (facetActive()) { if (facetStale()) refreshFacet(); else renderFacetbar(); }
   renderPanel(); updateSaveButton(); if (map) refreshMapMarkers();
   queueFolderMap();
 }
