@@ -5,6 +5,7 @@
 import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
+import { REPAIR_ARGS } from './check.js';
 
 // ---------------------------------------------------------------------------
 // Workers
@@ -126,7 +127,7 @@ const state = {
 };
 let nextId = 1;
 
-const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces', 'motion'];
+const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces', 'motion', 'fix'];
 function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
 function isDirty(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
 function dirtyCount() { return state.items.filter(isDirty).length; }
@@ -304,6 +305,7 @@ function parseMeta(o) {
   m.motionDir = dir ? (Array.isArray(dir) ? dir : [dir]).map(d => (d && d.Item) || d || {}) : [];
   m.motion = !video && (Number(o['XMP-GCamera:MotionPhoto']) === 1 || Number(o['XMP-GCamera:MicroVideo']) === 1
     || /MotionPhoto/i.test(str(o['Samsung:EmbeddedVideoType'])) || m.motionDir.some(i => i.Semantic === 'MotionPhoto'));
+  m.alt = conflictsOf(o, m);
   return m;
 }
 function round6(x) { return Math.round(x * 1e6) / 1e6; }
@@ -347,8 +349,10 @@ const XMP_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'X
 // A value inside an ExifTool structure ({Key=value,…}): its special characters are escaped with '|'.
 const structEsc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
 function buildArgs(item) {
-  const e = item.edits, a = [];
-  const iptc = IPTC_EXTS.includes(item.ext);
+  // edits.fix (« Vérifier »): fields written again everywhere with their value; the EXIF block rebuilt first
+  const e = { ...item.edits }, a = hasFix(item, 'exif') ? [...REPAIR_ARGS] : [];
+  for (const f of e.fix || []) if (f !== 'exif' && !(f in e)) e[f] = cur(item, f);
+  const iptc = IPTC_EXTS.includes(etExt(item));
   // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
   // QuickTime fields read by phones, Windows and Google Photos.
   const video = isVideo(item);
@@ -488,7 +492,7 @@ function buildArgs(item) {
       const f = Object.entries(i).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${structEsc(v)}`);
       set('XMP-GContainer:ContainerDirectory', `{Item={${f.join(',')}}}`);
     }
-    if (HEIF_EXTS.includes(item.ext)) set('QuickTime:MotionPhotoVideo', ''); // HEIC: the 'mpvd' box
+    if (HEIF_EXTS.includes(etExt(item))) set('QuickTime:MotionPhotoVideo', ''); // HEIC: the 'mpvd' box
   }
 
   if ('place' in e) {
@@ -633,7 +637,7 @@ function plannedNames() {
     for (const it of renamed) {
       const base = renderPattern(it.rename, it);
       if (!base) { plan.set(it.id, it.name); taken.add(it.name.toLowerCase()); continue; }
-      const ext = extOf(it.name);
+      const ext = (it.meta && it.meta.realExt) || extOf(it.name); // a wrong extension is corrected
       let cand = `${base}.${ext}`, n = 1;
       while (taken.has(cand.toLowerCase())) cand = `${base}_${n++}.${ext}`;
       taken.add(cand.toLowerCase());
@@ -975,7 +979,7 @@ async function saveShared(items) {
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
       let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       let data = file;
-      if (metaArgs.length) data = (await etWrite({ file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+      if (metaArgs.length) data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false })).buf;
       const out = new File([data], target, { type: file.type, lastModified: Date.now() });
       if (dest === 'download') download(out, target);
       else {
@@ -983,7 +987,7 @@ async function saveShared(items) {
         await writeFile(await dest.getFileHandle(target, { create: true }), out);
       }
       it.file = new File([out], target, { type: out.type });
-      it.name = target; it.origName = target; savedItem(it); ok++;
+      it.name = target; it.origName = target; it.ext = extOf(target).toLowerCase(); savedItem(it); ok++;
     } catch (e) {
       errors.push(`${it.name} : ${e.message}`);
     }
@@ -1002,17 +1006,17 @@ async function saveInPlace(it, plan, backup) {
   if (target.toLowerCase() === cur.toLowerCase()) target = cur;
   if (!metaArgs.length && target === cur) { it.rename = null; return false; }
   const file = await snapshotOf(it);
-  if (backup) await apk.backupMedia(media, BACKUP_DIR);
+  if (backup || keepsOriginal(it)) await apk.backupMedia(media, BACKUP_DIR);
   let data = null;
   if (metaArgs.length) {
-    data = (await etWrite({ file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+    data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false })).buf;
     await apk.writeMedia(media, new Blob([data]));
   }
   if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
   // A photo of the phone index is read from the phone each time (not kept in memory)
   if (it.mid == null) it.file = new File([data || file], it.src.name || cur, { type: file.type, lastModified: Date.now() });
   else it.fileHandle = apk.mediaHandle({ ...it.fileHandle._e, name: it.src.name || cur, size: (data || file).size, mtime: Date.now() });
-  it.name = it.origName = it.src.name || cur;
+  it.name = it.origName = it.src.name || cur; it.ext = extOf(it.name).toLowerCase();
   savedItem(it);
   return true;
 }
@@ -1031,7 +1035,7 @@ function countText() {
 // Metadata already read, kept per file in IndexedDB ('photos-meta-cache'): a folder opened again is read with ExifTool
 // only for the files added or changed since (same path in the folder, size and date). Folders only (not the phone
 // index, which has its own, nor shared photos). The key of every entry changes with READ_TAGS.
-const META_CACHE_V = (() => { let x = 7; for (const c of READ_TAGS.join(',')) x = (Math.imul(x, 31) + c.charCodeAt(0)) | 0; return 'm1.' + (x >>> 0).toString(36); })();
+const META_CACHE_V = (() => { let x = 7; for (const c of READ_TAGS.join(',')) x = (Math.imul(x, 31) + c.charCodeAt(0)) | 0; return 'm2.' + (x >>> 0).toString(36); })();
 let metaDb = null;
 function metaStore(mode) {
   if (!metaDb) metaDb = new Promise((res, rej) => {
@@ -1072,7 +1076,7 @@ async function pruneMetaCache() {
 }
 
 function takeMeta(it, raw) {
-  it.meta = parseMeta(raw); touch(it);
+  it.meta = parseMeta(raw); it.meta.realExt = realExtOf(it, raw); touch(it);
   it.meta.tags.forEach(t => { if (!ruleFor(t)) addKnownTag(t, false); });
   it.meta.author.forEach(a => addKnownAuthor(a, false));
   updateCard(it);
@@ -2689,6 +2693,7 @@ function fillCard(card, it, plan) {
 // A photo can have several cards (grouped by keyword, person, author…).
 function updateCard(it) {
   for (const card of $$(`#grid .card[data-id="${it.id}"]`)) fillCard(card, it);
+  if (checkDlg) for (const el of $$(`.ckthumb[data-id="${it.id}"]`, checkDlg)) ckThumb(el, it);
 }
 // One pass over the cards (a selection of the whole folder would otherwise search the page once per photo).
 function refreshCards(items) {
@@ -4468,7 +4473,7 @@ const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' :
 async function saveStatus(items, i) { setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${await sizeNote(items[i])}`); }
 // No pending edit left; the preview URL points at the old file contents: drop it.
 function savedItem(it) {
-  clearEdits(it);
+  clearEdits(it); it.fchk = null;
   if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; it.bigSrc = null; }
 }
 // End of saveAll / saveShared: read back what was written (the display reflects the files on disk), then report.
@@ -4512,7 +4517,7 @@ async function saveAll() {
       if (!metaArgs.length && target === it.name) { it.rename = null; continue; }
       const file = await snapshotOf(it);
 
-      if (backup) {
+      if (backup || keepsOriginal(it)) {
         const bdir = await it.dirHandle.getDirectoryHandle(BACKUP_DIR, { create: true });
         const bname = await uniqueIn(bdir, it.name);
         await writeFile(await bdir.getFileHandle(bname, { create: true }), file);
@@ -4520,7 +4525,7 @@ async function saveAll() {
 
       let data = null;
       if (metaArgs.length) {
-        const res = await etWrite({ file, ext: it.ext, args: metaArgs, stripMotion: it.edits.motion === false });
+        const res = await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false });
         data = res.buf;
       }
 
@@ -4534,7 +4539,7 @@ async function saveAll() {
           await it.dirHandle.removeEntry(it.name);
           it.fileHandle = nh;
         }
-        it.name = target; it.origName = target;
+        it.name = target; it.origName = target; it.ext = extOf(target).toLowerCase();
       } else if (data) {
         await writeFile(it.fileHandle, data);
       }
@@ -4583,6 +4588,7 @@ function pendingOf(it, plan) {
   for (const f of FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(it.edits, f)) continue;
     const orig = it.meta ? it.meta[f] : undefined, v = it.edits[f];
+    if (f === 'fix') { for (const k of v || []) out.push({ f, k, from: k === 'exif' ? 'abîmée' : k === 'gps' && !cur(it, 'gps') ? '0, 0' : 'copies différentes', to: k === 'exif' ? 'réparée' : k === 'gps' && !cur(it, 'gps') ? 'effacée' : 'partout la valeur affichée' }); continue; }
     if (f === 'tags') {
       const o = new Set(orig || []), n = new Set(v || []);
       for (const t of n) if (!o.has(t)) out.push({ f, tag: t, add: true });
@@ -4595,6 +4601,7 @@ function pendingOf(it, plan) {
 }
 function undoChange(it, ch) {
   if (ch.f === 'rename') { it.rename = null; it.renameN = null; return; }
+  if (ch.f === 'fix') { setFix(it, ch.k, false); return; }
   if (ch.f === 'tags' && ch.tag) {
     const tags = cur(it, 'tags') || [];
     const next = ch.add ? tags.filter(t => t !== ch.tag) : [...tags, ch.tag];
@@ -4622,8 +4629,7 @@ function renderPending() {
   const done = (affected) => { afterEdit(affected); renderPending(); };
   const undoBtn = (title, run) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); run(); } }, icon('undo'));
   const nameBtn = (it) => h('button', { class: 'text pname', title: 'Afficher cette photo', onclick: () => {
-    d.close(); state.selected.clear(); state.selected.add(it.id); state.anchor = it.id; syncSelection();
-    if (isMobile()) setMobileTab(true);
+    d.close(); showOne(it);
   } }, itemLabel(it));
   const change = (it, ch) => ch.tag
     ? h('span', { class: 'pchg' }, h('span', { class: ch.add ? 'padd' : 'prem' }, ch.add ? `+ ${ch.tag}` : `− ${ch.tag}`))
@@ -4641,20 +4647,20 @@ function renderPending() {
           h('div', { class: 'phead' }, nameBtn(it),
             h('button', { class: 'ghost small', onclick: () => { clearEdits(it); done([it]); } }, 'Tout annuler pour ce fichier')),
           h('ul', { class: 'flat' }, chs.map(ch => h('li', {},
-            h('div', { class: 'grow' }, h('div', { class: 'plbl' }, FIELD_LABELS[ch.f]), change(it, ch)),
+            h('div', { class: 'grow' }, h('div', { class: 'plbl' }, ch.f === 'fix' ? fixLabel(ch.k) : FIELD_LABELS[ch.f]), change(it, ch)),
             undoBtn('Annuler cette modification', () => { undoChange(it, ch); done([it]); }))))));
       }
     } else {
       // One block per kind of change; keywords: one block per keyword added or removed
       const groups = new Map();
       for (const [it, chs] of changes) for (const ch of chs) {
-        const k = ch.tag ? `tags|${ch.add ? '+' : '-'}|${ch.tag}` : ch.f;
+        const k = ch.tag ? `tags|${ch.add ? '+' : '-'}|${ch.tag}` : ch.k ? `${ch.f}|${ch.k}` : ch.f;
         if (!groups.has(k)) groups.set(k, { ch, list: [] });
         groups.get(k).list.push([it, ch]);
       }
       const order = (k) => PENDING_FIELDS.indexOf(k.split('|')[0]);
       for (const [k, { ch, list }] of [...groups].sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0], 'fr'))) {
-        const title = ch.tag ? `Mot-clé ${ch.add ? 'ajouté' : 'retiré'} : ${ch.tag}` : FIELD_LABELS[ch.f];
+        const title = ch.tag ? `Mot-clé ${ch.add ? 'ajouté' : 'retiré'} : ${ch.tag}` : ch.f === 'fix' ? `${fixLabel(ch.k)} (correction)` : FIELD_LABELS[ch.f];
         const n = list.length;
         body.append(h('div', { class: 'card2' },
           h('div', { class: 'phead' }, h('b', { class: 'grow' }, title, h('span', { class: 'cnt' }, ` · ${n} fichier${n > 1 ? 's' : ''}`)),
@@ -4672,6 +4678,321 @@ function renderPending() {
     h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
     total ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${items.length})`) : null));
   d.scrollTop = keep;
+}
+
+// ---------------------------------------------------------------------------
+// « Vérifier »: mistakes found in the metadata, each with its corrections (pending edits, like any other)
+// ---------------------------------------------------------------------------
+// The same value kept in several fields of the file that do not agree: { field: [{ src, v }] }, v ≠ the value shown
+// (parseMeta's). A missing copy is not a conflict; IPTC copies cut at their maximum length are equal.
+const CK_IPTC = { title: 64, desc: 2000, rights: 128, author: 32, sublocation: 32, city: 32, state: 32, country: 64, tags: 64 };
+const CK_CAMERA_TEXT = /^(samsung|olympus digital camera|sony dsc|dcim.*|digital camera|kodak.*digital.*|minolta digital camera|exif_jpeg_\S+|default|cof|nor|hdr\w*|binary comment)$/i;
+const ckNorm = (s) => String(s ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim();
+const ckBytes = (s) => new TextEncoder().encode(s).length;
+const ckSame = (a, b, max) => a === b || (!!max && a.startsWith(b) && ckBytes(b) >= max - 3);
+function conflictsOf(o, m) {
+  const out = {};
+  const add = (f, src, v) => { const l = out[f] || (out[f] = []); if (!l.some(x => same(x.v, v))) l.push({ src, v }); };
+  // Date and time zone (videos: QuickTime holds UTC, not compared)
+  if (!m.video && m.date && (o['ExifIFD:DateTimeOriginal'] || o['ExifIFD:CreateDate'])) {
+    const local = partsToMs(dtParts(m.date)), off = offsetToMin(m.offset);
+    const test = (src, s) => {
+      const p = parseDateStr(s); if (!p) return;
+      const l = partsToMs(dtParts(p.date)), po = offsetToMin(p.offset);
+      if (/ 00:00:00$/.test(p.date) && p.date.slice(0, 10) === m.date.slice(0, 10)) return; // day only
+      if (Math.abs(l - local) < 60000) { if (src === 'XMP' && po != null && off != null && po !== off) add('offset', src, p.offset); return; }
+      if (po != null && off != null && Math.abs(l - po * 60000 - local + off * 60000) < 60000) return; // same instant
+      add('date', src, p.date);
+    };
+    test('XMP', str(o['XMP-exif:DateTimeOriginal'])); test('XMP', str(o['XMP-photoshop:DateCreated']));
+    if (o['IPTC:DateCreated']) test('IPTC', `${str(o['IPTC:DateCreated'])} ${str(o['IPTC:TimeCreated']) || '00:00:00'}`);
+  }
+  // Texts
+  const text = (f, list) => { for (const [src, k, max] of list) { const v = ckNorm(str(o[k])); if (v && m[f] && !ckSame(ckNorm(m[f]), v, max) && !(f === 'desc' && CK_CAMERA_TEXT.test(v))) add(f, src, v); } };
+  text('title', [['XMP', 'XMP-dc:Title'], ['IPTC', 'IPTC:ObjectName', CK_IPTC.title], ['Windows', 'IFD0:XPTitle']]);
+  text('desc', [['XMP', 'XMP-dc:Description'], ['EXIF', 'IFD0:ImageDescription'], ['IPTC', 'IPTC:Caption-Abstract', CK_IPTC.desc]]);
+  text('rights', [['XMP', 'XMP-dc:Rights'], ['EXIF', 'IFD0:Copyright'], ['IPTC', 'IPTC:CopyrightNotice', CK_IPTC.rights]]);
+  if (m.author.length) {
+    const mine = m.author.map(ckNorm), split = (v) => arr(v).flatMap(s => s.split(';')).map(ckNorm).filter(Boolean);
+    for (const [src, v, max] of [['XMP', arr(o['XMP-dc:Creator'])], ['EXIF', split(o['IFD0:Artist'])], ['IPTC', arr(o['IPTC:By-line']), CK_IPTC.author], ['Windows', split(o['IFD0:XPAuthor'])]]) {
+      const l = [...new Set(v.map(ckNorm))]; if (!l.length) continue;
+      if (l.length === mine.length && l.every(x => mine.some(a => ckSame(a, x, max)))) continue;
+      if (same(l.flatMap(x => split(x)).sort(), mine.flatMap(x => split(x)).sort())) continue;
+      add('author', src, l);
+    }
+  }
+  if (m.rating) for (const [src, k] of [['XMP', 'XMP-xmp:Rating'], ['EXIF', 'IFD0:Rating']]) {
+    const r = Math.round(Number(o[k])); if (r > 0 && r <= 5 && r !== m.rating) add('rating', src, r);
+  }
+  // Keywords: every flat keyword is a level of a full path (Lightroom also lists the parents), and every path ends in the flat lists
+  if (m.tags.length) {
+    const key = (s) => ckNorm(s).toLowerCase(), paths = m.tags.map(key), levels = new Set(paths.flatMap(t => [t, ...t.split('/')])), extra = [];
+    const flat = (l, max) => {
+      const got = l.map(key);
+      const more = l.filter((x, i) => !levels.has(got[i]) && !(max && ckBytes(x) >= max - 3 && [...levels].some(v => v.startsWith(got[i]))));
+      const lost = paths.some(t => { const leaf = t.slice(t.lastIndexOf('/') + 1); return !got.some(g => g === t || ckSame(leaf, g, max)); });
+      if (more.length) extra.push(...more.map(ckNorm));
+      return more.length > 0 || lost;
+    };
+    let bad = [];
+    for (const [src, v, max] of [['XMP', arr(o['XMP-dc:Subject'])], ['IPTC', arr(o['IPTC:Keywords']), CK_IPTC.tags], ['Windows', arr(o['IFD0:XPKeywords']).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean)]])
+      if (v.length && flat(v, max)) bad.push(src);
+    for (const [src, v] of [['Lightroom', arr(o['XMP-lr:HierarchicalSubject']).map(t => t.split('|').join('/'))]]) {
+      if (!v.length) continue;
+      const got = v.map(key), more = v.filter((x, i) => !paths.some(t => t === got[i] || t.startsWith(got[i] + '/')));
+      if (more.length || paths.some(t => !got.includes(t))) { bad.push(src); extra.push(...more.map(ckNorm)); }
+    }
+    if (bad.length) {
+      // A flat keyword that is the end of an added full path is not added twice
+      const seen = new Set(), all = [...new Set(extra)].sort((a, b) => b.split('/').length - a.split('/').length)
+        .filter(x => { const k = key(x); if (seen.has(k)) return false; for (const p of [k, ...k.split('/')]) seen.add(p); return true; });
+      out.tags = [{ src: bad.join(', '), v: all.length ? [...m.tags, ...all] : null }];
+    }
+  }
+  const place = {};
+  for (const [f, x, i] of [['sublocation', PM_SUBLOC[0], PM_SUBLOC[1]], ['city', PM_CITY[0], PM_CITY[1]], ['state', PM_STATE[0], PM_STATE[1]], ['country', PM_COUNTRY[0], PM_COUNTRY[1]]]) {
+    const a = ckNorm(str(o[x])), b = ckNorm(str(o[i])); if (a && b && !ckSame(a, b, CK_IPTC[f])) place[f] = b;
+  }
+  if (Object.keys(place).length) add('place', 'IPTC', { ...m.place, ...place });
+  const num = (k) => (str(o[k]) === '' ? NaN : Number(o[k]));
+  const la = num('XMP-exif:GPSLatitude'), lo = num('XMP-exif:GPSLongitude');
+  if (m.gps && isFinite(la) && isFinite(lo) && !(la === 0 && lo === 0) && kmBetween(m.gps, { lat: la, lon: lo }) > 0.1) add('gps', 'XMP', { lat: round6(la), lon: round6(lo), alt: m.gps.alt });
+  // A position written as 0,0 (read as « no position »)
+  if (!m.gps && [['GPS:GPSLatitude', 'GPS:GPSLongitude'], ['XMP-exif:GPSLatitude', 'XMP-exif:GPSLongitude']].some(([a, b]) => num(a) === 0 && num(b) === 0)) m.gps0 = true;
+  return Object.keys(out).length ? out : null;
+}
+// The real type of a file whose extension says something else: extension to use, or null.
+const CK_TYPES = { JPEG: ['jpg', 'jpeg'], HEIC: ['heic', 'heif', 'hif'], HEIF: ['heic', 'heif', 'hif'], PNG: ['png'], TIFF: ['tif', 'tiff'], WEBP: ['webp'], DNG: ['dng'],
+  MP4: VIDEO_EXTS, MOV: VIDEO_EXTS, M4V: VIDEO_EXTS, '3GP': VIDEO_EXTS };
+function realExtOf(it, raw) {
+  const l = CK_TYPES[str((raw || {})['File:FileType']).toUpperCase()];
+  return l && !l.includes(extOf(it.name).toLowerCase()) ? l[0] : null;
+}
+// Extension given to ExifTool, which refuses to write a file whose name says another type
+const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
+
+// Corrections that are not a change of value (edits.fix): a field written again everywhere, 'exif' = EXIF block rebuilt
+// (the original is always copied first).
+const hasFix = (it, k) => (it.edits.fix || []).includes(k);
+function setFix(it, k, on = true) {
+  const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
+  setEdit(it, 'fix', l.length ? l : null);
+}
+const keepsOriginal = (it) => hasFix(it, 'exif');
+const fixLabel = (k) => k === 'exif' ? 'Structure EXIF' : FIELD_LABELS[k];
+
+// Problems: k, label, find(items) → [{ it, from, to: [{ k, label (of « Tout… »), text, run() }], sig? }]
+const CK_FIELDS = ['date', 'offset', 'tags', 'title', 'desc', 'author', 'rights', 'rating', 'gps', 'place'];
+const CK_CONFLICT = { date: 'Dates contradictoires', offset: 'Fuseaux contradictoires', tags: 'Mots-clés contradictoires', title: 'Titres contradictoires', desc: 'Légendes contradictoires',
+  author: 'Auteurs contradictoires', rights: 'Copyrights contradictoires', rating: 'Notes contradictoires', gps: 'Positions contradictoires', place: 'Lieux contradictoires' };
+const ckOffset = (r) => fmtOff(offsetToMin(r));
+const CHECKS = [
+  { k: 'cut', label: 'Fichier incomplet', find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: 'la fin du fichier manque : non réparable', to: [] })) },
+  { k: 'exif', label: 'Structure EXIF abîmée', find: (l) => l.filter(it => it.fchk && it.fchk.damage.length && !hasFix(it, 'exif')).map(it => ({ it,
+    from: ckDamageText(it.fchk.damage) + (it.fchk.fix ? '' : ' : non réparable sans perte'),
+    to: it.fchk.fix ? [{ k: 'fix', label: 'Réparer', text: 'Réparer', run: () => setFix(it, 'exif') }] : [] })) },
+  { k: 'ext', label: 'Mauvaise extension', find: (l) => l.filter(it => it.meta.realExt && it.rename == null).map(it => ({ it, from: '.' + extOf(it.name),
+    to: [{ k: 'fix', label: 'Corriger', text: '.' + it.meta.realExt, run: () => { it.rename = '[nom]'; touch(it); } }] })) },
+  { k: 'gps0', label: 'Position 0,0', find: (l) => l.filter(it => it.meta.gps0 && !cur(it, 'gps') && !hasFix(it, 'gps')).map(it => ({ it, from: '0, 0', to: [{ k: 'fix', label: 'Effacer', text: 'Effacer', run: () => setFix(it, 'gps') }] })) },
+  ...CK_FIELDS.map(f => ({ k: 'c-' + f, label: CK_CONFLICT[f], find: (l) => l.filter(it => it.meta.alt && it.meta.alt[f] && !(f in it.edits) && !hasFix(it, f)).map(it => {
+    const v = cur(it, f), alts = it.meta.alt[f];
+    if (f === 'tags') return { it, from: `différents dans ${alts[0].src}`, to: [{ k: 'keep', label: 'Garder les affichés', text: showVal2(f, v, it), run: () => setFix(it, f) },
+      ...(alts[0].v ? [{ k: 'all', label: 'Tout réunir', text: '+ ' + alts[0].v.slice(v.length).join(', '), run: () => setEdit(it, f, alts[0].v) }] : [])] };
+    return { it, from: null, to: [{ k: 'keep', label: 'Garder les affichées', text: showVal2(f, v, it), hint: 'affiché', run: () => setFix(it, f) },
+      ...alts.map(a => ({ k: a.src, label: `Prendre ${a.src}`, text: showVal2(f, a.v, it), hint: a.src, run: () => setEdit(it, f, a.v) }))] };
+  }) })),
+  { k: 'date', label: 'Date suspecte', find: findBadDates },
+  { k: 'zone', label: 'Fuseau différent de la position', find: (l) => l.flatMap(it => {
+    const z = gpsZoneOf(it), p = dtParts(cur(it, 'date')), off = cur(it, 'offset');
+    if (!z || !z.zone || !p || !off || (it.meta.alt && it.meta.alt.offset)) return [];
+    const a = zoneResult(it, z.zone, false), b = zoneResult(it, z.zone, true);
+    if (!a || !b || a.offset === off || b.offset === off) return [];
+    const put = (r) => () => { setEdit(it, 'date', r.date); setEdit(it, 'offset', r.offset); };
+    return [{ it, from: `${fmtDate(cur(it, 'date'))} ${ckOffset(off)} · ${z.city}`, to: [
+      { k: 'keep', label: 'Garder l\'heure', text: `${fmtDate(a.date)} ${ckOffset(a.offset)}`, hint: 'même heure', run: put(a) },
+      { k: 'conv', label: 'Convertir l\'heure', text: `${fmtDate(b.date)} ${ckOffset(b.offset)}`, hint: 'heure convertie', run: put(b) }] }];
+  }) },
+  { k: 'far', label: 'Position improbable', find: findFarPositions },
+  { k: 'tags', label: 'Mots-clés en double', find: findTagVariants },
+  { k: 'chars', label: 'Accents abîmés', find: (l) => l.flatMap(it => {
+    const next = {}, was = [], now = []; let lost = false;
+    for (const f of ['title', 'desc', 'rights', 'author', 'tags', 'place']) {
+      const v = cur(it, f), one = (s) => { const t = unMojibake(s); if (t !== s) { was.push(s); now.push(t); } if (t.includes('\ufffd')) { lost = true; if (t === s) was.push(s); } return t; };
+      const n = Array.isArray(v) ? [...new Set(v.map(one))] : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, s]) => [k, one(String(s ?? ''))])) : one(String(v ?? ''));
+      if (!same(n, v ?? '')) next[f] = n;
+    }
+    if (!now.length && !lost) return [];
+    return [{ it, from: was.join(' · ').slice(0, 200), to: now.length ? [{ k: 'fix', label: 'Corriger', text: now.join(' · ').slice(0, 200), run: () => { for (const [f, v] of Object.entries(next)) setEdit(it, f, v); } }] : [] }];
+  }) },
+  { k: 'people', label: 'Personne sans mot-clé', find: (l) => l.flatMap(it => {
+    const leaves = new Set((cur(it, 'tags') || []).map(leafOf)), miss = [...new Set((cur(it, 'faces') || []).map(f => f.name).filter(n => n && !leaves.has(n)))];
+    return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];
+  }) },
+];
+const showVal2 = (f, v, it) => f === 'tags' ? (v || []).map(leafOf).join(', ') : showVal(f, v, it);
+// "Ã‰tÃ©" → "Été": UTF-8 text once read as Windows-1252; the text itself when it is not that.
+const CP1252 = new Map([...'€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ'].map((c, i) => [c, 0x80 + i]));
+function unMojibake(s) {
+  if (!/[ÃÂâ][\u0080-\u00bf€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/.test(s)) return s;
+  const b = [];
+  for (const c of s) { const n = CP1252.get(c) ?? c.codePointAt(0); if (n > 255) return s; b.push(n); }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(b)); } catch { return s; }
+}
+function ckDamageText(w) {
+  const tags = [...new Set(w.map(x => (/^(?:Invalid|Bad|Suspicious|Value).* (\w+)( overlaps.*)?$/.exec(x) || [])[1]).filter(Boolean))];
+  return tags.length ? 'illisible : ' + tags.join(', ') : w[0];
+}
+// In the future, before 1990, or more than a day from the date of the file name (WhatsApp names: day received, ignored)
+function findBadDates(list) {
+  const max = Date.now() + 864e5, min = Date.UTC(1990, 0, 1), out = [];
+  for (const it of list) {
+    const d = cur(it, 'date'), p = dtParts(d); if (!p) continue;
+    const ms = partsToMs(p), wrong = ms > max || ms < min;
+    const n = /-WA\d+/i.test(it.origName) ? null : dateFromName(it.origName), nms = n && partsToMs(dtParts(n.date));
+    const named = n && nms <= max && Math.abs(nms - ms) > (n.dayOnly ? 48 : 26) * 36e5;
+    if (!wrong && !named) continue;
+    const to = [];
+    if (named) { const v = n.dayOnly && !wrong ? n.date.slice(0, 11) + d.slice(11) : n.date;
+      to.push({ k: 'name', label: 'Prendre la date du nom', text: fmtDate(v), hint: 'nom', run: () => { setEdit(it, 'date', v); if (n.offset) setEdit(it, 'offset', n.offset); } }); }
+    const file = it.fileDate || (it.stat && it.stat.mtime ? localDt(it.stat.mtime) : null);
+    if (wrong && file && partsToMs(dtParts(file)) <= max && partsToMs(dtParts(file)) >= min)
+      to.push({ k: 'file', label: 'Prendre la date du fichier', text: fmtDate(file), hint: 'fichier', run: () => setEdit(it, 'date', file) });
+    out.push({ it, from: fmtDate(d), to });
+  }
+  return out;
+}
+// Far from both the previous and the next photo of the same camera, which are close to each other, at an impossible speed
+function findFarPositions(list) {
+  const cams = new Map();
+  for (const it of list) {
+    const gps = cur(it, 'gps'), t = gps && timeOf(it); if (!t) continue;
+    const c = it.meta.camera || ''; if (!cams.has(c)) cams.set(c, []);
+    cams.get(c).push({ it, gps, t: t.utc ?? t.local });
+  }
+  const out = [];
+  for (const l of cams.values()) {
+    l.sort((a, b) => a.t - b.t);
+    for (let i = 1; i < l.length - 1; i++) {
+      const [a, b, c] = [l[i - 1], l[i], l[i + 1]], ab = kmBetween(a.gps, b.gps), bc = kmBetween(b.gps, c.gps);
+      const fast = (km, ms) => km / Math.max(ms / 36e5, 1 / 60) > 1000;
+      if (ab < 50 || bc < 50 || kmBetween(a.gps, c.gps) > Math.min(ab, bc) * 0.3 || !fast(ab, b.t - a.t) || !fast(bc, c.t - b.t)) continue;
+      const ref = b.t - a.t <= c.t - b.t ? a : c, pl = cur(ref.it, 'place') || {}, named = Object.values(pl).some(Boolean);
+      out.push({ it: b.it, from: `à ${Math.round(Math.min(ab, bc)).toLocaleString('fr-FR')} km des photos voisines`, to: [{ k: 'near', label: 'Prendre la position voisine',
+        text: [pl.city, pl.country].filter(Boolean).join(', ') || `${ref.gps.lat}, ${ref.gps.lon}`, hint: ref.it.name,
+        run: () => { setEdit(b.it, 'gps', { ...ref.gps }); if (named) setEdit(b.it, 'place', { ...pl }); } }] });
+    }
+  }
+  return out;
+}
+// The same keyword written in several ways (case, spaces): the most used one is kept
+function findTagVariants(list) {
+  const clean = (t) => t.normalize('NFC').split('/').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join('/'), key = (t) => clean(t).toLowerCase();
+  const uses = new Map(), keys = new Map();
+  const keyOf = (t) => { let k = keys.get(t); if (k === undefined) keys.set(t, k = key(t)); return k; };
+  for (const it of list) for (const t of cur(it, 'tags') || []) {
+    const k = keyOf(t); if (!uses.has(k)) uses.set(k, new Map());
+    const m = uses.get(k), c = clean(t); m.set(c, (m.get(c) || 0) + 1);
+  }
+  const known = lib().tags, best = new Map();
+  for (const [k, m] of uses) best.set(k, [...m].sort((a, b) => b[1] - a[1] || !!(known[b[0]] && !known[b[0]].del) - !!(known[a[0]] && !known[a[0]].del) || a[0].localeCompare(b[0], 'fr'))[0][0]);
+  const out = [];
+  for (const it of list) {
+    const tags = cur(it, 'tags') || [], next = [...new Set(tags.map(t => best.get(keyOf(t))))];
+    if (same(tags, next)) continue;
+    const gone = tags.filter(t => !next.includes(t)), put = [...new Set(gone.map(t => best.get(keyOf(t))))];
+    out.push({ it, from: gone.join(', '), to: [{ k: 'fix', label: 'Corriger', text: put.join(', '), run: () => setEdit(it, 'tags', next) }] });
+  }
+  return out;
+}
+
+// Problems put aside (« Ignorer »): { photo key: { k: signature } }, kept on this device; back if the problem changes.
+let ckOff = null;
+const ckKey = (it) => faceBase(it) || '#' + it.id;
+const ckSig = (e) => [e.from, ...e.to.map(t => t.text)].join('|').slice(0, 120);
+const ckIgnored = (k, e) => ((ckOff || {})[ckKey(e.it)] || {})[k] === ckSig(e);
+function findProblems(items) {
+  const list = items.filter(it => it.meta);
+  let off = 0;
+  const groups = CHECKS.map(c => { const all = c.find(list), left = all.filter(e => !ckIgnored(c.k, e)); off += all.length - left.length; return { ...c, list: left }; }).filter(g => g.list.length);
+  return { groups, off };
+}
+
+let checkDlg = null;
+const ck = { more: new Map(), run: null, zones: false };
+const checkScope = () => { const l = sortedScope(); return l.length ? l : state.items; };
+async function openCheck() {
+  if (checkDlg) return;
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
+  if (state.loading) return toast('Lecture des photos en cours…');
+  if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
+  ck.more.clear();
+  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run) ck.run.stop = true; } });
+  ck.zones = true; renderCheck(); checkDlg.showModal();
+  try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
+  ck.zones = false; renderCheck();
+}
+function renderCheck() {
+  const d = checkDlg; if (!d) return;
+  const y = d.scrollTop, scope = checkScope(), { groups, off } = findProblems(scope), n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
+  const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
+  const ignore = (g, l) => { for (const e of l) { const k = ckKey(e.it); (ckOff[k] || (ckOff[k] = {}))[g.k] = ckSig(e); } idbSet('checkOff', ckOff); renderCheck(); };
+  const row = (g, e) => {
+    const im = h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { d.close(); showOne(e.it); } });
+    ckThumb(im, e.it);
+    return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(e.it)), e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
+      e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
+        h('span', {}, t.text), t.hint ? h('small', {}, t.hint) : null))) : null),
+    h('button', { class: 'more', title: 'Ignorer', onclick: () => ignore(g, [e]) }, icon('close')));
+  };
+  const section = (g) => {
+    const max = ck.more.get(g.k) || 30, kinds = new Map();
+    for (const e of g.list) for (const t of e.to) kinds.set(t.k, t.label);
+    return h('div', { class: 'sheetsec fsec', 'data-k': g.k }, h('div', { class: 'flabel' }, g.label),
+      g.list.length < 2 ? null : h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(g.list.length, 'fichier')),
+        ...([...kinds].map(([k, label]) => { const l = g.list.filter(e => e.to.some(t => t.k === k));
+          return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { for (const e of l) e.to.find(t => t.k === k).run(); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
+        h('button', { class: 'text small', onclick: () => ignore(g, g.list) }, 'Tout ignorer'),
+        h('button', { class: 'text small', onclick: () => { d.close(); showPhotos([...new Set(g.list.map(e => e.it))], g.label); } }, 'Voir')),
+      h('ul', { class: 'flat' }, ...g.list.slice(0, max).map(e => row(g, e))),
+      g.list.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set(g.k, max + 100); renderCheck(); } }, `Afficher la suite (${g.list.length - max})`) : null);
+  };
+  const todo = scope.filter(it => it.meta && !it.fchk).length, dirty = dirtyCount(), run = ck.run;
+  d.replaceChildren(...[sheetHead('Vérifier', groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
+    run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
+      run ? h('button', { class: 'ghost', onclick: () => { run.stop = true; } }, 'Arrêter')
+        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: checkFiles }, icon('search'), `Chercher les fichiers abîmés (${todo})`) : null) : null,
+    ...groups.map(section),
+    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { for (const it of scope) delete ckOff[ckKey(it)]; idbSet('checkOff', ckOff); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
+      dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)].filter(Boolean));
+  foldableSections(d, 'pm.checkFold', renderCheck);
+  d.scrollTop = y;
+}
+function showOne(it) {
+  state.selected.clear(); state.selected.add(it.id); state.anchor = it.id; syncSelection();
+  if (isMobile()) setMobileTab(true);
+}
+function ckThumb(el, it) {
+  el.replaceChildren(it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', loading: 'lazy' }) : icon('photos'));
+  if (!it.thumbUrl && !it.thumbState) io.observe(el);
+}
+// Reads every file not checked yet (src/check.js, in the ExifTool worker); the results last until the file is saved.
+async function checkFiles() {
+  if (ck.run) return;
+  const run = ck.run = { stop: false, text: '' }, list = checkScope().filter(it => it.meta && !it.fchk), gen = loadGen;
+  let failed = 0, drawn = 0;
+  const tell = (i) => { run.text = `Contrôle ${i} / ${list.length}…`; const s = $('#ckrun'); if (s) s.textContent = run.text; };
+  tell(0); renderCheck();
+  try {
+    await startEngines();
+    for (let i = 0; i < list.length && !run.stop && gen === loadGen; i++) {
+      const it = list[i]; tell(i + 1);
+      try { it.fchk = await etCall({ type: 'check', file: await snapshotOf(it), ext: etExt(it) }); if ((it.fchk.cut || it.fchk.damage.length) && Date.now() - drawn > 2000) { renderCheck(); drawn = Date.now(); } }
+      catch (e) { failed++; console.warn('check', it.name, e); }
+    }
+  } catch (e) { toast('Contrôle impossible : ' + e.message, 'error'); }
+  ck.run = null; renderCheck();
+  if (failed) toast(`${plural(failed, 'fichier')} illisible${failed > 1 ? 's' : ''} pendant le contrôle.`, 'error');
 }
 
 // ---------------------------------------------------------------------------
@@ -4836,13 +5157,14 @@ function placeSecs(d) {
   const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
   const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte']]
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['check', 'Vérifier']]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
   facesDlg ? sheetSec('Personnes', segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], fui.mode, (k) => { d.close(); openPeople(k); }, { attr: 'mode', id: 'people-seg' })) : null];
 }
 function goPlace(k) {
+  if (k === 'check') { openCheck(); return; }
   if (k === 'people') { closeLibrary(); openPeople(); return; }
   if (facesDlg) facesDlg.close();
   closeLibrary();
@@ -6418,7 +6740,7 @@ const folderLabel = (rel) => rel ? rel.split('/').pop() : 'Stockage interne';
 
 function phoneProps(r) {
   const [mid, uri, rel, name, mime, size, mtime, taken, w, hh, dur, , raw] = r;
-  const meta = parseMeta(raw || {}); meta.light = true;
+  const meta = parseMeta(raw || {}); meta.light = true; meta.realExt = realExtOf({ name }, raw);
   if (!meta.width && w) { meta.width = w; meta.height = hh || null; }
   if (meta.video && !meta.duration && dur) meta.duration = dur / 1000;
   const relp = String(rel || '').replace(/\/$/, '');
@@ -6729,7 +7051,8 @@ async function hydrate(items, { quiet = false } = {}) {
       for (const r of res) {
         const it = state.byId.get(r.key); if (!it || !r.meta) continue;
         // Same values as the index gave (the usual case): the lists drawn from all the photos stay valid
-        const full = parseMeta(r.meta), changed = !sameMeta(it.meta, full);
+        const full = parseMeta(r.meta); full.realExt = realExtOf(it, r.meta);
+        const changed = !sameMeta(it.meta, full);
         it.meta = full; it.hydrating = false; if (changed) touch(it);
         updateCard(it);
       }
@@ -7670,4 +7993,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openCheck, findProblems, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

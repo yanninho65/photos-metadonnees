@@ -5,6 +5,8 @@ import EXIFTOOL from '../.cache/exiftool_script.js';
 let perl = null, fs = null, perlOpts = null;
 const out = [], err = [];
 const dec = new TextDecoder();
+// Output arrives in pieces that may split an accented letter: each stream keeps its own decoder for the whole run.
+let decOut = new TextDecoder(), decErr = new TextDecoder();
 // Safety net: the interpreter is recreated (fresh WebAssembly memory) once its memory passes this size.
 // WebAssembly pointers above 2 GB reach JavaScript as negative numbers, which breaks every run
 // ("offset is out of bounds"); recreating it well before that keeps a long session working.
@@ -29,8 +31,8 @@ export async function init(fetchFn, lib, memLimit) {
     // Full clean-up of the interpreter between runs: without it, each ExifTool run leaves about 13 MB
     // of WebAssembly memory behind (the compiled ExifTool code), and memory only grows during a session.
     env: { PERL_DESTRUCT_LEVEL: '2' },
-    stdout: d => out.push(typeof d === 'string' ? d : dec.decode(d)),
-    stderr: d => err.push(typeof d === 'string' ? d : dec.decode(d)),
+    stdout: d => out.push(typeof d === 'string' ? d : decOut.decode(d, { stream: true })),
+    stderr: d => err.push(typeof d === 'string' ? d : decErr.decode(d, { stream: true })),
     fetch: fetchFn,
   };
   perl = await ZeroPerl.create(perlOpts);
@@ -74,7 +76,7 @@ export async function run(args, files = [], outputs = []) {
 }
 
 async function runOnce(args, files, outputs) {
-  out.length = 0; err.length = 0;
+  out.length = 0; err.length = 0; decOut = new TextDecoder(); decErr = new TextDecoder();
   await recycleIfLarge();
   await perl.reset();
   const temp = [];
@@ -90,6 +92,7 @@ async function runOnce(args, files, outputs) {
   try {
     result = await perl.runFile('/exiftool', ['-charset', 'utf8', '-@', argPath]);
     perl.flush();
+    out.push(decOut.decode()); err.push(decErr.decode());
     const collected = {};
     for (const p of outputs) {
       const node = fs.lookup(p);

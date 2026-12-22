@@ -567,6 +567,18 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
 .padd { color: var(--ok); font-weight: 600; }
 .prem { color: var(--danger); font-weight: 600; text-decoration: line-through; }
 .pfoot { padding: 10px 8px 2px; flex-wrap: wrap; }
+#checkdlg .flabel + .cktools { margin-top: 2px; }
+.cktools, .ckfix, .ckfile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cktools .cnt { color: var(--muted); font-size: 13px; margin-right: 4px; }
+.cktools button.small, .ckfix button.small { padding: 6px 12px; font-size: 13px; min-height: 34px; }
+.ckfix { margin-top: 4px; }
+.ckfix button.small { max-width: 100%; flex-direction: column; align-items: flex-start; gap: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+.ckfix small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.ckname { font-size: 14px; font-weight: 600; }
+#checkdlg ul.flat li { padding-left: 4px; }
+button.ckthumb { flex: none; width: 64px; height: 64px; min-height: 0; padding: 0; border-radius: 12px; overflow: hidden; background: var(--surface2); color: var(--muted); }
+.ckthumb img { width: 100%; height: 100%; object-fit: cover; }
+.ckfile { padding-bottom: 12px; }
 .tzsugg { background: var(--tonal); border-radius: 16px; padding: 10px 14px; margin: 4px 0 10px; font-size: 14px; }
 .tzsugg .tzhead { font-weight: 700; color: var(--accent); margin-bottom: 4px; }
 .tzsugg .tzline { margin: 4px 0 8px; }

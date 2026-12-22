@@ -140,6 +140,11 @@ Yann's standing wishes:
 - **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw
   metadata (I; tabs per group, search, `-n`), **Simple** (V; click a row → edit window with that row's section,
   for that photo only).
+- **Vérifier** (Vue ▸ Vérifier, `openCheck()`, `#checkdlg`; photos of the current place): `CHECKS` = problem kinds `{ k, label, find(items) → [{ it, from, to: [{ k, label, text, hint, run }] }] }`
+  (new check = one entry): wrong extension, GPS 0,0, contradictory copies per field (`conflictsOf()` at parse → `meta.alt`), suspicious date, zone ≠ GPS, impossible
+  position, keyword variants, broken accents (`unMojibake()`), named face without keyword; on demand (`checkFiles()` → `it.fchk`, `src/check.js` in the worker) incomplete file, damaged EXIF.
+  Corrections are pending edits; those that change no value go in `edits.fix` (`setFix()`: field names rewritten everywhere, `'exif'` = EXIF block rebuilt, original always copied to `_originaux/`).
+  « Ignorer » → IndexedDB kv `checkOff` (per device). A renamed file with a wrong extension takes `meta.realExt`; ExifTool always gets `etExt(it)`.
 - **Other**: copy (all data) / paste (asks which fields; Ctrl+Shift+C/V), shortcuts (? list), CSV export, renaming pattern
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`, counter no zero-padding), pending-changes list (undo per
   line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, installable PWA,
@@ -190,13 +195,14 @@ confirms when `IS_ANDROID` and not the app).
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
 | `src/motion.js` | `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video; refuses `QDIOBS`), `stripMotionHeicSef` |
+| `src/check.js` | file checks: `isCut()`, `damageOf()`, `REPAIR_ARGS` (EXIF only: XMP, IPTC, motion video kept), `lostTags()` (a repair is offered only if it cures and loses nothing readable) |
 | `src/library.js` | library model + `libMerge()` (shared with Apps Script) |
 | `src/raw.js` | `RAW_ARGS`, `rawRows()`, `rawTabs()` |
 | `apps-script/Code.gs` | backup backend (build inlines `library.js`) |
 | `web/` | manifest (share_target POST `./partage`, field `photos`), `sw.js` (network first; bump `CACHE` if file list changes), icons (`scripts/make-icons.py`) |
 | `build.mjs` | bundles to `dist/Photos-metadonnees.html` (~29 MB; big binaries gzip+base64, `DecompressionStream`) |
 | `scripts/fetch-exiftool.mjs` | clones ExifTool tag `package.json` `config.exiftool` (13.68) into `.cache/`, packs lib (`#exiftool-lib`, unpacked to `/lib`, first in `@INC`); `$SIG{INT/CONT}` lines commented |
-| `scripts/zeroperl-patch.mjs` | esbuild plugin replacing zeroperl `fd_read` (read-ahead cache `node.__c`) and `fd_write` (buffer sized by `globalThis.__etOutHint`); build fails if source not found |
+| `scripts/zeroperl-patch.mjs` | esbuild plugin replacing zeroperl `fd_read` (read-ahead cache `node.__c`) and `fd_write` (buffer sized by `globalThis.__etOutHint`), and handing stdout over as bytes (decoded in one stream by `etcore.mjs`); build fails if source not found |
 | `scripts/apk-assets.mjs` | built page + `android/shim.js` → `android/app/src/main/assets/index.html` |
 | `android/` | `MainActivity.kt`, `PhotoIndex.kt`, `MetaReader.kt`, `Xmp.kt` + `shim.js` (see Android) |
 | `tests/kotlin/` | `run.sh`: compiles the reader on the JVM (kotlinc from GitHub) and `compare.mjs` checks it against ExifTool |
@@ -247,7 +253,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 
 - `item`: `{ id, name, ext, fileHandle, dirHandle, meta, edits, rename, … }`; shared photo has `file`, no handles → always `fileOf(item)`.
   Phone item: `mid` (MediaStore id), `src.media`, `fileDate` (taken or modified, local), `meta.light`.
-- `item.edits` keys = `FIELDS`: `date`, `offset`, `title`, `desc`, `rating`, `author` (array), `rights`, `tags` (array), `gps`, `place`, `faces`, `motion` (only `false`).
+- `item.edits` keys = `FIELDS`: `date`, `offset`, `title`, `desc`, `rating`, `author` (array), `rights`, `tags` (array), `gps`, `place`, `faces`, `motion` (only `false`), `fix` (array, see Vérifier).
 - Read `cur(item, f)`, write `setEdit(item, f, v)` (dropped if equal to original), then `afterEdit(items)`.
 - Speed (40,000 photos on the phone): lists derived from all photos (filtered, sorted, groups, visible) are kept per view
   in `viewMemos` (key = view, filters, sort, `facet.keepVer`, phone scope) and dropped when `dataVer` moves. **Any change
@@ -293,7 +299,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766

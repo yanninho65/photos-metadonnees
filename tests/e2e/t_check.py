@@ -1,0 +1,114 @@
+"""« Vérifier »: every kind of problem found on prepared files (needs perl for ExifTool), corrected, saved and gone after
+re-reading; ignore / show again; nothing reported on files written by the page itself; phone layout."""
+import asyncio, base64, json, subprocess, sys, tempfile
+from pathlib import Path
+from PIL import Image
+from playwright.async_api import async_playwright
+URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
+ROOT = Path(__file__).resolve().parents[2]
+ET = ROOT / f".cache/exiftool-{json.loads((ROOT / 'package.json').read_text())['config']['exiftool']}/exiftool"
+T = Path(tempfile.mkdtemp())
+
+def make(name, *args, date='2026:05:03 10:20:00', off='-04:00', color=(120, 160, 200)):
+    p = T / name
+    Image.new('RGB', (400, 300), color).save(p, format='JPEG')
+    a = [f'-EXIF:DateTimeOriginal={date}', '-EXIF:Model=Galaxy S26', '-EXIF:Make=samsung'] + ([f'-EXIF:OffsetTimeOriginal={off}'] if off else [])
+    subprocess.run(['perl', str(ET), '-q', '-m', '-n', '-overwrite_original', *a, *args, str(p)], check=True)
+    return p
+def gps(la, lo): return [f'-GPSLatitude={abs(la)}', f'-GPSLatitudeRef={"S" if la < 0 else "N"}', f'-GPSLongitude={abs(lo)}', f'-GPSLongitudeRef={"W" if lo < 0 else "E"}']
+
+make('ok.jpg', '-XMP-dc:Title=Été', '-IPTC:ObjectName=Été', '-XMP-digiKam:TagsList=Lieux/Paris', '-XMP-lr:HierarchicalSubject=Lieux|Paris', '-XMP-dc:Subject=Paris', '-XMP-dc:Subject=Lieux', '-IPTC:Keywords=Paris', '-EXIF:ImageDescription=SAMSUNG', '-XMP-dc:Description=Belle vue')
+make('conf_date.jpg', '-XMP-exif:DateTimeOriginal=2020:01:01 10:00:00-04:00')
+make('same_instant.jpg', '-XMP-exif:DateTimeOriginal=2026:05:03 14:20:00Z')
+make('conf_zone.jpg', '-XMP-exif:DateTimeOriginal=2026:05:03 10:20:00+02:00')
+make('conf_tags.jpg', '-XMP-digiKam:TagsList=Lieux/Paris', '-XMP-dc:Subject=Paris', '-IPTC:Keywords=Rome')
+make('conf_title.jpg', '-XMP-dc:Title=Bon titre', '-IPTC:ObjectName=Vieux titre')
+make('conf_author.jpg', '-XMP-dc:Creator=Yann', '-EXIF:Artist=Marine')
+make('IMG_20260503_102000.jpg', date='2062:01:01 00:00:00')
+make('gps0.jpg', *gps(0, 0))
+make('zone.jpg', *gps(48.8566, 2.3522), date='2026:07:14 10:00:00')
+for i, (la, lo) in enumerate([(38.9, -77.0), (-33.4, -70.6), (38.91, -77.01)]): make(f'far{i}.jpg', *gps(la, lo), date=f'2026:06:01 10:0{i}:00')
+for i, t in enumerate(['Vacances', 'Vacances', 'vacances']): make(f'tag{i}.jpg', f'-XMP-digiKam:TagsList={t}')
+make('face.jpg', '-XMP-mwg-rs:RegionInfo={AppliedToDimensions={W=400,H=300,Unit=pixel},RegionList=[{Area={X=0.5,Y=0.5,W=0.2,H=0.3,Unit=normalized},Name=Jean Dupont,Type=Face}]}')
+make('chars.jpg', '-XMP-dc:Title=' + 'Été à la plage'.encode().decode('cp1252'))
+make('wrong.jpg').rename(T / 'wrong.png')
+b = bytearray(make('damaged.jpg').read_bytes()); i = b.find(b'Exif\0\0') + 6
+en = 'little' if b[i:i+2] == b'II' else 'big'; f = i + int.from_bytes(b[i+4:i+8], en)
+for k in range(int.from_bytes(b[f:f+2], en)):
+    e = f + 2 + 12 * k
+    if int.from_bytes(b[e:e+2], en) == 0x0110: b[e+8:e+12] = (9000000).to_bytes(4, en)
+(T / 'damaged.jpg').write_bytes(b)
+p = make('cut.jpg'); d = p.read_bytes(); p.write_bytes(d[:-200])
+FILES = {q.name: base64.b64encode(q.read_bytes()).decode() for q in T.iterdir()}
+
+LOAD = """async (files) => { const root = await navigator.storage.getDirectory(); try { await root.removeEntry('chk', { recursive: true }); } catch {}
+  const d = await root.getDirectoryHandle('chk', { create: true });
+  for (const [n, b] of Object.entries(files)) { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(Uint8Array.from(atob(b), c => c.charCodeAt(0))); await w.close(); }
+  window.__dir = d; await __photoMeta.loadFolder(d); }"""
+PROBS = "() => Object.fromEntries(__photoMeta.findProblems(__photoMeta.state.items).groups.map(g => [g.k, g.list.map(e => e.it.name).sort()]))"
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        pg = await b.new_page(viewport={'width': 1400, 'height': 950})
+        errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        pg.on('dialog', lambda x: asyncio.create_task(x.accept()))
+        await pg.goto(URL); await pg.wait_for_function('window.__photoMeta'); await pg.evaluate(LOAD, FILES)
+        async def open_():
+            await pg.click('#btn-view'); await pg.click('#place-chips button[data-k="check"]'); await pg.wait_for_selector('#checkdlg[open]')
+            await pg.wait_for_function("!document.querySelector('#checkdlg .sheethead').textContent.includes('Vérification')")
+            await pg.wait_for_timeout(300)
+        await open_()
+        await pg.wait_for_selector('#checkdlg [data-k="zone"]', timeout=60000)
+        await pg.click('#btn-ckfiles'); await pg.wait_for_function("!document.querySelector('#ckrun') && !document.querySelector('#btn-ckfiles')", timeout=120000)
+        got = await pg.evaluate(PROBS); print(json.dumps(got, indent=1))
+        assert got == {'cut': ['cut.jpg'], 'exif': ['damaged.jpg'], 'ext': ['wrong.png'], 'gps0': ['gps0.jpg'], 'c-date': ['conf_date.jpg'], 'c-offset': ['conf_zone.jpg'],
+            'c-tags': ['conf_tags.jpg'], 'c-title': ['conf_title.jpg'], 'c-author': ['conf_author.jpg'], 'date': ['IMG_20260503_102000.jpg'], 'zone': ['zone.jpg'],
+            'far': ['far1.jpg'], 'tags': ['tag2.jpg'], 'people': ['face.jpg'], 'chars': ['chars.jpg']}, got
+        await pg.evaluate("document.querySelector('#checkdlg').scrollTop = 0"); await pg.screenshot(path='tests/output/check_desktop.png')
+        # Ignore, then show again
+        await pg.click('#checkdlg [data-k="gps0"] button[title="Ignorer"]')
+        assert 'gps0' not in await pg.evaluate(PROBS)
+        await pg.click('#checkdlg button:has-text("Réafficher")')
+        assert 'gps0' in await pg.evaluate(PROBS)
+        # Corrections
+        async def fix(k, c): await pg.click(f'#checkdlg [data-k="{k}"] .ckfix button[data-k="{c}"]')
+        for k, c in [('exif', 'fix'), ('ext', 'fix'), ('gps0', 'fix'), ('c-date', 'keep'), ('c-offset', 'keep'), ('c-tags', 'all'), ('c-title', 'IPTC'), ('c-author', 'keep'), ('date', 'name'),
+                     ('zone', 'keep'), ('far', 'near'), ('tags', 'fix'), ('people', 'fix'), ('chars', 'fix')]: await fix(k, c)
+        assert await pg.evaluate(PROBS) == {'cut': ['cut.jpg']}
+        await pg.keyboard.press('Escape')
+        await pg.click('#btn-pending'); txt = await pg.inner_text('#pendlg'); assert 'Structure EXIF' in txt and 'partout la valeur affichée' in txt and 'wrong.jpg' in txt, txt
+        await pg.click('#pendlg .seg button >> nth=1'); assert '(correction)' in await pg.inner_text('#pendlg')
+        await pg.click('#pendlg .save')
+        await pg.wait_for_function("__photoMeta.state.items.every(i => !Object.keys(i.edits).length && i.rename == null) && !__photoMeta.state.saving && !__photoMeta.state.loading", timeout=120000)
+        await pg.wait_for_timeout(500)
+        # Read again from the files, checked again: only the incomplete file is left
+        await pg.evaluate('__photoMeta.loadFolder(window.__dir)')
+        await open_()
+        await pg.click('#btn-ckfiles'); await pg.wait_for_function("!document.querySelector('#ckrun') && !document.querySelector('#btn-ckfiles')", timeout=120000)
+        left = await pg.evaluate(PROBS); print('left:', left); assert left == {'cut': ['cut.jpg']}, left
+        v = await pg.evaluate("Object.fromEntries(__photoMeta.state.items.map(i => [i.name, { t: i.meta.title, k: i.meta.tags, d: i.meta.date, o: i.meta.offset, c: i.meta.camera, g: i.meta.gps }]))")
+        assert v['chars.jpg']['t'] == 'Été à la plage' and v['conf_title.jpg']['t'] == 'Vieux titre' and v['conf_tags.jpg']['k'] == ['Lieux/Paris', 'Rome'] and v['IMG_20260503_102000.jpg']['d'] == '2026:05:03 10:20:00'
+        assert v['zone.jpg']['o'] == '+02:00' and v['far1.jpg']['g']['lat'] > 38 and v['damaged.jpg']['d'] == '2026:05:03 10:20:00' and 'wrong.jpg' in v
+        orig = await pg.evaluate("(async () => { const o = []; for await (const [n] of (await window.__dir.getDirectoryHandle('_originaux')).entries()) o.push(n); return o; })()")
+        assert orig == ['damaged.jpg'], orig
+        # Files written by the page with every field: nothing to report
+        await pg.keyboard.press('Escape')
+        await pg.evaluate("""async () => { const m = __photoMeta, its = m.state.items.filter(i => /^(ok|far|tag)/.test(i.name)), long = 'Éléphant à la rivière '.repeat(8).trim();
+          for (const it of its) { m.setEdit(it, 'title', long); m.setEdit(it, 'desc', 'a\\nb é'); m.setEdit(it, 'author', ['Yann Blanché', 'Un très très long nom d’auteur éééé']); m.setEdit(it, 'rights', '© 2026'); m.setEdit(it, 'rating', 4);
+            m.setEdit(it, 'tags', ['Lieux/France/Paris', 'Personnes/Jean Dupont', 'Un mot-clé très très très très très long avec des accents éééééééé']); m.setEdit(it, 'place', { sublocation: 'Un lieu avec un nom vraiment très long é', city: 'Paris', state: 'Île-de-France', country: 'France', countryCode: 'FR' }); }
+          m.afterEdit(its); await m.saveAll(); }""")
+        await pg.wait_for_function("__photoMeta.state.items.every(i => !Object.keys(i.edits).length) && !__photoMeta.state.loading", timeout=120000)
+        clean = await pg.evaluate(PROBS); print('after full edit:', clean); assert clean == {'cut': ['cut.jpg']}, clean
+        # ExifTool's output arrives in pieces: no accented letter may be broken between two of them
+        ok = await pg.evaluate("""async () => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'ok.jpg'), v = 'xé'.repeat(30000); m.setEdit(it, 'desc', v); m.afterEdit([it]); await m.saveAll(); return it.meta.desc === v; }""")
+        assert ok, 'broken accents'
+        # Phone
+        c = await b.new_context(viewport={'width': 400, 'height': 860}, is_mobile=True, has_touch=True); m = await c.new_page(); m.on('pageerror', lambda e: errs.append(str(e)))
+        await m.goto(URL); await m.wait_for_function('window.__photoMeta'); await m.evaluate(LOAD, FILES)
+        await m.evaluate('__photoMeta.openCheck()'); await m.wait_for_selector('#checkdlg [data-k="zone"]', timeout=60000); await m.wait_for_timeout(1500)
+        await m.screenshot(path='tests/output/check_phone.png')
+        assert await m.evaluate("(() => { const d = document.querySelector('#checkdlg'); return d.scrollWidth <= d.clientWidth + 1; })()"), 'overflow'
+        assert not errs, errs
+        await b.close(); print('OK')
+asyncio.run(main())
