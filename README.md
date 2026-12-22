@@ -56,6 +56,8 @@ Yann's standing wishes:
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
+| Maps (panel `map`, folder `fmap`) | `addTiles`, `fitPoints(m, pts, zoom)`, `gpsPoints(items)`, `centerBtn(m, getItems, done)` (recentre on the photo(s) shown / selected; hidden without position) |
+| Confirm one action | `askSheet(title, sub, action)` → bool; `confirmHere(title, items, action)` before trash and saving over originals (asks only with all-files access: Android no longer does) |
 | Zoom of a picture | `zoomPic(wrap, inner, z)` (pinch, wheel, double tap, drag) |
 | Typing a name on a phone | `typingMode(dialog, selector)` (`.typing` hides what is not needed) |
 | Cards | `.card` > `.thumb` (`img`, `.chk`, badges) + `.cap` (`.nm`, `.dt`); CSS of lists on `.plist` (grid/list layout, sizes) |
@@ -138,7 +140,7 @@ Yann's standing wishes:
   night (`nightRun()`, see Android). Faces put aside: library `nofaces`, key `name#x,y` (match ±0.02), `no: 1` = « Pas un visage », else ignored person; `f.off` = '' / `ign` / `not`, `ignoreFaces(faces, off)`; naming one brings it back; « Détecter les visages » skips `not`.
   On a photo: chip « 2 ignorés » (`asideFaces()`, `asideChip()`, shown `faceUi.off`) shows their frames (`.face.off`) in the viewer (`v.extra` = current one) and in the panel (`asideBox()`, `faceUi.drawOff`); `not` = an error, never mentioned on a photo, only in its list (Filtrer); buttons `faceBtn.ign/not/back`.
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement** (video already gone but flags left: flags and Samsung leftovers cleared).
-- **Files of the phone** (app; `fileItems()` = photo shown large, else selection): `shareItems()`, « Ouvrir avec », `trashItems()` (phone's trash, system confirmation; next photo shown), `renameFile()` (at once; several → section Renommer via `showSection()`), `openMove()`/`moveItems()` (`#movedlg`, folder tree, create), all in `openFileMenu()`;
+- **Files of the phone** (app; `fileItems()` = photo shown large, else selection): `shareItems()`, « Ouvrir avec », `trashItems()` (phone's trash = MediaStore `IS_TRASHED`, file hidden in its folder as `.trashed-…`; next photo shown), `renameFile()` (at once; several → section Renommer via `showSection()`), `openMove()`/`moveItems()` (`#movedlg`, folder tree, create), all in `openFileMenu()`;
   `renameFolder()` in `folderMenu()` (Dossiers rows, album title; not `canRenameFolder()` system folders; refused with pending edits inside). Move and folder rename need « Accès à tous les fichiers » (`allFilesAccess()`, asked once).
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw
