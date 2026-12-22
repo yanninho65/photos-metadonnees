@@ -66,7 +66,7 @@ Yann's standing wishes:
 - **Phone (APK only, default home)**: Vue sheet (`#place-chips`, `goPlace()`): **Galerie** (all, default sort **Récentes** + group Mois) /
   **Albums** (one tile per folder, latest photo as cover) / **Dossiers** (breadcrumb, sub-folders with counts, check
   boxes → **Afficher** the checked folders together, ⋮ → exclude/include in index); last view remembered
-  (`pm.phone.view/album/path/checked`); Back key goes up. Albums: no filters, groups nor selection; the search filters albums by name ( opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), breadcrumb stays.
+  (`pm.phone.view/album/path/checked`); Back key goes up. Albums: no filters, groups nor selection; the search filters albums by name ( opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), sorted by name, or with sort Date by the latest photo of each folder (`folderDates()`, `byLast()`; same for folder groups), breadcrumb stays.
   Search/filters/groups apply to the current view. Paramètres ▸ **Téléphone** (`drawPhoneSettings()`): state, nightly update and face analysis, excluded folders, Mettre à jour, Tout relire.
 - **Paramètres** (`openSettings()`, `#moredlg`): Bibliothèque (`#btn-lib`, sync dot; an error also shows on `#btn-more`), theme, Téléphone (app), Ordre des
   rubriques (Modifier / Simple), Copie des originaux, Analyse automatique des visages (`pm.faceAuto`, computer), CSV, shortcuts.
