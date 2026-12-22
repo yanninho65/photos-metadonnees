@@ -43,7 +43,7 @@ Yann's standing wishes:
 | Group header (fold, count, icon-only select) | `groupHead`, `setGroupHeadSel` |
 | Fold / unfold all: always **one** button (something folded → unfold all, else fold all) | `foldBtn(any, run(open), cls)`; groups `foldAllBtn(keys, folded, redraw)`, trees `treeFoldBtn(paths, openSet, redraw)` (`.refresh()`), sheets `foldableSections()`, panel `updateSectionTools()` |
 | Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
-| Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)` (per list) |
+| Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)`, `fsGoTo(L, el)` (per list) |
 | The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
 | Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ Photos), and on a phone `#btn-all` left of it; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
 | Select / deselect all | `FB.all`, look `drawAll(b, all, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
@@ -74,9 +74,9 @@ Yann's standing wishes:
 - **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date / Taille ×
   Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
-  (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by card
-  position when ≥ 40 cards (`fsByCards()`, bubble = month or first letter), else by scroll ratio (albums: bubble = album
-  name). Back-to-top arrow (`#totop`, centred over the bar and what floats there, hidden while dragging the handle) for any list scrolled down (grid, sheets,
+  (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by row
+  (card or group header, `L.rows`, `data-row`) when ≥ 40 rows (`fsByRows()`), else by scroll ratio (albums, few folded groups); bubble = group · month /
+  first letter / size, or album name; shown from 2 screens, 1.25 when grouped (folded groups included). Back-to-top arrow (`#totop`, centred over the bar and what floats there, hidden while dragging the handle) for any list scrolled down (grid, sheets,
   panel; put inside the open dialog).
 - **Bar** (`#fbar`, hidden in large view; `.bare` = nothing open): Photos (`showGrid()`: back, or top of the list), Rechercher (field chips `#fscopes`: Tout or
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
