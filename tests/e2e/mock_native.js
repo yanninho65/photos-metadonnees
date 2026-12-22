@@ -70,6 +70,26 @@
             fs.set(k, fs.get(p)); if (k !== p) fs.delete(p);
             res = { ...ent(k), uri: j.uri }; window.__mockRenamed = k; break;
           }
+          // Files: share menu, other app, trash (system confirmation), all-files access, move, folder name
+          case 'share': window.__mockShare = j.uris; res = true; break;
+          case 'openWith': window.__mockOpen = j.uri; res = true; break;
+          case 'trash': {
+            res = window.__mockTrashOk !== false;
+            if (res) for (const u of j.uris) { fs.delete(path(u)); const I = window.__mockIndex, r = I && I.rows.find(r => r[1] === u); if (r) { I.gone.push([r[0], ++I.seq]); I.rows.splice(I.rows.indexOf(r), 1); } }
+            break;
+          }
+          case 'allFiles': res = !!window.__mockAll; break;
+          case 'askAllFiles': window.__mockAsked = (window.__mockAsked || 0) + 1; res = window.__mockAll = true; break;
+          case 'moveMedia': {
+            const I = window.__mockIndex; if (!window.__mockAll) throw { errName: 'NeedAllFilesError', error: 'x' };
+            for (const u of j.uris) { const r = I.rows.find(r => r[1] === u); r[2] = j.rel + '/'; r[11] = ++I.seq; }
+            res = { moved: j.uris, errors: [] }; break;
+          }
+          case 'renameDir': {
+            const I = window.__mockIndex, a = j.rel + '/', to = j.rel.split('/').slice(0, -1).concat(j.name).join('/');
+            for (const r of I.rows) if (r[2].startsWith(a)) { r[2] = to + '/' + r[2].slice(a.length); r[11] = ++I.seq; }
+            res = to; break;
+          }
           case 'backupMedia': { const dir = p.split('/').slice(0, -1).join('/'), b = (dir ? dir + '/' : '') + j.dir; fs.set(b, { dir: true }); fs.set(b + '/' + name(p), { data: fs.get(p).data.slice(), mtime: Date.now() }); res = ent(b + '/' + name(p)); break; }
           default: throw { errName: 'NotSupportedError', error: j.op };
         }

@@ -346,6 +346,29 @@ class PhotoIndex private constructor(ctx: Context) {
         return kv("seq")?.toLongOrNull() ?: 0
     }
 
+    /** A folder renamed by the app: its rows (and its exclusions) take the new path at once, without reading the files again. */
+    fun folderRenamed(from: String, to: String) {
+        val a = normRel(from)
+        val b = normRel(to)
+        synchronized(dbLock) {
+            db.beginTransaction()
+            try {
+                loadSeq()
+                val rows = ArrayList<Pair<Long, String>>()
+                db.rawQuery("SELECT id, rel FROM media WHERE substr(rel, 1, ${a.length}) = ?", arrayOf(a)).use { c ->
+                    while (c.moveToNext()) rows.add(c.getLong(0) to c.getString(1))
+                }
+                for ((id, rel) in rows) db.update("media", ContentValues().apply { put("rel", b + rel.substring(a.length)); put("seq", nextSeq()) }, "id = ?", arrayOf(id.toString()))
+                for (e in excluded().filter { it.startsWith(a) }) {
+                    db.delete("excl", "rel = ?", arrayOf(e))
+                    db.insertWithOnConflict("excl", null, ContentValues().apply { put("rel", b + e.substring(a.length)) }, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                setKv("seq", seq.toString())
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+    }
+
     /** Forgets everything and reads every file again. */
     fun reset() {
         clearAll()

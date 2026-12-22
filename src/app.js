@@ -1306,6 +1306,7 @@ async function bitmapToUrl(bmp, orientation = 1) {
 const ICONS = {
   raw: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+  share: '<circle cx="18" cy="5" r="2.7"/><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="19" r="2.7"/><path d="M8.4 10.7l7.2-4.3M8.4 13.3l7.2 4.3"/>',
   photos: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.8"/><path d="M21 15.5l-4.5-4.5L6 21"/>',
   edit: '<path d="M4 20h4.5L19.3 9.2a2.1 2.1 0 0 0 0-3l-1.5-1.5a2.1 2.1 0 0 0-3 0L4 15.5z"/><path d="M13.5 6l4.5 4.5"/>',
   library: '<path d="M12.6 3.4L20.6 11.4a2 2 0 0 1 0 2.8l-6.4 6.4a2 2 0 0 1-2.8 0L3.4 12.6A2 2 0 0 1 3 11.4V5a2 2 0 0 1 2-2h6.4a2 2 0 0 1 1.2.4z"/><circle cx="8" cy="8" r="1.6"/>',
@@ -2090,7 +2091,7 @@ function drawAll(b, all, on, off) {
 }
 function placeAll() {
   const put = (b, bar, host, ref) => { if (isMobile()) host.insertBefore(b, ref); else bar.insertBefore(b, $('[data-k="settings"]', bar)); };
-  put($('#btn-all'), $('#fbar .fbtns'), $('#actions'), $('#tab-edit'));
+  put($('#btn-all'), $('#fbar .fbtns'), $('#actions'), $('#act-share'));
   const dock = facesDlg && $('.dock', facesDlg);
   if (dock) put($('[data-k="all"]', dock), $('.fbtns', dock), dock, dock.firstChild);
 }
@@ -5323,6 +5324,7 @@ function updateTabs() {
   document.body.classList.toggle('over', !!((libDialog && libDialog.open) || facesDlg));
   document.body.classList.toggle('ufopen', !!facesDlg);
   document.body.classList.toggle('hassel', n > 0);
+  document.body.classList.toggle('files', fileItems().length > 0);
   placeActions();
   const b = $('#tab-edit');
   b.title = edit ? 'Revenir aux photos' : 'Modifier les photos sélectionnées';
@@ -7045,10 +7047,8 @@ function gridStep(d) {
 }
 function focusKeywords() {
   if (!state.selected.size) return toast('Sélectionnez d\'abord des photos.');
-  if (isMobile()) setMobileTab(true);
-  const sec = $('#panel section[data-title="Mots-clés"]'); if (!sec) return;
-  if (sec.classList.contains('closed')) { setSectionOpen(sec, true); saveCollapsed(); updateSectionTools(); }
-  const inp = $('input', sec); sec.scrollIntoView({ block: 'nearest' }); if (inp) inp.focus();
+  const sec = showSection('Mots-clés'), inp = sec && $('input', sec);
+  if (inp) inp.focus();
 }
 // Returns true when the key was handled.
 function onShortcut(e) {
@@ -7219,14 +7219,14 @@ function phoneScope() {
 // album tiles. Returns true when nothing else is drawn (list of albums).
 function phoneGridTop(grid) {
   if (phone.view === 'albums' && phone.album == null) { grid.append(albumTiles()); return true; }
-  if (phone.view === 'albums') grid.append(phoneTitle(folderLabel(phone.album), () => phoneGo({ album: null }), 'Albums'));
+  if (phone.view === 'albums') grid.append(phoneTitle(folderLabel(phone.album), () => phoneGo({ album: null }), 'Albums', () => folderMenu(phone.album, isExcluded(phone.album))));
   if (phone.view === 'checked') grid.append(phoneTitle(`Dossiers cochés (${phone.checked.size})`, () => phoneGo({ view: 'folders' }), 'Dossiers'));
   if (phone.view === 'folders') grid.append(folderBlock());
   return false;
 }
-function phoneTitle(label, back, backLabel) {
+function phoneTitle(label, back, backLabel, menu) {
   return h('div', { class: 'ptitle' }, h('button', { class: 'ghost', title: 'Retour', onclick: back }, icon('back'), h('span', {}, backLabel)),
-    h('span', { class: 't' }, label), h('span', { class: 'gn' }, String(phoneScope().length)));
+    h('span', { class: 't' }, label), h('span', { class: 'gn' }, String(phoneScope().length)), menu ? moreBtn('Options du dossier', menu) : null);
 }
 function phoneEmpty() {
   const st = phone.status;
@@ -7348,6 +7348,7 @@ function renderCheckedBar() {
 }
 function folderMenu(rel, ex) {
   actionSheet(folderLabel(rel), rel, [
+    canRenameFolder(rel) ? { label: 'Renommer le dossier', icon: 'rename', run: () => renameFolder(rel) } : null,
     ex ? { label: 'Inclure dans l\'index', icon: 'plus', run: () => setExcluded(phone.excluded.find(e => rel === e || rel.startsWith(e + '/')) || rel, false) }
       : { label: 'Exclure de l\'index', icon: 'close', run: () => setExcluded(rel, true) },
   ]);
@@ -7437,6 +7438,164 @@ async function phoneAfterSave(items) {
   try { await idx('idxReindex', { uris }); } catch (e) { console.warn('reindex', e); }
   phonePull();
 }
+// --- Files of the phone (Android app): share, open with another app, trash, rename, move, rename a folder.
+// Photos concerned: the one shown large, else the selection.
+function fileItems() {
+  const list = state.view === 'big' && !document.body.classList.contains('m-edit') ? [viewerItem()].filter(Boolean) : sel();
+  return list.filter(inPlaceOf);
+}
+const mediaOf = (items) => items.map(it => it.src.media);
+const filesLabel = (items) => items.length === 1 ? items[0].name : plural(items.length, items.some(isVideo) ? 'fichier' : 'photo');
+function openFileMenu(items) {
+  if (!items.length) return;
+  const one = items.length === 1;
+  actionSheet(filesLabel(items), one ? items[0].rel : null, [
+    { label: 'Partager', icon: 'share', run: () => shareItems(items) },
+    one ? { label: 'Ouvrir avec…', icon: 'expand', run: () => window.PhotosMetaApk.openWith(items[0].src.media).catch(e => toast(e.message, 'error')) } : null,
+    { label: 'Renommer', icon: 'rename', run: () => one ? renameFile(items[0]) : showSection('Renommer') },
+    apkIndex() ? { label: 'Déplacer', icon: 'move', run: () => openMove(items) } : null,
+    { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: () => trashItems(items) },
+  ]);
+}
+function shareItems(items) {
+  if (!items.length) return;
+  if (items.length > 500) return toast('500 photos au plus par partage.', 'error');
+  if (items.some(isDirty)) toast('Les modifications non enregistrées ne sont pas partagées.');
+  window.PhotosMetaApk.share(mediaOf(items)).catch(e => toast(e.message, 'error'));
+}
+// To the phone's trash, after Android's confirmation; a photo looked at alone gives way to the next one.
+async function trashItems(items) {
+  if (!items.length) return;
+  if (items.length > 2000) return toast('2 000 photos au plus à la fois.', 'error');
+  let ok = false;
+  try { ok = await window.PhotosMetaApk.trash(mediaOf(items)); } catch (e) { toast(e.message, 'error'); return; }
+  if (!ok) return;
+  const looking = state.view === 'big' || document.body.classList.contains('m-edit');
+  const list = visibleItems(), gone = new Set(items.map(it => it.id)), at = list.findIndex(it => gone.has(it.id));
+  const next = list.slice(at + 1).find(it => !gone.has(it.id)) || list.slice(0, Math.max(at, 0)).reverse().find(it => !gone.has(it.id));
+  phoneRemove(items.filter(it => it.mid != null).map(it => it.mid));
+  for (const id of gone) { state.byId.delete(id); state.selected.delete(id); }
+  state.items = state.items.filter(it => !gone.has(it.id)); touch();
+  if (looking && !state.selected.size) {
+    if (next) { state.selected.add(next.id); state.anchor = next.id; state.anchorPos = null; }
+    else { if (state.view === 'big') setView('grid'); setMobileTab(false); }
+  }
+  const grid = $('#grid'), y = grid.scrollTop;
+  renderGrid(); grid.scrollTop = y; syncSelection(); queueViewer(); updateSaveButton(); setStatus(state.phone ? phoneCount() : countText());
+  if (apkIndex()) idx('idxSync').catch(() => {});
+  toast(`${plural(items.length, items.some(isVideo) ? 'fichier' : 'photo')} dans la corbeille du téléphone`, 'ok');
+}
+// « Accès à tous les fichiers »: true when allowed, after Android's settings screen if the user agrees.
+async function allFilesAccess() {
+  const apk = window.PhotosMetaApk;
+  if (await apk.allFiles()) return true;
+  const go = await new Promise(res => {
+    let yes = false;
+    const d = actionSheet('Accès à tous les fichiers', 'Android le demande pour déplacer des photos et renommer des dossiers. À autoriser une seule fois.',
+      [{ label: 'Ouvrir le réglage', icon: 'settings', run: () => { yes = true; res(true); } }]);
+    d.addEventListener('close', () => setTimeout(() => { if (!yes) res(false); }, 50));
+  });
+  return go && !!(await apk.askAllFiles());
+}
+async function renameFile(it) {
+  const ext = extOf(it.name);
+  const base = sanitizeName((prompt('Nouveau nom :', baseName(it.name)) || '').trim());
+  if (!base || base === baseName(it.name)) return;
+  const apk = window.PhotosMetaApk, run = () => apk.renameMedia(it.src.media, base + (ext ? '.' + ext : ''));
+  let e = null;
+  try {
+    if (!await apk.writeAccess([it.src.media])) return toast('Android n\'a pas autorisé la modification.', 'error');
+    try { e = await run(); }
+    catch (x) { if (x.name !== 'NeedAllFilesError') throw x; if (!await allFilesAccess()) return; e = await run(); }
+  } catch (x) { toast('Renommage impossible : ' + x.message, 'error'); return; }
+  const name = (e && e.name) || base;
+  it.name = it.origName = it.src.name = name; it.rename = null; it.renameN = null;
+  if (it.fileHandle && it.fileHandle._e) { it.fileHandle._e.name = name; it.fileHandle.name = name; }
+  if (it.file) it.file = new File([it.file], name, { type: it.file.type, lastModified: it.file.lastModified });
+  touch(it); renderGrid(); renderPanel(); queueViewer(); updateSaveButton();
+  if (state.phone) await phoneAfterSave([it]);
+  toast(`Renommé : ${name}`, 'ok');
+}
+// Opens the edit view on one section
+function showSection(title) {
+  if (isMobile()) setMobileTab(true);
+  const sec = $(`#panel section[data-title="${title}"]`); if (!sec) return null;
+  if (sec.classList.contains('closed')) { setSectionOpen(sec, true); saveCollapsed(); updateSectionTools(); }
+  sec.scrollIntoView({ block: 'start' });
+  return sec;
+}
+const cleanFolder = (s) => s.split('/').map(p => sanitizeName(p.trim()).replace(/^\.+/, '')).filter(Boolean).join('/');
+// Folder to move the photos to: tree of the phone's folders, or a new one typed in the search (inside the chosen folder).
+let moveOpen = null;
+async function openMove(items) {
+  if (!await allFilesAccess().catch(e => { toast(e.message, 'error'); return false; })) return;
+  await refreshFolders(true);
+  const here = new Set(items.map(it => it.rel)), counts = phone.folders || new Map();
+  const paths = [...counts.keys()].filter(p => p && !/^Android(\/|$)/i.test(p));
+  const root = pathTree(paths), openTo = (p) => { const a = p.split('/'); for (let i = 1; i < a.length; i++) moveOpen.add(a.slice(0, i).join('/')); };
+  if (!moveOpen) moveOpen = new Set();
+  for (const r of here) if (r) openTo(r);
+  let q = '', to = '';
+  const d = openSheet({ cls: 'tagpick', id: 'movedlg' });
+  const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un dossier', 'aria-label': 'Chercher ou créer un dossier' });
+  const treeBox = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' });
+  const same = (p) => here.size === 1 && here.has(p);
+  const okBtn = h('button', { onclick: () => { d.close(); moveItems(items, to); } }, 'Déplacer');
+  const foldAll = treeFoldBtn(() => treeBranches(root), moveOpen, () => render());
+  const pick = (p) => { to = p; openTo(p); render(); };
+  const render = () => {
+    foldAll.refresh();
+    const top = treeBox.scrollTop, matches = treeMatcher(q), t = cleanFolder(q);
+    treeBox.textContent = '';
+    if (t) {
+      const full = to && !to.toLowerCase().endsWith(t.toLowerCase()) ? `${to}/${t}` : t;
+      if (!paths.some(p => p.toLowerCase() === full.toLowerCase()) && !/^Android(\/|$)/i.test(full))
+        treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => { d.close(); moveItems(items, full); } }, icon('plus'), `Créer « ${full} » et y déplacer`));
+    }
+    if ([...root.values()].some(matches)) treeBox.append(treeList(root, { matches, isOpen: (n) => !!q.trim() || moveOpen.has(n.path),
+      onToggle: (n) => { if (moveOpen.has(n.path)) moveOpen.delete(n.path); else moveOpen.add(n.path); render(); },
+      row: (n) => [h('label', { class: 'lbl' + (same(n.path) ? ' off' : ''), title: n.path },
+        h('input', { type: 'radio', name: 'moveto', checked: to === n.path || null, disabled: same(n.path) || null, onchange: () => pick(n.path) }),
+        h('span', { class: 'nm' }, leafOf(n.path)), counts.get(n.path) ? h('span', { class: 'cnt' }, String(counts.get(n.path))) : null)] }));
+    else if (!t) treeBox.append(h('p', { class: 'intro' }, 'Aucun dossier.'));
+    treeBox.scrollTop = top;
+    sum.textContent = to; okBtn.disabled = !to;
+  };
+  search.addEventListener('input', () => { q = search.value; treeBox.scrollTop = 0; render(); });
+  d.append(sheetHead('Déplacer vers', filesLabel(items)),
+    h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search), foldAll), treeBox,
+    h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn));
+  render(); d.showModal();
+}
+async function moveItems(items, to) {
+  setStatus('Déplacement…');
+  let r;
+  try { r = await window.PhotosMetaApk.moveMedia(mediaOf(items), to); }
+  catch (e) { setStatus(state.phone ? phoneCount() : countText()); toast('Déplacement impossible : ' + e.message, 'error'); return; }
+  const done = new Set(r.moved);
+  if (state.phone) await phonePull();
+  await refreshFolders(true);
+  setStatus(state.phone ? phoneCount() : countText());
+  const n = done.size, w = items.some(isVideo) ? 'fichier' : 'photo';
+  if (r.errors.length) toast(`${plural(n, w)} déplacé(s), ${r.errors.length} erreur(s). ${r.errors.slice(0, 3).join(' | ')}`, 'error');
+  else toast(n ? `${plural(n, w)} dans « ${to} »` : 'Déjà dans ce dossier', 'ok');
+}
+// Folders Android and the camera expect under their own name are left alone.
+const canRenameFolder = (rel) => !!rel && !/^(Android(\/.*)?|DCIM|DCIM\/Camera|Pictures|Movies|Music|Download|Documents|Alarms|Audiobooks|Notifications|Podcasts|Recordings|Ringtones)$/i.test(rel);
+async function renameFolder(rel) {
+  const inside = (p) => p === rel || p.startsWith(rel + '/');
+  if (state.items.some(it => inside(it.rel) && isDirty(it))) return toast('Enregistrez d\'abord les modifications des photos de ce dossier.', 'error');
+  try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
+  const name = cleanFolder((prompt('Nouveau nom du dossier :', folderLabel(rel)) || '').replace(/\//g, ' '));
+  if (!name || name === folderLabel(rel)) return;
+  let to;
+  try { to = await window.PhotosMetaApk.renameDir(rel, name); } catch (e) { toast('Renommage impossible : ' + e.message, 'error'); return; }
+  const re = (p) => p != null && inside(p) ? to + p.slice(rel.length) : p;
+  phone.checked = new Set([...phone.checked].map(re)); lsSet('pm.phone.checked', JSON.stringify([...phone.checked]));
+  await phonePull(); await refreshFolders(true);
+  phoneGo({ path: re(phone.path), album: re(phone.album) });
+  toast(`Dossier renommé : ${name}`, 'ok');
+}
 // Phone's Back key in phone mode: up one folder, out of an album or of the checked folders.
 function phoneBack() {
   if (!state.phone) return false;
@@ -7488,6 +7647,9 @@ function boot() {
     const t = e.target;
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
+  $('#act-share').onclick = () => shareItems(fileItems());
+  $('#act-trash').onclick = () => trashItems(fileItems());
+  $('#act-more').onclick = () => openFileMenu(fileItems());
   $('#tab-edit').onclick = () => setMobileTab(!document.body.classList.contains('m-edit'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
   mobileMq.addEventListener('change', () => { placeAll(); renderPanel(); queueViewer(); });
@@ -8381,4 +8543,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

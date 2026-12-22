@@ -3,6 +3,9 @@ package com.yann.photosmeta
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
@@ -14,6 +17,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -62,6 +66,7 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var pickId = 0
     private var writeAccessId = 0
+    private var allFilesId = 0
     private val shared = mutableListOf<Uri>()
     private var writeTmp: File? = null
     private var writeOut: FileOutputStream? = null
@@ -248,7 +253,9 @@ class MainActivity : Activity() {
         }
         val id = j.optInt("id")
         if (op == "pickDir") { pickDir(id); return }
-        if (op == "writeAccess") { writeAccess(id, j.optJSONArray("uris") ?: JSONArray()); return }
+        if (op == "writeAccess") { writeAccess(id, uriList(j)); return }
+        if (op == "trash") { trash(id, uriList(j)); return }
+        if (op == "askAllFiles") { askAllFiles(id); return }
         io.execute {
             try { handle(op, j).let { r -> if (r is RawJson) sendRaw(id, r.text) else send(id, r) } }
             catch (e: FsError) { sendError(id, e.message ?: "Erreur", e.domName) }
@@ -290,6 +297,12 @@ class MainActivity : Activity() {
                 })
             }
             "renameMedia" -> renameMedia(uri!!, j.getString("name"))
+            // Files of the phone: share menu, another app, move, folder name
+            "share" -> { val l = uriList(j); main.post { share(l) }; true }
+            "openWith" -> { main.post { openWith(uri!!) }; true }
+            "allFiles" -> allFiles()
+            "moveMedia" -> moveMedia(uriList(j), j.getString("rel"))
+            "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
             "backupMedia" -> backupMedia(uri!!, j.optString("dir", "_originaux"))
             // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
             "askPerm" -> { main.post { askPermissions() }; true }
@@ -312,10 +325,7 @@ class MainActivity : Activity() {
             "idxExclude" -> { index.setExcluded(j.getString("rel"), j.optBoolean("on", true)); true }
             "idxBackground" -> { index.setBackground(j.optBoolean("on", true)); true }
             "idxReset" -> { index.reset(); true }
-            "idxReindex" -> {
-                val list = j.optJSONArray("uris") ?: JSONArray()
-                index.reindex((0 until list.length()).map { Uri.parse(list.getString(it)) })
-            }
+            "idxReindex" -> index.reindex(uriList(j))
             else -> throw FsError("Opération inconnue : $op", "NotSupportedError")
         }
     }
@@ -353,6 +363,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_WRITE) { send(writeAccessId, resultCode == RESULT_OK); return }
+        if (requestCode == REQ_ALL_FILES) { send(allFilesId, allFiles()); return }
         if (requestCode != REQ_DIR) return
         val tree = data?.data
         val id = pickId
@@ -475,19 +486,136 @@ class MainActivity : Activity() {
     }
 
     /** Write access to the originals: one system confirmation for all the photos that do not have it yet. */
-    private fun writeAccess(id: Int, list: JSONArray) {
-        val uris = (0 until list.length()).map { Uri.parse(list.getString(it)) }
+    private fun writeAccess(id: Int, uris: List<Uri>) {
         val missing = uris.filter {
             checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) { send(id, true); return }
         if (Build.VERSION.SDK_INT < 30) { send(id, false); return }
+        confirmBySystem(id) { MediaStore.createWriteRequest(contentResolver, missing) }
+    }
+
+    /** Moves photos to the phone's trash (MediaStore, emptied by Android after 30 days), after the system confirmation. */
+    private fun trash(id: Int, uris: List<Uri>) {
+        if (Build.VERSION.SDK_INT < 30) { sendError(id, "La corbeille demande Android 11 ou plus récent", "NotSupportedError"); return }
+        confirmBySystem(id) { MediaStore.createTrashRequest(contentResolver, uris, true) }
+    }
+
+    /** Android's own confirmation; the page gets true when the user accepted. */
+    private fun confirmBySystem(id: Int, request: () -> PendingIntent) {
         writeAccessId = id
         try {
-            val pi = MediaStore.createWriteRequest(contentResolver, missing)
             @Suppress("DEPRECATION")
-            startIntentSenderForResult(pi.intentSender, REQ_WRITE, null, 0, 0, 0)
-        } catch (e: Exception) { Log.w(TAG, "write request", e); sendError(id, e.toString(), "NotAllowedError") }
+            startIntentSenderForResult(request().intentSender, REQ_WRITE, null, 0, 0, 0)
+        } catch (e: Exception) { Log.w(TAG, "system request", e); sendError(id, e.toString(), "NotAllowedError") }
+    }
+
+    private fun uriList(j: JSONObject): List<Uri> {
+        val l = j.optJSONArray("uris") ?: return emptyList()
+        return (0 until l.length()).map { Uri.parse(l.getString(it)) }
+    }
+
+    // --- Share, open with another app
+
+    private fun chooser(i: Intent, uris: List<Uri>) {
+        i.clipData = ClipData.newRawUri(null, uris[0]).also { c -> uris.drop(1).forEach { c.addItem(ClipData.Item(it)) } }
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val c = Intent.createChooser(i, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, MainActivity::class.java)))
+        try { startActivity(c) } catch (e: Exception) {
+            Log.w(TAG, "chooser", e); Toast.makeText(this, "Partage impossible : ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun share(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val kinds = uris.map { contentResolver.getType(it) ?: "image/*" }.distinct()
+        val tops = kinds.map { it.substringBefore('/') }.distinct()
+        val type = kinds.singleOrNull() ?: tops.singleOrNull()?.let { "$it/*" } ?: "*/*"
+        val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        chooser(i.setType(type), uris)
+    }
+
+    private fun openWith(u: Uri) = chooser(Intent(Intent.ACTION_VIEW).setDataAndType(u, contentResolver.getType(u) ?: "image/*"), listOf(u))
+
+    // --- Move, rename a folder: direct file access, for which Android wants « Accès à tous les fichiers »
+
+    private fun allFiles() = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+
+    /** Android's settings screen; the page gets the state when the user comes back. */
+    private fun askAllFiles(id: Int) {
+        if (Build.VERSION.SDK_INT < 30) { sendError(id, "Demande Android 11 ou plus récent", "NotSupportedError"); return }
+        allFilesId = id
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")), REQ_ALL_FILES)
+        } catch (e: Exception) { sendError(id, "Réglage introuvable : ${e.message}", "NotSupportedError") }
+    }
+
+    private fun needAllFiles() { if (!allFiles()) throw FsError("Accès à tous les fichiers non autorisé", NEED_ALL) }
+
+    /** A folder of the phone from its path under the storage ("DCIM/Vacances"); never outside it nor in Android/. */
+    private fun cleanRel(rel: String): String {
+        val parts = rel.trim('/').split('/')
+        if (parts.any { it.isBlank() || it == "." || it == ".." } || parts[0].equals("Android", ignoreCase = true))
+            throw FsError("Dossier non autorisé : $rel", "NotAllowedError")
+        return parts.joinToString("/")
+    }
+
+    /** Free name in a folder: "a.jpg", "a_1.jpg"… */
+    private fun freeFile(dir: File, wanted: String): File {
+        val dot = wanted.lastIndexOf('.')
+        val base = if (dot > 0) wanted.substring(0, dot) else wanted
+        val ext = if (dot > 0) wanted.substring(dot) else ""
+        var f = File(dir, wanted)
+        var n = 1
+        while (f.exists()) f = File(dir, "${base}_${n++}$ext")
+        return f
+    }
+
+    /** Moves photos into a folder of the same storage (created if needed). Result: { moved: [uri], errors: [text] }. */
+    private fun moveMedia(uris: List<Uri>, to: String): JSONObject {
+        needAllFiles()
+        val rel = cleanRel(to)
+        val moved = mutableListOf<Uri>()
+        val errors = JSONArray()
+        val paths = mutableListOf<String>()
+        for (u in uris) {
+            val info = mediaInfo(u)
+            val src = info?.data?.let { File(it) }
+            if (info == null || src == null || info.rel == null) { errors.put("${info?.name ?: u} : introuvable"); continue }
+            val root = src.parentFile?.path?.removeSuffix("/" + info.rel.trim('/')) ?: continue
+            val dir = File(root, rel)
+            if (dir.path == src.parent) continue
+            if (!dir.isDirectory && !dir.mkdirs()) { errors.put("Impossible de créer $rel"); break }
+            val dst = freeFile(dir, src.name)
+            if (!src.renameTo(dst)) { errors.put("${info.name} : déplacement refusé"); continue }
+            moved.add(u); paths.add(src.path); paths.add(dst.path)
+        }
+        if (paths.isNotEmpty()) MediaScannerConnection.scanFile(this, paths.toTypedArray(), null, null)
+        index.reindex(moved)
+        index.requestSync()
+        return JSONObject().put("moved", JSONArray(moved.map { it.toString() })).put("errors", errors)
+    }
+
+    /** Renames a folder in place; the index follows at once. Result: the new path. */
+    private fun renameDir(from: String, name: String): String {
+        needAllFiles()
+        val rel = cleanRel(from)
+        if (name.isBlank() || name.contains('/') || name.startsWith(".")) throw FsError("Nom non autorisé : $name", "NotAllowedError")
+        val to = cleanRel((rel.substringBeforeLast('/', "") + "/" + name).trim('/'))
+        @Suppress("DEPRECATION")
+        val root = Environment.getExternalStorageDirectory()
+        val src = File(root, rel)
+        val dst = File(root, to)
+        if (!src.isDirectory) throw FsError("Dossier introuvable : $rel", "NotFoundError")
+        if (dst.exists() && !to.equals(rel, ignoreCase = true)) throw FsError("Un dossier « $name » existe déjà", "InvalidModificationError")
+        if (!src.renameTo(dst)) throw FsError("Android a refusé de renommer « ${src.name} »", "NotAllowedError")
+        MediaScannerConnection.scanFile(this, arrayOf(src.path, dst.path), null, null)
+        index.folderRenamed(rel, to)
+        index.requestSync()
+        return to
     }
 
     private class MediaInfo(val name: String, val mime: String, val rel: String?, val data: String?)
@@ -521,7 +649,14 @@ class MainActivity : Activity() {
         var n = 1
         while (name.lowercase() in taken && !name.equals(info.name, ignoreCase = true)) name = "${base}_${n++}$ext"
         val cv = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
-        if (contentResolver.update(u, cv, null, null) < 1) throw FsError("Impossible de renommer ${info.name}", "NotAllowedError")
+        try {
+            if (contentResolver.update(u, cv, null, null) < 1) throw FsError("Impossible de renommer ${info.name}", "NotAllowedError")
+        } catch (e: IllegalArgumentException) {
+            // MediaStore refuses some folders (outside DCIM, Pictures…): direct file access
+            Log.w(TAG, "rename", e); needAllFiles()
+            val src = File(info.data ?: throw FsError("Photo introuvable", "NotFoundError"))
+            if (!src.renameTo(File(src.parentFile, name))) throw FsError("Impossible de renommer ${info.name}", "NotAllowedError")
+        }
         rescan(u)
         return entry(u)
     }
@@ -563,6 +698,8 @@ class MainActivity : Activity() {
         const val REQ_PERM = 2
         const val REQ_WRITE = 3
         const val REQ_NOTIF = 4
+        const val REQ_ALL_FILES = 5
+        const val NEED_ALL = "NeedAllFilesError"
         const val LOCAL_PICKER = "com.android.providers.media.photopicker"
     }
 }

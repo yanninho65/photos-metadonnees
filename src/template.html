@@ -170,6 +170,12 @@ body.big #fbar { display: none; }
 #actions > * { pointer-events: auto; }
 #savegroup { display: flex; gap: 6px; align-items: center; background: var(--raised); padding: 6px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
 #savegroup button { padding: 10px 14px; font-size: 14px; }
+/* Round buttons over the bar: select / deselect all (placeAll()) left of Modifier or at the top right of the dock
+   (Personnes); files of the phone (.act: share, trash, menu; body.files = the app, photos selected) */
+:is(#actions, .dock) > .fb { width: 48px; height: 48px; min-height: 0; padding: 0; flex: none; border-radius: 50%; background: var(--raised); color: var(--ink); box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
+:is(#actions, .dock) > .fb.on { color: var(--accent); }
+:is(#actions, .dock) > .fb span:not(.ic) { display: none; }
+body:not(.files) #actions > .act, body.over #actions > .act { display: none; }
 body:not(.dirty) #savegroup, body.ufpick #savegroup, #tab-edit { display: none; }
 body.dirty #panel { padding-bottom: 90px; }
 /* Fast scroll handle on the right of a long grid (shown while scrolling or dragging) */
@@ -507,6 +513,7 @@ dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hi
 .picktree.grouptree { flex: none; max-height: min(50vh, 420px); margin: 0; }
 #facet-grouptags .picktools { padding: 0 0 8px; }
 .pickcreate { width: 100%; justify-content: flex-start; margin: 4px 0; gap: 8px; }
+.picktree .lbl.off { opacity: .5; }
 .tagpick .frow { flex: none; align-items: center; }
 .picksum { margin-right: auto; color: var(--muted); font-size: 13.5px; padding-left: 8px; }
 .pickbtn { gap: 6px; }
@@ -793,10 +800,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   #tab-edit { min-width: 48px; font-size: 16px; }
   body.dirty #tab-edit, body:not(.m-edit) #tab-edit { padding: 10px 14px; }
   body.over #tab-edit, body.noitems #tab-edit { display: none; }
-  /* Select / deselect all (placeAll()): icon left of Modifier, or at the top right of the dock (Personnes) */
-  :is(#actions, .dock) > .fb { width: 48px; height: 48px; min-height: 0; padding: 0; flex: none; border-radius: 50%; background: var(--raised); color: var(--ink); box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
-  :is(#actions, .dock) > .fb.on { color: var(--accent); }
-  :is(#actions, .dock) > .fb span:not(.ic) { display: none; }
+  body.dirty :is(#act-share, #act-trash) { display: none; }
   .dock > .fb { align-self: flex-end; margin-right: 10px; }
   body:is(.over, .noitems, .m-edit, .big) #btn-all, #facesdlg.typing .dock > .fb { display: none; }
   #facesdlg .plist.has-sel { padding-bottom: 266px; }
@@ -852,6 +856,9 @@ body.mapv #grid, body.mapv #viewer { display: none; }
     <button id="btn-revert" class="ghost" title="Annuler toutes les modifications non enregistrées"><i data-ic="undo"></i><span>Annuler tout</span></button>
     <button id="btn-save" class="save" title="Enregistrer les modifications dans les fichiers (Ctrl+S)"><i data-ic="check"></i><span>Enregistrer</span></button>
   </div>
+  <button id="act-share" class="fb act" title="Partager"><i data-ic="share"></i></button>
+  <button id="act-trash" class="fb act" title="Mettre à la corbeille"><i data-ic="trash"></i></button>
+  <button id="act-more" class="fb act" title="Partager, ouvrir avec, renommer, déplacer, corbeille"><i data-ic="more"></i></button>
   <button id="tab-edit"></button>
 </div>
 <dialog id="moredlg" class="sheet">
