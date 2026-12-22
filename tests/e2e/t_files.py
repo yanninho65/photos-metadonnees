@@ -35,7 +35,12 @@ async def main():
         # trash: refused, then accepted
         await pg.evaluate('window.__mockTrashOk = false'); await pg.click('#act-trash'); await pg.wait_for_timeout(200)
         assert len(await names()) == 6
-        await pg.evaluate('window.__mockTrashOk = true'); await pg.click('#act-trash')
+        # with all-files access Android asks nothing: the page does (cancelled, then accepted)
+        await pg.evaluate('window.__mockTrashOk = true; window.__mockAll = true'); await pg.click('#act-trash')
+        await pg.wait_for_selector('dialog[open]:has-text("Mettre à la corbeille ?")'); await pg.screenshot(path='tests/output/files_trash.png')
+        await item('Annuler'); await pg.wait_for_timeout(200); assert len(await names()) == 6
+        await pg.click('#act-trash'); await item('Mettre à la corbeille'); await pg.wait_for_function(f'{P}.state.items.length === 4')
+        await pg.evaluate('window.__mockAll = false')
         await pg.wait_for_function(f'{P}.state.items.length === 4'); assert await shown() == ['btn-all', 'tab-edit']
         # edit view on one photo: open with, menu alone when dirty, trash → next photo
         await tick('P2.jpg'); await pg.click('#tab-edit')

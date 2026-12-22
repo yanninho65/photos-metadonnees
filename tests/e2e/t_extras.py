@@ -227,8 +227,40 @@ async def main():
         await pg.evaluate("__photoMeta.refreshFolderMap()")
         await pg.locator('#mapview .mvthumbs .mt').first.drag_to(pg.locator('#fmap'))
         assert (await pg.inner_text('#mapview .mvinfo')).startswith('4 photos sur la carte'), await pg.inner_text('#mapview .mvinfo')
+        # recentre button: hidden without a positioned photo, else back to the selected one
+        await pg.evaluate("__photoMeta.state.selected.clear(); __photoMeta.refreshFolderMap()")
+        assert not await pg.is_visible('#fmap .mapcenter')
+        await select('D.jpg'); await pg.evaluate("__photoMeta.refreshFolderMap()")
+        near = '''(el) => { const b = document.querySelector(el).getBoundingClientRect();
+            return [...document.querySelectorAll(el + ' path.leaflet-interactive')].some(p => { const r = p.getBoundingClientRect();
+                return r.width && Math.hypot(r.x + r.width / 2 - b.x - b.width / 2, r.y + r.height / 2 - b.y - b.height / 2) < 4; }); }'''
+        async def pan(el):
+            b = await pg.locator(el).bounding_box(); x, y = b['x'] + b['width'] - 40, b['y'] + 60
+            await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x - 150, y + 90, steps=6); await pg.wait_for_timeout(200); await pg.mouse.up()
+            await pg.wait_for_timeout(500)
+        await pan('#fmap')
+        assert not await pg.evaluate(near, '#fmap')
+        await pg.click('#fmap .mapcenter')
+        assert await pg.evaluate(near, '#fmap'), 'folder map not centred'
+        await pg.screenshot(path='tests/output/center_fmap.png')
         await pg.keyboard.press('Escape')
         assert not await pg.evaluate("document.body.classList.contains('mapv')")
+        # same button on the panel's map; it does not move the photo
+        await select('A.heic')
+        await pg.evaluate("() => { const s = [...document.querySelectorAll('#panel .sec, #panel section, #panel details')].find(e => e.querySelector('#map')); if (s && 'open' in s) s.open = true; }")
+        await pg.locator('#map').scroll_into_view_if_needed()
+        await pg.wait_for_function("!!__photoMeta.map()")
+        await pg.wait_for_timeout(300)
+        g0 = await pg.evaluate(f"() => JSON.stringify(({by})('A.heic').edits.gps)")
+        await pan('#map')
+        assert not await pg.evaluate(near, '#map')
+        await pg.screenshot(path='tests/output/center_before.png')
+        await pg.click('#map .mapcenter')
+        assert await pg.evaluate(near, '#map'), 'panel map not centred'
+        assert await pg.locator('#map path.leaflet-interactive').count() == 1, 'the button must not pick a position'
+        assert g0 == await pg.evaluate(f"() => JSON.stringify(({by})('A.heic').edits.gps)")
+        await pg.screenshot(path='tests/output/center_panel.png')
+        print('recentre: ok')
 
         # --- CSV export
         async with pg.expect_download() as dl:

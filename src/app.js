@@ -1022,8 +1022,10 @@ async function saveShared(items) {
   if (copies.length && !dest) { toast('Choisissez le dossier où enregistrer les photos modifiées.', 'error'); return; }
   if (here.length) {
     let allowed = false;
-    try { allowed = await window.PhotosMetaApk.writeAccess(here.map(it => it.src.media)); }
-    catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return; }
+    try {
+      if (!await confirmHere('Enregistrer les modifications ?', here, { label: 'Enregistrer', icon: 'check' })) return;
+      allowed = await window.PhotosMetaApk.writeAccess(here.map(it => it.src.media));
+    } catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return; }
     if (!allowed) { toast('Android n\'a pas autorisé la modification des photos : rien n\'a été enregistré.', 'error'); return; }
   }
   state.saving = true; updateSaveButton();
@@ -1363,6 +1365,7 @@ const ICONS = {
   rename: '<path d="M4 7V5h16v2M12 5v14M8.5 19h7"/>',
   place: '<path d="M12 21s-7-6.1-7-11.2a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/>',
   cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6 3.8 3.8 0 0 1-.4 7.4z"/>',
+  target: '<circle cx="12" cy="12" r="6.5"/><circle class="f" cx="12" cy="12" r="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>',
   move: '<path d="M4 12h11M11 8l4 4-4 4"/><path d="M19 4v16"/>',
@@ -4034,7 +4037,29 @@ function applyPlaceTemplate(items, e) {
 
 // OpenStreetMap background (the only part of the maps that needs Internet).
 function addTiles(m) { L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m); }
-let mapItems = null;
+// Both maps: show these points (`zoom`: for a single one).
+const gpsPoints = (items) => items.map(it => cur(it, 'gps')).filter(Boolean).map(g => [g.lat, g.lon]);
+function fitPoints(m, pts, zoom = MAP_ZOOM) {
+  if (pts.length === 1) m.setView(pts[0], zoom, { animate: false });
+  else if (pts.length > 1) m.fitBounds(pts, { padding: [28, 28], maxZoom: MAP_ZOOM, animate: false });
+}
+// Both maps: button under the zoom, back to the photo(s) of getItems(). → refresh(): shown only if one has a position.
+function centerBtn(m, getItems, done) {
+  const a = h('a', { href: '#', role: 'button', class: 'mapcenter' }, icon('target'));
+  const box = h('div', { class: 'leaflet-bar leaflet-control' }, a);
+  const c = L.control({ position: 'topleft' });
+  c.onAdd = () => box;
+  L.DomEvent.disableClickPropagation(box);
+  a.addEventListener('click', (e) => { e.preventDefault(); fitPoints(m, gpsPoints(getItems()), Math.max(m.getZoom(), MAP_ZOOM)); if (done) done(); });
+  c.addTo(m);
+  return () => {
+    const n = gpsPoints(getItems()).length;
+    box.classList.toggle('hidden', !n);
+    a.title = n > 1 ? 'Recentrer sur les photos' : 'Recentrer sur la photo';
+    a.setAttribute('aria-label', a.title);
+  };
+}
+let mapItems = null, mapCenter = null, fmapCenter = null;
 // The panel's map is built only once its box is shown (section unfolded, edit view open on the phone).
 let mapWait = null;
 function lazyMap(box, items, onPick) {
@@ -4055,6 +4080,7 @@ function initMap(box, items, onPick) {
   if (map) { map.remove(); map = null; }
   map = L.map(box, { zoomControl: true, attributionControl: true }).setView([20, 0], 2);
   addTiles(map);
+  mapCenter = centerBtn(map, () => mapItems, () => { mapTouched = false; });
   map.on('click', (e) => { const la = round6(e.latlng.lat), lo = round6(e.latlng.lng); setTemp(la, lo); onPick(la, lo); });
   tempMarker = null;
   // The map is often built while its box has no size (folded section, phone tab, panel still laying out):
@@ -4082,10 +4108,9 @@ function setTemp(la, lo) {
 function refreshMapMarkers(items = (map && mapItems) || sel()) {
   if (!map) return;
   mapMarkers.forEach(m => m.remove()); mapMarkers = [];
-  const pts = [];
-  for (const it of items) { const g = cur(it, 'gps'); if (g) { pts.push([g.lat, g.lon]); mapMarkers.push(L.circleMarker([g.lat, g.lon], { radius: 6, color: '#1d4ed8', weight: 2, fillOpacity: 0.7 }).bindTooltip(it.name).addTo(map)); } }
-  if (pts.length === 1) map.setView(pts[0], MAP_ZOOM, { animate: false });
-  else if (pts.length > 1) map.fitBounds(pts, { padding: [24, 24], maxZoom: MAP_ZOOM, animate: false });
+  for (const it of items) { const g = cur(it, 'gps'); if (g) { mapMarkers.push(L.circleMarker([g.lat, g.lon], { radius: 6, color: '#1d4ed8', weight: 2, fillOpacity: 0.7 }).bindTooltip(it.name).addTo(map)); } }
+  mapCenter();
+  fitPoints(map, gpsPoints(items));
 }
 
 // --- Rename
@@ -6679,6 +6704,7 @@ function renderFolderMap() {
   const el = $('#fmap');
   fmap = L.map(el, { zoomControl: true }).setView([20, 0], 2);
   addTiles(fmap);
+  fmapCenter = centerBtn(fmap, sel);
   fmapLayer = L.layerGroup().addTo(fmap);
   fmap.on('click', (e) => {
     if (fmapMode !== 'place') return;
@@ -6742,6 +6768,7 @@ function refreshFolderMap() {
   const placed = list.filter(it => cur(it, 'gps')), loose = list.filter(it => it.meta && !cur(it, 'gps'));
   $('.mvinfo', box).textContent = `${plural(placed.length, 'photo')} sur la carte · ${loose.length} sans position`;
   if (fmap) {
+    fmapCenter();
     fmapLayer.clearLayers();
     for (const it of placed) {
       const g = cur(it, 'gps'), on = state.selected.has(it.id);
@@ -6758,9 +6785,7 @@ function refreshFolderMap() {
       m.addTo(fmapLayer);
     }
     if (!fmapFitted && $('#fmap', box).clientWidth) {
-      const pts = placed.map(it => [cur(it, 'gps').lat, cur(it, 'gps').lon]);
-      if (pts.length === 1) fmap.setView(pts[0], MAP_ZOOM, { animate: false });
-      else if (pts.length > 1) fmap.fitBounds(pts, { padding: [30, 30], maxZoom: MAP_ZOOM, animate: false });
+      fitPoints(fmap, gpsPoints(placed));
       fmapFitted = true;
     }
   }
@@ -7537,12 +7562,17 @@ function shareItems(items) {
   if (items.some(isDirty)) toast('Les modifications non enregistrées ne sont pas partagées.');
   window.PhotosMetaApk.share(mediaOf(items)).catch(e => toast(e.message, 'error'));
 }
-// To the phone's trash, after Android's confirmation; a photo looked at alone gives way to the next one.
+// Before changing or trashing originals: with « Accès à tous les fichiers » Android no longer asks, so the page does.
+const confirmHere = async (title, items, action) => !await window.PhotosMetaApk.allFiles() || askSheet(title, filesLabel(items), action);
+// To the phone's trash, once confirmed (Android or confirmHere()); a photo looked at alone gives way to the next one.
 async function trashItems(items) {
   if (!items.length) return;
   if (items.length > 2000) return toast('2 000 photos au plus à la fois.', 'error');
   let ok = false;
-  try { ok = await window.PhotosMetaApk.trash(mediaOf(items)); } catch (e) { toast(e.message, 'error'); return; }
+  try {
+    if (!await confirmHere('Mettre à la corbeille ?', items, { label: 'Mettre à la corbeille', icon: 'trash', danger: true })) return;
+    ok = await window.PhotosMetaApk.trash(mediaOf(items));
+  } catch (e) { toast(e.message, 'error'); return; }
   if (!ok) return;
   const looking = state.view === 'big' || document.body.classList.contains('m-edit');
   const list = visibleItems(), gone = new Set(items.map(it => it.id)), at = list.findIndex(it => gone.has(it.id));
@@ -7563,12 +7593,8 @@ async function trashItems(items) {
 async function allFilesAccess() {
   const apk = window.PhotosMetaApk;
   if (await apk.allFiles()) return true;
-  const go = await new Promise(res => {
-    let yes = false;
-    const d = actionSheet('Accès à tous les fichiers', 'Android le demande pour déplacer des photos et renommer des dossiers. À autoriser une seule fois.',
-      [{ label: 'Ouvrir le réglage', icon: 'settings', run: () => { yes = true; res(true); } }]);
-    d.addEventListener('close', () => setTimeout(() => { if (!yes) res(false); }, 50));
-  });
+  const go = await askSheet('Accès à tous les fichiers', 'Android le demande pour déplacer des photos et renommer des dossiers. À autoriser une seule fois.',
+    { label: 'Ouvrir le réglage', icon: 'settings' });
   return go && !!(await apk.askAllFiles());
 }
 async function renameFile(it) {
@@ -8072,6 +8098,12 @@ function actionSheet(title, sub, actions, { cancel = 'Annuler' } = {}) {
   d.showModal();
   return d;
 }
+// One action to confirm → true, false when the sheet is closed otherwise.
+const askSheet = (title, sub, action) => new Promise(res => {
+  let yes = false;
+  const d = actionSheet(title, sub, [{ ...action, run: () => { yes = true; res(true); } }]);
+  d.addEventListener('close', () => setTimeout(() => { if (!yes) res(false); }, 50));
+});
 const moreBtn = (title, fn) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); fn(); } }, icon('more'));
 const useChip = (n, onclick) => n ? h('button', { class: 'use', title: 'Voir ces photos', onclick: (e) => { e.stopPropagation(); onclick(); } }, `${plural(n, 'photo')}`) : null;
 
