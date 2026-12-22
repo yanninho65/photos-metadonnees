@@ -47,7 +47,8 @@ Yann's standing wishes:
 | The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
 | Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ Photos), and on a phone `#btn-all` left of it; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
 | Select / deselect all | `FB.all`, look `drawAll(b, all, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
-| Filter summary bar (only when filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
+| Search box over the bar: × clears; folds with results kept on Enter, touch on the list, Back (then Back clears) | `searchFolds(input, host, fold)`, `foldSearch()`, `setSearchOpen()`; Personnes `fui.searchOpen` |
+| Filter summary bar (only when searched « q », filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
 | Height of every window | `--sheet-max` (whole screen but a strip), last row (`.frow` / `.cancel`) sticky: never hide the bottom while there is room above |
 | One line on phone | fold button as icon beside search or tools (`.secttools`, `.picktools`, `.find`), `.foldbar` on the title's line |
 | Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
