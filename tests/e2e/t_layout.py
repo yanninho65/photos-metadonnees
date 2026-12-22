@@ -127,7 +127,7 @@ async def main():
         await pg.tap('.card >> nth=0')
         await pg.wait_for_timeout(800)
         assert await pg.is_visible('#panel') and await pg.is_hidden('#left')
-        assert (await pg.inner_text('#tab-edit')).strip() == 'Photos'
+        assert (await pg.inner_text('#tab-edit')).strip() == '' and await pg.get_attribute('#tab-edit', 'aria-label') == 'Revenir aux photos'
         await pg.tap('#tab-edit'); assert await pg.is_visible('#left') and await pg.is_hidden('#panel')
         await pg.tap('#tab-edit'); assert await pg.is_visible('#panel')
         pb = await pg.locator('#panel').bounding_box()

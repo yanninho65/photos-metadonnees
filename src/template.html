@@ -799,8 +799,9 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   #tab-edit { display: inline-flex; min-height: 48px; padding: 10px 18px; font-size: 15px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
   #tab-edit { min-width: 48px; font-size: 16px; }
   body.dirty #tab-edit, body:not(.m-edit) #tab-edit { padding: 10px 14px; }
+  body.m-edit #tab-edit { width: 48px; padding: 0; border-radius: 50%; justify-content: center; }
   body.over #tab-edit, body.noitems #tab-edit { display: none; }
-  body.dirty :is(#act-share, #act-trash) { display: none; }
+  body.dirty :is(#act-share, #act-move, #act-trash) { display: none; }
   .dock > .fb { align-self: flex-end; margin-right: 10px; }
   body:is(.over, .noitems, .m-edit, .big) #btn-all, #facesdlg.typing .dock > .fb { display: none; }
   #facesdlg .plist.has-sel { padding-bottom: 266px; }
@@ -857,6 +858,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
     <button id="btn-save" class="save" title="Enregistrer les modifications dans les fichiers (Ctrl+S)"><i data-ic="check"></i><span>Enregistrer</span></button>
   </div>
   <button id="act-share" class="fb act" title="Partager"><i data-ic="share"></i></button>
+  <button id="act-move" class="fb act" title="Déplacer"><i data-ic="move"></i></button>
   <button id="act-trash" class="fb act" title="Mettre à la corbeille"><i data-ic="trash"></i></button>
   <button id="act-more" class="fb act" title="Partager, ouvrir avec, renommer, déplacer, corbeille"><i data-ic="more"></i></button>
   <button id="tab-edit"></button>

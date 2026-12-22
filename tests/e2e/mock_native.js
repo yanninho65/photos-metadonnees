@@ -68,6 +68,7 @@
             let n = 1, k = (dir ? dir + '/' : '') + j.name;
             while (fs.has(k) && k !== p) k = (dir ? dir + '/' : '') + `${base}_${n++}${ext}`;
             fs.set(k, fs.get(p)); if (k !== p) fs.delete(p);
+            { const r = window.__mockIndex && window.__mockIndex.rows.find(r => r[1] === j.uri); if (r) r[3] = name(k); }
             res = { ...ent(k), uri: j.uri }; window.__mockRenamed = k; break;
           }
           // Files: share menu, other app, trash (system confirmation), all-files access, move, folder name

@@ -28,7 +28,7 @@ async def main():
         assert await shown() == ['btn-all', 'tab-edit'], await shown()
         tick = lambda n: pg.click(f'.card:has-text("{n}") .chk')
         await tick('P0.jpg'); await tick('P1.jpg')
-        assert await shown() == ['btn-all', 'act-share', 'act-trash', 'act-more', 'tab-edit'], await shown()
+        assert await shown() == ['btn-all', 'act-share', 'act-move', 'act-trash', 'act-more', 'tab-edit'], await shown()
         assert await fits(); await pg.screenshot(path='tests/output/files_grid.png')
         await pg.click('#act-share'); await pg.wait_for_function('window.__mockShare')
         assert sorted(await pg.evaluate('__mockShare')) == ['mock:Photos/2019/Paris/P0.jpg', 'mock:Photos/2019/Paris/P1.jpg']
@@ -39,7 +39,7 @@ async def main():
         await pg.wait_for_function(f'{P}.state.items.length === 4'); assert await shown() == ['btn-all', 'tab-edit']
         # edit view on one photo: open with, menu alone when dirty, trash → next photo
         await tick('P2.jpg'); await pg.click('#tab-edit')
-        assert await shown() == ['act-share', 'act-trash', 'act-more', 'tab-edit'], await shown()
+        assert await shown() == ['act-share', 'act-move', 'act-trash', 'act-more', 'tab-edit'], await shown()
         await pg.screenshot(path='tests/output/files_edit.png')
         await pg.click('#act-more'); await pg.screenshot(path='tests/output/files_menu.png'); await item('Ouvrir avec')
         await pg.wait_for_function("window.__mockOpen === 'mock:Photos/2019/Paris/P2.jpg'")
@@ -59,7 +59,7 @@ async def main():
         await pg.click('#act-more'); await item('Renommer'); await pg.wait_for_function(f"{P}.state.items.some(i => i.name === 'Tour Eiffel.jpg')")
         assert one not in await names()
         # large view: the photo shown
-        await pg.evaluate(f"{P}.setMobileTab(false); {P}.setView('big')"); assert await shown() == ['act-share', 'act-trash', 'act-more', 'tab-edit'], await shown()
+        await pg.evaluate(f"{P}.setMobileTab(false); {P}.setView('big')"); assert await shown() == ['act-share', 'act-move', 'act-trash', 'act-more', 'tab-edit'], await shown()
         await pg.screenshot(path='tests/output/files_big.png'); await pg.evaluate(f"{P}.setView('grid')")
         # move: all-files access asked once, tree, then a new folder inside the chosen one
         await pg.evaluate(f"{P}.state.selected.clear(); {P}.renderPanel()")

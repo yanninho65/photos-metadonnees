@@ -5325,11 +5325,12 @@ function updateTabs() {
   document.body.classList.toggle('ufopen', !!facesDlg);
   document.body.classList.toggle('hassel', n > 0);
   document.body.classList.toggle('files', fileItems().length > 0);
+  $('#act-move').classList.toggle('hidden', !apkIndex());
   placeActions();
   const b = $('#tab-edit');
   b.title = edit ? 'Revenir aux photos' : 'Modifier les photos sélectionnées';
-  b.replaceChildren(icon(edit ? 'back' : 'edit'), edit ? h('span', {}, 'Photos') : n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
-  b.setAttribute('aria-label', edit ? 'Photos' : n ? `Modifier (${n})` : 'Modifier');
+  b.replaceChildren(icon(edit ? 'back' : 'edit'), !edit && n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
+  b.setAttribute('aria-label', edit ? 'Revenir aux photos' : n ? `Modifier (${n})` : 'Modifier');
 }
 
 function setView(v) {
@@ -7648,6 +7649,7 @@ function boot() {
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
   $('#act-share').onclick = () => shareItems(fileItems());
+  $('#act-move').onclick = () => openMove(fileItems());
   $('#act-trash').onclick = () => trashItems(fileItems());
   $('#act-more').onclick = () => openFileMenu(fileItems());
   $('#tab-edit').onclick = () => setMobileTab(!document.body.classList.contains('m-edit'));
