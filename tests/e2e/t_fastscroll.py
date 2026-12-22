@@ -64,6 +64,35 @@ async def main():
         assert await pg.evaluate("document.querySelector('#fastscroll').classList.contains('show')")
         await pg.screenshot(path='tests/output/fastscroll_list.png')
         await pg.evaluate("localStorage.setItem('pm.layout', 'grid')")
+        # Grouped: folded groups (many by row, few by scroll ratio) and unfolded ones keep the handle
+        for n_groups in (60, 16):
+            await pg.evaluate("""(n) => { const m = __photoMeta, f = m.facet; f.folded.clear();
+                m.state.items.forEach((it, i) => { it.edits.author = ['Auteur ' + String(i % n).padStart(2, '0')]; it.v = (it.v || 0) + 1; });
+                m.setFacet({ group: '' }); m.setFacet({ group: 'author' }); }""", n_groups)
+            for folded in (False, True):
+                if folded: await pg.click('#foldslot button')
+                await pg.wait_for_timeout(150)
+                heads = await pg.locator('#grid .ghead').count(); cards = await pg.locator('#grid .card').count()
+                assert (cards == 0) == folded and (not folded or heads == n_groups), (n_groups, folded, heads, cards)
+                if folded: await pg.set_viewport_size({'width': 1000, 'height': 700 if n_groups > 40 else 560})
+                await pg.evaluate("() => { const g = document.querySelector('#grid'); g.scrollTop = 0; }"); await pg.wait_for_timeout(60)
+                await pg.evaluate("() => { const g = document.querySelector('#grid'); g.scrollTop = 90; }"); await pg.wait_for_timeout(150)
+                assert await pg.evaluate("document.querySelector('#fastscroll').matches('.show:not(.hidden)')"), ('no handle', n_groups, folded)
+                th = await pg.locator('#fastscroll .fs-thumb').bounding_box(); box = await pg.locator('#fastscroll').bounding_box()
+                x = th['x'] + 13; lab = lambda: pg.inner_text('#fastscroll .fs-label')
+                top = "document.querySelector('#grid').scrollTop"
+                await pg.mouse.move(x, th['y'] + 26); await pg.mouse.down()
+                await pg.mouse.move(x, box['y'] + box['height'] + 20, steps=6)
+                end = await pg.evaluate(top); l1 = await lab()
+                assert await pg.evaluate("(() => { const g = document.querySelector('#grid'); return g.scrollTop + g.clientHeight >= g.scrollHeight - 4; })()")
+                await pg.mouse.move(x, box['y'] + box['height'] / 2, steps=6)
+                mid = await pg.evaluate(top); l2 = await lab()
+                await pg.screenshot(path=f'tests/output/fastscroll_group_{n_groups}_{folded}.png')
+                await pg.mouse.move(x, box['y'], steps=6)
+                up = await pg.evaluate(top); l3 = await lab(); await pg.mouse.up()
+                print(n_groups, folded, (end, mid, up), (l1, l2, l3))
+                assert end > mid > up and up < 10, 'dragging back up is stuck'
+                assert l1.startswith('Auteur') and l2.startswith('Auteur') and l3.startswith('Auteur 00'), (l1, l2, l3)
         print('logs:', logs); assert not logs, logs
         print('OK fastscroll')
         await b.close()

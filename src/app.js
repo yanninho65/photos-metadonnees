@@ -1442,25 +1442,26 @@ function visibleItems() {
 // Lists of cards: one engine for the photo grid (#grid) and the Personnes window. A list (makeList) is drawn as it is
 // scrolled: cards and group headers are queued in order and built GRID_CHUNK at a time when the end of what is drawn
 // comes near (thousands of photos would otherwise take seconds). L.order = the cards' items in display order (an item
-// may have several cards when grouped); card positions (data-pos) index it (Shift ranges, fast scroll).
+// may have several cards when grouped); card positions (data-pos) index it (Shift ranges). L.rows = every queued element,
+// headers included ({ it, g }: its item, its group), indexed by data-row (fast scroll).
 // ---------------------------------------------------------------------------
 const GRID_CHUNK = 240, GRID_FIRST = 60;
 // o: { fast: fast scroll box, bar: () => floating bar (the fast scroll stops above it), label: (item) => bubble text,
 //      on: () => whether the fast scroll may show }
 function makeList(host, o = {}) {
-  return { host, queue: [], at: 0, end: null, more: null, order: [], fsDrag: false, fsTimer: 0, ...o };
+  return { host, queue: [], at: 0, end: null, more: null, order: [], rows: [], fsDrag: false, fsTimer: 0, ...o };
 }
 function listReset(L) {
   L.host.textContent = '';
-  L.queue = []; L.at = 0; L.end = null; L.order = [];
+  L.queue = []; L.at = 0; L.end = null; L.order = []; L.rows = [];
   if (!L.more) L.more = new IntersectionObserver((en) => { if (en.some(e => e.isIntersecting)) listDrain(L); }, { root: L.host, rootMargin: '1500px 0px' });
   L.more.disconnect();
 }
-const listRow = (L, make) => { L.queue.push(make); };
-function listCard(L, it, make) { const pos = L.order.length; L.order.push(it); L.queue.push(() => make(it, pos)); }
+const listRow = (L, make, g = null, it = null) => { L.rows.push({ it, g }); L.queue.push(make); };
+function listCard(L, it, make, g = null) { const pos = L.order.length; L.order.push(it); listRow(L, () => make(it, pos), g, it); }
 function listDrain(L, n = GRID_CHUNK) {
   const frag = document.createDocumentFragment();
-  while (n-- > 0 && L.at < L.queue.length) frag.append(L.queue[L.at++]());
+  while (n-- > 0 && L.at < L.queue.length) { const el = L.queue[L.at](); el.dataset.row = L.at++; frag.append(el); }
   L.host.insertBefore(frag, L.end);
   if (L.at >= L.queue.length && L.end) { L.more.unobserve(L.end); L.end.remove(); L.end = null; }
 }
@@ -1500,8 +1501,8 @@ function listGroups(L, groups, o) {
     const fkey = o.fkey(g), folded = o.folded.has(fkey);
     listRow(L, () => groupHead(g, { folded, icon: o.icon, allSel: g.items.every(o.isSel), selTitle: o.selTitle,
       onFold: () => { folded ? o.folded.delete(fkey) : o.folded.add(fkey); const y = L.host.scrollTop; o.redraw(); L.host.scrollTop = y; },
-      onSelect: (e) => o.onSelect(g, e) }));
-    if (!folded) for (const it of g.items) listCard(L, it, o.card);
+      onSelect: (e) => o.onSelect(g, e) }), g);
+    if (!folded) for (const it of g.items) listCard(L, it, o.card, g);
   }
 }
 // Click on a card: Shift = range from the anchor (a = { id, pos }), Ctrl/Cmd or the check box (.chk) = add/remove,
@@ -2099,9 +2100,10 @@ function toggleSelectAll() {
   if (vis.length && vis.every(it => state.selected.has(it.id))) { state.selected.clear(); syncSelection(); }
   else selectAll();
 }
-// Fast scroll (.fastscroll, right edge of a long list): shown while scrolling; dragging the handle jumps by card
-// position (the list is drawn down to it), the bubble names what is at the top (L.label: month, or first letter
-// when sorted by name; album name for an album tile). Short lists drawn at once (albums): by scroll ratio.
+// Fast scroll (.fastscroll, right edge of a long list): shown while scrolling; dragging the handle jumps by row
+// (card or group header, folded groups included; the list is drawn down to it), the bubble names what is at the top
+// (group, then L.label: month, or first letter when sorted by name; album name for an album tile). Short lists drawn at
+// once (albums, few folded groups): by scroll ratio.
 const FS_MIN = 40;
 const fastScrollEl = () => h('div', { class: 'fastscroll hidden' }, h('div', { class: 'fs-label' }), h('div', { class: 'fs-thumb', title: 'Défilement rapide' }));
 function fsLabel(it) {
@@ -2111,23 +2113,43 @@ function fsLabel(it) {
   return monthOfKey(dateKey(it));
 }
 function monthOfKey(k) { const m = /^(\d{4}):(\d{2})/.exec(k || ''); return m ? monthLabel(+m[1], +m[2]) : 'Sans date'; }
-const fsByCards = (L) => L.order.length >= FS_MIN;
+const fsByRows = (L) => L.rows.length >= FS_MIN;
+const fsGrouped = (L) => !!(L.rows[0] && L.rows[0].g);
+// What is at the top of the list: a card or an album, else the group header there (folded groups).
 function fsTopEl(L) {
   const r = L.host.getBoundingClientRect();
+  let head = null;
   for (const dy of [12, 60, 120]) {
-    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('.card, .album');
-    if (c && L.host.contains(c)) return c;
+    const el = document.elementFromPoint(r.left + 40, r.top + dy), c = el && el.closest && el.closest('.card, .album, .ghead');
+    if (!c || !L.host.contains(c)) continue;
+    if (!c.classList.contains('ghead')) return c;
+    head = head || c;
+    if (c.classList.contains('folded')) break;
   }
-  return null;
+  return head;
+}
+function fsRowLabel(L, row) {
+  if (!row) return '';
+  const g = row.g ? row.g.label : '', l = row.it ? L.label(row.it) : '';
+  return !g || l.includes(g) ? l : !l || g.includes(l) ? g : `${g} · ${l}`;
 }
 function fsTopLabel(L) {
   const c = fsTopEl(L); if (!c) return null;
   if (c.classList.contains('album')) { const n = $('.an', c); return n ? n.textContent : ''; }
-  return L.label(L.order[Number(c.dataset.pos)]);
+  return fsRowLabel(L, L.rows[Number(c.dataset.row)]);
+}
+// Scrolls a row to the top: a header at its own place (it may be stuck at the top), a card under its group's header.
+function fsGoTo(L, el) {
+  const head = el.classList.contains('ghead');
+  if (head) el.style.position = 'static';
+  const top = el.getBoundingClientRect().top;
+  if (head) el.style.position = '';
+  const over = !head && fsGrouped(L) ? $('.ghead', L.host).offsetHeight : 0;
+  L.host.scrollTop += top - L.host.getBoundingClientRect().top - 4 - over;
 }
 function fsUpdate(L, show) {
   const box = L.fast, host = L.host; if (!box || !host.isConnected) return;
-  const on = (!L.on || L.on()) && host.scrollHeight > host.clientHeight * 2 && (fsByCards(L) || !!$('.album, .card', host));
+  const on = (!L.on || L.on()) && host.scrollHeight > host.clientHeight * (fsGrouped(L) ? 1.25 : 2) && (fsByRows(L) || !!$('.album, .card, .ghead', host));
   box.classList.toggle('hidden', !on);
   if (!on) return;
   // Track: the list's height, above the floating bar
@@ -2138,8 +2160,8 @@ function fsUpdate(L, show) {
   if (!L.fsDrag) {
     const atEnd = host.scrollTop + host.clientHeight >= host.scrollHeight - 4 && L.at >= L.queue.length;
     let r = null;
-    if (!fsByCards(L)) r = host.scrollTop / Math.max(1, host.scrollHeight - host.clientHeight);
-    else { const c = fsTopEl(L); if (c && c.dataset.pos != null) r = Number(c.dataset.pos) / Math.max(1, L.order.length - 1); else if (host.scrollTop < 10) r = 0; }
+    if (!fsByRows(L)) r = host.scrollTop / Math.max(1, host.scrollHeight - host.clientHeight);
+    else { const c = fsTopEl(L); if (c && c.dataset.row != null) r = Number(c.dataset.row) / Math.max(1, L.rows.length - 1); else if (host.scrollTop < 10) r = 0; }
     if (atEnd) r = 1;
     if (r != null) {
       const th = $('.fs-thumb', box);
@@ -2159,16 +2181,16 @@ function fsDragTo(L, e) {
   const y = Math.min(Math.max(e.clientY - r.top - th.offsetHeight / 2, 0), r.height - th.offsetHeight);
   const ratio = y / Math.max(1, r.height - th.offsetHeight);
   th.style.top = $('.fs-label', box).style.top = y + 'px';
-  if (!fsByCards(L)) {
+  if (!fsByRows(L)) {
     host.scrollTop = ratio * (host.scrollHeight - host.clientHeight);
     const l = fsTopLabel(L); if (l != null) $('.fs-label', box).textContent = l;
     return;
   }
-  const pos = Math.round(ratio * (L.order.length - 1));
-  const c = listFind(L, `.card[data-pos="${pos}"]`);
+  const row = Math.round(ratio * (L.rows.length - 1));
+  const c = listFind(L, `[data-row="${row}"]`);
   if (ratio >= 1) host.scrollTop = host.scrollHeight;
-  else if (c) host.scrollTop += c.getBoundingClientRect().top - host.getBoundingClientRect().top - 4;
-  $('.fs-label', box).textContent = L.label(L.order[pos]);
+  else if (c) fsGoTo(L, c);
+  $('.fs-label', box).textContent = fsRowLabel(L, L.rows[row]);
 }
 function setupFastScroll(L) {
   const box = L.fast, th = $('.fs-thumb', box);

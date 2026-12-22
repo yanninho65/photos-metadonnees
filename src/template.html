@@ -178,7 +178,7 @@ body.dirty #panel { padding-bottom: 90px; }
 .fs-thumb::after { top: 28px; }
 .fastscroll.drag .fs-thumb { background: var(--accent); cursor: grabbing; }
 .fastscroll.drag .fs-thumb::before, .fastscroll.drag .fs-thumb::after { background: var(--accent-ink); }
-.fs-label { display: none; position: absolute; right: 40px; white-space: nowrap; background: var(--accent); color: var(--accent-ink); font-weight: 700;
+.fs-label { display: none; position: absolute; right: 40px; white-space: nowrap; max-width: min(70vw, 420px); overflow: hidden; text-overflow: ellipsis; background: var(--accent); color: var(--accent-ink); font-weight: 700;
   font-size: 15px; padding: 8px 14px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,.25); transform: translateY(6px); }
 .fastscroll.drag .fs-label:not(:empty) { display: block; }
 .fcount { background: var(--accent); color: var(--accent-ink); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11.5px; line-height: 18px; text-align: center; }
