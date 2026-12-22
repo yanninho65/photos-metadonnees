@@ -3,25 +3,87 @@
 import { jpegEnd } from './motion.js';
 
 // ExifTool arguments: validation warnings of one file, in order.
-export const CHECK_ARGS = ['-json', '-a', '-m', '-validate', '-warning', '-error'];
-// Rebuilds the EXIF block alone from what is readable (ExifTool FAQ 20); image, XMP, IPTC and the data appended to
-// the file (motion video) are not touched.
-export const REPAIR_ARGS = ['-exif:all=', '-tagsfromfile', '@', '-exif:all', '-unsafe', '-thumbnailimage', '-F'];
+export const CHECK_ARGS = ['-json', '-a', '-G4', '-m', '-validate', '-warning', '-error'];
+// A block of the metadata written again from what is readable in it (ExifTool FAQ 20 for EXIF); the image, the other
+// blocks and the data appended to the file (motion video) are not touched.
+export const REPAIRS = {
+  exif: ['-exif:all=', '-tagsfromfile', '@', '-exif:all', '-unsafe', '-thumbnailimage', '-F'],
+  xmp: ['-xmp:all=', '-tagsfromfile', '@', '-xmp:all'],
+  iptc: ['-iptc:all=', '-tagsfromfile', '@', '-iptc:all', '-IPTC:CodedCharacterSet=UTF8', '-Photoshop:IPTCDigest=new'],
+  digest: ['-Photoshop:IPTCDigest=new'],
+};
 export const REPAIR_EXTS = ['jpg', 'jpeg', 'heic', 'heif', 'hif', 'png', 'webp'];
-// Tags compared before / after a repair: nothing readable may be lost.
-export const REPAIR_COMPARE = ['-json', '-a', '-G1', '-n', '-m', '-IFD0:all', '-ExifIFD:all', '-GPS:all', '-MakerNotes:all'];
+// Tags compared before / after a repair: what is readable and would be lost.
+const COMPARE = {
+  exif: ['-json', '-a', '-G1', '-n', '-m', '-IFD0:all', '-ExifIFD:all', '-GPS:all', '-MakerNotes:all'],
+  xmp: ['-json', '-a', '-G1', '-n', '-m', '-struct', '-XMP:all'],
+  iptc: ['-json', '-a', '-G1', '-n', '-m', '-IPTC:all'],
+};
+export const REPAIR_ARGS = REPAIRS.exif, REPAIR_COMPARE = COMPARE.exif;
 
-const HARMLESS = /^\[minor\]|MakerNote|^Missing required|^Non-standard|^Unknown|^\d+ Warning|^OK$|wrong extension|IPTCDigest/i;
-const DAMAGE = /^(Invalid (offset|size)|Bad (offset|format|value|\S+ directory|\S+ (SubDirectory|OffsetPt))|Illegal \S+ directory|Short directory size|Suspicious \S+ offset|Value for .* overlaps|First entry for|Duplicate EXIF|Ignored bad IFD|Error reading|Truncated \S+ (directory|IFD)|.*directory .*(corrupt|bad)|Malformed (APP1 )?EXIF|Too many warnings)/i;
-
-// o: ExifTool's JSON object for CHECK_ARGS → the warnings that mean a damaged EXIF structure
-export function damageOf(o) {
-  const w = [o && o.Warning, ...Object.entries(o || {}).filter(([k]) => /^(Warning|Error) \(\d+\)$/.test(k)).map(([, v]) => v)].flat().filter(Boolean).map(String);
-  return [...new Set(w.filter(x => !HARMLESS.test(x) && DAMAGE.test(x)))];
+const NOISE = /^\d+ Warning|^OK$|wrong extension|Validation incomplete/i;
+const DAMAGE = /^(Invalid (offset|size)|Bad (offset|format|value|\S+ directory|\S+ (SubDirectory|OffsetPt))|Illegal \S+ directory|Short directory size|Suspicious \S+ offset|First entry for|Duplicate EXIF|Ignored bad IFD|Error reading|Truncated \S+ (directory|IFD)|.*directory .*(corrupt|bad)|Malformed (APP1 )?EXIF|Too many warnings)/i;
+// Kind of a warning: the repair to try, and the explanation shown (CK_TECH in app.js)
+export function warningKind(w) {
+  const t = w.replace(/^\[minor\] /i, '');
+  if (/IPTCDigest/.test(t)) return 'digest';
+  if (/MakerNote|PreviewI(FD|mage)|GainMap/i.test(t)) return 'maker';
+  if (/XMP|xpacket/i.test(t)) return 'xmp';
+  if (/IPTC/.test(t)) return 'iptc';
+  if (/^Missing required|requires ExifVersion/.test(t)) return 'required';
+  if (/(Unknown|Undefined|Invalid) value for/.test(t)) return 'value';
+  if (DAMAGE.test(t)) return 'exif';
+  if (/out of order|out of sequence|Odd offset|Non-standard|overlaps|Wrong (IFD|format|number)|Duplicate|not allowed|is zero|missing the corresponding|past end|is invalid|Unknown \S+ tag|excessive count/i.test(t)) return 'order';
+  return 'other';
 }
-// Readable tags of `before` that are missing in `after` (offsets and sizes move with the block)
-export function lostTags(before, after) {
-  return Object.keys(before || {}).filter(k => k !== 'SourceFile' && !(k in (after || {})) && !/(Offset|Offsets|Length|ByteCounts|Start|Padding|Warning)( \(\d+\))?$/.test(k));
+const all = (o) => [...new Set([o && o.Warning, o && o.Error, ...Object.entries(o || {}).filter(([k]) => /^(\S*:)?(Warning|Error)( \(\d+\))?$/.test(k)).map(([, v]) => v)].flat().filter(Boolean).map(x => String(x).replace(/ \[x\d+\]$/, '')))];
+// o: ExifTool's JSON object for CHECK_ARGS → { kind: [warnings] }
+export function warningsOf(o) {
+  const out = {};
+  for (const w of all(o)) if (!NOISE.test(w)) (out[warningKind(w)] || (out[warningKind(w)] = [])).push(w);
+  return out;
+}
+export const damageOf = (o) => warningsOf(o).exif || [];
+// Readable tags of `before` that are missing (values: or different) in `after`; offsets and sizes move with the block
+export function lostTags(before, after, values = false) {
+  return Object.keys(before || {}).filter(k => k !== 'SourceFile' && !/(Offset|Offsets|Length|ByteCounts|Start|Padding|Warning|XMPToolkit|CodedCharacterSet)( \(\d+\))?$/.test(k)
+    && (!(k in (after || {})) || (values && JSON.stringify(before[k]) !== JSON.stringify(after[k])))).map(k => k.replace(/ \(\d+\)$/, ''));
+}
+// EXIF tags the standard requires, with neutral values
+const REQUIRED = { ExifVersion: ['-EXIF:ExifVersion=0232'], ComponentsConfiguration: ['-EXIF:ComponentsConfiguration#=1 2 3 0'], ColorSpace: ['-EXIF:ColorSpace#=65535'],
+  FlashpixVersion: ['-EXIF:FlashpixVersion=0100'], YCbCrPositioning: ['-IFD0:YCbCrPositioning#=1'], XResolution: ['-IFD0:XResolution=72'], YResolution: ['-IFD0:YResolution=72'],
+  ResolutionUnit: ['-IFD0:ResolutionUnit#=2'], GPSVersionID: ['-GPS:GPSVersionID#=2 3 0 0'],
+  ExifImageWidth: ['-tagsfromfile', '@', '-ExifIFD:ExifImageWidth<File:ImageWidth'], ExifImageHeight: ['-tagsfromfile', '@', '-ExifIFD:ExifImageHeight<File:ImageHeight'] };
+export function requiredArgs(warnings) {
+  const names = new Set(warnings.map(w => /requires ExifVersion/.test(w) ? 'ExifVersion' : w.trim().split(' ').pop()));
+  return [...names].flatMap(n => REQUIRED[n] || []);
+}
+
+// Every problem of a file: { cut, warn: { kind: [warnings] }, fix: { repair: { left, lost } }, req }.
+// Each repair is tried in memory: left = warnings it does not cure, lost = readable tags it would lose.
+// run(args, files, outputs): etcore's.
+const jsonOf = (r) => { try { return JSON.parse(r.stdout || '[]')[0] || {}; } catch (e) { return {}; } };
+export async function checkFile(run, file, ext) {
+  const out = { cut: await isCut(file), warn: {}, fix: {}, req: [] };
+  if (out.cut) return out;
+  const inp = `/chk.${ext}`, fixed = `/chkfix.${ext}`, src = [{ path: inp, data: file }];
+  out.warn = warningsOf(jsonOf(await run([...CHECK_ARGS, inp], src)));
+  if (!REPAIR_EXTS.includes(ext)) return out;
+  const w = out.warn; out.req = requiredArgs(w.required || []);
+  const tries = [];
+  if (w.exif || w.order || w.maker) tries.push(['exif', REPAIRS.exif]);
+  if (w.xmp) tries.push(['xmp', REPAIRS.xmp]);
+  if (w.iptc) tries.push(['iptc', REPAIRS.iptc]);
+  if (w.digest) tries.push(['digest', REPAIRS.digest]);
+  if (out.req.length) tries.push(['required', out.req]);
+  for (const [k, args] of tries) {
+    const r = await run(['-m', ...args, '-o', fixed, inp], src, [fixed]), buf = r.outputs[fixed];
+    if (!buf || !buf.byteLength) continue;
+    const done = [{ path: fixed, data: new Uint8Array(buf) }], left = {};
+    for (const [n, l] of Object.entries(warningsOf(jsonOf(await run([...CHECK_ARGS, fixed], done))))) left[n] = l.length;
+    out.fix[k] = { left, lost: COMPARE[k] ? [...new Set(lostTags(jsonOf(await run([...COMPARE[k], inp], src)), jsonOf(await run([...COMPARE[k], fixed], done)), k !== 'exif'))] : [] };
+  }
+  return out;
 }
 
 const u32 = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;

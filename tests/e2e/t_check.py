@@ -31,6 +31,10 @@ for i, (la, lo) in enumerate([(38.9, -77.0), (-33.4, -70.6), (38.91, -77.01)]): 
 for i, t in enumerate(['Vacances', 'Vacances', 'vacances']): make(f'tag{i}.jpg', f'-XMP-digiKam:TagsList={t}')
 make('face.jpg', '-XMP-mwg-rs:RegionInfo={AppliedToDimensions={W=400,H=300,Unit=pixel},RegionList=[{Area={X=0.5,Y=0.5,W=0.2,H=0.3,Unit=normalized},Name=Jean Dupont,Type=Face}]}')
 make('chars.jpg', '-XMP-dc:Title=' + 'Été à la plage'.encode().decode('cp1252'))
+make('latin.jpg', '-charset', 'exif=latin', '-EXIF:ImageDescription=Été à la forêt')
+make('lost.jpg', '-XMP-dc:Title=For?t et mus?e')
+make('unknown.jpg', '-XMP-dc:Title=Zg?rp')
+make('digest.jpg', '-IPTC:ObjectName=A', '-Photoshop:IPTCDigest=00000000000000000000000000000000')
 make('wrong.jpg').rename(T / 'wrong.png')
 b = bytearray(make('damaged.jpg').read_bytes()); i = b.find(b'Exif\0\0') + 6
 en = 'little' if b[i:i+2] == b'II' else 'big'; f = i + int.from_bytes(b[i+4:i+8], en)
@@ -64,8 +68,13 @@ async def main():
         got = await pg.evaluate(PROBS); print(json.dumps(got, indent=1))
         assert got == {'cut': ['cut.jpg'], 'exif': ['damaged.jpg'], 'ext': ['wrong.png'], 'gps0': ['gps0.jpg'], 'c-date': ['conf_date.jpg'], 'c-offset': ['conf_zone.jpg'],
             'c-tags': ['conf_tags.jpg'], 'c-title': ['conf_title.jpg'], 'c-author': ['conf_author.jpg'], 'date': ['IMG_20260503_102000.jpg'], 'zone': ['zone.jpg'],
-            'far': ['far1.jpg'], 'tags': ['tag2.jpg'], 'people': ['face.jpg'], 'chars': ['chars.jpg']}, got
+            'far': ['far1.jpg'], 'tags': ['tag2.jpg'], 'people': ['face.jpg'], 'chars': ['chars.jpg', 'lost.jpg', 'unknown.jpg'], 'enc': ['latin.jpg'], 'digest': ['digest.jpg']}, got
         await pg.evaluate("document.querySelector('#checkdlg').scrollTop = 0"); await pg.screenshot(path='tests/output/check_desktop.png')
+        # Every problem is explained and has a correction or a shortcut
+        assert await pg.evaluate("[...document.querySelectorAll('#checkdlg .fsec')].every(s => s.querySelector('.ckinfo p:nth-child(3)') && [...s.querySelectorAll('ul.flat > li')].every(l => l.querySelectorAll('.ckfix button, .ckedit input').length >= 2))")
+        await pg.click('#btn-ckminor'); assert 'required' in await pg.evaluate(PROBS)
+        await pg.click('#checkdlg [data-k="required"] button[data-all="fix"]'); assert 'required' not in await pg.evaluate(PROBS)
+        await pg.click('#checkdlg [data-k="c-title"] button[data-k="edit"]'); await pg.wait_for_selector('#editdlg[open]'); await pg.keyboard.press('Escape')
         # Ignore, then show again
         await pg.click('#checkdlg [data-k="gps0"] button[title="Ignorer"]')
         assert 'gps0' not in await pg.evaluate(PROBS)
@@ -73,6 +82,8 @@ async def main():
         assert 'gps0' in await pg.evaluate(PROBS)
         # Corrections
         async def fix(k, c): await pg.click(f'#checkdlg [data-k="{k}"] .ckfix button[data-k="{c}"]')
+        await pg.fill('#checkdlg [data-k="chars"] li:has-text("unknown.jpg") .ckedit input', 'Zgârp'); await pg.keyboard.press('Enter')
+        await fix('chars', 'guess'); await fix('enc', 'fix'); await fix('digest', 'fix')
         for k, c in [('exif', 'fix'), ('ext', 'fix'), ('gps0', 'fix'), ('c-date', 'keep'), ('c-offset', 'keep'), ('c-tags', 'all'), ('c-title', 'IPTC'), ('c-author', 'keep'), ('date', 'name'),
                      ('zone', 'keep'), ('far', 'near'), ('tags', 'fix'), ('people', 'fix'), ('chars', 'fix')]: await fix(k, c)
         assert await pg.evaluate(PROBS) == {'cut': ['cut.jpg']}
@@ -88,7 +99,7 @@ async def main():
         await pg.click('#btn-ckfiles'); await pg.wait_for_function("!document.querySelector('#ckrun') && !document.querySelector('#btn-ckfiles')", timeout=120000)
         left = await pg.evaluate(PROBS); print('left:', left); assert left == {'cut': ['cut.jpg']}, left
         v = await pg.evaluate("Object.fromEntries(__photoMeta.state.items.map(i => [i.name, { t: i.meta.title, k: i.meta.tags, d: i.meta.date, o: i.meta.offset, c: i.meta.camera, g: i.meta.gps }]))")
-        assert v['chars.jpg']['t'] == 'Été à la plage' and v['conf_title.jpg']['t'] == 'Vieux titre' and v['conf_tags.jpg']['k'] == ['Lieux/Paris', 'Rome'] and v['IMG_20260503_102000.jpg']['d'] == '2026:05:03 10:20:00'
+        assert v['lost.jpg']['t'] == 'Forêt et musée' and v['unknown.jpg']['t'] == 'Zgârp' and v['chars.jpg']['t'] == 'Été à la plage' and v['conf_title.jpg']['t'] == 'Vieux titre' and v['conf_tags.jpg']['k'] == ['Lieux/Paris', 'Rome'] and v['IMG_20260503_102000.jpg']['d'] == '2026:05:03 10:20:00'
         assert v['zone.jpg']['o'] == '+02:00' and v['far1.jpg']['g']['lat'] > 38 and v['damaged.jpg']['d'] == '2026:05:03 10:20:00' and 'wrong.jpg' in v
         orig = await pg.evaluate("(async () => { const o = []; for await (const [n] of (await window.__dir.getDirectoryHandle('_originaux')).entries()) o.push(n); return o; })()")
         assert orig == ['damaged.jpg'], orig
@@ -107,7 +118,7 @@ async def main():
         c = await b.new_context(viewport={'width': 400, 'height': 860}, is_mobile=True, has_touch=True); m = await c.new_page(); m.on('pageerror', lambda e: errs.append(str(e)))
         await m.goto(URL); await m.wait_for_function('window.__photoMeta'); await m.evaluate(LOAD, FILES)
         await m.evaluate('__photoMeta.openCheck()'); await m.wait_for_selector('#checkdlg [data-k="zone"]', timeout=60000); await m.wait_for_timeout(1500)
-        await m.screenshot(path='tests/output/check_phone.png')
+        await m.evaluate("document.querySelector('#checkdlg [data-k=\"chars\"]').scrollIntoView()"); await m.wait_for_timeout(300); await m.screenshot(path='tests/output/check_phone.png')
         assert await m.evaluate("(() => { const d = document.querySelector('#checkdlg'); return d.scrollWidth <= d.clientWidth + 1; })()"), 'overflow'
         assert not errs, errs
         await b.close(); print('OK')

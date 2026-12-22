@@ -140,10 +140,13 @@ Yann's standing wishes:
 - **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw
   metadata (I; tabs per group, search, `-n`), **Simple** (V; click a row → edit window with that row's section,
   for that photo only).
-- **Vérifier** (Vue ▸ Vérifier, `openCheck()`, `#checkdlg`; photos of the current place): `CHECKS` = problem kinds `{ k, label, find(items) → [{ it, from, to: [{ k, label, text, hint, run }] }] }`
-  (new check = one entry): wrong extension, GPS 0,0, contradictory copies per field (`conflictsOf()` at parse → `meta.alt`), suspicious date, zone ≠ GPS, impossible
-  position, keyword variants, broken accents (`unMojibake()`), named face without keyword; on demand (`checkFiles()` → `it.fchk`, `src/check.js` in the worker) incomplete file, damaged EXIF.
-  Corrections are pending edits; those that change no value go in `edits.fix` (`setFix()`: field names rewritten everywhere, `'exif'` = EXIF block rebuilt, original always copied to `_originaux/`).
+- **Vérifier** (Vue ▸ Vérifier, `openCheck()`, `#checkdlg`; photos of the current place): `CHECKS` = problem kinds `{ k, label, find(items) → [{ it, from, to: [{ k, label, text, hint, run }], raw?, texts? }] }`.
+  New check = one entry + its explanation in `CK_INFO` (Erreur / Impact / Correction, detailed at Yann's request) + its shortcut in `CK_SEC` (panel section). Every problem has a correction or a shortcut.
+  From the values read: wrong extension, old-encoding accents (`readable()` decodes ExifTool's `base64:` texts → `meta.lat`), broken accents (`findBrokenAccents()`: mojibake decoded, « � » / « ? » guessed from `ckVocabulary()`, typed by hand),
+  GPS 0,0, contradictory copies per field (`conflictsOf()` → `meta.alt`), suspicious date, zone ≠ GPS, impossible position, keyword variants, named face without keyword.
+  On demand (`checkFiles()` → `it.fchk = { cut, warn, fix, req }`, `checkFile()` in `src/check.js`): incomplete file and ExifTool `-validate` warnings by kind (`warningKind()`, `CK_TECH`);
+  each repair is tried in memory (warnings left, tags lost shown). `minor` kinds hidden until asked (`pm.checkMinor`).
+  Corrections are pending edits; those that change no value go in `edits.fix` (`setFix()`: field names rewritten everywhere, a `REPAIRS` key or `required`; blocks rewritten → original always copied to `_originaux/`).
   « Ignorer » → IndexedDB kv `checkOff` (per device). A renamed file with a wrong extension takes `meta.realExt`; ExifTool always gets `etExt(it)`.
 - **Other**: copy (all data) / paste (asks which fields; Ctrl+Shift+C/V), shortcuts (? list), CSV export, renaming pattern
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre]`, counter no zero-padding), pending-changes list (undo per
@@ -195,7 +198,7 @@ confirms when `IS_ANDROID` and not the app).
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
 | `src/motion.js` | `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video; refuses `QDIOBS`), `stripMotionHeicSef` |
-| `src/check.js` | file checks: `isCut()`, `damageOf()`, `REPAIR_ARGS` (EXIF only: XMP, IPTC, motion video kept), `lostTags()` (a repair is offered only if it cures and loses nothing readable) |
+| `src/check.js` | file checks: `isCut()`, `warningsOf()`, `REPAIRS` (one block rewritten, the rest kept, motion video included), `lostTags()`, `checkFile()` |
 | `src/library.js` | library model + `libMerge()` (shared with Apps Script) |
 | `src/raw.js` | `RAW_ARGS`, `rawRows()`, `rawTabs()` |
 | `apps-script/Code.gs` | backup backend (build inlines `library.js`) |

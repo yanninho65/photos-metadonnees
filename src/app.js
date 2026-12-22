@@ -5,7 +5,7 @@
 import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist } from './library.js';
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
-import { REPAIR_ARGS } from './check.js';
+import { REPAIRS } from './check.js';
 
 // ---------------------------------------------------------------------------
 // Workers
@@ -179,8 +179,29 @@ const PM_CITY = ['XMP-photoshop:City', 'IPTC:City'];
 const PM_STATE = ['XMP-photoshop:State', 'IPTC:Province-State'];
 const PM_COUNTRY = ['XMP-photoshop:Country', 'IPTC:Country-PrimaryLocationName'];
 const PM_COUNTRY_CODE = ['XMP-iptcCore:CountryCode', 'IPTC:Country-PrimaryLocationCode'];
-function parseMeta(o) {
-  o = o || {};
+// Text that is not valid UTF-8 comes from ExifTool as "base64:…": bytes of the old Windows encoding (or a UTF-8 text cut
+// in the middle of a letter) → { o: readable values, keys: those written in the old encoding }
+const LAT_FIELD = { 'IFD0:ImageDescription': 'desc', 'IPTC:Caption-Abstract': 'desc', 'XMP-dc:Description': 'desc', 'XMP-dc:Title': 'title', 'IPTC:ObjectName': 'title', 'IFD0:Artist': 'author', 'IPTC:By-line': 'author', 'XMP-dc:Creator': 'author',
+  'IFD0:Copyright': 'rights', 'IPTC:CopyrightNotice': 'rights', 'XMP-dc:Rights': 'rights', 'IPTC:Keywords': 'tags', 'XMP-dc:Subject': 'tags', 'XMP-digiKam:TagsList': 'tags', 'XMP-lr:HierarchicalSubject': 'tags',
+  'IPTC:City': 'place', 'IPTC:Sub-location': 'place', 'IPTC:Province-State': 'place', 'IPTC:Country-PrimaryLocationName': 'place', 'XMP-photoshop:City': 'place', 'XMP-photoshop:State': 'place', 'XMP-photoshop:Country': 'place', 'XMP-iptcCore:Location': 'place' };
+function readable(o) {
+  let out = null; const keys = [];
+  const one = (v, k) => {
+    if (typeof v !== 'string' || !v.startsWith('base64:')) return v;
+    try {
+      const b = Uint8Array.from(atob(v.slice(7).replace(/\s/g, '')), c => c.charCodeAt(0));
+      for (let cut = 1; cut < 4 && cut < b.length; cut++) if (b[b.length - cut] >= 0xc2 && b.length > 24) try { return new TextDecoder('utf-8', { fatal: true }).decode(b.subarray(0, b.length - cut)); } catch { /* not a cut text */ }
+      keys.push(k); return new TextDecoder('windows-1252').decode(b).replace(/\0+$/, '');
+    } catch { return v; }
+  };
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'IFD1:ThumbnailImage' || !(typeof v === 'string' ? v.startsWith('base64:') : Array.isArray(v) && v.some(x => typeof x === 'string' && x.startsWith('base64:')))) continue;
+    out = out || { ...o }; out[k] = Array.isArray(v) ? v.map(x => one(x, k)) : one(v, k);
+  }
+  return { o: out || o, keys };
+}
+function parseMeta(raw) {
+  const { o, keys } = readable(raw || {});
   const m = {};
   const video = /^(MP4|MOV|M4V|3GP|3G2)$/i.test(str(o['File:FileType']));
   m.video = video;
@@ -306,6 +327,7 @@ function parseMeta(o) {
   m.motion = !video && (Number(o['XMP-GCamera:MotionPhoto']) === 1 || Number(o['XMP-GCamera:MicroVideo']) === 1
     || /MotionPhoto/i.test(str(o['Samsung:EmbeddedVideoType'])) || m.motionDir.some(i => i.Semantic === 'MotionPhoto'));
   m.alt = conflictsOf(o, m);
+  if (keys.length) { const f = [...new Set(keys.map(k => LAT_FIELD[k]).filter(Boolean))]; if (f.length) m.lat = f; }
   return m;
 }
 function round6(x) { return Math.round(x * 1e6) / 1e6; }
@@ -350,8 +372,8 @@ const XMP_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'X
 const structEsc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
 function buildArgs(item) {
   // edits.fix (« Vérifier »): fields written again everywhere with their value; the EXIF block rebuilt first
-  const e = { ...item.edits }, a = hasFix(item, 'exif') ? [...REPAIR_ARGS] : [];
-  for (const f of e.fix || []) if (f !== 'exif' && !(f in e)) e[f] = cur(item, f);
+  const e = { ...item.edits }, a = [...Object.entries(REPAIRS).flatMap(([k, l]) => hasFix(item, k) ? l : []), ...(hasFix(item, 'required') && item.fchk ? item.fchk.req : [])];
+  for (const f of e.fix || []) if (!(f in FIX_LABELS) && !(f in e)) e[f] = cur(item, f);
   const iptc = IPTC_EXTS.includes(etExt(item));
   // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
   // QuickTime fields read by phones, Windows and Google Photos.
@@ -4588,7 +4610,7 @@ function pendingOf(it, plan) {
   for (const f of FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(it.edits, f)) continue;
     const orig = it.meta ? it.meta[f] : undefined, v = it.edits[f];
-    if (f === 'fix') { for (const k of v || []) out.push({ f, k, from: k === 'exif' ? 'abîmée' : k === 'gps' && !cur(it, 'gps') ? '0, 0' : 'copies différentes', to: k === 'exif' ? 'réparée' : k === 'gps' && !cur(it, 'gps') ? 'effacée' : 'partout la valeur affichée' }); continue; }
+    if (f === 'fix') { for (const k of v || []) out.push({ f, k, from: FIX_LABELS[k] ? 'à réparer' : k === 'gps' && !cur(it, 'gps') ? '0, 0' : 'copies différentes', to: FIX_LABELS[k] ? 'réécrit' : k === 'gps' && !cur(it, 'gps') ? 'effacée' : 'partout la valeur affichée' }); continue; }
     if (f === 'tags') {
       const o = new Set(orig || []), n = new Set(v || []);
       for (const t of n) if (!o.has(t)) out.push({ f, tag: t, add: true });
@@ -4771,35 +4793,91 @@ function realExtOf(it, raw) {
 // Extension given to ExifTool, which refuses to write a file whose name says another type
 const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
 
-// Corrections that are not a change of value (edits.fix): a field written again everywhere, 'exif' = EXIF block rebuilt
-// (the original is always copied first).
+// Corrections that are not a change of value (edits.fix): a field written again everywhere, or a repair
+// (REPAIRS, 'required'): block rewritten, the original always copied first.
 const hasFix = (it, k) => (it.edits.fix || []).includes(k);
 function setFix(it, k, on = true) {
   const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
   setEdit(it, 'fix', l.length ? l : null);
 }
-const keepsOriginal = (it) => hasFix(it, 'exif');
-const fixLabel = (k) => k === 'exif' ? 'Structure EXIF' : FIELD_LABELS[k];
+const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires' };
+const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => hasFix(it, k));
+const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 
 // Problems: k, label, find(items) → [{ it, from, to: [{ k, label (of « Tout… »), text, run() }], sig? }]
 const CK_FIELDS = ['date', 'offset', 'tags', 'title', 'desc', 'author', 'rights', 'rating', 'gps', 'place'];
 const CK_CONFLICT = { date: 'Dates contradictoires', offset: 'Fuseaux contradictoires', tags: 'Mots-clés contradictoires', title: 'Titres contradictoires', desc: 'Légendes contradictoires',
   author: 'Auteurs contradictoires', rights: 'Copyrights contradictoires', rating: 'Notes contradictoires', gps: 'Positions contradictoires', place: 'Lieux contradictoires' };
 const ckOffset = (r) => fmtOff(offsetToMin(r));
+// Explanations shown with each problem: [what is wrong, what it changes for the user, what the correction does]
+const CK_READ = 'Chaque logiciel lit une copie différente : ';
+const CK_FIXALL = 'La valeur choisie est écrite dans tous les champs, les autres valeurs sont remplacées.';
+const CK_INFO = {
+  cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
+  exif: ['Une partie du bloc EXIF pointe au mauvais endroit ou est illisible.', 'La date, l\'appareil ou la position peuvent disparaître selon le logiciel, et un prochain enregistrement peut échouer ou aggraver les dégâts.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est copié dans « _originaux ».'],
+  digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
+  xmp: ['Le bloc XMP (mots-clés, titre, visages, note…) n\'est pas écrit selon la norme.', 'Certains logiciels peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit proprement avec les mêmes valeurs. L\'original est copié dans « _originaux ».'],
+  iptc: ['Un champ IPTC est trop long, mal placé ou mal codé.', 'Des logiciels anciens ou de presse peuvent couper ou ignorer le titre, la légende ou les mots-clés.', 'Le bloc IPTC est réécrit en UTF-8, avec son empreinte à jour. L\'original est copié dans « _originaux ».'],
+  order: ['Des champs EXIF sont en double, dans le désordre ou dans un format inattendu.', 'Presque tous les logiciels les lisent quand même. Les plus stricts peuvent ignorer le champ concerné.', 'Le bloc EXIF est réécrit dans le bon ordre, avec les mêmes valeurs. L\'original est copié dans « _originaux ».'],
+  maker: ['Les données propres au fabricant de l\'appareil ont été déplacées ou coupées, souvent par un logiciel de retouche.', 'Seuls les réglages internes de l\'appareil (objectif, mode…) peuvent être mal lus. Date, lieu et mots-clés ne sont pas touchés.', 'Le bloc EXIF est réécrit en recalant ces données quand c\'est possible. L\'original est copié dans « _originaux ».'],
+  required: ['Des champs techniques demandés par la norme EXIF sont absents.', 'Aucun effet visible dans les logiciels courants : c\'est une question de conformité.', 'Les champs manquants sont ajoutés avec leur valeur neutre (dimensions réelles, version EXIF). Rien d\'autre ne change.'],
+  value: ['Un champ contient une valeur que la norme ne prévoit pas.', 'Le champ concerné s\'affiche « inconnu » ou vide. Les autres données restent lisibles.', 'La bonne valeur n\'est pas dans le fichier : « Détail » montre le champ, et « Modifier » permet de saisir la position ou la date.'],
+  other: ['ExifTool signale une anomalie peu courante.', 'Son effet dépend du logiciel utilisé.', '« Détail » montre toutes les données du fichier. Enregistrer une modification du champ concerné suffit souvent à le réécrire.'],
+  ext: ['L\'extension du nom ne correspond pas au vrai format du fichier.', 'Windows, OneDrive ou la Galerie peuvent refuser d\'ouvrir la photo, ou ne pas afficher de vignette.', 'Seule l\'extension du nom change. L\'image et les métadonnées restent identiques.'],
+  gps0: ['La position enregistrée est 0, 0 : un point au large de l\'Afrique, écrit quand l\'appareil n\'avait pas de GPS.', 'Les cartes de Google Photos, digiKam ou Lightroom placent la photo dans l\'océan.', '« Effacer » retire la fausse position ; « Modifier » permet de choisir la vraie.'],
+  'c-date': ['La date n\'est pas la même dans l\'EXIF, le XMP et l\'IPTC.', CK_READ + 'la photo peut être classée à deux dates.', CK_FIXALL],
+  'c-offset': ['L\'heure est la même partout, mais le fuseau diffère entre l\'EXIF et le XMP.', 'L\'heure peut être décalée dans les logiciels qui utilisent le fuseau (Google Photos, Lightroom), et l\'ordre des photos changer.', 'Le fuseau choisi est écrit partout. L\'heure affichée ne change pas.'],
+  'c-tags': ['Les listes de mots-clés (digiKam, Lightroom, XMP, IPTC, Windows) ne contiennent pas les mêmes mots.', 'Une recherche peut trouver la photo dans un logiciel et pas dans un autre. Un mot-clé supprimé peut réapparaître.', '« Garder » retire partout les mots-clés non affichés ; « Tout réunir » les ajoute aux vôtres.'],
+  'c-title': ['Le titre n\'est pas le même partout.', CK_READ + 'l\'Explorateur Windows, digiKam et Lightroom peuvent montrer un titre différent.', CK_FIXALL],
+  'c-desc': ['La légende n\'est pas la même partout.', CK_READ + 'une ancienne légende peut réapparaître ailleurs.', CK_FIXALL],
+  'c-author': ['L\'auteur n\'est pas le même partout.', CK_READ + 'la photo peut être créditée à la mauvaise personne.', CK_FIXALL],
+  'c-rights': ['La mention de copyright n\'est pas la même partout.', CK_READ + 'une mention périmée peut être publiée.', CK_FIXALL],
+  'c-rating': ['Le nombre d\'étoiles diffère entre le XMP et l\'EXIF.', 'L\'Explorateur Windows et Lightroom ou digiKam n\'affichent pas la même note, et les filtres par note se contredisent.', CK_FIXALL],
+  'c-gps': ['La position EXIF et la position XMP sont à plus de 100 mètres l\'une de l\'autre.', 'La photo n\'est pas au même endroit selon la carte utilisée.', CK_FIXALL],
+  'c-place': ['Le lieu, la ville, la région ou le pays diffèrent entre le XMP et l\'IPTC.', 'Un regroupement par ville ou par pays change selon le logiciel.', CK_FIXALL],
+  date: ['La date est dans le futur, avant 1990, ou loin de celle écrite dans le nom du fichier.', 'La photo est mal classée dans la chronologie et dans les regroupements par mois. L\'horloge de l\'appareil était peut-être déréglée.', 'La date choisie est écrite dans l\'EXIF, le XMP et l\'IPTC. La date du fichier est moins sûre : c\'est celle de sa dernière modification.'],
+  zone: ['Le fuseau enregistré n\'est pas celui du lieu de la photo.', 'L\'heure peut être fausse de plusieurs heures dans les logiciels qui utilisent le fuseau, et la photo passer au jour précédent ou suivant.', '« Même heure » : l\'horloge était à l\'heure locale, seul le fuseau est corrigé. « Heure convertie » : l\'appareil était resté à l\'heure de départ, l\'heure est recalculée.'],
+  far: ['La photo est très loin de celles prises juste avant et juste après par le même appareil.', 'Elle apparaît au mauvais endroit sur la carte, et dans la mauvaise ville ou le mauvais pays.', 'La position (et le lieu) de la photo la plus proche dans le temps est reprise. Vérifiez-la si vous étiez en déplacement.'],
+  tags: ['Le même mot-clé existe sous plusieurs écritures (majuscules, espaces).', 'Il apparaît plusieurs fois dans la liste, et une recherche ne trouve qu\'une partie des photos.', 'L\'écriture la plus utilisée remplace les autres.'],
+  enc: ['Les accents sont écrits dans un ancien codage (Windows) au lieu d\'UTF-8. Les lettres sont intactes.', 'La page les lit correctement, mais d\'autres logiciels affichent « ? », « � » ou des signes étranges.', 'Le même texte est réécrit en UTF-8 dans tous les champs. Aucun mot ne change.'],
+  chars: ['Des accents ont été remplacés par « Ã© », « � » ou « ? » par un logiciel.', 'Le texte s\'affiche mal partout, et une recherche avec le bon accent ne trouve pas la photo.', '« Ã© » est décodé à coup sûr. Pour « � » et « ? », la lettre est perdue : la proposition vient de vos autres textes ou de mots français courants. Relisez-la, ou tapez le bon texte.'],
+  people: ['Un visage porte un nom, mais ce nom manque dans les mots-clés.', 'Les logiciels qui ne lisent pas les visages (Explorateur Windows, Google Photos…) ne trouvent pas la photo avec ce nom.', 'Le nom est ajouté aux mots-clés, sous « Personnes ». Le visage ne change pas.'],
+};
+const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure de prise de vue', 'c-offset': 'Fuseau horaire', 'c-tags': 'Mots-clés', 'c-title': 'Titre et légende', 'c-desc': 'Titre et légende',
+  'c-author': 'Auteur et droits', 'c-rights': 'Auteur et droits', 'c-rating': 'Titre et légende', 'c-gps': 'Localisation', 'c-place': 'Localisation', date: 'Date et heure de prise de vue', zone: 'Fuseau horaire',
+  far: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null };
+const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
+// Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
+const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
+  ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
+const techCheck = ([k, label, rep, minor]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep))).map(it => {
+  const w = it.fchk.warn[k], r = rep && it.fchk.fix[rep], cures = r && (r.left[k] || 0) < w.length, lost = r ? r.lost.map(t => t.split(':').pop()) : [];
+  return { it, from: ckWarnText(k, w), raw: w, to: cures ? [lost.length
+    ? { k: 'force', label: 'Réparer quand même', text: 'Réparer quand même', hint: `perdu ou modifié : ${lost.slice(0, 8).join(', ')}${lost.length > 8 ? '…' : ''}`, run: () => setFix(it, rep) }
+    : { k: 'fix', label: 'Réparer', text: 'Réparer', hint: r.left[k] ? `${w.length - r.left[k]} sur ${w.length} avertissements` : 'aucune donnée lisible perdue', run: () => setFix(it, rep) }] : [] };
+}) });
+function ckWarnText(k, w) {
+  const names = [...new Set(w.map(x => (/(?:0x[0-9a-f]+ |for |MakerNotes:|IFD\d?:|IPTC )(\w+)(?: too long.*| overlaps.*| is .*)?$/i.exec(x) || [])[1]).filter(Boolean))];
+  const what = { exif: 'illisible', order: 'concerné', maker: 'concerné', required: 'absent', value: 'concerné' }[k];
+  return what && names.length ? `${what}${names.length > 1 ? 's' : ''} : ${names.join(', ')}` : null;
+}
 const CHECKS = [
-  { k: 'cut', label: 'Fichier incomplet', find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: 'la fin du fichier manque : non réparable', to: [] })) },
-  { k: 'exif', label: 'Structure EXIF abîmée', find: (l) => l.filter(it => it.fchk && it.fchk.damage.length && !hasFix(it, 'exif')).map(it => ({ it,
-    from: ckDamageText(it.fchk.damage) + (it.fchk.fix ? '' : ' : non réparable sans perte'),
-    to: it.fchk.fix ? [{ k: 'fix', label: 'Réparer', text: 'Réparer', run: () => setFix(it, 'exif') }] : [] })) },
-  { k: 'ext', label: 'Mauvaise extension', find: (l) => l.filter(it => it.meta.realExt && it.rename == null).map(it => ({ it, from: '.' + extOf(it.name),
-    to: [{ k: 'fix', label: 'Corriger', text: '.' + it.meta.realExt, run: () => { it.rename = '[nom]'; touch(it); } }] })) },
-  { k: 'gps0', label: 'Position 0,0', find: (l) => l.filter(it => it.meta.gps0 && !cur(it, 'gps') && !hasFix(it, 'gps')).map(it => ({ it, from: '0, 0', to: [{ k: 'fix', label: 'Effacer', text: 'Effacer', run: () => setFix(it, 'gps') }] })) },
+  { k: 'cut', label: 'Fichier incomplet', tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: null, to: [] })) },
+  techCheck(CK_TECH[0]),
+  { k: 'ext', label: 'Mauvaise extension', find: (l) => l.filter(it => it.meta.realExt && it.rename == null).map(it => ({ it, from: null,
+    to: [{ k: 'fix', label: 'Corriger', text: `.${extOf(it.name)} → .${it.meta.realExt}`, hint: 'renommer', run: () => { it.rename = '[nom]'; touch(it); } }] })) },
+  { k: 'enc', label: 'Accents mal encodés', find: (l) => l.flatMap(it => {
+    const f = (it.meta.lat || []).filter(x => !(x in it.edits) && !hasFix(it, x)); if (!f.length) return [];
+    return [{ it, from: f.map(x => FIELD_LABELS[x]).join(', '), to: [{ k: 'fix', label: 'Réécrire en UTF-8', text: f.map(x => showVal2(x, cur(it, x), it)).join(' · '), hint: 'réécrire en UTF-8', run: () => { for (const x of f) setFix(it, x); } }] }];
+  }) },
+  { k: 'chars', label: 'Accents abîmés', find: findBrokenAccents },
+  { k: 'gps0', label: 'Position 0,0', find: (l) => l.filter(it => it.meta.gps0 && !cur(it, 'gps') && !hasFix(it, 'gps')).map(it => ({ it, from: null, to: [{ k: 'fix', label: 'Effacer', text: 'Effacer', hint: 'sans position', run: () => setFix(it, 'gps') }] })) },
   ...CK_FIELDS.map(f => ({ k: 'c-' + f, label: CK_CONFLICT[f], find: (l) => l.filter(it => it.meta.alt && it.meta.alt[f] && !(f in it.edits) && !hasFix(it, f)).map(it => {
     const v = cur(it, f), alts = it.meta.alt[f];
-    if (f === 'tags') return { it, from: `différents dans ${alts[0].src}`, to: [{ k: 'keep', label: 'Garder les affichés', text: showVal2(f, v, it), run: () => setFix(it, f) },
-      ...(alts[0].v ? [{ k: 'all', label: 'Tout réunir', text: '+ ' + alts[0].v.slice(v.length).join(', '), run: () => setEdit(it, f, alts[0].v) }] : [])] };
-    return { it, from: null, to: [{ k: 'keep', label: 'Garder les affichées', text: showVal2(f, v, it), hint: 'affiché', run: () => setFix(it, f) },
-      ...alts.map(a => ({ k: a.src, label: `Prendre ${a.src}`, text: showVal2(f, a.v, it), hint: a.src, run: () => setEdit(it, f, a.v) }))] };
+    if (f === 'tags') return { it, from: `différents dans ${alts[0].src}`, to: [{ k: 'keep', label: 'Garder les affichés', text: showVal2(f, v, it), hint: 'garder seulement ceux-ci', run: () => setFix(it, f) },
+      ...(alts[0].v ? [{ k: 'all', label: 'Tout réunir', text: '+ ' + alts[0].v.slice(v.length).join(', '), hint: 'tout réunir', run: () => setEdit(it, f, alts[0].v) }] : [])] };
+    return { it, from: null, to: [{ k: 'keep', label: 'Garder les affichées', text: showVal2(f, v, it), hint: 'affichée dans la page', run: () => setFix(it, f) },
+      ...alts.map(a => ({ k: a.src, label: `Prendre ${a.src}`, text: showVal2(f, a.v, it), hint: `lue dans ${a.src}`, run: () => setEdit(it, f, a.v) }))] };
   }) })),
   { k: 'date', label: 'Date suspecte', find: findBadDates },
   { k: 'zone', label: 'Fuseau différent de la position', find: (l) => l.flatMap(it => {
@@ -4814,22 +4892,61 @@ const CHECKS = [
   }) },
   { k: 'far', label: 'Position improbable', find: findFarPositions },
   { k: 'tags', label: 'Mots-clés en double', find: findTagVariants },
-  { k: 'chars', label: 'Accents abîmés', find: (l) => l.flatMap(it => {
-    const next = {}, was = [], now = []; let lost = false;
-    for (const f of ['title', 'desc', 'rights', 'author', 'tags', 'place']) {
-      const v = cur(it, f), one = (s) => { const t = unMojibake(s); if (t !== s) { was.push(s); now.push(t); } if (t.includes('\ufffd')) { lost = true; if (t === s) was.push(s); } return t; };
-      const n = Array.isArray(v) ? [...new Set(v.map(one))] : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, s]) => [k, one(String(s ?? ''))])) : one(String(v ?? ''));
-      if (!same(n, v ?? '')) next[f] = n;
-    }
-    if (!now.length && !lost) return [];
-    return [{ it, from: was.join(' · ').slice(0, 200), to: now.length ? [{ k: 'fix', label: 'Corriger', text: now.join(' · ').slice(0, 200), run: () => { for (const [f, v] of Object.entries(next)) setEdit(it, f, v); } }] : [] }];
-  }) },
   { k: 'people', label: 'Personne sans mot-clé', find: (l) => l.flatMap(it => {
     const leaves = new Set((cur(it, 'tags') || []).map(leafOf)), miss = [...new Set((cur(it, 'faces') || []).map(f => f.name).filter(n => n && !leaves.has(n)))];
-    return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];
+    return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), hint: 'ajouter aux mots-clés', run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];
   }) },
+  ...CK_TECH.slice(1).map(techCheck),
 ];
 const showVal2 = (f, v, it) => f === 'tags' ? (v || []).map(leafOf).join(', ') : showVal(f, v, it);
+
+// Texts of a photo: [{ f, s }]; swap: one of them replaced by another
+const CK_TEXTS = ['title', 'desc', 'rights', 'author', 'tags', 'place'];
+const ckTexts = (it) => CK_TEXTS.flatMap(f => { const v = cur(it, f); return (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : [v]).filter(Boolean).map(s => ({ f, s: String(s) })); });
+function swapText(it, f, a, b) {
+  const v = cur(it, f), one = (s) => s === a ? b : s;
+  setEdit(it, f, Array.isArray(v) ? [...new Set(v.map(one).filter(Boolean))] : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, s]) => [k, one(s)])) : one(v));
+}
+// A letter lost inside or at the start of a word: "�", or "?" next to letters (not in a web address)
+const CK_LOST = /\ufffd|\p{L}\?\p{L}|(?:^|[\s/('’])\?\p{Ll}/u;
+const ckLost = (s) => CK_LOST.test(s) && !/:\/\//.test(s);
+const CK_WORDS = ('à âge août après arrivée année années amérique assemblée beauté bébé blé brésil café caféine carré célébration cérémonie château châteaux chênes cinéma cité côte côté créole crèche débat début décembre décoration défilé '
+  + 'déjeuner délégation départ déplacement dernière dîner drapé école écoles église élève élèves élysée entrée équipe été étage états étoile étudiant étudiants événement événements exposition famille février fenêtre ferme fête fêtes '
+  + 'forêt forêts français française françaises frère frères gâteau goûter grâce guadeloupéen haïti hélicoptère hôpital hôtel île îles intérieur invités jardinière jérusalem journée journées kermesse lycée légion maïs maître marché '
+  + 'mariée mariés médaille médiathèque mémoire mémorial mère mères métro montée montréal mosquée musée musées naïf noël nièce opéra orchidée où pâques parlé pêche père pères photographié pièce pièces plongée poème poésie première '
+  + 'présentation préfecture préparation président près prés privé qualité québec randonnée réception région régions réunion réunions rentrée répétition république résidence rivière rivières santé scène sécurité séjour séminaire sénat '
+  + 'sénégal série société soirée soirées spécial spécialité théâtre thé très trinité université vélo vérité vidéo vietnamien voilà zoé hélène céleste andré rené josé françois françoise frédéric gérard jérôme mélanie noémie rémi stéphane sébastien thérèse valérie léa léo chloé zoë inès aurélie cécile émilie éric étienne élodie élise agnès').split(' ');
+function ckVocabulary(list) {
+  const m = new Map(), add = (s, n) => { for (const w of String(s).normalize('NFC').toLowerCase().match(/\p{L}+/gu) || []) if (/[^\x00-\x7f]/.test(w)) m.set(w, (m.get(w) || 0) + n); };
+  for (const w of CK_WORDS) add(w, 1);
+  for (const it of list) for (const { s } of ckTexts(it)) if (!ckLost(s) && unMojibake(s) === s) add(s, 5);
+  for (const k of ['tags', 'authors']) for (const s of libKeys(lib(), k)) if (!ckLost(s)) add(s, 5);
+  return m;
+}
+// The text with its lost letters found again in known words, or null when a word stays unknown
+function guessAccents(s, vocab) {
+  let bad = false;
+  const out = s.replace(/[\p{L}?\ufffd]*[?\ufffd][\p{L}?\ufffd]*/gu, (w, at) => {
+    if (!/\ufffd/.test(w) && !/\p{L}\?\p{L}|^\?\p{Ll}/u.test(w)) return w; // a real question mark
+    const re = new RegExp('^' + w.toLowerCase().replace(/[?\ufffd]+/g, (r) => `([^\\x00-\\x7f]{1,${r.length}})`) + '$', 'u');
+    let best = null; for (const [v, n] of vocab) if (re.test(v) && (!best || n > best[1])) best = [v, n];
+    if (!best) { bad = true; return w; }
+    const letters = re.exec(best[0]).slice(1), caps = w.replace(/[?\ufffd]/g, ''), up = caps.length > 1 && caps === caps.toUpperCase();
+    let i = 0;
+    return w.replace(/[?\ufffd]+/g, (r, p) => { const l = letters[i++]; return up || (p === 0 && at === 0) ? l.toUpperCase() : l; });
+  });
+  return bad || out === s ? null : out;
+}
+function findBrokenAccents(list) {
+  const found = list.map(it => [it, ckTexts(it).filter(({ s }) => unMojibake(s) !== s || ckLost(s))]).filter(x => x[1].length);
+  if (!found.length) return [];
+  const vocab = ckVocabulary(list);
+  return found.map(([it, texts]) => {
+    const l = texts.map(t => { const d = unMojibake(t.s), lost = ckLost(d); return { ...t, lost, to: lost ? guessAccents(d, vocab) : d }; }), ok = l.filter(t => t.to), sure = ok.every(t => !t.lost);
+    return { it, from: l.map(t => t.s).join(' · ').slice(0, 300), texts: l.map(t => ({ f: t.f, s: t.s, v: t.to || t.s })),
+      to: ok.length ? [{ k: sure ? 'fix' : 'guess', label: sure ? 'Corriger' : 'Prendre la proposition', text: ok.map(t => t.to).join(' · ').slice(0, 300), hint: sure ? 'décodé à coup sûr' : 'proposition à relire', run: () => { for (const t of ok) swapText(it, t.f, t.s, t.to); } }] : [] };
+  });
+}
 // "Ã‰tÃ©" → "Été": UTF-8 text once read as Windows-1252; the text itself when it is not that.
 const CP1252 = new Map([...'€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ'].map((c, i) => [c, 0x80 + i]));
 function unMojibake(s) {
@@ -4837,10 +4954,6 @@ function unMojibake(s) {
   const b = [];
   for (const c of s) { const n = CP1252.get(c) ?? c.codePointAt(0); if (n > 255) return s; b.push(n); }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(b)); } catch { return s; }
-}
-function ckDamageText(w) {
-  const tags = [...new Set(w.map(x => (/^(?:Invalid|Bad|Suspicious|Value).* (\w+)( overlaps.*)?$/.exec(x) || [])[1]).filter(Boolean))];
-  return tags.length ? 'illisible : ' + tags.join(', ') : w[0];
 }
 // In the future, before 1990, or more than a day from the date of the file name (WhatsApp names: day received, ignored)
 function findBadDates(list) {
@@ -4913,8 +5026,9 @@ const ckIgnored = (k, e) => ((ckOff || {})[ckKey(e.it)] || {})[k] === ckSig(e);
 function findProblems(items) {
   const list = items.filter(it => it.meta);
   let off = 0;
-  const groups = CHECKS.map(c => { const all = c.find(list), left = all.filter(e => !ckIgnored(c.k, e)); off += all.length - left.length; return { ...c, list: left }; }).filter(g => g.list.length);
-  return { groups, off };
+  let minor = 0;
+  const groups = CHECKS.map(c => { const all = c.find(list), left = all.filter(e => !ckIgnored(c.k, e)); off += all.length - left.length; if (c.minor) { minor += left.length; if (lsGet('pm.checkMinor', '0') !== '1') return { ...c, list: [] }; } return { ...c, list: left }; }).filter(g => g.list.length);
+  return { groups, off, minor };
 }
 
 let checkDlg = null;
@@ -4933,7 +5047,7 @@ async function openCheck() {
 }
 function renderCheck() {
   const d = checkDlg; if (!d) return;
-  const y = d.scrollTop, scope = checkScope(), { groups, off } = findProblems(scope), n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
+  const y = d.scrollTop, scope = checkScope(), { groups, off, minor } = findProblems(scope), n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
   const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
   const ignore = (g, l) => { for (const e of l) { const k = ckKey(e.it); (ckOff[k] || (ckOff[k] = {}))[g.k] = ckSig(e); } idbSet('checkOff', ckOff); renderCheck(); };
   const row = (g, e) => {
@@ -4941,13 +5055,28 @@ function renderCheck() {
     ckThumb(im, e.it);
     return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(e.it)), e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
       e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
-        h('span', {}, t.text), t.hint ? h('small', {}, t.hint) : null))) : null),
+        h('span', {}, t.text), t.hint ? h('small', {}, t.hint) : null))) : null,
+      ...(e.texts || []).map(t => { const inp = h('input', { type: 'text', value: t.v, 'aria-label': FIELD_LABELS[t.f] }), ok = () => { if (inp.value.trim() === t.s) return; swapText(e.it, t.f, t.s, inp.value.trim()); done([e.it]); };
+        inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
+        return h('div', { class: 'ckedit' }, inp, h('button', { class: 'ghost small', onclick: ok }, icon('check'), 'OK')); }),
+      e.raw ? h('ul', { class: 'ckraw' }, ...e.raw.slice(0, 6).map(x => h('li', {}, x)), e.raw.length > 6 ? h('li', {}, `… et ${e.raw.length - 6} de plus`) : null) : null,
+      h('div', { class: 'ckfix' }, ...shortcuts(g, e))),
     h('button', { class: 'more', title: 'Ignorer', onclick: () => ignore(g, [e]) }, icon('close')));
   };
+  // Shortcuts of every problem: the panel section of the field, every raw tag, the file's name to look for elsewhere
+  const shortcuts = (g, e) => {
+    const sec = g.k === 'chars' ? null : g.k === 'enc' ? FIELD_SEC(e.it.meta.lat[0]) : g.k === 'value' ? (e.raw.some(w => /GPS/.test(w)) ? 'Localisation' : /Date/.test(e.raw.join()) ? CK_SEC.date : null) : CK_SEC[g.k];
+    const b = (k, ic, label, run) => h('button', { class: 'text small', 'data-k': k, onclick: run }, icon(ic), label);
+    return [sec && !(sec === 'Personnes' && isVideo(e.it)) ? b('edit', 'edit', 'Modifier', () => openRowEdit(e.it, sec)) : null,
+      g.tech && g.k !== 'cut' ? b('raw', 'raw', 'Détail', () => openRaw(e.it)) : null,
+      g.k === 'cut' ? b('copy', 'copy', 'Copier le nom', () => navigator.clipboard.writeText(e.it.name).then(() => toast('Nom copié.', 'ok'), () => toast('Copie refusée par le navigateur.', 'error'))) : null,
+      b('show', 'eye', 'Voir la photo', () => { d.close(); showOne(e.it); })].filter(Boolean);
+  };
+  const info = (k) => CK_INFO[k] ? h('div', { class: 'ckinfo' }, ...['Erreur', 'Impact', 'Correction'].map((t, i) => h('p', {}, h('b', {}, t + ' : '), CK_INFO[k][i]))) : null;
   const section = (g) => {
     const max = ck.more.get(g.k) || 30, kinds = new Map();
     for (const e of g.list) for (const t of e.to) kinds.set(t.k, t.label);
-    return h('div', { class: 'sheetsec fsec', 'data-k': g.k }, h('div', { class: 'flabel' }, g.label),
+    return h('div', { class: 'sheetsec fsec', 'data-k': g.k }, h('div', { class: 'flabel' }, g.label), info(g.k),
       g.list.length < 2 ? null : h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(g.list.length, 'fichier')),
         ...([...kinds].map(([k, label]) => { const l = g.list.filter(e => e.to.some(t => t.k === k));
           return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { for (const e of l) e.to.find(t => t.k === k).run(); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
@@ -4960,8 +5089,10 @@ function renderCheck() {
   d.replaceChildren(...[sheetHead('Vérifier', groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
       run ? h('button', { class: 'ghost', onclick: () => { run.stop = true; } }, 'Arrêter')
-        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: checkFiles }, icon('search'), `Chercher les fichiers abîmés (${todo})`) : null) : null,
+        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: checkFiles }, icon('search'), `Contrôler les fichiers en entier (${todo})`) : null) : null,
     ...groups.map(section),
+    minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
+      lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
     off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { for (const it of scope) delete ckOff[ckKey(it)]; idbSet('checkOff', ckOff); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
       dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)].filter(Boolean));
@@ -4987,7 +5118,8 @@ async function checkFiles() {
     await startEngines();
     for (let i = 0; i < list.length && !run.stop && gen === loadGen; i++) {
       const it = list[i]; tell(i + 1);
-      try { it.fchk = await etCall({ type: 'check', file: await snapshotOf(it), ext: etExt(it) }); if ((it.fchk.cut || it.fchk.damage.length) && Date.now() - drawn > 2000) { renderCheck(); drawn = Date.now(); } }
+      try { if (it.meta.light) await hydrate([it], { quiet: true });
+        it.fchk = await etCall({ type: 'check', file: await snapshotOf(it), ext: etExt(it) }); if ((it.fchk.cut || Object.keys(it.fchk.warn).length) && Date.now() - drawn > 2000) { renderCheck(); drawn = Date.now(); } }
       catch (e) { failed++; console.warn('check', it.name, e); }
     }
   } catch (e) { toast('Contrôle impossible : ' + e.message, 'error'); }
@@ -6639,7 +6771,7 @@ function openRowEdit(it, title) {
   if (!it || !title) return;
   const d = openSheet({ cls: 'rowedit', id: 'editdlg', onClose: () => {
     dropMap(); editUi.dlg = null; editUi.it = null; faceUi.draw = false;
-    renderPanel(); renderSimple();
+    renderPanel(); renderSimple(); renderCheck();
   } });
   Object.assign(editUi, { dlg: d, it, title });
   renderRowEdit(); d.showModal();

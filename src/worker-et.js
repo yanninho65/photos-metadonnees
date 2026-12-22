@@ -8,7 +8,7 @@ import { init, run } from './etcore.mjs';
 import { stripMotionJpeg, stripMotionHeicSef } from './motion.js';
 import { RAW_ARGS, rawRows } from './raw.js';
 import { READ_TAGS } from './readtags.js';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_EXTS, REPAIR_COMPARE, damageOf, lostTags, isCut } from './check.js';
+import { checkFile } from './check.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
 const TINY_JPEG_B64 =
@@ -77,26 +77,6 @@ async function write(file, ext, args, stripMotion) {
     throw new Error((r.stderr || r.stdout || 'ExifTool n\'a pas produit de fichier').trim());
   }
   return { buf, warnings: (r.stderr || '').trim() };
-}
-
-// « Vérifier » ▸ file check (src/check.js): { cut, damage: [warnings], fix }. fix: a repair tried in memory leaves
-// no damage and loses no readable tag.
-const jsonOf = (r) => { try { return JSON.parse(r.stdout || '[]')[0] || {}; } catch (e) { return {}; } };
-async function checkFile(file, ext) {
-  const out = { cut: await isCut(file), damage: [], fix: false };
-  if (out.cut || !REPAIR_EXTS.includes(ext)) return out;
-  const inp = `/chk.${ext}`, fixed = `/chkfix.${ext}`;
-  out.damage = damageOf(jsonOf(await run([...CHECK_ARGS, inp], [{ path: inp, data: file }])));
-  if (!out.damage.length) return out;
-  const r = await run(['-m', ...REPAIR_ARGS, '-o', fixed, inp], [{ path: inp, data: file }], [fixed]);
-  const buf = r.outputs[fixed];
-  if (!buf || !buf.byteLength) return out;
-  const data = new Uint8Array(buf);
-  if (damageOf(jsonOf(await run([...CHECK_ARGS, fixed], [{ path: fixed, data }]))).length) return out;
-  const a = jsonOf(await run([...REPAIR_COMPARE, inp], [{ path: inp, data: file }]));
-  const b = jsonOf(await run([...REPAIR_COMPARE, fixed], [{ path: fixed, data }]));
-  out.fix = !lostTags(a, b).length;
-  return out;
 }
 
 async function geoReverse(lat, lon) {
@@ -179,7 +159,7 @@ const HANDLERS = {
   read: (m) => readBatch(m.files),
   readRaw: (m) => readRaw(m.file, m.ext, m.name, m.modified),
   write: (m) => write(m.file, m.ext, m.args, m.stripMotion),
-  check: (m) => checkFile(m.file, m.ext),
+  check: (m) => checkFile(run, m.file, m.ext),
   geoReverse: (m) => geoReverse(m.lat, m.lon),
   geoZones: (m) => geoZones(m.points),
   geoSearch: (m) => geoSearch(m.query),
