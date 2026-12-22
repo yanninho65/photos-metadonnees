@@ -106,7 +106,7 @@ async def main():
         print('fields:', vals)
         assert vals[0] == '48.8606' and vals[1] == '2.3376'
         assert vals[3:] == ['Musée du Louvre, 99 Rue de Rivoli', 'Paris', 'Île-de-France', 'France', 'FR'], vals
-        await pg.click(f'{loc} button:has-text("Appliquer la localisation")')
+        await pg.click(f'{loc} button[title="Appliquer la localisation"]')
         ed = await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'IMG_0001.heic').edits")
         print('edits:', ed.get('gps'), ed.get('place'))
         assert ed['gps']['lat'] == 48.8606 and ed['place']['sublocation'] == 'Musée du Louvre, 99 Rue de Rivoli'

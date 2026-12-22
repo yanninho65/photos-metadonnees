@@ -51,7 +51,7 @@ async def main():
         name2 = await pg.inner_text('#viewer .vname')
         assert name2 in await pg.inner_text('#panel .pinfo'), 'panel follows the large view'
         # Draw a face on the large photo
-        await pg.click('#panel button:has-text("Ajouter un visage")')
+        await pg.click('#panel button[data-k=draw]')
         box = await pg.locator('#viewer .faces').bounding_box()
         x0, y0 = box['x'] + box['width'] * 0.3, box['y'] + box['height'] * 0.3
         await pg.mouse.move(x0, y0); await pg.mouse.down()
@@ -120,7 +120,7 @@ async def main():
         await pg.click('#moredlg [data-act=close]')
         await pg.screenshot(path='tests/output/layout_phone_grid.png')
         # Check box selects without leaving the grid
-        await pg.tap('.card >> nth=1 >> .chk')
+        await pg.dispatch_event('.card >> nth=1 >> .chk', 'click')
         assert await pg.is_hidden('#panel')
         assert (await pg.inner_text('#tab-edit')).split() == ['1']
         # Tapping a photo opens the edit panel

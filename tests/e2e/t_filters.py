@@ -138,7 +138,7 @@ async def main():
         assert heads == ['UTC−5', 'UTC+1', 'UTC+2'], heads
         # filter + group together
         await pg.evaluate("__photoMeta.setFacet({ missing: ['people'] })")
-        assert 'Sans : personnes · Regroupées par fuseau horaire · 2 photos' in await pg.inner_text('#facetbar')
+        assert 'Sans : personnes · Regroupées par fuseau · 2 photos' in await pg.inner_text('#facetbar')
         # grouping is remembered
         assert await pg.evaluate("localStorage.getItem('pm.group')") == 'offset'
 

@@ -30,7 +30,7 @@ async def main():
         # --- One bar at the bottom
         tabs = await pg.evaluate("[...document.querySelectorAll('#fbar .fb')].filter(t => getComputedStyle(t).display !== 'none').map(t => t.querySelector('.lg') ? t.querySelector('.lg').textContent : t.innerText.trim())")
         print('tabs:', tabs)
-        assert tabs == ['Photos', 'Rechercher', 'Filtrer', 'Regrouper', 'Vue', 'Tout sélectionner', 'Paramètres'], tabs
+        assert tabs == ['Photos', 'Rechercher', 'Filtrer', 'Regrouper', 'Vue', 'Sélectionner', 'Tout sélectionner', 'Paramètres'], tabs
         await pg.click('#btn-more')
         assert (await pg.inner_text('#moredlg .sheethead')).strip() == 'Paramètres'
         assert await pg.locator('#moredlg [data-act=faces], #moredlg [data-act=big]').count() == 0

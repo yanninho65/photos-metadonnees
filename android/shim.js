@@ -116,6 +116,8 @@
   apk.share = (uris) => call('share', { uris });               // Android share menu
   apk.openWith = (uri) => call('openWith', { uri });
   apk.trash = (uris) => call('trash', { uris });               // phone's trash; one system confirmation, true if accepted
+  apk.trashed = () => call('trashed');                         // what is in it: [{ uri, name, rel, mime, size, expires (s) }], newest first
+  apk.untrash = (uris) => call('untrash', { uris });           // out of the trash, after the system confirmation
   apk.allFiles = () => call('allFiles');                       // « Accès à tous les fichiers », needed by the next two
   apk.askAllFiles = () => call('askAllFiles');                 // settings screen; its state when the user comes back
   apk.moveMedia = (uris, rel) => call('moveMedia', { uris, rel });   // → { moved: [uri], errors: [text] }

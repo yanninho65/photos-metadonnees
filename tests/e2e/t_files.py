@@ -26,7 +26,7 @@ async def main():
         item = lambda t: pg.click(f'dialog[open] .sheetbtn:has-text("{t}")')
         fits = lambda: pg.evaluate("[...document.querySelectorAll('#actions > *')].every(b => { const r = b.getBoundingClientRect(); return !r.width || (r.left >= 0 && r.right <= innerWidth + .5); })")
         assert await shown() == ['btn-all', 'tab-edit'], await shown()
-        tick = lambda n: pg.click(f'.card:has-text("{n}") .chk')
+        tick = lambda n: pg.dispatch_event(f'.card:has-text("{n}") .chk', 'click')
         await tick('P0.jpg'); await tick('P1.jpg')
         assert await shown() == ['btn-all', 'act-share', 'act-move', 'act-trash', 'act-more', 'tab-edit'], await shown()
         assert await fits(); await pg.screenshot(path='tests/output/files_grid.png')

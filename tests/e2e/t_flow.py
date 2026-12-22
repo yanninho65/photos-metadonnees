@@ -54,9 +54,9 @@ async def main():
         print('search results:', await pg.eval_on_selector_all('#panel .results .res', 'els => els.slice(0,4).map(e => e.textContent)'))
         await pg.click('#panel .results .res >> nth=0')
         await pg.fill('#panel .grid2 input >> nth=0', 'Siège de l\'OEA')
-        await pg.click('#panel button:has-text("Appliquer la localisation")')
+        await pg.click('#panel button[title="Appliquer la localisation"]')
         # rename
-        await pg.click('#panel button:has-text("Renommer la sélection")')
+        await pg.click('#panel button[title="Renommer la sélection"]')
         await pg.wait_for_timeout(500)
         await pg.screenshot(path='tests/output/s2.png', full_page=False)
         args = await pg.evaluate("__photoMeta.state.items.map(i => ({n: i.name, args: __photoMeta.buildArgs(i), plan: __photoMeta.plannedNames().get(i.id)}))")

@@ -42,15 +42,15 @@ async def main():
         await pg.tap(L + ' .suggitem >> nth=0'); assert await pg.input_value(lab('Ville')) == 'Vérone' and await sugg() == []
         await pg.tap(lab('Lieu précis')); assert (await sugg())[-1] == 'vide|1', await sugg()
         await pg.fill(lab('Lieu précis'), 'Autre lieu')
-        await pg.tap(L + ' button:text-is("Appliquer la localisation")')
+        await pg.tap(L + ' button[title="Appliquer la localisation"]')
         got = await pg.evaluate("__photoMeta.state.items.map(i => [i.edits.place.city, i.edits.place.sublocation, i.edits.gps.lat])")
         assert got == [['Vérone', 'Autre lieu', 45.4384], ['Vérone', 'Autre lieu', 45.4384], ['Vérone', 'Autre lieu', 45.4342]], got
         # altitude alone: positions kept; then one position for all
-        await pg.fill(lab('Altitude'), '10'); await pg.tap(L + ' button:text-is("Appliquer la localisation")')
+        await pg.fill(lab('Altitude'), '10'); await pg.tap(L + ' button[title="Appliquer la localisation"]')
         got = await pg.evaluate("__photoMeta.state.items.map(i => [i.edits.gps.lat, i.edits.gps.alt])"); assert got == [[45.4384, 10], [45.4384, 10], [45.4342, 10]], got
         await pg.tap(lab('Longitude')); s = await sugg(); assert s[0].startswith('45.4384, 10.9917') and s[0].endswith('|2') and len(s) == 2, s
         await pg.tap(L + ' .suggitem >> nth=1'); assert await pg.input_value(lab('Latitude')) == '45.4342'
-        await pg.tap(L + ' button:text-is("Appliquer la localisation")')
+        await pg.tap(L + ' button[title="Appliquer la localisation"]')
         assert await pg.evaluate("__photoMeta.state.items.every(i => i.edits.gps.lat === 45.4342 && i.edits.gps.lon === 12.3388)")
         # title and authors: applied at once
         T = sec('Titre et légende'); A = sec('Auteur et droits')

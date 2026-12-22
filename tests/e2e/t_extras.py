@@ -114,7 +114,7 @@ async def main():
         shown = "() => [...new Set([...document.querySelectorAll('#grid .card .nm')].map(e => e.title))].sort()"
         await pg.click('#btn-filter')
         await pg.wait_for_selector('#filterdlg[open]')
-        await pg.click('#facet-rating .fchip:has-text("★★★★")>> nth=0')
+        await pg.click('#facet-rating .fchip:has-text("4★")>> nth=0')
         assert await pg.evaluate(shown) == ['A.heic', 'D.jpg'], await pg.evaluate(shown)
         await pg.fill('#facet-tags input', 'Marine')
         await pg.press('#facet-tags input', 'Enter')

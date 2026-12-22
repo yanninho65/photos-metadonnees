@@ -46,7 +46,7 @@ async def main():
         # Select the three photos, open the picker from the button
         await pg.keyboard.press('Control+a')
         assert await pg.evaluate('__photoMeta.state.selected.size') == 3
-        await pg.click(f'{sec("Mots-clés")} button:has-text("Choisir dans la liste")')
+        await pg.click(f'{sec("Mots-clés")} .pickbtn')
         await pg.wait_for_selector('#tagpickdlg[open]')
         # The selection's keywords are unfolded; « Chat » is on 1 photo of 3: mixed, with 1/3
         assert await state(pg, 'Animaux/Chat') == 'mixed'

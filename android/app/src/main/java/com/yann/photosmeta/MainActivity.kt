@@ -6,6 +6,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
@@ -254,7 +255,8 @@ class MainActivity : Activity() {
         val id = j.optInt("id")
         if (op == "pickDir") { pickDir(id); return }
         if (op == "writeAccess") { writeAccess(id, uriList(j)); return }
-        if (op == "trash") { trash(id, uriList(j)); return }
+        if (op == "trash") { trash(id, uriList(j), true); return }
+        if (op == "untrash") { trash(id, uriList(j), false); return }
         if (op == "askAllFiles") { askAllFiles(id); return }
         io.execute {
             try { handle(op, j).let { r -> if (r is RawJson) sendRaw(id, r.text) else send(id, r) } }
@@ -300,6 +302,7 @@ class MainActivity : Activity() {
             // Files of the phone: share menu, another app, move, folder name
             "share" -> { val l = uriList(j); main.post { share(l) }; true }
             "openWith" -> { main.post { openWith(uri!!) }; true }
+            "trashed" -> trashed()
             "allFiles" -> allFiles()
             "moveMedia" -> moveMedia(uriList(j), j.getString("rel"))
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
@@ -495,10 +498,35 @@ class MainActivity : Activity() {
         confirmBySystem(id) { MediaStore.createWriteRequest(contentResolver, missing) }
     }
 
-    /** Moves photos to the phone's trash (MediaStore, emptied by Android after 30 days), after the system confirmation. */
-    private fun trash(id: Int, uris: List<Uri>) {
+    /** Moves photos to the phone's trash (MediaStore, emptied by Android after 30 days) or out of it, after the system confirmation. */
+    private fun trash(id: Int, uris: List<Uri>, on: Boolean) {
         if (Build.VERSION.SDK_INT < 30) { sendError(id, "La corbeille demande Android 11 ou plus récent", "NotSupportedError"); return }
-        confirmBySystem(id) { MediaStore.createTrashRequest(contentResolver, uris, true) }
+        confirmBySystem(id) { MediaStore.createTrashRequest(contentResolver, uris, on) }
+    }
+
+    /** Photos and videos of the phone's trash, the last ones put there first. */
+    private fun trashed(): JSONArray {
+        if (Build.VERSION.SDK_INT < 30) throw FsError("La corbeille demande Android 11 ou plus récent", "NotSupportedError")
+        val type = MediaStore.Files.FileColumns.MEDIA_TYPE
+        val video = MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+        val q = Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "$type IN (${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, $video)")
+            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaStore.MediaColumns.DATE_EXPIRES} DESC")
+        }
+        val cols = arrayOf(MediaStore.Files.FileColumns._ID, type, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_EXPIRES, MediaStore.MediaColumns.VOLUME_NAME)
+        val out = JSONArray()
+        contentResolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), cols, q, null)?.use { c ->
+            while (c.moveToNext()) {
+                val vol = c.getString(7) ?: MediaStore.VOLUME_EXTERNAL
+                val coll = if (c.getInt(1) == video) MediaStore.Video.Media.getContentUri(vol) else MediaStore.Images.Media.getContentUri(vol)
+                out.put(JSONObject().put("uri", ContentUris.withAppendedId(coll, c.getLong(0)).toString())
+                    .put("name", (c.getString(2) ?: "").replace(Regex("^\\.trashed-\\d+-"), "")).put("rel", c.getString(3) ?: "")
+                    .put("mime", c.getString(4) ?: "").put("size", c.getLong(5)).put("expires", if (c.isNull(6)) 0 else c.getLong(6)))
+            }
+        }
+        return out
     }
 
     /** Android's own confirmation; the page gets true when the user accepted. */

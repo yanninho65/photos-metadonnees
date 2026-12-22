@@ -16,7 +16,7 @@ async def main():
         await pg.wait_for_function("document.querySelector('#status').textContent.includes('1 photo')", timeout=60000)
         await pg.click('.card')
         await pg.wait_for_timeout(1500)
-        await pg.click('#panel button:has-text("Ajouter un visage")')
+        await pg.click('#panel button[data-k=draw]')
         box = await pg.locator('.preview .faces').bounding_box()
         x0, y0 = box['x'] + box['width'] * 0.30, box['y'] + box['height'] * 0.24
         await pg.mouse.move(x0, y0); await pg.mouse.down()

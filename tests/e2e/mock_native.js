@@ -79,6 +79,8 @@
             if (res) for (const u of j.uris) { fs.delete(path(u)); const I = window.__mockIndex, r = I && I.rows.find(r => r[1] === u); if (r) { I.gone.push([r[0], ++I.seq]); I.rows.splice(I.rows.indexOf(r), 1); } }
             break;
           }
+          case 'trashed': res = window.__mockTrash || []; break;
+          case 'untrash': { res = true; const I = window.__mockIndex; for (const u of j.uris) { const T = window.__mockTrash, i = T.findIndex(r => r.uri === u), row = T[i].row; T.splice(i, 1); row[11] = ++I.seq; I.gone = I.gone.filter(g => g[0] !== row[0]); I.rows.push(row); } break; }
           case 'allFiles': res = !!window.__mockAll; break;
           case 'askAllFiles': window.__mockAsked = (window.__mockAsked || 0) + 1; res = window.__mockAll = true; break;
           case 'moveMedia': {
