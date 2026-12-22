@@ -141,6 +141,18 @@ async def main():
         assert await pg.eval_on_selector_all('#grid .ghead .gt', "es => es.map(e => e.textContent)") == ['Photo']
         await pg.click('#btn-view'); await pg.click('#caps-chips [data-k=size]'); await pg.click('#caps-chips [data-k=type]'); await pg.click('#caps-chips [data-k=date]'); await pg.click('#viewdlg .frow button')
         assert await pg.evaluate("[...document.querySelectorAll('#grid .card')].every(c => / (Ko|Mo)$/.test(c.querySelector('[data-k=size]').textContent) && /^Photo · (JPG|HEIC)$/.test(c.querySelector('[data-k=type]').textContent) && !c.querySelector('.dt'))")
+        # Lines under the photos: 1 to 5 in all, spare lines to the longest text
+        await pg.evaluate("() => { const M = __photoMeta, it = M.visibleItems()[0]; M.setEdit(it, 'tags', Array.from({ length: 30 }, (_, i) => 'Mot-clé numéro ' + i)); M.afterEdit([it]); }")
+        rows = """() => { const c = [...document.querySelectorAll('#grid .card')].find(c => c.dataset.id == __photoMeta.visibleItems()[0].id);
+            return [...c.querySelectorAll('.cap > *')].map(e => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))); }"""
+        for lay in ['grid', 'list']:
+            for n in range(1, 6):
+                await pg.click('#btn-view'); await pg.click(f'#layout-seg [data-layout={lay}]'); await pg.click(f'#caplines-seg [data-n="{n}"]'); await pg.click('#viewdlg .frow button')
+                got = await pg.evaluate(rows); print(lay, n, got)
+                assert sum(got) == n, (lay, n, got)
+        assert await pg.evaluate("localStorage.getItem('pm.capLines')") == '5'
+        await pg.click('#btn-view'); await pg.click('#layout-seg [data-layout=grid]'); await pg.click('#caplines-seg [data-n="0"]'); await pg.click('#viewdlg .frow button')
+        await pg.evaluate("() => { const M = __photoMeta, it = M.visibleItems()[0]; M.setEdit(it, 'tags', it.meta.tags || []); M.afterEdit([it]); }")
         await pg.evaluate("__photoMeta.setFacet({ has: { type: 'Vidéo' } })"); assert await pg.evaluate("__photoMeta.visibleItems().length") == 0
         await pg.evaluate("__photoMeta.setFacet({ has: { type: '' }, rules: { any: false, list: [{ f: 'size', op: 'gte', v: '1000' }] } })"); assert await pg.evaluate("__photoMeta.visibleItems().length") == 0
         await pg.click('#facetbar button[title="Retirer les filtres"]')

@@ -2599,10 +2599,23 @@ function captions() {
   if (!capMemo) { const v = lsJson('pm.caps', null), on = new Set(Array.isArray(v) ? v : CAPTIONS_DEFAULT); capMemo = Object.keys(CAPTIONS).filter(k => on.has(k)); }
   return capMemo;
 }
-function captionSec(redraw) {
+// Most lines of text under a photo (pm.capLines: 1-5; 0 = auto, one line per value, two for the name). Values beyond are
+// left out; spare lines go to the longest texts. rows: [element, text]
+const CAP_LINES = 5;
+const capLines = () => { const n = Number(lsGet('pm.capLines', '0')); return n >= 1 && n <= CAP_LINES ? Math.floor(n) : 0; };
+function limitLines(rows, max) {
+  rows = rows.slice(0, max);
+  const n = rows.map(() => 1), len = (i) => rows[i][1].length / n[i];
+  for (let left = rows.length ? max - rows.length : 0; left > 0; left--) n[rows.reduce((b, _, i) => len(i) > len(b) ? i : b, 0)]++;
+  rows.forEach(([el], i) => el.style.setProperty('--n', n[i]));
+  return rows;
+}
+function captionSecs(redraw) {
   const on = captions();
-  return sheetSec('Infos sous les photos', h('div', { class: 'fchips', id: 'caps-chips' }, ...Object.entries(CAPTIONS).map(([k, c]) => fchip(on.includes(k), c.label, () => {
-    lsSet('pm.caps', JSON.stringify(on.includes(k) ? on.filter(x => x !== k) : [...on, k])); capMemo = null; renderGrid(); redraw(); }, { k }))));
+  return [sheetSec('Infos sous les photos', h('div', { class: 'fchips', id: 'caps-chips' }, ...Object.entries(CAPTIONS).map(([k, c]) => fchip(on.includes(k), c.label, () => {
+    lsSet('pm.caps', JSON.stringify(on.includes(k) ? on.filter(x => x !== k) : [...on, k])); capMemo = null; renderGrid(); redraw(); }, { k })))),
+  sheetSec('Lignes sous les photos', segBtns([['0', 'Auto'], ...Array.from({ length: CAP_LINES }, (_, i) => [String(i + 1), String(i + 1)])], String(capLines()),
+    (v) => { lsSet('pm.capLines', v); renderGrid(); redraw(); }, { id: 'caplines-seg', attr: 'n' }))];
 }
 // plan: plannedNames(), computed here only when the photo is being renamed (and not given).
 function fillCard(card, it, plan) {
@@ -2614,6 +2627,7 @@ function fillCard(card, it, plan) {
     if (it.mid == null || !String(it.thumbUrl).startsWith('/fs/thumb')) return;
     it.thumbUrl = null; it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); } })
     : h('div', { class: 'ph' }, it.thumbState === 3 ? (isVideo(it) ? 'Vidéo (aperçu indisponible)' : 'Aperçu indisponible') : '…');
+  const max = capLines();
   const newName = it.rename != null ? (plan || plannedNames()).get(it.id) : null;
   card.append(
     h('div', { class: 'thumb' }, img,
@@ -2623,12 +2637,12 @@ function fillCard(card, it, plan) {
       it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
         title: cur(it, 'motion') === false ? 'Photo animée : le mouvement sera supprimé à l\'enregistrement' : 'Photo animée' }, '◉ Animée') : null,
       isVideo(it) ? h('span', { class: 'vid', title: 'Vidéo' }, '▶' + (it.meta && it.meta.duration ? ' ' + fmtDuration(it.meta.duration) : '')) : null),
-    h('div', { class: 'cap' }, ...captions().flatMap(k => {
-      if (k === 'name') return [h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name)];
-      if (k === 'date') return [h('div', { class: 'dt' }, it.meta ? fmtDate(cur(it, 'date'), cur(it, 'offset')) : 'lecture…')];
+    h('div', { class: 'cap' + (max ? ' lim' : '') }, ...(max ? (rows) => limitLines(rows, max) : (rows) => rows)(captions().flatMap(k => {
+      if (k === 'name') return [[h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name), it.name]];
+      if (k === 'date') { const v = it.meta ? fmtDate(cur(it, 'date'), cur(it, 'offset')) : 'lecture…'; return [[h('div', { class: 'dt' }, v), v]]; }
       const v = CAPTIONS[k].get(it);
-      return v ? [h('div', { class: k === 'title' ? 'tt' : 'tg', 'data-k': k, title: v }, v)] : [];
-    }), newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null));
+      return v ? [[h('div', { class: k === 'title' ? 'tt' : 'tg', 'data-k': k, title: v }, v), v]] : [];
+    })).map(x => x[0]), newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null));
 }
 
 // A photo can have several cards (grouped by keyword, person, author…).
@@ -4809,13 +4823,13 @@ function viewSheetBody(d, o = {}) {
   return [sheetHead('Vue'), ...placeSecs(d), ...(o.extra || []),
     sheetSec('Affichage', seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['list', 'Liste'],
       ...(o.big ? [['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']] : [])])),
-    sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])), o.caps || null,
+    sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])), ...(o.caps || []),
     h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer'))].filter(Boolean);
 }
 function openViewSheet() {
   if ($('#viewdlg')) return;
   const d = openSheet({ id: 'viewdlg' });
-  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, { big: true, caps: captionSec(draw) })); applyThumbs(); d.scrollTop = y; };
+  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, { big: true, caps: captionSecs(draw) })); applyThumbs(); d.scrollTop = y; };
   draw();
   d.showModal();
 }
