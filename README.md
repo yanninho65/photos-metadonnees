@@ -73,28 +73,28 @@ Yann's standing wishes:
   Metadata cache per file in IndexedDB `photos-meta-cache` (key `root/rel/name`, same size + date → no ExifTool read;
   version `META_CACHE_V` from `READ_TAGS`; embedded thumbnail dropped for JPEG/PNG/WebP; weekly prune > 180 days).
 - **Phone (APK only, default home)**: Vue sheet (`#place-chips`, `goPlace()`): **Galerie** (all, default sort **Récentes** + group Mois) /
-  **Albums** (one tile per folder, latest photo as cover, count + `periodText()`; title « Albums ») / **Dossiers** (breadcrumb, sub-folders with counts, check
+  **Albums** (`drawAlbums()` on `gridList`, data `albumData()`: one `.card.album` per folder with photos passing the filters, latest photo as cover; search by name or day `dayWords()`; own group day/month/year of the latest photo, sort and infos `pm.alb.*`, `openAlbumGroups()`, `albumCapSec()`; no selection) / **Dossiers** (breadcrumb, sub-folders with counts, check
   boxes → **Afficher** the checked folders together, ⋮ → exclude/include in index); last view remembered
-  (`pm.phone.view/album/path/checked`); Back key goes up. Albums: no filters, groups nor selection; the search filters albums by name ( opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), sorted by name, or with sort Date by the latest photo of each folder (`folderDates()`, `byLast()`; same for folder groups), breadcrumb stays.
+  (`pm.phone.view/album/path/checked`); Back key goes up. Opening an album clears the search, keeps the filters. Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), sorted by name, or with sort Date by the latest photo of each folder (`folderDates()`, `byLast()`; same for folder groups), breadcrumb stays.
   Search/filters/groups apply to the current view. Paramètres ▸ **Téléphone** (`drawPhoneSettings()`): state, nightly update and face analysis, excluded folders, Mettre à jour, Tout relire.
 - **Paramètres** (`openSettings()`, `#moredlg`): Bibliothèque (`#btn-lib`, sync dot; an error also shows on `#btn-more`), theme, Téléphone (app), Ordre des
   rubriques (Modifier / Simple), Copie des originaux, Analyse automatique des visages (`pm.faceAuto`, computer), CSV, shortcuts.
 - **Edit view on a phone**: `setMobileTab()`; computer: panel always on the right.
 - **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date / Taille ×
-  Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille / mosaïque (`mosaic`: pictures alone, phone 3–6 columns `data-cols`) /
+  Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille / mosaïque (`mosaic`: pictures alone, phone 2–6 columns `data-cols`) /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by row
   (card or group header, `L.rows`, `data-row`) when ≥ 40 rows (`fsByRows()`), else by scroll ratio (albums, few folded groups); bubble = group · month /
   first letter / size, or album name; shown from 2 screens, 1.25 when grouped (folded groups included). Back-to-top arrow (`#totop`, centred over the bar and what floats there, hidden while dragging the handle) for any list scrolled down (grid, sheets,
   panel; put inside the open dialog).
 - **Bar** (`#fbar`, hidden in large view; `.bare` = nothing open): Photos (`showGrid()`: back, or top of the list), Rechercher (field chips `#fscopes`: Tout or
-  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
+  several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Date, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
   sélectionner/désélectionner (computer), Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
   touch keyboard blurs any `input[type=search]`.
 - **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. Date = `fmtShort()` (`25/12/26 11:30`), time zone = caption `zone`. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
-  (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), around a place 1–100 km), "sans" (missing value chips with counts).
+  (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), folders (`folderOpts()`), around a place 1–100 km), "sans" (missing value chips with counts).
   Saved filters (**Mes filtres**, library + backup). An edit refreshes the filtered/grouped grid at once
   (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
@@ -263,7 +263,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | CSV/keys | `exportCsv()`, `SHORTCUTS`, `onShortcut()`, `setRating()`, `gridStep()`, `openShortcuts()` | shortcuts only when no dialog/field focused |
 | Shared | `receiveShare`, `takeSharedFiles`, `loadShared`, `fileOf`, `snapshotOf` (retries stale `getFile`, ≤ 200 MB in memory), `ensureDest`, `chooseDest`, `saveShared`, `inPlaceOf`, `saveInPlace` | dest folder in IndexedDB `photos-meta/kv/dest` |
 | Save | `saveAll()`, `saveShared()`, `endSave()`, `clearEdits()` | backup → write → rename → re-read; phone mode: `hydrate()` first, saved via `saveShared`/`saveInPlace` (no `it.file` kept), then `phoneAfterSave()` |
-| Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `phoneGridTop()`, `albumTiles()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `drawPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
+| Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `phoneGridTop()`, `albumData()`, `drawAlbums()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `drawPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
 | Boot | `boot()` (`NIGHT` → `nightRun()` only), `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
 
 ## Data model
