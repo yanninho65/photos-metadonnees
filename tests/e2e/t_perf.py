@@ -17,6 +17,7 @@ for i in range(N):
     dt = f'{y}:{mo:02d}:{d:02d} {i % 24:02d}:{i % 60:02d}:00'
     meta = {'ExifIFD:DateTimeOriginal': dt, 'ExifIFD:OffsetTimeOriginal': '+01:00', 'IFD0:Model': 'SM-S948B', 'IFD0:Make': 'samsung'}
     if i % 3: meta['XMP-digiKam:TagsList'] = random.sample(TAGS, 1 + i % 3)
+    if i % 5000 == 1: meta['XMP-digiKam:TagsList'] = ['famille']
     if i % 7 == 0: meta['XMP-dc:Title'] = f'Titre {i}'
     rel = FOLDERS[i % len(FOLDERS)]
     rows.append([i + 1, f'mock:{rel}IMG_{i:05d}.jpg', rel, f'IMG_{i:05d}.jpg', 'image/jpeg', 2000000, 1700000000 + i, 0, 4000, 3000, 0, i + 1, meta])
@@ -57,6 +58,8 @@ async def main():
         await tap('open Regrouper', "document.querySelector('#btn-group').click()")
         await pg.evaluate("document.querySelector('dialog[open]')?.close()")
         await tap('open Filtrer', "document.querySelector('#btn-filter').click()")
+        await tap('a filter (window open)', "document.querySelector('#facet-type .fchip:nth-child(2)').click()")
+        await tap('filter off', "document.querySelector('#facet-type .fchip:nth-child(1)').click()")
         await pg.evaluate("document.querySelector('dialog[open]')?.close()")
         await tap('open Vue', "document.querySelector('#btn-view')?.click()")
         await pg.evaluate("document.querySelector('dialog[open]')?.close()")
@@ -76,6 +79,10 @@ async def main():
         await tap('tap photo after a read', hyd + "document.querySelectorAll('#grid .card')[8].click()")
         await tap('back after a read', hyd + "__photoMeta.back()")
         await tap('check box after a read', hyd + "document.querySelectorAll('#grid .card .chk')[9].click()")
+        await tap('Vérifier', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=check]').click())")
+        await pg.wait_for_selector('#checkdlg[open] .sheethead'); await pg.wait_for_timeout(2500)
+        await tap('correct one', "document.querySelector('#checkdlg [data-k=ext] button, #checkdlg .ckfix button').click()")
+        await pg.evaluate("document.querySelector('#checkdlg').close()")
         await tap('scroll', "const g = document.querySelector('#grid'); g.scrollTop += 4000; g.dispatchEvent(new Event('scroll'))")
         for k, v in res.items(): print(f'{v:6d} ms  {k}')
         print('errors', errs)

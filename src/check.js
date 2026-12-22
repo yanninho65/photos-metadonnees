@@ -60,43 +60,48 @@ export function requiredArgs(warnings) {
 }
 
 const jsonAll = (r) => { try { return JSON.parse(r.stdout || '[]'); } catch (e) { return []; } };
-const jsonOf = (r) => jsonAll(r)[0] || {};
-// Problems of files [{ key, file, ext }] → [{ key, r }] (or { key, error }), all validated in one ExifTool run.
+const bySource = async (run, args, files) => new Map(jsonAll(await run([...args, ...files.map(f => f.path)], files)).map(o => [o.SourceFile, o]));
+// Problems of files [{ key, file, ext }] → [{ key, r }] (or { key, error }), validated together in one ExifTool run, then
+// one series of runs per kind of repair (Perl's start-up is most of the cost of a run).
 // r: { cut, warn: { kind: [warnings] }, fix: { repair: { left, lost } }, req }. run(args, files, outputs): etcore's.
 export async function checkFiles(run, files) {
-  const out = [], ok = [];
-  for (const [i, f] of files.entries()) {
-    try {
-      const r = { cut: await isCut(f.file), warn: {}, fix: {}, req: [] };
-      out.push({ key: f.key, r }); if (!r.cut) ok.push({ ...f, r, path: `/chk${i}.${f.ext}` });
-    } catch (e) { out.push({ key: f.key, error: String(e && e.message || e) }); }
+  const all = await Promise.all(files.map(async (f, i) => {
+    const x = { key: f.key, ext: f.ext, src: { path: `/chk${i}.${f.ext}`, data: f.file } };
+    try { x.r = { cut: await isCut(f.file), warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
+    return x;
+  }));
+  const ok = all.filter(x => x.r && !x.r.cut);
+  if (ok.length) {
+    const by = await bySource(run, CHECK_ARGS, ok.map(x => x.src));
+    for (const x of ok) { const o = by.get(x.src.path); if (o) x.r.warn = warningsOf(o); else fail(x, new Error('ExifTool n\'a rien renvoyé')); }
+    const fixable = ok.filter(x => x.r && REPAIR_EXTS.includes(x.ext));
+    for (const x of fixable) {
+      const w = x.r.warn; x.r.req = requiredArgs(w.required || []);
+      // Missing tags are only added: nothing to try (the most common warning)
+      if (x.r.req.length) x.r.fix.required = { left: { required: w.required.filter(t => !requiredArgs([t]).length).length }, lost: [] };
+    }
+    for (const [k, kinds] of [['exif', ['exif', 'order', 'maker']], ['xmp', ['xmp']], ['iptc', ['iptc']], ['digest', ['digest']]])
+      await tryRepair(run, k, fixable.filter(x => x.r && kinds.some(n => x.r.warn[n])));
   }
-  if (!ok.length) return out;
-  const by = new Map(jsonAll(await run([...CHECK_ARGS, ...ok.map(f => f.path)], ok.map(f => ({ path: f.path, data: f.file })))).map(o => [o.SourceFile, o]));
-  for (const f of ok) {
-    const o = by.get(f.path);
-    try { if (!o) throw new Error('ExifTool n\'a rien renvoyé'); f.r.warn = warningsOf(o); if (REPAIR_EXTS.includes(f.ext)) await tryRepairs(run, f); }
-    catch (e) { const x = out.find(y => y.key === f.key); delete x.r; x.error = String(e && e.message || e); }
-  }
-  return out;
+  return all.map(({ key, r, error }) => r ? { key, r } : { key, error });
 }
+function fail(x, e) { delete x.r; x.error = String(e && e.message || e); }
 export const checkFile = async (run, file, ext) => (await checkFiles(run, [{ key: 0, file, ext }]))[0].r;
-// Each repair is tried in memory: left = warnings it does not cure, lost = readable tags it would lose.
-async function tryRepairs(run, { file, ext, r: out }) {
-  const w = out.warn, inp = `/chk.${ext}`, fixed = `/chkfix.${ext}`, src = [{ path: inp, data: file }], tries = [];
-  out.req = requiredArgs(w.required || []);
-  // Missing tags are only added: nothing to try (the most common warning)
-  if (out.req.length) out.fix.required = { left: { required: w.required.filter(x => !requiredArgs([x]).length).length }, lost: [] };
-  if (w.exif || w.order || w.maker) tries.push(['exif', REPAIRS.exif]);
-  if (w.xmp) tries.push(['xmp', REPAIRS.xmp]);
-  if (w.iptc) tries.push(['iptc', REPAIRS.iptc]);
-  if (w.digest) tries.push(['digest', REPAIRS.digest]);
-  for (const [k, args] of tries) {
-    const r = await run(['-m', ...args, '-o', fixed, inp], src, [fixed]), buf = r.outputs[fixed];
-    if (!buf || !buf.byteLength) continue;
-    const done = [{ path: fixed, data: new Uint8Array(buf) }], left = {};
-    for (const [n, l] of Object.entries(warningsOf(jsonOf(await run([...CHECK_ARGS, fixed], done))))) left[n] = l.length;
-    out.fix[k] = { left, lost: COMPARE[k] ? [...new Set(lostTags(jsonOf(await run([...COMPARE[k], inp], src)), jsonOf(await run([...COMPARE[k], fixed], done)), k !== 'exif'))] : [] };
+// A repair tried in memory on every file that may need it: left = warnings it does not cure, lost = readable tags it would lose.
+async function tryRepair(run, k, list) {
+  if (!list.length) return;
+  try {
+    const src = list.map(x => x.src), fixed = (x) => '/fix_' + x.src.path.slice(1);
+    const { outputs } = await run(['-m', ...REPAIRS[k], '-o', '/fix_%f.%e', ...src.map(f => f.path)], src, list.map(fixed));
+    const got = list.filter(x => outputs[fixed(x)] && outputs[fixed(x)].byteLength); if (!got.length) return;
+    const done = got.map(x => ({ path: fixed(x), data: new Uint8Array(outputs[fixed(x)]) }));
+    const after = await bySource(run, CHECK_ARGS, done), tags = COMPARE[k] ? await bySource(run, COMPARE[k], [...got.map(x => x.src), ...done]) : null;
+    for (const x of got) {
+      const left = {}; for (const [n, l] of Object.entries(warningsOf(after.get(fixed(x)) || {}))) left[n] = l.length;
+      x.r.fix[k] = { left, lost: tags ? [...new Set(lostTags(tags.get(x.src.path) || {}, tags.get(fixed(x)) || {}, k !== 'exif'))] : [] };
+    }
+  } catch (e) { // one file can stop the run: each on its own
+    if (list.length === 1) fail(list[0], e); else for (const x of list) await tryRepair(run, k, [x]);
   }
 }
 

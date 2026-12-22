@@ -81,9 +81,9 @@ async function runOnce(args, files, outputs) {
   await perl.reset();
   const temp = [];
   for (const f of files) { fs.addFile(f.path, f.data); temp.push(f.path); }
-  // Output files grow while ExifTool writes them: reserve about the size of the inputs once
+  // Output files grow while ExifTool writes them: reserve about the size of the (largest) input once
   // (read by the patched WASI fd_write, see build.mjs) instead of growing chunk by chunk.
-  globalThis.__etOutHint = outputs.length ? files.reduce((n, f) => n + (f.data.size ?? f.data.byteLength ?? 0), 0) + (1 << 20) : 0;
+  globalThis.__etOutHint = outputs.length ? Math.max(0, ...files.map(f => f.data.size ?? f.data.byteLength ?? 0)) + (1 << 20) : 0;
   const argPath = '/args.txt';
   // Arguments go through an argfile so values may contain any character.
   fs.addFile(argPath, new TextEncoder().encode(args.join('\n') + '\n'));

@@ -36,8 +36,10 @@ export function jpegEnd(b) {
     p += 2 + len;
     if (m === 0xda) {
       // Entropy-coded data: the next marker other than a stuffed 0x00 or a restart marker
-      while (p + 1 < b.length) {
-        if (b[p] === 0xff && b[p + 1] !== 0 && !(b[p + 1] >= 0xd0 && b[p + 1] <= 0xd7)) break;
+      for (;;) {
+        p = b.indexOf(0xff, p);
+        if (p < 0 || p + 1 >= b.length) return -1;
+        if (b[p + 1] !== 0 && !(b[p + 1] >= 0xd0 && b[p + 1] <= 0xd7)) break;
         p++;
       }
     }

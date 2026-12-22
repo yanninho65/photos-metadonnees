@@ -5,10 +5,13 @@ import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 let fa = null;
 async function init({ wasm, models }) {
   fa = self.faceapi;
+  // Model files come from the page: face-api asks its own fetch for some, TensorFlow.js the worker's for the others
+  const net = self.fetch.bind(self), model = (u) => models.get(String(u && u.url || u).split('/').pop());
+  self.fetch = async (u, o) => { const m = model(u); return m == null ? net(u, o) : new Response(m); };
   class None {} // no DOM here
   fa.env.setEnv({ Canvas: OffscreenCanvas, CanvasRenderingContext2D: OffscreenCanvasRenderingContext2D, Image: None, Video: None, ImageData,
     createCanvasElement: () => new OffscreenCanvas(1, 1), createImageElement: () => new None(), createVideoElement: () => new None(),
-    fetch: async (u) => new Response(models.get(String(u).split('/').pop())), readFile: () => { throw new Error('readFile'); } });
+    fetch: self.fetch, readFile: () => { throw new Error('readFile'); } });
   if (!(await useWasm(fa, wasm))) throw new Error('WebAssembly indisponible');
   await fa.tf.ready();
   await loadNets(fa);

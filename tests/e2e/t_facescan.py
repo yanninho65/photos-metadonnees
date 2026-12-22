@@ -21,6 +21,7 @@ async def main():
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        pg.on('console', lambda m: errs.append(m.text) if 'face workers' in m.text else None)  # the analysis must not fall back to the page
         await pg.goto('http://localhost:8765/Photos-metadonnees.html'); await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("localStorage.setItem('pm.faceAuto', '1'); localStorage.setItem('pm.faceMax', '800')")
         await pg.evaluate(LOAD, NAMES)
@@ -74,7 +75,7 @@ async def main():
               for (const n of names) __mockFs.set('DCIM/Camera/' + n, { data: new Uint8Array(await (await fetch('fixtures/faces/' + n)).arrayBuffer()), mtime: 1766000000000 }); window.__mockFiles = true; })();""" % json.dumps(NAMES)
             ctx2 = await b.new_context(viewport={'width': 412, 'height': 900})
             await ctx2.add_init_script(path='tests/e2e/mock_native.js'); await ctx2.add_init_script(script=init); await ctx2.add_init_script(script=files)
-            pg = await ctx2.new_page(); pg.on('pageerror', lambda e: errs.append(str(e) + ' ' + str(e.stack)))
+            pg = await ctx2.new_page(); pg.on('console', lambda m: errs.append(m.text) if 'face workers' in m.text else None); pg.on('pageerror', lambda e: errs.append(str(e) + ' ' + str(e.stack)))
             await pg.goto('http://localhost:8765/apk.html'); await pg.wait_for_function('window.__photoMeta')
             await pg.evaluate("localStorage.setItem('pm.faceAuto', '1'); localStorage.setItem('pm.faceMax', '800')")
             await pg.goto('http://localhost:8765/apk.html?nuit=1&fin=%d' % (int(__import__('time').time() * 1000) + 600000))
