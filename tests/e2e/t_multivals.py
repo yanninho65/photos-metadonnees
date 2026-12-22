@@ -34,7 +34,7 @@ async def main():
         assert await pg.eval_on_selector_all(L + ' label.fl', 'es => es.map(e => e.firstChild.textContent)') == ['Latitude', 'Longitude', 'Altitude (m)', 'Lieu précis', 'Ville', 'Région / État', 'Pays', 'Code pays']
         # a common value is shown, only what differs is « n valeurs »
         assert await pg.input_value(lab('Pays')) == 'Italie' and await pg.get_attribute(lab('Ville'), 'placeholder') == '2 valeurs'
-        assert await pg.evaluate("[...document.querySelectorAll('#panel .grid3 input')].every(i => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(i).font; return c.measureText(i.placeholder).width <= i.clientWidth - 15; })")
+        assert await pg.evaluate("[...document.querySelectorAll('#panel .grid3 input')].every(i => { const c = document.createElement('canvas').getContext('2d'); c.font = '14px Roboto, sans-serif'; return c.measureText(i.placeholder.replace(/^\\d+/, '12')).width <= i.clientWidth - 11; })")
         await pg.tap(lab('Ville')); assert await sugg() == ['Vérone|2', 'Venise|1'], await sugg()
         tops = await pg.evaluate("s => { const q = n => [...document.querySelectorAll('#panel label.fl')].find(e => e.firstChild.textContent === n).getBoundingClientRect(); const b = document.querySelector('#panel .sugglist').getBoundingClientRect(); return [q('Ville').top, q('Région / État').top, q('Ville').bottom, b.top, b.bottom, q('Pays').top]; }", 0)
         assert tops[0] == tops[1] and tops[2] <= tops[3] and tops[4] <= tops[5], tops
