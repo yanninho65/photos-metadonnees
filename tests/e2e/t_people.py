@@ -97,6 +97,11 @@ async def main():
         stored = await pg.evaluate("""async () => { const db = await new Promise(r => { const q = indexedDB.open('photos-meta-faces'); q.onsuccess = () => r(q.result); });
             return await new Promise(r => { const q = db.transaction('crop').objectStore('crop').count(); q.onsuccess = () => r(q.result); }); }""")
         print('crops stored:', stored)
+        # Search: Enter folds the box, results kept, × of the summary clears
+        await pg.click('#facesdlg [data-k=search]'); await pg.type('#facesdlg .fsearch input', 'marine'); await pg.press('#facesdlg .fsearch input', 'Enter')
+        nf = await pg.evaluate("document.querySelectorAll('#facesdlg .card').length")
+        assert await pg.is_hidden('#facesdlg .fsearch') and 'marine' in await pg.inner_text('#facesdlg .facetbar') and 0 < nf < 4, nf
+        await pg.click('#facesdlg .facetbar button.icon'); assert await pg.evaluate("document.querySelectorAll('#facesdlg .card').length") > nf and await pg.is_hidden('#facesdlg .facetbar')
         assert stored == 4, stored
         await pg.screenshot(path='tests/output/people_named.png')
         # One person only

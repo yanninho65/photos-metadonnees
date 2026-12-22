@@ -1962,16 +1962,19 @@ function renderFacetbar() {
   bar.textContent = '';
   // Phone mode: not over a list of albums, nor in a folder with no photo of its own
   const stale = facet.group || facetFiltering() ? facetStale() : 0;
-  const on = (facetFiltering() || stale > 0) && state.items.length > 0 && !(state.phone && ((phone.view === 'albums' && phone.album == null) || !phoneScope().length));
+  const albums = !!(state.phone && phone.view === 'albums' && phone.album == null), q = state.filter.trim();
+  const filt = (facetFiltering() || stale > 0) && !(state.phone && (albums || !phoneScope().length));
+  const on = state.items.length > 0 && (filt || !!q);
   bar.classList.toggle('hidden', !on);
   updateFilterButton();
   $('#foldslot').replaceChildren(...[facet.group && state.items.length ? foldAllButton() : null].filter(Boolean));
   if (!on) return;
   const n = filteredItems().length;
-  bar.append(...facetBarKids({ text: `${facetSummary()} · ${plural(n, 'photo')}`, onOpen: openFilters,
-    extra: stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
+  bar.append(...facetBarKids({ text: [q && quoted(q), filt && facetSummary(), !albums && plural(n, 'photo')].filter(Boolean).join(' · '),
+    onOpen: filt ? openFilters : () => setSearchOpen(true),
+    extra: filt && stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
-    onClear: facetFiltering() ? clearFilters : null }));
+    onClear: q || facetFiltering() ? () => { if (q) setSearchOpen(false); if (filt && facetFiltering()) clearFilters(); } : null }));
 }
 // Bar above a list when it is filtered: summary (opens the filters), extra button, clear the filters.
 function facetBarKids(o) {
@@ -2011,7 +2014,7 @@ function updateFloatbar() {
   const albums = !!(state.phone && phone.view === 'albums' && phone.album == null);
   bar.classList.toggle('bare', !state.items.length); document.body.classList.toggle('noitems', !state.items.length || albums);
   bar.classList.toggle('albums', albums);
-  const open = state.items.length > 0 && (searchOpen || !!state.filter);
+  const open = state.items.length > 0 && searchOpen;
   $('#fsearch').classList.toggle('hidden', !open);
   renderSearchIn(open && !albums);
   $('#btn-search').classList.toggle('on', !!state.filter);
@@ -2095,6 +2098,18 @@ function setSearchOpen(open) {
   updateFloatbar();
   if (open) $('#filter').focus();
 }
+// Search box put away, results kept (summary and × in the filter bar): Enter, a touch on the photos, Back key.
+function foldSearch() {
+  if (!searchOpen) return false;
+  searchOpen = false; updateFloatbar();
+  return true;
+}
+// Fold on Enter and on a touch on the list (photo grid, Personnes)
+function searchFolds(input, host, fold) {
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fold(); } });
+  host.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') fold(); }, { passive: true });
+}
+const quoted = (q) => `« ${q.trim()} »`;
 function toggleSelectAll() {
   const vis = visibleItems();
   if (vis.length && vis.every(it => state.selected.has(it.id))) { state.selected.clear(); syncSelection(); }
@@ -4670,9 +4685,12 @@ function isMobile() { return mobileMq.matches; }
 // Android app back button: closes what is open (dialog, large view, edit tab); false when there is nothing to close.
 function appBack() {
   const dlg = [...document.querySelectorAll('dialog[open]')].pop();
+  if (dlg && dlg === facesDlg && fui.searchOpen) { fui.searchOpen = false; renderFaces(); return true; }
   if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
+  if (foldSearch()) return true;
+  if (state.filter) { setSearchOpen(false); return true; }
   return phoneBack();
 }
 function setMobileTab(edit) {
@@ -5586,15 +5604,17 @@ function renderFaces() {
   const fkeys = groups.length > 1 || !groups[0]?.all ? groups.filter(g => !g.all).map(g => fui.group + '\u0001' + g.key) : [];
   const grouped = fkeys.length > 0, filtered = named ? !!fui.who : fui.show !== 'todo';
   const what = named ? (fui.who || 'Toutes les personnes') : FUI_SHOW[fui.show];
-  const fbar = h('div', { class: 'facetbar' + (filtered ? '' : ' hidden') }, ...facetBarKids({
-    text: `${what} · ${plural(list.length, 'visage')}`, onOpen: openFacesFilter, onClear: () => named ? setPref('who', '') : setPref('show', 'todo') }));
+  const fbar = h('div', { class: 'facetbar' + (filtered || fui.q.trim() ? '' : ' hidden') }, ...facetBarKids({
+    text: [fui.q.trim() && quoted(fui.q), filtered && what, plural(list.length, 'visage')].filter(Boolean).join(' · '),
+    onOpen: filtered ? openFacesFilter : () => openSearch(),
+    onClear: () => { fui.q = ''; fui.searchOpen = false; if (filtered) named ? setPref('who', '') : setPref('show', 'todo'); else renderFaces(); } }));
   const foldAll = grouped ? foldAllBtn(fkeys, fui.folded, () => { facesList.host.scrollTop = 0; renderFaces(); }) : null;
   // The list, its fast scroll and floating bar
   const host = h('div', { class: 'plist' });
   const fast = fastScrollEl();
   const fb = floatBar({ buttons: [
     FB.photos('Revenir aux photos', { onclick: showGrid }),
-    FB.search('Rechercher par personne, proposition, nom de fichier ou dossier', { onclick: () => { fui.searchOpen = true; updateBar(); $('input', fb).focus(); } }),
+    FB.search('Rechercher par personne, proposition, nom de fichier ou dossier', { onclick: () => openSearch() }),
     FB.filter(named ? 'Une personne ou toutes' : 'Visages à identifier, avec ou sans proposition, ignorés', { onclick: openFacesFilter }),
     FB.group('Regrouper et trier', { onclick: openFacesGroups }),
     FB.view('À identifier ou identifiées, visages ou photos, grille ou liste, taille', { onclick: openFacesView }),
@@ -5603,10 +5623,12 @@ function renderFaces() {
   const input = $('input', fb); input.value = fui.q;
   input.oninput = () => { fui.q = input.value; const at = input.selectionStart; renderFaces(); const i2 = $('.fsearch input', facesDlg); i2.focus(); i2.setSelectionRange(at, at); };
   input.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); } };
+  const openSearch = () => { fui.searchOpen = true; updateBar(); input.focus(); };
+  searchFolds(input, host, () => { if (fui.searchOpen) { fui.searchOpen = false; updateBar(); } });
   const closeSearch = () => { fui.searchOpen = false; if (fui.q) { fui.q = ''; renderFaces(); } else updateBar(); };
   $('.fsearch button', fb).onclick = closeSearch;
   const updateBar = () => {
-    const open = fui.searchOpen || !!fui.q;
+    const open = fui.searchOpen;
     $('.fsearch', fb).classList.toggle('hidden', !open);
     const sb = $('[data-k="search"]', fb); sb.classList.toggle('hidden', open); sb.classList.toggle('on', !!fui.q);
     const fl = $('[data-k="filter"]', fb); fl.classList.toggle('on', filtered); $('.fcount', fl).textContent = filtered ? '1' : '';
@@ -6455,7 +6477,7 @@ function phoneGo(change) {
   const grid = $('#grid');
   renderGrid(); grid.scrollTop = 0; renderPanel();
 }
-const phoneCount = () => countText() + (!phone.status ? '' : !phone.status.perm ? ' · accès refusé' : phone.status.running ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
+const phoneCount = () => countText() + (!phone.status ? '' : !phone.status.perm ? ' · accès refusé' : phone.status.running && phone.status.total ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
 
 // Rows changed since phone.seq (all of them the first time), by pages.
 async function phonePull() {
@@ -6790,6 +6812,7 @@ function boot() {
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   $('#filter').onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSearchOpen(false); } };
+  searchFolds($('#filter'), $('#grid'), foldSearch);
   $('#btn-search').onclick = () => setSearchOpen(true);
   $('#btn-search-close').onclick = () => setSearchOpen(false);
   $('#btn-filter').onclick = openFilters;

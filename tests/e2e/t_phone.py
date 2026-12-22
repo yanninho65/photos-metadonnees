@@ -46,7 +46,16 @@ async def main():
         await pg.click('#btn-search'); await pg.fill('#filter', 'tour eiffel')
         n = await pg.evaluate("document.querySelectorAll('#grid .card').length")
         print('search', n); assert n == 1
-        await pg.click('#btn-search-close')
+        # Enter puts the search box away, results kept (summary bar); Back clears; a touch on the photos folds too
+        shown = "!document.querySelector('#fsearch').classList.contains('hidden')"; cards = "document.querySelectorAll('#grid .card').length"
+        await pg.press('#filter', 'Enter')
+        assert not await pg.evaluate(shown) and await pg.evaluate(cards) == 1 and 'tour eiffel' in await pg.inner_text('#facetbar')
+        await pg.click('#btn-search'); assert await pg.input_value('#filter') == 'tour eiffel'
+        assert await pg.evaluate(f"{P}.back()") and not await pg.evaluate(shown) and await pg.evaluate(cards) == 1
+        assert await pg.evaluate(f"{P}.back()") and await pg.evaluate(cards) == 6 and await pg.is_hidden('#facetbar')
+        await pg.click('#btn-search'); await pg.fill('#filter', 'tour eiffel'); await pg.touchscreen.tap(380, 400)
+        assert not await pg.evaluate(shown) and await pg.evaluate(cards) == 1
+        await pg.click('#facetbar button.icon'); assert await pg.evaluate(cards) == 6
         # Albums
         await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]')
         tiles = await pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)")
