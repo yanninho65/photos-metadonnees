@@ -287,6 +287,14 @@ async def main():
             heads = await pg.evaluate(HEADS)
             assert heads[0] == 'Peut-être Céleste' and heads[-1] == 'Sans proposition', (o, heads)
         assert await pg.locator('#facesdlg .ufgact').count() == 0  # no buttons under the group title
+        # Accepter / Ignorer / Pas un visage / Ouvrir hold on one line of a narrow phone
+        await pg.click('#facesdlg .ghead + .card .chk')
+        await pg.set_viewport_size({'width': 360, 'height': 780}); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('#facesdlg .ufbar [data-k=accept] span:last-child').textContent = 'Accepter (128)'")
+        rows = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufbar .acts button')].map(b => { const r = b.getBoundingClientRect(), p = b.closest('.ufbar').getBoundingClientRect(); return [Math.round(r.top), b.scrollWidth <= b.clientWidth + 1, r.right <= p.right - 7]; })")
+        assert len(rows) == 4 and len({r[0] for r in rows}) == 1 and all(r[1] and r[2] for r in rows), rows
+        await pg.screenshot(path='tests/output/bar4.png')
+        await pg.set_viewport_size({'width': 1400, 'height': 1000}); await pg.click('#facesdlg .ghead + .card .chk')
         # "Ce n'est pas Céleste": the proposal goes (kept with the analysis), then the face is named from the bar
         fid = await pg.evaluate("document.querySelector('#facesdlg .ghead + .card').dataset.id")
         await pg.click(f'#facesdlg .card[data-id="{fid}"]'); await pg.click('#faceviewdlg .ufnot'); await pg.keyboard.press('Escape')
@@ -316,6 +324,60 @@ async def main():
         await pg.click('#facesdlg .ufbar button:has-text("Rétablir")')
         await sheet('filter', 'ufilterdlg', '#uf-show [data-k="todo"]')
         assert await pg.evaluate(COUNT) == 2
+        # "Pas un visage" (not an ignored person): its own list, back from there; from the viewer too
+        NO = "Object.values(__photoMeta.lib().nofaces).filter(e => !e.del).map(e => e.no || 0)"
+        first = await pg.evaluate("document.querySelector('#facesdlg .plist .card').dataset.id")
+        await pg.click('#facesdlg .plist .card >> nth=0 >> .chk')
+        await pg.set_viewport_size({'width': 360, 'height': 780})
+        await pg.wait_for_timeout(300)
+        rows = await pg.evaluate("[...document.querySelectorAll('#facesdlg .ufbar .acts button')].map(b => [Math.round(b.getBoundingClientRect().top), b.scrollWidth <= b.clientWidth + 1, b.getBoundingClientRect().right <= innerWidth])")
+        assert len({r[0] for r in rows}) == 1 and all(r[1] and r[2] for r in rows), rows
+        await pg.screenshot(path='tests/output/bar.png')
+        await pg.set_viewport_size({'width': 1400, 'height': 1000})
+        await pg.click('#facesdlg .ufbar [data-k="notface"]')
+        assert await pg.evaluate(COUNT) == 1 and await pg.evaluate(NO) == [1]
+        await sheet('filter', 'ufilterdlg', '#uf-show [data-k="ign"]'); assert await pg.evaluate(COUNT) == 0
+        await sheet('filter', 'ufilterdlg', '#uf-show [data-k="not"]'); assert await pg.evaluate(COUNT) == 1
+        await pg.click('#facesdlg .plist .card >> nth=0'); await pg.click('#faceviewdlg [data-k="restore"]')
+        assert await pg.evaluate(NO) == []
+        await sheet('filter', 'ufilterdlg', '#uf-show [data-k="todo"]'); assert await pg.evaluate(COUNT) == 2
+        # Viewer: the faces put aside on the photo are counted, shown on demand, and can be named or put back
+        ida, idd = [await pg.evaluate(f"(() => {{ const by = {by}; return by('{n}').id; }})()") for n in ('A.heic', 'D.jpg')]
+        for i in (ida, idd):  # both people of A and D: one left to identify each; a second face put aside on A
+            assert await pg.locator(f'#facesdlg .card[data-id^="{i}:"]').count() == 1
+        await pg.evaluate(f"(() => {{ const it = __photoMeta.state.byId.get({ida}), f = it.faceScan[1]; it.faceScan.push({{ ...f, x: 0.8, y: 0.6 }}, {{ ...f, x: 0.3, y: 0.7 }}); __photoMeta.openPeople('named'); __photoMeta.openPeople('todo'); }})()")
+        await pg.wait_for_selector(f'#facesdlg .card[data-id="{ida}:3"]')
+        await pg.click(f'#facesdlg .card[data-id="{ida}:2"]'); await pg.click('#faceviewdlg [data-k="ignore"]'); await pg.keyboard.press('Escape')
+        await pg.click(f'#facesdlg .card[data-id="{ida}:3"]'); await pg.click('#faceviewdlg [data-k="notface"]'); await pg.keyboard.press('Escape')
+        await pg.click(f'#facesdlg .card[data-id="{ida}:1"]')
+        OFF = "document.querySelectorAll('#faceviewdlg .face.off').length"
+        assert '1 ignoré' in await pg.inner_text('#faceviewdlg [data-k="off-ign"]') and '1 pas un visage' in await pg.inner_text('#faceviewdlg [data-k="off-not"]')
+        assert await pg.evaluate(OFF) == 0
+        await pg.click('#faceviewdlg [data-k="off-ign"]'); await pg.click('#faceviewdlg [data-k="off-not"]')
+        assert await pg.evaluate(OFF) == 2
+        await pg.click('#faceviewdlg .face.off[title="Ignoré"]')
+        assert await pg.locator('#faceviewdlg [data-k="restore"]').count() == 1 and await pg.locator('#faceviewdlg .ufact input').count() == 1
+        await pg.set_viewport_size({'width': 360, 'height': 780}); await pg.wait_for_timeout(300)
+        await pg.screenshot(path='tests/output/viewer.png')
+        await pg.set_viewport_size({'width': 1400, 'height': 1000})
+        await pg.click('#faceviewdlg [data-k="restore"]')
+        assert await pg.evaluate(OFF) == 1 and await pg.locator('#faceviewdlg [data-k="off-ign"]').count() == 0
+        assert await pg.evaluate(NO) == [1]
+        await pg.click('#faceviewdlg [data-k="ignore"]'); await pg.keyboard.press('Escape')
+        assert sorted(await pg.evaluate(NO)) == [0, 1]
+        # Panel of the photo: same chips, a line per face; named from there
+        await pg.click('#facesdlg .fbar [data-k="photos"]')
+        await pg.evaluate(f"__photoMeta.state.selected.clear(); __photoMeta.state.selected.add({ida}); __photoMeta.renderPanel ? __photoMeta.renderPanel() : 0")
+        await pg.click(f'#grid .card[data-id="{ida}"] .nm') if not await pg.locator('#panel .offbox .offrow').count() else None
+        await pg.wait_for_selector('#panel .offbox .offrow')
+        assert await pg.locator('#panel .offbox .offrow').count() == 2 and await pg.locator('#panel .face.off').count() == 2
+        await pg.locator('#panel .offbox').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/panel.png')
+        await pg.fill('#panel .offrow input', 'Zoé'); await pg.keyboard.press('Enter')
+        await pg.wait_for_function(f"__photoMeta.state.byId.get({ida}).edits.faces.some(f => f.name === 'Zoé')")
+        assert await pg.evaluate(NO) == [1] and await pg.locator('#panel .offbox .offrow').count() == 1
+        await pg.click('#panel .offrow [data-k="restore"]')
+        assert await pg.evaluate(NO) == [] and await pg.locator('#panel .offbox .offrow').count() == 0
+        await pg.evaluate("__photoMeta.openUnknownFaces()"); await pg.wait_for_selector('#facesdlg .plist .card')
         await sheet('group', 'ugroupdlg', '#facet-group [data-k="like"]')
         await pg.click('#facesdlg .fbar [data-k="photos"]')
 
