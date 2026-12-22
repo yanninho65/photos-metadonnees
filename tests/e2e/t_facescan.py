@@ -64,6 +64,11 @@ async def main():
         again['pending'] = len(await pg.evaluate("__photoMeta.facePending().then(l => l.map(i => i.name))"))
         print('after reload', again)
         assert again['pending'] == 0 and again['found'] == found - 1 and 'Test Personne' in again['named'], again
+        # « Réanalyser »: an analysis of an older version (named faces left out) is done once more, and only that one
+        redo = await pg.evaluate("""async () => { const M = __photoMeta, it = M.state.items.find(i => (i.meta.faces || []).some(f => f.name)), n = it.meta.faces[0];
+          it.faceFull = false; it.faceScan = it.faceScan.filter(f => Math.abs(f.x - n.x) > 0.02 || Math.abs(f.y - n.y) > 0.02); delete M.lib().faces['Test Personne'];
+          const done = await M.faceReview(); return { done, full: it.faceFull, learned: (M.lib().faces['Test Personne'] || { d: [] }).d.length, again: await M.faceReview(), found: M.unknownFaces().length }; }""")
+        print('review', redo); assert redo == { 'done': 1, 'full': True, 'learned': 1, 'again': 0, 'found': found - 1 }, redo
         await pg.close()
 
         # Night analysis in the Android app (mock bridge): rows of the index, files served by the mock
@@ -83,6 +88,12 @@ async def main():
             night = await pg.evaluate('window.__mockNight')
             print('night', night)
             assert night['n'] == len(NAMES) and night['why'] == 'ok', night
+            # nights after: nothing new = nothing done
+            NIGHT = 'http://localhost:8765/apk.html?nuit=1&fin=%d' % (int(__import__('time').time() * 1000) + 600000)
+            rev = await pg.evaluate("localStorage.getItem('pm.faceRev')"); assert rev
+            await pg.goto(NIGHT); await pg.wait_for_function('window.__mockNight', timeout=600000)
+            again = await pg.evaluate("({ ...window.__mockNight, rev: localStorage.getItem('pm.faceRev') })")
+            print('second night', again); assert again['n'] == 0 and not again['more'] and again['rev'] == rev, again
             await pg.goto('http://localhost:8765/apk.html')
             await pg.wait_for_function('__photoMeta.state.phone && __photoMeta.state.items.length === %d' % len(NAMES), timeout=30000)
             await pg.evaluate("__photoMeta.openUnknownFaces()")

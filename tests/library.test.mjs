@@ -1,7 +1,7 @@
 // Library merge (src/library.js) and the Google Apps Script backend (apps-script/Code.gs),
 // run in a sandbox with small fakes of SpreadsheetApp, ContentService and LockService.
 import assert from 'node:assert/strict';
-import { libEmpty, libMerge, libKeys } from '../src/library.js';
+import { libEmpty, libMerge, libKeys, mergeDescriptors, descKey, FACE_MAX } from '../src/library.js';
 import { loadAppsScript } from './apps-script-sandbox.mjs';
 
 // --- Merge rules
@@ -23,6 +23,19 @@ assert.equal(m.renames['Jour'].p, '[AAAA][MM][JJ]');
 assert.deepEqual(m.faces['Céleste'].d, [[0, 0, 0], [1, 1, 1], [2, 2, 2]]); // united, near-duplicate dropped
 assert.equal(m.places['Bureau'].city, 'Washington');
 assert.deepEqual(libMerge(m, libMerge(b, a)), libMerge(libMerge(b, a), m));
+// A descriptor taken away from a person on one device does not come back from the other
+{
+  const p = libEmpty(), q = libEmpty(), bad = [5, 5, 5, 5], good = [1, 1, 1, 1], more = [2, 2, 2, 2];
+  p.faces.X = { t: 9, d: [good], x: [descKey(bad)] }; q.faces.X = { t: 10, d: [good, bad, more] };
+  assert.deepEqual(libMerge(p, q).faces.X, { t: 10, d: [good, more], x: [descKey(bad)] });
+  assert.deepEqual(libMerge(q, p).faces.X.d.length, 2);
+}
+// Over the limit: the odd one goes first, then the closest ones, the extremes stay
+{
+  const l = Array.from({ length: 60 }, (_, i) => [i * 0.16 / 2 * (i % 2 ? 1 : 1.01), 0]).filter((_, i) => i % 2 === 0);
+  const r = mergeDescriptors([[99, 0], ...l], [[0.24, 0.1]]);
+  assert.equal(r.length, FACE_MAX); assert(!r.some(d => d[0] === 99)); assert(r.some(d => d[0] === l.at(-1)[0])); assert(r.some(d => d[0] === 0));
+}
 console.log('ok  merge rules');
 
 // --- Apps Script backend

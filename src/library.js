@@ -7,7 +7,8 @@
 // Each collection maps a key (keyword path, person name, author, template name, ignored face) to an entry
 // { t: <ms timestamp of the last change>, …data } or a deletion marker { t, del: 1 }.
 // Merging keeps, for each key, the entry with the latest t; learned faces of a person that is
-// alive on both sides are united (descriptors learned on another device are not lost).
+// alive on both sides are united (descriptors learned on another device are not lost), without those taken away from
+// that person on either side (x: their descKey()).
 
 export const LIB_KINDS = ['tags', 'faces', 'authors', 'renames', 'places', 'filters', 'nofaces'];
 export const FACE_MAX = 30;
@@ -38,15 +39,26 @@ export function descDist(a, b) {
   return Math.sqrt(s);
 }
 
-// Unites two descriptor lists, skipping near duplicates, keeping at most FACE_MAX (latest last).
+// Short name of a descriptor, for those taken away from a person (entry field x)
+export const FACE_X_MAX = 60;
+export function descKey(d) { return d.slice(0, 4).join(','); }
+
+// Unites two descriptor lists, skipping near duplicates, keeping at most FACE_MAX, as varied as possible (ages, angles):
+// over the limit, one that looks like none of the others goes (probably a mistake), else the older of the closest two.
 export function mergeDescriptors(a, b) {
-  const out = [];
+  const out = [], D = [];
   for (const d of (a || []).concat(b || [])) {
     if (!Array.isArray(d) || !d.length) continue;
-    if (out.some(x => descDist(x, d) < 0.15)) continue;
-    out.push(d);
+    const row = out.map(x => descDist(x, d));
+    if (row.some(x => x < 0.15)) continue;
+    D.forEach((r, i) => r.push(row[i])); D.push(row.concat(Infinity)); out.push(d);
+    if (out.length <= FACE_MAX) continue;
+    const near = D.map(r => Math.min.apply(null, r));
+    let k = near.findIndex(x => x > 0.6);
+    if (k < 0) k = near.indexOf(Math.min.apply(null, near));
+    out.splice(k, 1); D.splice(k, 1); D.forEach(r => r.splice(k, 1));
   }
-  return out.slice(-FACE_MAX);
+  return out;
 }
 
 export function libMerge(a, b) {
@@ -60,7 +72,10 @@ export function libMerge(a, b) {
       if (!x || !y) { out[k][key] = x || y; continue; }
       if (k === 'faces' && !x.del && !y.del) {
         const newer = x.t >= y.t ? x : y, older = newer === x ? y : x;
-        out[k][key] = { t: newer.t, d: mergeDescriptors(older.d, newer.d) };
+        const gone = (older.x || []).concat(newer.x || []).filter((v, i, l) => l.indexOf(v) === i).slice(-FACE_X_MAX);
+        const left = (l) => (l || []).filter(d => gone.indexOf(descKey(d)) < 0);
+        out[k][key] = { t: newer.t, d: mergeDescriptors(left(older.d), left(newer.d)) };
+        if (gone.length) out[k][key].x = gone;
         continue;
       }
       out[k][key] = x.t >= y.t ? x : y;
