@@ -1686,6 +1686,41 @@ function onLongPress(host, run) {
   host.addEventListener('contextmenu', (e) => { if (done || t) e.preventDefault(); });
   host.addEventListener('click', (e) => { if (done) { done = false; e.stopPropagation(); e.preventDefault(); } }, true);
 }
+// Drag a picture sideways (finger or mouse): step(1) to the left, step(-1) to the right. The picture (.fwrap) follows;
+// has(d) = there is a photo on that side.
+function onSwipe(host, step, has) {
+  let id = null, x = 0, y = 0, moved = false;
+  const pic = () => $('.fwrap', host);
+  const stop = () => { id = null; const p = pic(); if (p) p.style.transform = ''; };
+  host.addEventListener('dragstart', (e) => e.preventDefault());
+  host.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return stop(); // pinch
+    moved = false;
+    if (e.button !== 0 || faceUi.draw || e.target.closest('button, input')) return;
+    const v = e.target.closest('video'); // its own controls
+    if (v && (e.pointerType === 'mouse' || e.clientY > v.getBoundingClientRect().bottom - 70)) return;
+    id = e.pointerId; x = e.clientX; y = e.clientY;
+  });
+  host.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    const dx = e.clientX - x, dy = e.clientY - y;
+    if (!moved) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dx) < Math.abs(dy)) return stop();
+      moved = true;
+      try { host.setPointerCapture(id); } catch { /* gone */ }
+    }
+    const p = pic(); if (p) p.style.transform = `translateX(${has(dx < 0 ? 1 : -1) ? dx : dx / 5}px)`;
+  });
+  host.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== id) return;
+    const dx = e.clientX - x, d = dx < 0 ? 1 : -1;
+    stop();
+    if (moved && Math.abs(dx) > 50 && has(d)) step(d);
+  });
+  host.addEventListener('pointercancel', stop);
+  host.addEventListener('click', (e) => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
+}
 // Selection mode of the photo grid: a click anywhere on a photo adds / removes it. Long press on a phone (ends with the
 // last photo removed), button « Sélectionner » on a computer.
 function setPicking(on) {
@@ -2995,7 +3030,24 @@ function fillField(el, name, vals) {
 let previewToken = 0, panelStale = false;
 // Phone, photos shown (not the edit view): the panel is hidden, it is drawn when the edit view opens.
 const panelHidden = () => isMobile() && !document.body.classList.contains('m-edit');
+// A drop-down list open on the screen closes when the page redraws it: what redraws the panel by itself (photo read
+// again, time zone of the GPS position…) waits until it is closed.
+const HAS_OPEN = CSS.supports('selector(select:open)');
+const listOpen = () => HAS_OPEN && !!$('select:open');
+const afterList = new Set();
+let listTimer = 0;
+function whenListClosed(run) {
+  if (!listOpen()) return run();
+  afterList.add(run);
+  if (!listTimer) listTimer = setInterval(() => {
+    if (listOpen()) return;
+    clearInterval(listTimer); listTimer = 0;
+    const todo = [...afterList]; afterList.clear();
+    for (const f of todo) f();
+  }, 100);
+}
 function renderPanel() {
+  if (listOpen()) { whenListClosed(renderPanel); return; }
   // The edit window of the simple view is open: refresh it; the panel is rebuilt when it closes.
   if (editUi.dlg) { renderRowEdit(); return; }
   if (panelHidden()) { panelStale = true; queueViewer(); updateTabs(); return; }
@@ -3024,6 +3076,7 @@ function renderPanel() {
     pv.append(h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
       it.bigSrc ? mediaEl(it, it.bigSrc) : src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…'),
       faceLayer(it))));
+    onSwipe(pv.firstChild, photoStep, (d) => { const l = visibleItems(); return !!l[l.indexOf(it) + d]; });
     const info = [it.rel ? it.rel + '/' + it.name : it.name];
     if (it.meta && it.meta.camera) info.push(it.meta.camera);
     if (it.size) info.push(fmtSize(it.size));
@@ -3537,6 +3590,7 @@ function zoneSelect(z) {
   return select;
 }
 let lastZone = '', lastSrcZone = '';
+let zonePick = null; // { sel, z }: zone picked in the list for these photos, kept when the panel is redrawn
 function setZone(select, z) {
   if (!z) { select.value = ''; return; }
   select.value = z;
@@ -3612,7 +3666,9 @@ function sectionZone(items) {
       if (rs.length < items.length) prev.append(` ; ${items.length - rs.length} sans date ignorée(s)`);
     }
   };
-  zone.onchange = () => { lastZone = zone.value; updPrev(); };
+  const selKey = items.map(it => it.id).join(',');
+  zone.onchange = () => { lastZone = zone.value; zonePick = { sel: selKey, z: zone.value }; updPrev(); };
+  src.addEventListener('change', () => { lastSrcZone = src.value; });
   src.onchange = updPrev; keep.onchange = conv.onchange = updPrev;
   const apply = () => {
     const z = zone.value; if (!z) return toast('Choisissez un fuseau.', 'error');
@@ -3672,14 +3728,15 @@ function sectionZone(items) {
     const gz = [...groups.keys()];
     zone.prepend(h('optgroup', { label: 'D\'après le GPS des photos' }, gz.map(z => h('option', { value: z }, zoneLabel(z)))));
     zone.prepend(zone.querySelector('option[value=""]'));
-    if (gz.length === 1) { zone.value = gz[0]; lastZone = gz[0]; } else setZone(zone, lastZone);
+    if (zonePick && zonePick.sel === selKey) setZone(zone, zonePick.z);
+    else if (gz.length === 1) { zone.value = gz[0]; lastZone = gz[0]; } else setZone(zone, lastZone);
     updPrev();
   };
   if (withGps.length) {
     if (withGps.every(it => gpsZoneCache.has(gpsKey(cur(it, 'gps'))))) fillSugg();
     else {
       sugg.classList.remove('hidden'); sugg.textContent = 'Recherche du fuseau d\'après le GPS…';
-      loadGpsZones(withGps).then(() => { if (sugg.isConnected) fillSugg(); })
+      loadGpsZones(withGps).then(() => whenListClosed(() => { if (sugg.isConnected) fillSugg(); }))
         .catch(() => { if (sugg.isConnected) sugg.classList.add('hidden'); });
     }
   }
@@ -5706,7 +5763,7 @@ function setMobileTab(edit) {
   if (edit && panelStale) renderPanel();
   updateTabs();
   if (edit && map) setTimeout(() => map && map.invalidateSize(), 0);
-  if (!edit) queueViewer();
+  if (!edit) { queueViewer(); if (gridBehind) showCard(); }
 }
 function updateTabs() {
   const n = state.selected.size, edit = document.body.classList.contains('m-edit');
@@ -5785,15 +5842,7 @@ function renderViewer() {
   stage.append(h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)),
     h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
     h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
-  // Swipe left/right on a phone (not while drawing a face).
-  let sx = null, sy = 0;
-  stage.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !faceUi.draw) { sx = e.clientX; sy = e.clientY; } });
-  stage.addEventListener('pointerup', (e) => {
-    if (sx == null) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy; sx = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) viewerStep(dx < 0 ? 1 : -1);
-  });
-  stage.addEventListener('pointercancel', () => { sx = null; });
+  onSwipe(stage, viewerStep, (d) => !!list[idx + d]);
   fitViewer();
   if (!it.bigSrc) {
     bigPreviewUrl(it).then(u => { it.bigSrc = u; if (state.view === 'big' && viewerItem() === it) renderViewer(); }).catch(() => {});
@@ -7297,7 +7346,7 @@ function rawList() {
 function rawStep(d) {
   const list = rawList(), i = list.indexOf(rawUi.it) + d;
   if (!list[i]) return;
-  if (state.view === 'big') viewerStep(d); else gridStep(d);
+  photoStep(d);
   loadRaw(list[i]);
 }
 function rawRowsShown() {
@@ -7421,7 +7470,7 @@ function simpleStep(d) {
   const list = simpleList(), i = list.indexOf(simpleUi.it) + d;
   if (!list[i]) return;
   // One photo selected: the selection follows, as with the arrows of the grid or the large view.
-  if (state.selected.size <= 1) { if (state.view === 'big') viewerStep(d); else gridStep(d); }
+  if (state.selected.size <= 1) photoStep(d);
   simpleUi.it = list[i]; renderSimple();
 }
 function simpleRows(it) {
@@ -7524,7 +7573,7 @@ function renderRowEdit() {
 let lastTags = []; // keywords added last, for R
 const SHORTCUTS = [
   ['1 … 5', 'Note de 1 à 5 étoiles sur la sélection'], ['0', 'Retirer la note'],
-  ['← →', 'Photo précédente / suivante (vignettes et grande photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
+  ['← →', 'Photo précédente / suivante (ou faire glisser la photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
   ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Détail de la photo (EXIF, IPTC, XMP…)'], ['V', 'Simple : toutes les données modifiables de la photo'],
   ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
   ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['Ctrl+Z', 'Annuler le dernier enregistrement'], ['?', 'Cette liste']];
@@ -7544,13 +7593,23 @@ function setRating(items, r) {
 // Moves the selection to the previous / next photo of the grid.
 function gridStep(d) {
   const list = visibleItems(); if (!list.length) return;
-  const curIt = state.anchor != null ? state.byId.get(state.anchor) : null;
+  const curIt = state.selected.size === 1 ? sel()[0] : state.anchor != null ? state.byId.get(state.anchor) : null;
   let i = curIt ? list.indexOf(curIt) : -1;
   i = i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, i + d));
+  if (list[i] === curIt && state.selected.has(curIt.id)) return; // first / last photo
   state.selected.clear(); state.selected.add(list[i].id); state.anchor = list[i].id; state.anchorPos = null;
   syncSelection();
-  const card = cardOf(list[i].id); if (card) card.scrollIntoView({ block: 'nearest' });
+  // Phone, edit view: the grid is hidden, it goes to the photo when it comes back (setMobileTab)
+  if (isMobile() && document.body.classList.contains('m-edit')) gridBehind = true; else showCard();
 }
+let gridBehind = false;
+function showCard() {
+  gridBehind = false;
+  const card = state.view === 'grid' && state.anchor != null && cardOf(state.anchor);
+  if (card) card.scrollIntoView({ block: 'nearest' });
+}
+// Previous / next photo, in the view shown
+function photoStep(d) { if (state.view === 'big') viewerStep(d); else gridStep(d); }
 function focusKeywords() {
   if (!state.selected.size) return toast('Sélectionnez d\'abord des photos.');
   const sec = showSection('Mots-clés'), inp = sec && $('input', sec);
@@ -7572,7 +7631,10 @@ function onShortcut(e) {
   if (l === 'm') { setView(state.view === 'map' ? 'grid' : 'map'); return true; }
   if (l === 'i') { openRaw(); return true; }
   if (l === 'v') { openSimple(); return true; }
-  if (state.view === 'grid' && (k === 'ArrowLeft' || k === 'ArrowRight') && state.selected.size <= 1) { gridStep(k === 'ArrowLeft' ? -1 : 1); return true; }
+  if (state.view !== 'big' && (k === 'ArrowLeft' || k === 'ArrowRight') && state.selected.size <= 1) {
+    if (e.target.closest && e.target.closest('.leaflet-container')) return false; // the arrows move the map
+    gridStep(k === 'ArrowLeft' ? -1 : 1); return true;
+  }
   if (state.view === 'grid' && k === 'Enter' && !(e.target && e.target.closest && e.target.closest('button, a'))) { setView('big'); return true; }
   return false;
 }
