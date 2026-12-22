@@ -9,3 +9,4 @@ tests/fixtures/*.mov
 tests/Photos-metadonnees.html
 tests/apk.html
 tests/fixtures/faces/
+__pycache__/

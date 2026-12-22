@@ -67,6 +67,8 @@ Yann's standing wishes:
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
 | Maps (panel `map`, folder `fmap`) | `addTiles`, `fitPoints(m, pts, zoom)`, `gpsPoints(items)`, `centerBtn(m, getItems, done)` (recentre on the photo(s) shown / selected; hidden without position) |
 | Confirm one action | `askSheet(title, sub, action)` → bool; `confirmHere(title, items, action)` before trash and saving over originals (asks only with all-files access: Android no longer does) |
+| Previous / next photo by dragging the picture (finger, mouse) | `onSwipe(host, step, has)` (moves `.fwrap`; panel preview, large view); `photoStep(d)` = step in the view shown (selection of one photo) |
+| Redraw while a drop-down list is open | `whenListClosed(run)` (`select:open`; `renderPanel()` waits by itself): any redraw not asked by the user goes through it |
 | Zoom of a picture | `zoomPic(wrap, inner, z)` (pinch, wheel, double tap, drag) |
 | Typing a name on a phone | `typingMode(dialog, selector)` (`.typing` hides what is not needed) |
 | Cards | `.card` > `.thumb` (`img`, `.chk`, badges) + `.cap` (`.nm`, `.dt`); CSS of lists on `.plist` (grid/list layout, sizes) |
@@ -109,6 +111,7 @@ Yann's standing wishes:
   several), parent dropped when a deeper keyword of the same photo matches, a chosen branch's own keyword counts only
   if it has no sub-keywords; last group « Sans mot-clé dans … ». In the button's title and saved filters (`tags`).
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
+- **One photo selected**: ← → and dragging the picture (panel, large view) go to the previous / next one, also in the phone's edit view.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
   Photo animée. Order of panel sections and simple-view rows set in Paramètres ▸ **Ordre des rubriques** (per device).
@@ -327,7 +330,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
