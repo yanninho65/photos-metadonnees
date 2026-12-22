@@ -1879,10 +1879,14 @@ function computeGroups(list) {
   });
   const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
     : GROUP_ORDER.compare(String(a.sort), String(b.sort)));
+  if (facet.group === 'folder' && sortField(state.sort) === 'date') { for (const g of out) g.last = lastDate(g.items); out.sort((a, b) => byLast(a.last, b.last)); }
   if (sortDesc() && (facet.group === 'month' || facet.group === 'year')) out.reverse();
   if (none.length) out.push({ key: '\u0000none', label: noneLabel(GROUPS[facet.group]), items: none, none: true });
   return out;
 }
+// Date of a folder = its latest photo. Order follows the sort chosen; without a date: last both ways.
+const lastDate = (items) => items.reduce((m, it) => { const d = dateKey(it); return d > m ? d : m; }, '');
+const byLast = (a, b) => !a || !b ? (a ? -1 : b ? 1 : 0) : a === b ? 0 : (a < b ? -1 : 1) * (sortDesc() ? -1 : 1);
 function noneLabel(def) { return (typeof def.none === 'function' ? def.none() : def.none) || 'Autres'; }
 function facetActive() { return facetFiltering() || !!facet.group; }
 // Photos shown although they no longer match (edited since), and photos whose groups changed.
@@ -6554,6 +6558,16 @@ async function refreshFolders(force) {
   } catch (e) { phone.folders = phone.folders || new Map(); }
   if (state.phone && phone.view === 'folders') { const blk = $('#grid .pfolders'); if (blk) blk.replaceWith(folderBlock()); }
 }
+// Latest photo date of each folder of the index
+let folderDatesMemo = null;
+function folderDates() {
+  if (!folderDatesMemo || folderDatesMemo.v !== dataVer) {
+    const m = new Map();
+    for (const it of state.items) { const d = dateKey(it); if (!(m.get(it.rel) >= d)) m.set(it.rel, d); }
+    folderDatesMemo = { v: dataVer, m };
+  }
+  return folderDatesMemo.m;
+}
 function subFolders(path) {
   const kids = new Map();
   const pre = path ? path + '/' : '';
@@ -6565,7 +6579,14 @@ function subFolders(path) {
     const k = kids.get(full) || { rel: full, name, n: 0 };
     k.n += n; kids.set(full, k);
   }
-  return [...kids.values()].sort((a, b) => NAME_ORDER.compare(a.name, b.name));
+  const list = [...kids.values()].sort((a, b) => NAME_ORDER.compare(a.name, b.name));
+  if (sortField(state.sort) !== 'date') return list;
+  for (const [rel, d] of folderDates()) {
+    if (!rel.startsWith(pre)) continue;
+    const k = kids.get(pre + rel.slice(pre.length).split('/')[0]);
+    if (k && !(k.last >= d)) k.last = d;
+  }
+  return list.sort((a, b) => byLast(a.last, b.last));
 }
 const isExcluded = (rel) => phone.excluded.some(e => rel === e || rel.startsWith(e + '/'));
 function folderBlock() {

@@ -99,6 +99,14 @@ async def main():
         assert heads == ['fb', 'sous'], heads
         await pg.click('#sort-seg button:text-is("Date")')
         assert await pg.evaluate("__photoMeta.state.sort") == 'date' and await pg.evaluate("localStorage.getItem('pm.sort')") == 'date'
+        # Folders by date: their latest photo, in the order chosen
+        lasts = """() => { const M = __photoMeta, m = {}; for (const i of M.visibleItems()) { const k = i.rel || '', d = i.meta.date || i.fileDate || ''; if (!(m[k] >= d)) m[k] = d; }
+            return [...document.querySelectorAll('#grid .ghead .gt')].map(e => m[e.textContent] ?? m['']); }"""
+        await pg.evaluate("() => { const M = __photoMeta, it = M.state.items.find(i => i.rel === 'sous'); it.meta.keep = it.meta.date; it.meta.date = '2001:01:01 00:00:00'; M.afterEdit([it]); M.setFacet({}); }")
+        for d in ['desc', 'asc']:
+            await pg.click(f'#sortdir-seg [data-dir={d}]'); got = await pg.evaluate(lasts); print(d, got)
+            assert len(got) == 2 and got == sorted(got, reverse=d == 'desc'), got
+        await pg.evaluate("() => { const M = __photoMeta, it = M.state.items.find(i => i.rel === 'sous'); it.meta.date = it.meta.keep; M.afterEdit([it]); M.setFacet({}); }")
         await pg.click('#groupdlg .frow button:has-text("Fermer")')
         assert 'Dossier' in await pg.inner_text('#btn-group')
         assert await pg.eval_on_selector('#btn-group', 'e => e.classList.contains("on")')

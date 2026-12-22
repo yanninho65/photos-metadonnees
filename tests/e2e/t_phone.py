@@ -86,7 +86,22 @@ async def main():
         await pg.click('#btn-view'); await pg.click('#place-chips [data-k=folders]')
         await pg.wait_for_selector('.frow2')
         rows_ = await pg.evaluate("[...document.querySelectorAll('.frow2 .fname .t')].map(e => e.textContent)")
-        print('root folders', rows_); assert rows_ == ['Android', 'DCIM', 'Movies', 'Pictures'], rows_
+        last = await pg.evaluate("(() => { const m = {}; for (const i of __photoMeta.state.items) { const k = i.rel.split('/')[0], d = i.edits.date || i.meta.date || i.fileDate || ''; if (!(m[k] >= d)) m[k] = d; } return m; })()")
+        print('root folders', rows_, last); assert sorted(rows_) == ['Android', 'DCIM', 'Movies', 'Pictures'], rows_
+        # Sorted by date: date of a folder = its latest photo (sub-folders included), without photo last; by name: A to Z
+        with_date = [r for r in rows_ if last.get(r)]
+        assert rows_[:len(with_date)] == with_date and [last[r] for r in with_date] == sorted((last[r] for r in with_date), reverse=True), rows_
+        order = "[...document.querySelectorAll('.frow2 .fname .t')].map(e => e.textContent)"
+        await pg.click('#btn-group'); await pg.click('#groupdlg #sortdir-seg [data-dir=asc]')
+        up = await pg.evaluate(order); print('oldest first', up); assert [last[r] for r in up[:len(with_date)]] == sorted(last[r] for r in with_date), up
+        grp = await pg.evaluate("__photoMeta.facet.group")
+        await pg.click('#facet-group [data-k=folder]')
+        dates = await pg.evaluate("[...document.querySelectorAll('#grid .ghead .gt')].map(e => e.textContent)"); print('groups', dates)
+        await pg.evaluate("g => __photoMeta.setFacet({ group: g })", grp)
+        await pg.click('#groupdlg #sort-seg button:text-is("Nom")'); await pg.click('#groupdlg #sortdir-seg [data-dir=asc]')
+        assert await pg.evaluate(order) == ['Android', 'DCIM', 'Movies', 'Pictures']
+        await pg.click('#groupdlg #sort-seg button:text-is("Date")'); await pg.click('#groupdlg #sortdir-seg [data-dir=desc]'); await pg.click('#groupdlg [data-k=close]')
+        assert await pg.evaluate(order) == rows_
         await pg.click('.frow2 .fname:has-text("DCIM")'); await pg.wait_for_selector('.frow2 .fname:has-text("Camera")')
         await pg.click('.frow2 .fname:has-text("Camera")')
         n = await pg.evaluate("document.querySelectorAll('#grid .card').length"); print('DCIM/Camera', n); assert n == 4
