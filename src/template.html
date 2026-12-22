@@ -64,6 +64,11 @@ button.icon { background: transparent; color: var(--ink); padding: 0; width: 42p
 .sugglist { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; width: 100%; }
 button.suggitem { background: var(--surface2); color: var(--ink); font-weight: 500; padding: 6px 14px; min-height: 36px; border-radius: 999px;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sugglist { max-height: 40vh; overflow-y: auto; }
+:is(.grid2, .grid3) > .sugglist { grid-column: 1 / -1; padding: 0; }
+.suggitem .cnt { color: var(--muted); font-size: 12.5px; margin-left: 6px; flex: none; }
+.suggitem.none { font-style: italic; color: var(--muted); }
+.suggitem > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 button.suggitem.on { background: var(--tonal); color: var(--accent); outline: 2px solid var(--accent); }
 @media (hover: hover) { button.icon:hover { background: var(--surface2); filter: none; } }
 
@@ -351,7 +356,9 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 600; paddi
 #map { height: 230px; border-radius: 18px; margin: 8px 0; }
 .grid3 { display: grid; grid-template-columns: 1fr 1fr 0.8fr; gap: 8px; margin: 8px 0; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
-.grid2 > input:first-child { grid-column: 1 / -1; }
+:is(.grid2, .grid3) > .fl { margin: 0; min-width: 0; }
+.grid3 > .fl input { padding-left: 9px; padding-right: 6px; }
+.grid2 > :is(input:first-child, .full) { grid-column: 1 / -1; }
 .results { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; font-size: 14px; }
 .results .res { justify-content: flex-start; text-align: left; background: var(--surface2); color: var(--ink); padding: 8px 12px; white-space: normal; border-radius: 12px; font-weight: normal; }
 .results .res:hover { background: var(--sel); }

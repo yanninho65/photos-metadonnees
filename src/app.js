@@ -692,44 +692,65 @@ function h(tag, attrs = {}, ...kids) {
 // Suggestions for a text field with a datalist (h(): `list`), instead of the browser's list, which on a phone covers
 // the keyboard with every value: only once something is typed, a few matches (start of the value, then of a word,
 // then anywhere; accents and case ignored) as chips under the field's row. Completes the text after the last « ; ».
+// vals (several photos with different values, fileValues()): offered as soon as the empty field is touched, with their
+// number of photos; one of them for all, or another text.
 const SUGG_MAX = 8;
-function attachSuggest(inp) {
-  let box = null, hits = [], at = -1;
-  const part = () => { const v = inp.value, i = v.lastIndexOf(';'); return { head: i < 0 ? '' : v.slice(0, i + 1) + ' ', q: v.slice(i + 1).trim() }; };
-  const hide = () => { if (box) box.remove(); box = null; hits = []; at = -1; };
-  const pick = (v) => {
-    inp.value = part().head + v; hide();
+function attachSuggest(inp, vals = null) {
+  if (inp.setSuggest) { inp.setSuggest(vals); return; }
+  inp.setSuggest = (v) => { vals = v; };
+  let box = null, hits = [], at = -1, all = false;
+  const part = () => { if (!inp.dataset.suggest) return { head: '', q: inp.value.trim() }; const v = inp.value, i = v.lastIndexOf(';'); return { head: i < 0 ? '' : v.slice(0, i + 1) + ' ', q: v.slice(i + 1).trim() }; };
+  const hide = () => { if (box) box.remove(); box = null; hits = []; at = -1; all = false; };
+  const pick = (x) => {
+    if (x.run) { hide(); x.run(); return; }
+    inp.value = x.n ? x.v : part().head + x.v; hide();
+    if (x.n && !x.v) inp.placeholder = x.text;
     inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
   };
   const draw = () => {
-    const items = hits.map((v, i) => h('button', { type: 'button', class: 'suggitem' + (i === at ? ' on' : ''), role: 'option', title: v,
-      onpointerdown: (e) => e.preventDefault(), onclick: () => pick(v) }, v.split('/').join(' › ')));
+    const keep = (e) => e.preventDefault(); // the field keeps the focus
+    const items = hits.map((x, i) => h('button', { type: 'button', class: 'suggitem' + (i === at ? ' on' : '') + (x.n && !x.v ? ' none' : ''), role: 'option', title: x.text,
+      onpointerdown: keep, onclick: () => pick(x) }, h('span', {}, x.text), x.n ? h('span', { class: 'cnt' }, String(x.n)) : null));
+    if (hits.more) items.push(h('button', { type: 'button', class: 'suggitem more', onpointerdown: keep, onclick: () => { all = true; update(); } }, `+ ${hits.more}`));
     if (!box) {
       box = h('div', { class: 'sugglist', role: 'listbox' });
       let anchor = inp.closest('.row, .inline, label') || inp;
       while (anchor.parentElement && /flex/.test(getComputedStyle(anchor.parentElement).display)
         && !getComputedStyle(anchor.parentElement).flexDirection.startsWith('column')) anchor = anchor.parentElement;
+      // Fields in a grid: under the whole line of the field
+      if (anchor.parentElement && getComputedStyle(anchor.parentElement).display === 'grid') {
+        const y = anchor.offsetTop; while (anchor.nextElementSibling && Math.abs(anchor.nextElementSibling.offsetTop - y) < 4) anchor = anchor.nextElementSibling;
+      }
       anchor.after(box);
     }
     box.replaceChildren(...items);
   };
   const update = () => {
     const dl = document.getElementById(inp.dataset.suggest), q = fold(part().q);
-    if (!dl || !q || document.activeElement !== inp) return hide();
-    const found = [];
-    for (const o of dl.options) {
-      const v = o.value, f = fold(v), i = f.indexOf(q);
-      if (!v || i < 0) continue;
-      found.push([i === 0 ? 0 : /[\s/\-'’(.,]/.test(f[i - 1]) ? 1 : 2, v]);
+    if (document.activeElement !== inp) return hide();
+    const whole = inp.value.trim();
+    if (vals && (!whole || vals.some(x => x.v === whole))) {
+      hits = all ? [...vals] : vals.slice(0, SUGG_MAX); hits.more = vals.length - hits.length;
+      at = -1; draw(); return;
     }
-    found.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1], 'fr'));
+    if ((!dl && !vals) || !q) return hide();
+    const found = [], seen = new Set();
+    const add = (v, x) => {
+      const f = fold(v), i = f.indexOf(q);
+      if (!v || i < 0 || seen.has(v)) return;
+      seen.add(v); found.push([i === 0 ? 0 : /[\s/\-'’(.,]/.test(f[i - 1]) ? 1 : 2, x]);
+    };
+    if (!part().head) for (const x of vals || []) if (!x.run) add(x.v, x);
+    if (dl) for (const o of dl.options) add(o.value, { v: o.value, text: o.value.split('/').join(' › ') });
+    found.sort((a, b) => a[0] - b[0] || a[1].text.localeCompare(b[1].text, 'fr'));
     hits = found.slice(0, SUGG_MAX).map(x => x[1]);
-    if (!hits.length || (hits.length === 1 && fold(hits[0]) === q)) return hide();
+    if (!hits.length || (hits.length === 1 && fold(hits[0].v) === q)) return hide();
     at = -1; draw();
   };
   inp.setAttribute('autocomplete', 'off');
   inp.addEventListener('input', (e) => { if (e.isTrusted) update(); });
   inp.addEventListener('focus', update);
+  inp.addEventListener('click', () => { if (vals && !box) update(); });
   inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) hide(); }, 150));
   inp.addEventListener('keydown', (e) => {
     if (!box) return;
@@ -2763,6 +2784,19 @@ function common(items, f) {
   return vals.every(v => v === vals[0]) ? { same: true, value: cur(items[0], f) } : { same: false };
 }
 
+// Different values of a field in the selection: [{ v, text, n (photos) }], most frequent first, without value last.
+function fileValues(items, get, text = (v) => v) {
+  const m = new Map();
+  for (const it of items) { const v = String(get(it) ?? ''); m.set(v, (m.get(v) || 0) + 1); }
+  return [...m].map(([v, n]) => ({ v, text: v ? text(v) : 'vide', n })).sort((a, b) => !a.v - !b.v || b.n - a.n || a.text.localeCompare(b.text, 'fr'));
+}
+// Fills a text field for the selection: the common value, or « n valeurs » and the values of the files when touched.
+function fillField(el, name, vals) {
+  if (vals.length === 1) { el.value = vals[0].v; el.placeholder = name; return el; }
+  el.placeholder = `${vals.length} valeurs`; attachSuggest(el, vals);
+  return el;
+}
+
 let previewToken = 0, panelStale = false;
 // Phone, photos shown (not the edit view): the panel is hidden, it is drawn when the edit view opens.
 const panelHidden = () => isMobile() && !document.body.classList.contains('m-edit');
@@ -3437,10 +3471,8 @@ function sectionZone(items) {
 
 // --- Title & caption
 function sectionText(items) {
-  const ct = common(items, 'title'), cd = common(items, 'desc');
-  const title = h('input', { type: 'text', value: ct.same ? (ct.value || '') : '', placeholder: ct.same ? 'Titre' : 'Valeurs différentes' });
-  const desc = h('textarea', { rows: 3, placeholder: cd.same ? 'Légende / description' : 'Valeurs différentes' });
-  desc.value = cd.same ? (cd.value || '') : '';
+  const title = fillField(h('input', { type: 'text' }), 'Titre', fileValues(items, it => cur(it, 'title')));
+  const desc = fillField(h('textarea', { rows: 3 }), 'Légende / description', fileValues(items, it => cur(it, 'desc')));
   title.addEventListener('change', () => { for (const it of items) setEdit(it, 'title', title.value.trim()); afterEdit(items); });
   desc.addEventListener('change', () => { for (const it of items) setEdit(it, 'desc', desc.value.trim()); afterEdit(items); });
   return section('Titre et légende', h('label', { class: 'fl' }, 'Titre', title), h('label', { class: 'fl' }, 'Légende', desc),
@@ -3460,11 +3492,8 @@ function ratingRow(items) {
 // --- Author & copyright
 const splitAuthors = (s) => [...new Set(String(s || '').split(';').map(x => x.trim()).filter(Boolean))];
 function sectionAuthor(items) {
-  const ca = common(items, 'author'), cr = common(items, 'rights');
-  const author = h('input', { type: 'text', list: 'dl-authors', value: ca.same ? (ca.value || []).join('; ') : '',
-    placeholder: ca.same ? 'Auteur' : 'Valeurs différentes' });
-  const rights = h('input', { type: 'text', value: cr.same ? (cr.value || '') : '',
-    placeholder: cr.same ? 'Copyright' : 'Valeurs différentes' });
+  const author = fillField(h('input', { type: 'text', list: 'dl-authors' }), 'Auteur', fileValues(items, it => (cur(it, 'author') || []).join('; ')));
+  const rights = fillField(h('input', { type: 'text' }), 'Copyright', fileValues(items, it => cur(it, 'rights')));
   const known = new Set([...state.knownAuthors, ...libKeys(lib(), 'authors')]); const last = lsGet('pm.lastAuthor', ''); if (last) known.add(last);
   const dl = h('datalist', { id: 'dl-authors' }, [...known].sort((a, b) => a.localeCompare(b, 'fr')).map(a => h('option', { value: a })));
   const setAuthor = (v) => {
@@ -3650,22 +3679,27 @@ const osHidesPosition = () => IS_ANDROID && !(window.PhotosMetaApk && window.Pho
 let map = null, mapMarkers = [], tempMarker = null, mapTouched = false, mapRO = null;
 const MAP_ZOOM = 16; // one photo: street level
 function sectionPlace(items) {
-  const cg = common(items, 'gps'), cp = common(items, 'place');
-  const g = cg.same ? cg.value : null;
-  const p = cp.same ? (cp.value || {}) : {};
-  const mk = (ph, v, cls = '') => h('input', { type: 'text', placeholder: ph, value: v ?? '', class: cls });
-  const lat = mk(cg.same ? 'Latitude' : '(différentes)', g ? g.lat : '', 'num');
-  const lon = mk(cg.same ? 'Longitude' : '(différentes)', g ? g.lon : '', 'num');
-  const alt = mk('Altitude (m)', g && g.alt != null ? g.alt : '', 'num');
-  const fields = {
-    sublocation: mk(cp.same ? 'Lieu précis' : '(différents)', p.sublocation),
-    city: mk(cp.same ? 'Ville' : '(différentes)', p.city),
-    state: mk(cp.same ? 'Région / État' : '(différentes)', p.state),
-    country: mk(cp.same ? 'Pays' : '(différents)', p.country),
-    countryCode: mk(cp.same ? 'Code pays' : '(différents)', p.countryCode),
-  };
+  // Several photos: the name stays over each field (its text can be the values' count)
+  const multi = items.length > 1;
+  const NAMES = { lat: 'Latitude', lon: 'Longitude', alt: 'Altitude (m)', sublocation: 'Lieu précis', city: 'Ville', state: 'Région / État', country: 'Pays', countryCode: 'Code pays' };
+  const named = (k, el) => multi ? h('label', { class: 'fl' + (k === 'sublocation' ? ' full' : '') }, NAMES[k], el) : el;
+  const mk = (k, get, cls = '') => fillField(h('input', { type: 'text', class: cls }), NAMES[k], fileValues(items, get));
+  const gpsOf = (k) => (it) => { const g = cur(it, 'gps'); return g ? g[k] : ''; };
+  const lat = mk('lat', gpsOf('lat'), 'num'), lon = mk('lon', gpsOf('lon'), 'num'), alt = mk('alt', gpsOf('alt'), 'num');
+  const fields = Object.fromEntries(['sublocation', 'city', 'state', 'country', 'countryCode'].map(k => [k, mk(k, it => (cur(it, 'place') || {})[k])]));
   const gpsDirty = () => { lat.dataset.d = '1'; };
-  for (const el of [lat, lon, alt]) el.addEventListener('input', gpsDirty);
+  // Different positions: latitude, longitude and altitude are taken together
+  const spots = fileValues(items.filter(it => cur(it, 'gps')), it => JSON.stringify(cur(it, 'gps')));
+  if (multi && spots.length && (spots.length > 1 || items.some(it => !cur(it, 'gps')))) {
+    const offer = spots.map(x => {
+      const g = JSON.parse(x.v), at = items.find(it => JSON.stringify(cur(it, 'gps')) === x.v), pl = cur(at, 'place') || {};
+      return { v: String(g.lat), n: x.n, text: [`${g.lat}, ${g.lon}`, pl.sublocation || pl.city].filter(Boolean).join(' · '),
+        run: () => { lat.value = g.lat; lon.value = g.lon; alt.value = g.alt ?? ''; gpsDirty(); moveTemp(); } };
+    });
+    for (const el of [lat, lon]) { if (!el.value) el.placeholder = plural(spots.length, 'valeur'); attachSuggest(el, offer); }
+  }
+  for (const el of [lat, lon]) el.addEventListener('input', gpsDirty);
+  alt.addEventListener('input', () => { alt.dataset.d = '1'; });
   for (const el of Object.values(fields)) el.addEventListener('input', () => { el.dataset.d = '1'; });
   lat.addEventListener('paste', (e) => {
     const t = (e.clipboardData || window.clipboardData).getData('text');
@@ -3687,6 +3721,12 @@ function sectionPlace(items) {
       const gg = readGps();
       if (!gg) return toast('Coordonnées invalides (latitude −90 à 90, longitude −180 à 180).', 'error');
       for (const it of items) setEdit(it, 'gps', gg); changed = true;
+    } else if (alt.dataset.d) { // the altitude alone: each photo keeps its position
+      const t = alt.value.trim(), al = t ? parseFloat(t.replace(',', '.')) : null, on = items.filter(it => cur(it, 'gps'));
+      if (!on.length) return toast('Indiquez d\'abord des coordonnées.', 'error');
+      if (t && !isFinite(al)) return toast('Altitude invalide.', 'error');
+      for (const it of on) setEdit(it, 'gps', { ...cur(it, 'gps'), alt: al });
+      changed = true;
     }
     const dirtyKeys = Object.entries(fields).filter(([, el]) => el.dataset.d).map(([k]) => k);
     if (dirtyKeys.length) {
@@ -3790,8 +3830,8 @@ function sectionPlace(items) {
     mapBox,
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
-    h('div', { class: 'grid3' }, lat, lon, alt),
-    h('div', { class: 'grid2' }, fields.sublocation, fields.city, fields.state, fields.country, fields.countryCode),
+    h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)),
+    h('div', { class: 'grid2' }, Object.entries(fields).map(([k, el]) => named(k, el))),
     h('div', { class: 'row wrap' }, h('button', { onclick: apply }, 'Appliquer la localisation'),
       h('button', { class: 'ghost', onclick: reverse }, 'Noms d\'après le GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, 'Enregistrer comme modèle'),

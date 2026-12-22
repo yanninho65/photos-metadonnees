@@ -265,7 +265,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
   of a photo's data must call `touch(it)`** (done by `setEdit`, `afterEdit`, `clearEdits`, `takeMeta`, `addItem`,
   `resetItems`, `phoneUpsert/Remove`, `hydrate` when values differ); per-photo caches key on `it.v`. Clear `facet.keep`
   only via `clearKeep()`. Returned lists are shared: never sort/splice them. On phone the hidden panel is drawn when the
-  edit view opens. Mixed values: `common()` → "valeurs différentes", written only if typed.
+  edit view opens. Mixed values, text fields: name kept over the field, `fileValues()` + `fillField()` → « n valeurs », and on touch the values of the files with their count (`attachSuggest(el, vals)`; `run` = custom pick, e.g. a whole position); other fields `common()` → "valeurs différentes". Written only if picked or typed (altitude alone: each photo keeps its position).
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
 - Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.`; library `pm.lib`; backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
 - Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
@@ -305,7 +305,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
 # online version: index.html + web/* + fixtures on 8766
