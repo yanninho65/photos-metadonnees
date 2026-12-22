@@ -40,6 +40,11 @@ Yann's standing wishes:
 | Need | Brick (in `src/app.js`) |
 |---|---|
 | List of cards drawn while scrolled, groups, Shift ranges | `makeList(host, {fast, bar, label, on})`, `listReset`, `listCard`, `listRow`, `listGroups(L, groups, {folded, fkey, isSel(item), onSelect, card, redraw})`, `listFinish`, `listFind`, `cardClick(e, list, it, pos, sel, anchor)` |
+| Selection mode (a click anywhere on a card adds / removes) | `cardClick(…, picking)`, `.plist.picking`, `onLongPress(host, run)` (touch; no circles before it), button `FB.pick` (computer only, `.d-only`); grid `setPicking()` / `endPicking()` (`state.picking`), Personnes `fui.picking` / `endFacesPicking()`; ends with the last item removed (phone), Back / Escape |
+| Pinch on a list | `onPinch(host)`: columns of the mosaic (`pm.cols`), else thumbnail size |
+| Buttons of a section on **one line** (Yann's rule: short labels, full text in `title`) | `.row.one` (`.io` / `.pickbtn` = icon alone, `.shift`); chips compact on phone |
+| Message with a button | `toast(msg, kind, { label, run })` |
+| Write a file in the open folder / state after a write on the phone | `putInFolder(it, target, data)` / `writtenHere(it, name, data)` (save and undo) |
 | Group header (fold, count, icon-only select) | `groupHead`, `setGroupHeadSel` |
 | Fold / unfold all: always **one** button (something folded → unfold all, else fold all) | `foldBtn(any, run(open), cls)`; groups `foldAllBtn(keys, folded, redraw)`, trees `treeFoldBtn(paths, openSet, redraw)` (`.refresh()`), sheets `foldableSections()`, panel `updateSectionTools()` |
 | Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
@@ -68,7 +73,7 @@ Yann's standing wishes:
   Metadata cache per file in IndexedDB `photos-meta-cache` (key `root/rel/name`, same size + date → no ExifTool read;
   version `META_CACHE_V` from `READ_TAGS`; embedded thumbnail dropped for JPEG/PNG/WebP; weekly prune > 180 days).
 - **Phone (APK only, default home)**: Vue sheet (`#place-chips`, `goPlace()`): **Galerie** (all, default sort **Récentes** + group Mois) /
-  **Albums** (one tile per folder, latest photo as cover) / **Dossiers** (breadcrumb, sub-folders with counts, check
+  **Albums** (one tile per folder, latest photo as cover, count + `periodText()`; title « Albums ») / **Dossiers** (breadcrumb, sub-folders with counts, check
   boxes → **Afficher** the checked folders together, ⋮ → exclude/include in index); last view remembered
   (`pm.phone.view/album/path/checked`); Back key goes up. Albums: no filters, groups nor selection; the search filters albums by name ( opening an album clears it). Dossiers: sub-folder list folds (`.ftoggle`, `pm.phone.fhide`), sorted by name, or with sort Date by the latest photo of each folder (`folderDates()`, `byLast()`; same for folder groups), breadcrumb stays.
   Search/filters/groups apply to the current view. Paramètres ▸ **Téléphone** (`drawPhoneSettings()`): state, nightly update and face analysis, excluded folders, Mettre à jour, Tout relire.
@@ -76,7 +81,7 @@ Yann's standing wishes:
   rubriques (Modifier / Simple), Copie des originaux, Analyse automatique des visages (`pm.faceAuto`, computer), CSV, shortcuts.
 - **Edit view on a phone**: `setMobileTab()`; computer: panel always on the right.
 - **Grid** drawn progressively (`GRID_FIRST` cards at once, then `GRID_CHUNK` when the end comes near); sort Nom / Date / Taille ×
-  Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille /
+  Croissant / Décroissant (`pm.sort`: `name`, `namez`, `date`, `recent`; `byName()`, `sortDesc()`; undated last both ways; desc also reverses month/year groups). Layout grille / mosaïque (`mosaic`: pictures alone, phone 3–6 columns `data-cols`) /
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by row
   (card or group header, `L.rows`, `data-row`) when ≥ 40 rows (`fsByRows()`), else by scroll ratio (albums, few folded groups); bubble = group · month /
@@ -86,14 +91,14 @@ Yann's standing wishes:
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
   sélectionner/désélectionner (computer), Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
   touch keyboard blurs any `input[type=search]`.
-- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
+- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. Date = `fmtShort()` (`25/12/26 11:30`), time zone = caption `zone`. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
   (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), around a place 1–100 km), "sans" (missing value chips with counts).
   Saved filters (**Mes filtres**, library + backup). An edit refreshes the filtered/grouped grid at once
   (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
-- **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, brand (`brandOf()`, names in `BRANDS`), type, format, folder; sticky headers,
+- **Groups** by keyword, person, place fields, time zone, author, rating, day (`dayLabel()`), month, year, camera, brand (`brandOf()`, names in `BRANDS`), type, format, folder; sticky headers,
   select/fold a group, fold all in the header; a photo appears in each of its groups. Keyword grouping:
   **Mots-clés à regrouper** tree (any level, search, counts; `facet.tagRoots`, `pm.groupTags`, open nodes
   `pm.groupTreeOpen`): only keywords in the chosen branches, labelled from the branch down (branch name kept when
@@ -108,11 +113,11 @@ Yann's standing wishes:
 - **Time zone**: IANA (DST per photo date) or fixed offset; keep local time or keep instant; proposal from GPS per photo;
   labels "Paris (France) — UTC+1 en hiver, UTC+2 en été"; live "Résultat" line.
 - **Keywords**: hierarchical (`A/B/C`), add/remove on selection, autocomplete, picker tree (L key, mixed state, staged
-  until **Appliquer**, create from search).
+  until **Appliquer**, create from search); **Proposés** (`proposedTags()`, `tagProposals()`): keywords of photos of the same day / place (500 m or same place name), added on tap to the photos concerned only.
 - **Location**: map, paste coords, online address search (Nominatim → Photon) + offline cities, reverse geocoding,
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
-- **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
-  selection too; for regions written for another orientation). Unnamed regions are not written.
+- **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
+  selection too; ⋮ `peopleMore()`: Visages à identifier, learn from folder; for regions written for another orientation). Unnamed regions are not written.
 - **Personnes window** (`openPeople(mode)`, `#facesdlg`, whole screen, not modal: Enregistrer stays usable): same header, filter bar, list and
   bar as the photo grid. Mode **À identifier** / **Identifiées** chosen in the Vue sheet (`#people-seg`, shown only in Personnes, opened by the Personnes chip in the last mode used; `fui.mode`, prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`);
   Analyser / Arrêter button in the header (`.ufrun`); `.plist` on `facesList`; Filtrer `openFacesFilter()` (à identifier / avec / sans proposition / ignorés / pas un visage,
@@ -142,6 +147,8 @@ Yann's standing wishes:
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement** (video already gone but flags left: flags and Samsung leftovers cleared).
 - **Files of the phone** (app; `fileItems()` = photo shown large, else selection): `shareItems()`, « Ouvrir avec », `trashItems()` (phone's trash = MediaStore `IS_TRASHED`, file hidden in its folder as `.trashed-…`; next photo shown), `renameFile()` (at once; several → section Renommer via `showSection()`), `openMove()`/`moveItems()` (`#movedlg`, folder tree, create), all in `openFileMenu()`;
   `renameFolder()` in `folderMenu()` (Dossiers rows, album title; not `canRenameFolder()` system folders; refused with pending edits inside). Move and folder rename need « Accès à tous les fichiers » (`allFilesAccess()`, asked once).
+- **Phone's trash** (Vue ▸ Corbeille, app, `openTrash()`, `#trashdlg`): MediaStore trash only (`apk.trashed()` / `apk.untrash()`), see and restore.
+- **Undo of the last save** (`undo`, `undoLast()`; toast button, Paramètres `#btn-undo`, Ctrl+Z): original files kept in IndexedDB (`undo:<n>`, list `undo`), ≤ 1.5 GB, 2 days, until the next save; a file whose SHA-256 is not what was written is left alone; not for copies saved elsewhere. In the save paths: `undoSave()` before the write, `undoKeep()` after.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw
   metadata (I; tabs per group, search, `-n`), **Simple** (V; click a row → edit window with that row's section,
@@ -294,7 +301,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
   `index.html?nuit=1&fin=<ms>` in an off-screen WebView with ops `hello`, `shared`, `idx*` and `night` (`{n, c, why}` →
   `PhotoIndex.noteFaces()` / `noteChecks()`, status `facesAt`/`facesN`/`checksAt`/`checksN` shown in Paramètres ▸ Téléphone). `nightRun()` order: faces, then file check with the time left; answer `more` (work left) and progress made → `IndexWorker` schedules another session 3 min later (`scheduleNext()`, same constraints, ≤ 6 a night, dropped after 10 h; counts added up); stops when unplugged or the app is opened.
 - `AnalysisService.kt` (foreground service `dataSync`, notification « Analyse des photos », Arrêter): runs while the page tells op `job` `{kind: faces|checks, state: run|end, done, total, phone}` (`jobStart()`/`jobTell()` in `faceScanRun()`/`checkRun()`, ≥ 10 files); answers `window.__photoMetaJob('pause'|'go'|'stop', why)` (`job.gate`). Every 10 s: heat ≥ severe or battery ≤ 15 % unplugged → pause. App closed → `pageGone()`: rest done off screen (`NightFaces`, `&quoi=faces|checks`); reopened meanwhile → `jobResume` → `resumeJobs()`. Night: `IndexWorker` → `startNight()` when the app has no battery restriction (≤ 5 h 30, unplugged or app opened → ends), else the sessions below. `takeStored()`: page back on screen reads what was stored without it. Android 15: 6 h/day → `onTimeout()`. Loops must not use timers once the app is left (`breathe()`).
-- `MainActivity.kt`: WebView on `https://appassets.androidplatform.net/assets/index.html`; permissions `READ_MEDIA_IMAGES/VIDEO`, `ACCESS_MEDIA_LOCATION` (user must allow **all** photos). Folder picker `ACTION_OPEN_DOCUMENT_TREE`. Read `GET /fs/read?u=` via `MediaStore.setRequireOriginal()` (GPS kept); `GET /fs/thumb?u=&v=` = `loadThumbnail` JPEG (immutable cache). Write: temp file → `openOutputStream(uri,"wt")`. Shared/Open-with URIs → `media` via `mediaUriOf()`/`normalizeMedia()`. In place (Android 11+): `createWriteRequest` (`REQ_WRITE`), `writeBegin/End`, `renameMedia` (`_1` on clash), `backupMedia` (`_originaux/`). Files: `share`/`openWith` (chooser without this app), `trash` (`createTrashRequest`), `allFiles`/`askAllFiles` (`MANAGE_EXTERNAL_STORAGE`), `moveMedia`/`renameDir` (`File.renameTo`, then `index.reindex()`/`folderRenamed()`); `renameMedia` falls back to it when MediaStore refuses the folder (`NeedAllFilesError`). Ops `askPerm`, `appSettings`, `askBattery`, `askNotif`, `job`, `jobResume`, `idx*` (below; `RawJson` result for rows). Back key → `__photoMeta.back()`. Edge to edge insets. MediaStore `ContentObserver` while visible → sync 3 s later; sync on start and after permission.
+- `MainActivity.kt`: WebView on `https://appassets.androidplatform.net/assets/index.html`; permissions `READ_MEDIA_IMAGES/VIDEO`, `ACCESS_MEDIA_LOCATION` (user must allow **all** photos). Folder picker `ACTION_OPEN_DOCUMENT_TREE`. Read `GET /fs/read?u=` via `MediaStore.setRequireOriginal()` (GPS kept); `GET /fs/thumb?u=&v=` = `loadThumbnail` JPEG (immutable cache). Write: temp file → `openOutputStream(uri,"wt")`. Shared/Open-with URIs → `media` via `mediaUriOf()`/`normalizeMedia()`. In place (Android 11+): `createWriteRequest` (`REQ_WRITE`), `writeBegin/End`, `renameMedia` (`_1` on clash), `backupMedia` (`_originaux/`). Files: `share`/`openWith` (chooser without this app), `trash` / `untrash` (`createTrashRequest`), `trashed` (`MATCH_ONLY`), `allFiles`/`askAllFiles` (`MANAGE_EXTERNAL_STORAGE`), `moveMedia`/`renameDir` (`File.renameTo`, then `index.reindex()`/`folderRenamed()`); `renameMedia` falls back to it when MediaStore refuses the folder (`NeedAllFilesError`). Ops `askPerm`, `appSettings`, `askBattery`, `askNotif`, `job`, `jobResume`, `idx*` (below; `RawJson` result for rows). Back key → `__photoMeta.back()`. Edge to edge insets. MediaStore `ContentObserver` while visible → sync 3 s later; sync on start and after permission.
 - `PhotoIndex.kt` (singleton): SQLite `index.db` — `media(id=MediaStore _ID, uri, rel "DCIM/Camera/", name, mime, size, mtime s, gen, taken ms, w, h, dur, meta JSON, seq, parser)`, `gone(id, seq)`, `excl(rel)`, `kv(seq, version, last, bg)`. `sync()`: one at a time (`again`); new `MediaStore.getVersion` → `clearAll()`; lists Files (images+videos, `indexable()`: page extensions, no hidden/`_originaux`/excluded folder); reads rows whose size/mtime/generation/`MetaReader.VERSION` changed (3 threads, newest first, batches of 100), deletes vanished → `gone`. Every row/gone gets `seq` (under `dbLock`). Events `{event:'idx', running, done, total, …status}`. `rows(after, limit)`, `folders()` (MediaStore counts, excluded too), `reindex(uris)`, `reset()`, `setExcluded()`, `setBackground()` → `IndexWorker` (WorkManager, daily, charging + idle, on by default).
 - `MetaReader.kt` + `Xmp.kt` (pure Kotlin, JVM-tested): headers only (`ChannelSrc` 64 KB pages) → map with ExifTool `-G1 -n -struct` names of `READ_TAGS` (JPEG APP1/APP13 + Samsung trailer, TIFF/DNG, HEIC `iinf/iloc/idat`, PNG `eXIf/iTXt`, WebP, MP4/MOV `mvhd`, `udta` (`XMP_`, `©xyz`, `meta/ilst`), Apple `keys`, XMP `uuid`); XMP namespaces → groups (`GROUPS`, `RENAMED`), structures with capitalized fields, ISO dates → `YYYY:MM:DD hh:mm:ss±hh:mm`. Change it → bump `VERSION` (all files re-read).
 - `android/shim.js`: fake File System Access handles over `PhotosMetaNative` (`{id, op}` ↔ `{id, ok, result|error, errName}`, ArrayBuffer or base64 chunks); `window.PhotosMetaApk` (`ready`, `index`, `original`, `inPlace`, `writeAccess`, `writeMedia`, `renameMedia`, `backupMedia`, `revive()`, `idx(op, args)`, `mediaHandle(entry)`, `onIndex`). Page: `osHidesPosition()` false in app; `inPlaceOf()` → `saveInPlace()`, other shared files → copies folder.
@@ -318,7 +325,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html
-for t in t_apk t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_select t_apk t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
 python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,000 photos, CPU ×4 (args: count, slowdown, limit ms)
@@ -328,6 +335,7 @@ python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,0
 - `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` and
   `t_facescan.py` need photos with faces in `tests/fixtures/faces/` (not committed; face-api's `demo/sample1-6.jpg` from
   raw.githubusercontent.com work for `t_facescan.py`). OSM tiles may be blocked in the sandbox (not needed).
+- Tests share `tests/output/`: two run at once may overwrite each other's files (run a failure again alone).
 - Refactoring check: `t_same.py` compares `base.html` (published page) and `new.html` served with `fixtures/` → must print `EQUIVALENT`.
 - ExifTool update: change `config.exiftool`, build (checks version), tests, push, run `pages.yml`.
 
