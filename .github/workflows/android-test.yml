@@ -2,8 +2,7 @@ name: Android background test
 
 # On request only: tests/android/background.py on an emulator, for changes to AnalysisService, PageView or NightFaces.
 on:
-  push:
-    branches: [test-arriere-plan]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,18 +11,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [old, new]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - if: matrix.app == 'old'
-        run: git fetch --depth 1 origin main && rm android/app/src/main/java/com/yann/photosmeta/PageView.kt && git checkout FETCH_HEAD -- android
       - run: npm ci && npm run build && node scripts/apk-assets.mjs
       - uses: actions/setup-java@v4
         with:
