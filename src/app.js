@@ -5041,7 +5041,7 @@ async function openCheck() {
   if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
   ck.more.clear();
   checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run) ck.run.stop = true; } });
-  ck.zones = true; renderCheck(); checkDlg.showModal();
+  ck.zones = true; await checkLoad(); renderCheck(); checkDlg.showModal();
   try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
   ck.zones = false; renderCheck();
 }
@@ -5107,24 +5107,93 @@ function ckThumb(el, it) {
   el.replaceChildren(it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', loading: 'lazy' }) : icon('photos'));
   if (!it.thumbUrl && !it.thumbState) io.observe(el);
 }
-// Reads every file not checked yet (src/check.js, in the ExifTool worker); the results last until the file is saved.
+// Results of the file check, kept on this device (IndexedDB 'photos-meta-check', key faceBase()): { s: stamp, t, r }.
+// CHECK_V: change it when the check itself changes (every file is checked again).
+const CHECK_V = '1';
+let checkDbP = null, checkSt = null;
+function checkStore(mode) {
+  if (!checkDbP) {
+    checkDbP = new Promise((res, rej) => {
+      const rq = indexedDB.open('photos-meta-check', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('chk');
+      rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+    });
+    checkDbP.catch(() => { checkDbP = null; });
+  }
+  return checkDbP.then(db => db.transaction('chk', mode).objectStore('chk'));
+}
+const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + ':' + s; };
+// Known results put on the open photos whose file has not changed; entries of photos gone from the phone (or, for folders,
+// older than 180 days) dropped.
+async function checkLoad() {
+  try {
+    if (!checkSt) { const s = await checkStore('readonly'), [k, v] = await Promise.all([idbReq(s.getAllKeys()), idbReq(s.getAll())]); checkSt = new Map(k.map((x, i) => [x, v[i]])); }
+    const full = state.phone && !phone.pulling && phone.byMid.size, old = Date.now() - 180 * 864e5;
+    const gone = [...checkSt].filter(([k, v]) => k.startsWith('m:') ? full && !phone.byMid.has(Number(k.slice(2))) : v.t < old).map(x => x[0]);
+    if (gone.length) { const s = await checkStore('readwrite'); for (const k of gone) { checkSt.delete(k); s.delete(k); } }
+  } catch (e) { console.warn('check store', e); checkSt = checkSt || new Map(); }
+  for (const it of state.items) {
+    if (it.fchk || !it.meta) continue;
+    const v = checkSt.get(faceBase(it)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r);
+  }
+}
+function takeCheck(it, r) { it.fchk = r; if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
+const checkPending = (l) => l.filter(it => it.meta && !it.fchk);
+// Checks files (src/check.js, in the ExifTool worker) by small batches; run.stop or `until` ends it. Returns how many were done.
+async function checkRun(list, run, { until = 0, each = null } = {}) {
+  if (!list.length || (until && Date.now() > until)) return 0;
+  const gen = loadGen;
+  await startEngines();
+  let done = 0;
+  for (let i = 0; i < list.length && !run.stop && gen === loadGen && !(until && Date.now() > until);) {
+    const its = []; let bytes = 0;
+    while (i < list.length && its.length < 8 && (!its.length || bytes + (list[i].size || 0) < 48 * 1048576)) { bytes += list[i].size || 0; its.push(list[i++]); }
+    if (NIGHT) lsSet('pm.checkTry', JSON.stringify(its.map(faceBase)));
+    await hydrate(its, { quiet: true }); // phone index: the encoding of the accents is only known from the full read
+    const files = [];
+    for (const it of its) try { files.push({ key: it.id, file: await snapshotOf(it), ext: etExt(it) }); } catch (e) { run.failed++; console.warn('check', it.name, e); }
+    let res = [];
+    try { res = await etCall({ type: 'check', files }); } catch (e) { run.failed += files.length; console.warn('check', e); }
+    const put = [];
+    for (const { key, r, error } of res) {
+      const it = state.byId.get(key); if (!it) continue;
+      if (!r) { run.failed++; console.warn('check', it.name, error); continue; }
+      if (it.meta.lat) r.lat = it.meta.lat;
+      takeCheck(it, r); done++;
+      const b = faceBase(it), s = checkStamp(it); if (b && s) put.push([b, { s, t: Date.now(), r }]);
+    }
+    if (put.length) try { const st = await checkStore('readwrite'); for (const [b, v] of put) { st.put(v, b); if (checkSt) checkSt.set(b, v); } } catch { /* kept until the page is closed */ }
+    if (each) each(i);
+  }
+  if (NIGHT) localStorage.removeItem('pm.checkTry');
+  return done;
+}
+const checkAutoOn = () => lsGet('pm.checkAuto', navigator.webdriver ? '0' : '1') === '1';
+const checkTodo = () => checkPending(state.items).filter(it => (it.size || 0) < 150 * 1048576);
+// Night (after the index and the faces): newest first; the files being checked when a night was cut short go last.
+async function checkNight(until) {
+  await checkLoad();
+  const last = new Set(lsJson('pm.checkTry', []));
+  const todo = checkTodo()
+    .sort((a, b) => last.has(faceBase(a)) - last.has(faceBase(b)) || PLAIN_ORDER.compare(dateKey(b), dateKey(a)));
+  return checkRun(todo, { stop: false, failed: 0 }, { until });
+}
+// Button of « Vérifier »: every file of the place not checked yet
 async function checkFiles() {
   if (ck.run) return;
-  const run = ck.run = { stop: false, text: '' }, list = checkScope().filter(it => it.meta && !it.fchk), gen = loadGen;
-  let failed = 0, drawn = 0;
+  const list = checkPending(checkScope()), run = ck.run = { stop: false, text: '', failed: 0 };
+  let drawn = Date.now(), seen = 0;
   const tell = (i) => { run.text = `Contrôle ${i} / ${list.length}…`; const s = $('#ckrun'); if (s) s.textContent = run.text; };
   tell(0); renderCheck();
   try {
-    await startEngines();
-    for (let i = 0; i < list.length && !run.stop && gen === loadGen; i++) {
-      const it = list[i]; tell(i + 1);
-      try { if (it.meta.light) await hydrate([it], { quiet: true });
-        it.fchk = await etCall({ type: 'check', file: await snapshotOf(it), ext: etExt(it) }); if ((it.fchk.cut || Object.keys(it.fchk.warn).length) && Date.now() - drawn > 2000) { renderCheck(); drawn = Date.now(); } }
-      catch (e) { failed++; console.warn('check', it.name, e); }
-    }
+    await checkRun(list, run, { each: (i) => {
+      tell(i);
+      const bad = list.slice(seen, i).some(it => it.fchk && (it.fchk.cut || Object.keys(it.fchk.warn).length)); seen = i;
+      if (bad && Date.now() - drawn > 2000) { renderCheck(); drawn = Date.now(); }
+    } });
   } catch (e) { toast('Contrôle impossible : ' + e.message, 'error'); }
   ck.run = null; renderCheck();
-  if (failed) toast(`${plural(failed, 'fichier')} illisible${failed > 1 ? 's' : ''} pendant le contrôle.`, 'error');
+  if (run.failed) toast(`${plural(run.failed, 'fichier')} illisible${run.failed > 1 ? 's' : ''} pendant le contrôle.`, 'error');
 }
 
 // ---------------------------------------------------------------------------
@@ -6887,7 +6956,9 @@ function phoneUpsert(r) {
   if (!it) { const n = addItem(p); phone.byMid.set(p.mid, n); return n; }
   // Changed on the phone (or just saved here): pending edits are kept
   if (it.bigUrl) { it.bigUrl.then(u => URL.revokeObjectURL(u)).catch(() => {}); it.bigUrl = null; it.bigSrc = null; }
-  Object.assign(it, p); touch(it);
+  const was = faceStampOf(it);
+  Object.assign(it, p); if (faceStampOf(it) !== was) it.fchk = null;
+  touch(it);
   return it;
 }
 function phoneRemove(mids) {
@@ -7150,6 +7221,8 @@ async function drawPhoneSettings() {
       sw('Mise à jour la nuit', 'téléphone en charge', !!st.bg, (e) => idx('idxBackground', { on: e.target.checked }).catch(err => toast(err.message, 'error'))),
       sw('Analyse des visages la nuit', st.facesAt ? `${plural(st.facesN || 0, 'photo')} analysée${st.facesN > 1 ? 's' : ''} · ${dt(st.facesAt)}` : 'avec la mise à jour', faceAutoOn(),
         (e) => lsSet('pm.faceAuto', e.target.checked ? '1' : '0')),
+      sw('Contrôle des fichiers la nuit', st.checksAt ? `${plural(st.checksN || 0, 'fichier')} contrôlé${st.checksN > 1 ? 's' : ''} · ${dt(st.checksAt)}` : 'après les visages', checkAutoOn(),
+        (e) => lsSet('pm.checkAuto', e.target.checked ? '1' : '0')),
       h('div', { class: 'fsub' }, 'Dossiers exclus'),
       phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
         h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure')))) : h('div', { class: 'small' }, 'Aucun'),
@@ -7324,15 +7397,15 @@ function openSettings() {
 }
 
 // Night (Android app, IndexWorker after the index update): the page is loaded off screen with ?nuit=1&fin=<ms>; it
-// analyses the faces of the photos not analysed yet, newest first, until then, saves the library online and tells
+// analyses the faces of the photos not analysed yet, newest first, then checks the files, until then; tells
 // the app (op 'night').
 async function nightRun() {
   const apk = window.PhotosMetaApk;
-  let n = 0, why = 'ok';
+  let n = 0, c = 0, left = 0, why = 'ok';
   try {
     if (!apk) throw new Error('hors de l\'application');
     await apk.ready;
-    if (!faceAutoOn()) why = 'off';
+    if (!faceAutoOn() && !checkAutoOn()) why = 'off';
     else if (!apkIndex()) why = 'index';
     else {
       const fin = Number((/[?&]fin=(\d+)/.exec(location.search) || [])[1]) || Date.now() + 8 * 60000;
@@ -7344,12 +7417,15 @@ async function nightRun() {
         seq = Math.max(seq, r.seq); more = r.more;
       }
       const rev = libRev;
-      n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
+      if (faceAutoOn()) n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
       if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
       clearTimeout(libTimer); libStore();
+      if (checkAutoOn()) c = await checkNight(fin - 40000); // last: only when every face is done
+      // Work left: the app opens another session of the same night
+      left = (faceAutoOn() ? (await facePending()).length : 0) + (checkAutoOn() ? checkTodo().length : 0);
     }
   } catch (e) { why = String((e && e.message) || e); console.warn('night', e); }
-  try { await idx('night', { n, why }); } catch { /* the app stopped waiting */ }
+  try { await idx('night', { n, c, more: left > 0, why }); } catch { /* the app stopped waiting */ }
 }
 
 // ---------------------------------------------------------------------------
@@ -8125,4 +8201,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { openCheck, findProblems, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heif, state, loadFolder, saveAll, phone, phoneOpen, phoneGo, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

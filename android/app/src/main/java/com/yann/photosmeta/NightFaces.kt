@@ -18,25 +18,29 @@ import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Night analysis of faces: the page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
- * what it needs of the bridge (index rows, original files). It analyses the photos not analysed yet, newest first,
+ * Night work after the index: faces, then the check of the files (« Vérifier »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
+ * what it needs of the bridge (index rows, original files). It takes the photos not done yet, newest first,
  * keeps the results in its own storage (shared with the app's WebView) and answers op 'night' when done.
  */
 object NightFaces {
     private const val TAG = "PhotosMetaNight"
 
-    /** Blocking (worker thread): returns the number of photos analysed, or -1 when the page did not answer in time. */
+    /**
+     * Blocking (worker thread): true when the page made progress and has work left. add: counts added to those of the
+     * night's earlier sessions. stop: ends at once (phone unplugged or picked up); every batch done is already kept.
+     */
     @SuppressLint("SetJavaScriptEnabled")
-    fun run(ctx: Context, budgetMs: Long): Int {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return -1
+    fun run(ctx: Context, budgetMs: Long, add: Boolean, stop: () -> Boolean): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
         val app = ctx.applicationContext
         val main = Handler(Looper.getMainLooper())
         val io = Executors.newSingleThreadExecutor()
         val done = CountDownLatch(1)
-        val result = AtomicInteger(-1)
+        val answered = AtomicBoolean(false)
+        val more = AtomicBoolean(false)
         val index = PhotoIndex.get(app)
         val files = MediaFiles(app)
         val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app)).build()
@@ -58,9 +62,11 @@ object NightFaces {
                     "idxRows" -> MainActivity.RawJson(index.rows(j.optLong("after"), j.optInt("limit", 1000).coerceIn(1, 5000)))
                     "night" -> {
                         val n = j.optInt("n", 0)
-                        Log.i(TAG, "done: $n photos, ${j.optString("why")}")
-                        index.noteFaces(n)
-                        result.set(n); done.countDown()
+                        val c = j.optInt("c", 0)
+                        Log.i(TAG, "done: $n photos, $c files checked, ${j.optString("why")}")
+                        index.noteFaces(n, add)
+                        if (c > 0) index.noteChecks(c, add)
+                        more.set(j.optBoolean("more") && n + c > 0); answered.set(true); done.countDown()
                         true
                     }
                     else -> throw IllegalStateException("Opération indisponible la nuit : $op")
@@ -99,15 +105,16 @@ object NightFaces {
                 Log.w(TAG, "start", e); done.countDown()
             }
         }
-        try { done.await(budgetMs, TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
-        val stop = CountDownLatch(1)
+        val limit = System.currentTimeMillis() + budgetMs
+        try { while (!done.await(2, TimeUnit.SECONDS)) if (stop() || System.currentTimeMillis() > limit) break } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+        val closed = CountDownLatch(1)
         main.post {
             try { web?.let { it.stopLoading(); it.loadUrl("about:blank"); it.destroy() } } catch (e: Exception) { Log.w(TAG, "destroy", e) }
-            stop.countDown()
+            closed.countDown()
         }
-        try { stop.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+        try { closed.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
         io.shutdown()
-        if (result.get() < 0) index.noteFaces(0)
-        return result.get()
+        if (!answered.get()) index.noteFaces(0, add)
+        return more.get()
     }
 }

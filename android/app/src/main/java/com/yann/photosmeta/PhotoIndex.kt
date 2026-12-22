@@ -14,15 +14,19 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Index of the phone's photos and videos (SQLite, app storage): MediaStore row + the metadata read by MetaReader
@@ -88,10 +92,18 @@ class PhotoIndex private constructor(ctx: Context) {
 
     fun scheduleBackground() {
         val wm = WorkManager.getInstance(app)
-        if (!background()) { wm.cancelUniqueWork(WORK); return }
-        val c = Constraints.Builder().setRequiresCharging(true).setRequiresDeviceIdle(true).build()
+        if (!background()) { wm.cancelUniqueWork(WORK); wm.cancelAllWorkByTag(NEXT); return }
         wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<IndexWorker>(1, TimeUnit.DAYS).setConstraints(c).build())
+            PeriodicWorkRequestBuilder<IndexWorker>(1, TimeUnit.DAYS).setConstraints(nightOnly()).build())
+    }
+    private fun nightOnly() = Constraints.Builder().setRequiresCharging(true).setRequiresDeviceIdle(true).build()
+
+    /** One more session of the same night, after a pause (IndexWorker); t0: start of the night. */
+    fun scheduleNext(session: Int, t0: Long) {
+        if (!background()) return
+        WorkManager.getInstance(app).enqueueUniqueWork("$NEXT-$session", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(nightOnly()).setInitialDelay(3, TimeUnit.MINUTES)
+                .setInputData(workDataOf("session" to session, "t0" to t0)).addTag(NEXT).build())
     }
 
     fun status(): JSONObject {
@@ -100,10 +112,18 @@ class PhotoIndex private constructor(ctx: Context) {
             .put("last", kv("last")?.toLongOrNull() ?: 0).put("bg", background()).put("perm", canRead())
             .put("seq", kv("seq")?.toLongOrNull() ?: 0)
             .put("facesAt", kv("facesAt")?.toLongOrNull() ?: 0).put("facesN", kv("facesN")?.toLongOrNull() ?: 0)
+            .put("checksAt", kv("checksAt")?.toLongOrNull() ?: 0).put("checksN", kv("checksN")?.toLongOrNull() ?: 0)
     }
 
     /** Last night analysis of faces (NightFaces): when, and how many photos. */
-    fun noteFaces(n: Int) { setKv("facesAt", System.currentTimeMillis().toString()); setKv("facesN", n.toString()) }
+    fun noteFaces(n: Int, add: Boolean) = note("faces", n, add)
+    /** Last night check of the files: when, and how many. */
+    fun noteChecks(n: Int, add: Boolean) = note("checks", n, add)
+    // add: a later session of the same night, counted with the others
+    private fun note(k: String, n: Int, add: Boolean) {
+        setKv("${k}At", System.currentTimeMillis().toString())
+        setKv("${k}N", (n + (if (add) kv("${k}N")?.toIntOrNull() ?: 0 else 0)).toString())
+    }
 
     private fun granted(p: String) = app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
     fun canRead(): Boolean = if (Build.VERSION.SDK_INT >= 33)
@@ -348,6 +368,7 @@ class PhotoIndex private constructor(ctx: Context) {
     companion object {
         const val TAG = "PhotosMetaIndex"
         private const val WORK = "photos-index"
+        private const val NEXT = "photos-index-next"
         @Volatile private var inst: PhotoIndex? = null
         fun get(ctx: Context): PhotoIndex = inst ?: synchronized(this) { inst ?: PhotoIndex(ctx).also { inst = it } }
 
@@ -367,17 +388,33 @@ class PhotoIndex private constructor(ctx: Context) {
 }
 
 /**
- * Nightly update of the index (while charging), scheduled by PhotoIndex.scheduleBackground(); then, with the time
- * left (a worker gets 10 minutes), the faces of the photos not analysed yet (NightFaces), unless the app is on screen.
+ * Nightly update of the index (while charging and idle), scheduled by PhotoIndex.scheduleBackground(); then, with the
+ * time left (a worker gets 10 minutes), the faces and the file check (NightFaces), unless the app is on screen. While
+ * there is work left and it goes forward, another session follows after a pause, at most SESSIONS a night.
  */
 class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val t0 = System.currentTimeMillis()
-        PhotoIndex.get(applicationContext).sync()
-        val left = 9 * 60_000L - (System.currentTimeMillis() - t0)
-        if (!MainActivity.visible && left > 90_000L && !isStopped) {
-            try { NightFaces.run(applicationContext, left) } catch (e: Exception) { Log.w(PhotoIndex.TAG, "night faces", e) }
-        }
+        val session = inputData.getInt("session", 1)
+        val night = inputData.getLong("t0", t0)
+        if (session > 1 && t0 - night > NIGHT_MS) return Result.success() // left over from another night
+        if (!busy.compareAndSet(false, true)) return Result.success()
+        try {
+            val index = PhotoIndex.get(applicationContext)
+            index.sync()
+            val stop = { isStopped || MainActivity.visible }
+            val left = 9 * 60_000L - (System.currentTimeMillis() - t0)
+            var more = left <= 90_000L // the index took all the time
+            if (!more && !stop()) {
+                try { more = NightFaces.run(applicationContext, left, session > 1, stop) } catch (e: Exception) { Log.w(PhotoIndex.TAG, "night", e) }
+            }
+            if (more && session < SESSIONS && !stop()) index.scheduleNext(session + 1, night)
+        } finally { busy.set(false) }
         return Result.success()
+    }
+    companion object {
+        private const val SESSIONS = 6
+        private const val NIGHT_MS = 10 * 3600_000L
+        private val busy = AtomicBoolean(false)
     }
 }

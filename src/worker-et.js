@@ -8,7 +8,7 @@ import { init, run } from './etcore.mjs';
 import { stripMotionJpeg, stripMotionHeicSef } from './motion.js';
 import { RAW_ARGS, rawRows } from './raw.js';
 import { READ_TAGS } from './readtags.js';
-import { checkFile } from './check.js';
+import { checkFiles } from './check.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
 const TINY_JPEG_B64 =
@@ -159,7 +159,7 @@ const HANDLERS = {
   read: (m) => readBatch(m.files),
   readRaw: (m) => readRaw(m.file, m.ext, m.name, m.modified),
   write: (m) => write(m.file, m.ext, m.args, m.stripMotion),
-  check: (m) => checkFile(run, m.file, m.ext),
+  check: (m) => checkFiles(run, m.files),
   geoReverse: (m) => geoReverse(m.lat, m.lon),
   geoZones: (m) => geoZones(m.points),
   geoSearch: (m) => geoSearch(m.query),
