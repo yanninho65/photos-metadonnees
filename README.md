@@ -82,7 +82,7 @@ Yann's standing wishes:
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
   sélectionner/désélectionner (computer), Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
   touch keyboard blurs any `input[type=search]`.
-- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line.
+- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
   (rating, type, period, keywords/people, camera, around a place 1–100 km), "sans" (missing value chips with counts).
