@@ -52,6 +52,7 @@ Yann's standing wishes:
 | Height of every window | `--sheet-max` (whole screen but a strip), last row (`.frow` / `.cancel`) sticky: never hide the bottom while there is room above |
 | One line on phone | fold button as icon beside search or tools (`.secttools`, `.picktools`, `.find`), `.foldbar` on the title's line |
 | Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
+| Chips of a long list of values (cameras, brands, Personne) | `moreChips(opts, sel, onPick, {id, all, title, one})`: `CHIPS_MAX` (6) most frequent + chosen, « Plus (n)… » → `pickValues()` (`#valuesdlg`, search, check boxes) |
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
@@ -86,11 +87,11 @@ Yann's standing wishes:
 - **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
-  (rating, type, period, keywords/people, camera, around a place 1–100 km), "sans" (missing value chips with counts).
+  (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), around a place 1–100 km), "sans" (missing value chips with counts).
   Saved filters (**Mes filtres**, library + backup). An edit refreshes the filtered/grouped grid at once
   (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
-- **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, type, format, folder; sticky headers,
+- **Groups** by keyword, person, place fields, time zone, author, rating, month, year, camera, brand (`brandOf()`, names in `BRANDS`), type, format, folder; sticky headers,
   select/fold a group, fold all in the header; a photo appears in each of its groups. Keyword grouping:
   **Mots-clés à regrouper** tree (any level, search, counts; `facet.tagRoots`, `pm.groupTags`, open nodes
   `pm.groupTreeOpen`): only keywords in the chosen branches, labelled from the branch down (branch name kept when

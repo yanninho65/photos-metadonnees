@@ -124,6 +124,38 @@ async def main():
         await pg.click('#facet-camera .fchip:has-text("Canon EOS 80D")')
         assert await pg.evaluate(shown) == ['B.heic', 'D.jpg'], await pg.evaluate(shown)
         await pg.click('#filterdlg button:has-text("Tout effacer")')
+        # brand: chips, camera list reduced to it, summary, grouping
+        await pg.click('#facet-brand .fchip:has-text("Samsung")')
+        assert await pg.evaluate(shown) == ['20261120_184512.heic', 'A.heic'] and 'Marque : Samsung' in await pg.inner_text('#facetbar'), await pg.evaluate(shown)
+        assert await pg.locator('#facet-camera .fchip:has-text("Canon")').count() == 0
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        # a day of every year, a month, a year
+        pick = lambda k, v: pg.select_option(f'#facet-day select[data-k={k}]', v)
+        await pick('day', '14'); await pick('month', '7')
+        assert await pg.evaluate(shown) == ['A.heic', 'B.heic', 'D.jpg'] and 'Le 14 juillet' in await pg.inner_text('#facetbar'), await pg.evaluate(shown)
+        await pick('year', '2025'); assert await pg.evaluate(shown) == []
+        await pick('day', '0'); await pick('month', '0'); assert await pg.evaluate(shown) == ['IMG-20251225-WA0001.jpg'] and 'En 2025' in await pg.inner_text('#facetbar')
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        # many cameras: six chips, the others in « Plus » (several can be chosen)
+        await pg.evaluate("() => { const l = __photoMeta.state.items; window.__cams = l.map(i => i.meta.camera); const b = l[0]; for (let i = 0; i < 9; i++) { const n = { ...b, id: 9000 + i, name: 'X' + i + '.jpg', edits: {}, meta: { ...b.meta, camera: 'NIKON CORPORATION D' + i } }; l.push(n); __photoMeta.state.byId.set(n.id, n); } __photoMeta.afterEdit([b]); }")
+        await pg.keyboard.press('Escape'); await pg.click('#btn-filter')
+        assert await pg.locator('#facet-camera .fchip').count() == 8, await pg.inner_text('#facet-camera')
+        assert await pg.locator('#facet-brand .fchip:has-text("Nikon")').count() == 1
+        await pg.click('#facet-camera .fchip.plus'); await pg.fill('#valuesdlg input[type=search]', 'nikon')
+        await pg.screenshot(path='output/filter_values.png')
+        for k in ('D7', 'D8'): await pg.click(f'#valuesdlg label:has-text("{k}")')
+        await pg.click('#valuesdlg .frow button:has-text("Appliquer")')
+        assert await pg.evaluate(shown) == ['X7.jpg', 'X8.jpg'] and await pg.locator('#facet-camera .fchip.on').count() == 2, await pg.evaluate(shown)
+        await pg.set_viewport_size({'width': 412, 'height': 900}); await pg.locator('#facet-day').scroll_into_view_if_needed(); await pg.eval_on_selector('#filterdlg', "d => { d.scrollTop = d.querySelector('#facet-type').offsetTop - 60; }")
+        await pg.screenshot(path='output/filter_more.png'); await pg.set_viewport_size({'width': 1400, 'height': 1000})
+        saved = await pg.evaluate("() => { const M = __photoMeta; M.saveFilter('N'); M.setFacet({ has: null }); M.applySavedFilter('N'); return [M.facet.has.camera, M.libDel && M.lib().filters.N.f.has.camera]; }")
+        assert saved[0] == saved[1] == ['NIKON CORPORATION D7', 'NIKON CORPORATION D8'], saved
+        await pg.evaluate("() => { const M = __photoMeta; M.lib().filters.OLD = { t: 1, f: { has: { camera: 'NIKON CORPORATION D3' } } }; M.applySavedFilter('OLD'); }")
+        assert await pg.evaluate(shown) == ['X3.jpg']
+        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.evaluate("() => { const M = __photoMeta; M.setFacet({ group: 'brand' }); }")
+        heads = await pg.evaluate("[...document.querySelectorAll('#grid .ghead .gt > span:not(.ic)')].map(e => e.textContent)"); assert heads == ['Canon', 'Nikon', 'Samsung', 'Marque inconnue'], heads
+        await pg.evaluate("() => { const M = __photoMeta, S = M.state; for (const i of S.items.filter(i => i.id >= 9000)) S.byId.delete(i.id); S.items = S.items.filter(i => i.id < 9000); M.setFacet({ group: '' }); M.afterEdit([S.items[0]]); delete M.lib().filters.OLD; }")
         await pg.eval_on_selector('#facet-dates input >> nth=0', "e => { e.value = '2025-12-01'; e.dispatchEvent(new Event('change')); }")
         await pg.eval_on_selector('#facet-dates input >> nth=1', "e => { e.value = '2025-12-31'; e.dispatchEvent(new Event('change')); }")
         assert await pg.evaluate(shown) == ['IMG-20251225-WA0001.jpg'], await pg.evaluate(shown)

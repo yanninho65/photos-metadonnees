@@ -774,6 +774,34 @@ function fchip(on, label, onclick, o = {}) {
   return h('button', { class: 'fchip' + (on ? ' on' : ''), 'aria-pressed': String(on), title: o.title || null, 'data-k': o.k ?? null, onclick },
     on ? icon('check') : null, h('span', {}, label), o.n != null ? h('span', { class: 'cnt' }, String(o.n)) : null);
 }
+// Chips of a long list of values: the CHIPS_MAX most frequent and those chosen, then « Plus (n)… » opening the whole
+// list. opts: [[value, label, n]]; sel: chosen values; onPick(values); o: { id, all: chip for « no choice », title, one (single choice) }
+const CHIPS_MAX = 6;
+function moreChips(opts, sel, onPick, o) {
+  const by = [...opts].sort((a, b) => b[2] - a[2]), top = by.filter((x, i) => i < CHIPS_MAX || sel.includes(x[0]));
+  const flip = (v) => onPick(o.one ? (sel.includes(v) ? [] : [v]) : sel.includes(v) ? sel.filter(x => x !== v) : [...sel, v]);
+  return h('div', { class: 'fchips', id: o.id || null }, fchip(!sel.length, o.all, () => onPick([]), { k: '' }),
+    ...top.map(([v, l, n]) => fchip(sel.includes(v), l, () => flip(v), { n, k: v })),
+    opts.length > top.length ? h('button', { class: 'fchip plus', onclick: () => pickValues(opts, sel, onPick, o) }, icon('plus'), h('span', {}, `Plus (${opts.length - top.length})…`)) : null);
+}
+// The whole list, by name, with a search: several values (Appliquer) or one (at once)
+function pickValues(opts, sel, onPick, o) {
+  const want = new Set(sel), d = openSheet({ cls: 'tagpick', id: 'valuesdlg' });
+  const search = h('input', { type: 'search', placeholder: 'Rechercher', 'aria-label': 'Rechercher' }), box = h('div', { class: 'picktree' });
+  const list = [...opts].sort((a, b) => NAME_ORDER.compare(a[1], b[1])), sum = h('span', { class: 'picksum' });
+  const done = (v) => { d.close(); onPick(v); };
+  const render = () => {
+    const q = fold(search.value.trim()), hit = list.filter(x => fold(x[1]).includes(q));
+    box.replaceChildren(hit.length ? h('ul', { class: 'tree' }, hit.map(([v, l, n]) => h('li', {}, h('div', { class: 'node' }, h('label', { class: 'lbl', title: l },
+      h('input', { type: o.one ? 'radio' : 'checkbox', name: 'pickvalue', checked: want.has(v) || null, onchange: (e) => { if (o.one) return done([v]); e.target.checked ? want.add(v) : want.delete(v); count(); } }),
+      h('span', { class: 'nm' }, l), h('span', { class: 'cnt' }, String(n))))))) : h('p', { class: 'intro' }, 'Aucun résultat.'));
+  };
+  const count = () => { sum.textContent = want.size ? plural(want.size, 'choix').replace('choixs', 'choix') : ''; };
+  search.addEventListener('input', () => { box.scrollTop = 0; render(); });
+  d.append(sheetHead(o.title), h('div', { class: 'picktools' }, h('label', { class: 'searchbox' }, icon('search'), search)), box,
+    h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), o.one ? null : h('button', { onclick: () => done([...want].sort()) }, 'Appliquer')));
+  render(); count(); d.showModal();
+}
 // A sheet section: title (.flabel) and content
 const sheetSec = (label, ...kids) => h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, label), ...kids);
 // Segmented buttons (every .seg of the page): [[value, label, title?, disabled?]], current value, onPick(value);
@@ -1670,6 +1698,12 @@ function matchesMissing(it) {
 }
 
 const MONTH_FMT = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
+const MONTHS_FR = Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat('fr-FR', { month: 'long' }).format(new Date(2020, i, 1)));
+// « Le 15 janvier », « En janvier 2019 », « Le 15 du mois »
+function dayText({ day, month, year }) {
+  const m = month ? MONTHS_FR[month - 1] : '', y = year ? String(year) : '';
+  return day ? `Le ${day === 1 ? '1er' : day} ${m ? [m, y].filter(Boolean).join(' ') : 'du mois' + (y ? ` en ${y}` : '')}` : 'En ' + [m, y].filter(Boolean).join(' ');
+}
 const monthLabels = new Map();
 function monthLabel(y, mo) {
   const k = y * 100 + mo; let l = monthLabels.get(k);
@@ -1708,17 +1742,19 @@ const GROUPS = {
   year: { label: 'Année', icon: 'calendar', none: 'Sans date', keys: it => { const p = dtParts(cur(it, 'date'));
     return p ? [{ key: String(p[0]), label: String(p[0]), sort: String(p[0]) }] : []; } },
   camera: { label: 'Appareil', icon: 'camera', none: 'Appareil inconnu', keys: it => camOf(it) ? [{ key: camOf(it), label: camOf(it) }] : [] },
+  brand: { label: 'Marque', icon: 'camera', none: 'Marque inconnue', keys: it => brandOf(it) ? [{ key: brandOf(it), label: brandOf(it) }] : [] },
   type: { label: 'Type', icon: 'photos', none: 'Sans type', keys: it => { const t = typeOf(it); return [{ key: t, label: t, sort: RULE_FIELDS.type.values.indexOf(t) }]; } },
   format: { label: 'Format', icon: 'raw', none: 'Sans format', keys: it => [{ key: formatOf(it), label: formatOf(it) }] },
   folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || rootName(), sort: it.rel || '' }] },
 };
 
-// "Afficher seulement": photos WITH a value (minimum rating, period, keyword or person, camera, around a place).
-const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', tags: [], words: [], camera: null, near: null, type: '' });
+// "Afficher seulement": photos WITH a value (minimum rating, period, day / month / year each optional (0 = any), keyword
+// or person, brands and cameras (null = any, else a list), around a place).
+const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', day: 0, month: 0, year: 0, tags: [], words: [], brand: null, camera: null, near: null, type: '' });
 facet.has = HAS_EMPTY();
 function hasCount() {
   const x = facet.has;
-  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.camera != null ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0);
+  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.day || x.month || x.year ? 1 : 0) + (x.brand ? 1 : 0) + (x.camera ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0);
 }
 function kmBetween(a, b) {
   const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad;
@@ -1749,9 +1785,14 @@ function matchesHas(it) {
     const d = (cur(it, 'date') || '').slice(0, 10).replace(/:/g, '-');
     if (!d || (x.from && d < x.from) || (x.to && d > x.to)) return false;
   }
+  if (x.day || x.month || x.year) {
+    const p = dtParts(cur(it, 'date'));
+    if (!p || (x.day && p[2] !== x.day) || (x.month && p[1] !== x.month) || (x.year && p[0] !== x.year)) return false;
+  }
   for (const t of x.tags) if (!hasTag(it, t)) return false;
   for (const w of x.words || []) if (hasWord(it, w.q) === !!w.not) return false;
-  if (x.camera != null && camOf(it) !== x.camera) return false;
+  if (x.brand && !x.brand.includes(brandOf(it))) return false;
+  if (x.camera && !x.camera.includes(camOf(it))) return false;
   if (x.type && typeOf(it) !== x.type) return false;
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
   return true;
@@ -1775,6 +1816,7 @@ const RULE_KINDS = {
 const RULE_NOVALUE = new Set(['empty', 'filled']);
 const RULE_FIELDS = {
   camera: { label: 'Appareil', kind: 'text', get: it => camOf(it) },
+  brand: { label: 'Marque', kind: 'text', get: it => brandOf(it) },
   tags: { label: 'Mots-clés', kind: 'list', get: it => keywordsOf(it) },
   people: { label: 'Personnes', kind: 'list', get: it => peopleOf(it) },
   author: { label: 'Auteur', kind: 'list', get: it => cur(it, 'author') || [] },
@@ -1994,12 +2036,14 @@ function facetSummary(f = facet) {
   const x = { ...HAS_EMPTY(), ...(f.has || {}) }, dfr = (d) => d.split('-').reverse().join('/');
   if (x.minRating) parts.push(`Note ≥ ${x.minRating}`);
   if (x.from && x.to) parts.push(`Du ${dfr(x.from)} au ${dfr(x.to)}`); else if (x.from) parts.push(`Depuis le ${dfr(x.from)}`); else if (x.to) parts.push(`Jusqu'au ${dfr(x.to)}`);
+  if (x.day || x.month || x.year) parts.push(dayText(x));
   if (x.tags.length) parts.push('Avec : ' + x.tags.map(t => t.split('/').pop()).join(', '));
   for (const w of x.words) parts.push(`${w.not ? 'Sans mot-clé contenant' : 'Mot-clé contenant'} « ${w.q} »`);
   const rules = ((f.rules && f.rules.list) || []).filter(ruleActive);
   if (rules.length) parts.push(rules.map(filterRuleText).join(f.rules.any ? ' ou ' : ' et '));
   if (x.type) parts.push('Type : ' + x.type.toLowerCase());
-  if (x.camera != null) parts.push('Appareil : ' + camLabel(x.camera));
+  if (x.brand) parts.push('Marque : ' + x.brand.map(b => b || 'inconnue').join(', '));
+  if (x.camera) parts.push('Appareil : ' + x.camera.map(camLabel).join(', '));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
   if (f.group && GROUPS[f.group]) {
     const roots = f.group === 'tag' ? (f === facet ? facet.tagRoots : f.tags || []) : [];
@@ -2412,6 +2456,7 @@ function savedFilterOf(e) {
   const rules = f.rules && Array.isArray(f.rules.list) ? f.rules : RULES_EMPTY();
   for (const w of has.words || []) rules.list.push({ f: 'tags', op: w.not ? 'not' : 'has', v: w.q });
   has.words = [];
+  if (typeof has.camera === 'string') has.camera = [has.camera]; // saved when only one camera could be chosen
   return { missing: f.missing || [], any: !!f.any, has, rules, group: f.group || '', ...(f.group === 'tag' && Array.isArray(f.tags) && f.tags.length ? { tags: [...f.tags] } : {}) };
 }
 const sameFilter = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -2593,9 +2638,16 @@ function hasFilterSection(chip) {
   };
   tagIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
   tagIn.addEventListener('change', () => { if (tagOpts.includes(tagIn.value.trim())) addTag(); });
-  // Camera
-  const cams = new Map();
-  for (const it of loaded) cams.set(camOf(it), (cams.get(camOf(it)) || 0) + 1);
+  // Brand, camera (of the chosen brands only)
+  const cams = new Map(), brands = new Map(), brandCams = new Map(), add = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  for (const it of loaded) { const b = brandOf(it), c = camOf(it); add(brands, b); brandCams.set(c, b); if (!x.brand || x.brand.includes(b)) add(cams, c); }
+  for (const c of x.camera || []) if (!cams.has(c)) cams.set(c, 0);
+  const orNull = (l) => l.length ? [...l].sort() : null;
+  const setBrand = (l) => set({ brand: orNull(l), camera: l.length && x.camera ? orNull(x.camera.filter(c => l.includes(brandCams.get(c)))) : x.camera });
+  // Day, month and year, each optional: « tous les 15 janvier », « janvier », « 2019 »…
+  const years = [...new Set([...loaded.map(it => (dtParts(cur(it, 'date')) || [])[0]).filter(Boolean), ...(x.year ? [x.year] : [])])].sort((a, b) => b - a);
+  const partSel = (k, label, opts) => h('select', { 'aria-label': label, 'data-k': k, onchange: (e) => set({ [k]: Number(e.target.value) }) },
+    h('option', { value: '0' }, label), opts.map(([v, l]) => h('option', { value: String(v), selected: x[k] === v || null }, l)));
   // Around a place
   const q = h('input', { type: 'search', placeholder: 'Ville, adresse ou lieu', class: 'grow' });
   const results = h('div', { class: 'results' });
@@ -2629,15 +2681,20 @@ function hasFilterSection(chip) {
     h('div', { class: 'fsub' }, 'Prises entre'),
     h('div', { class: 'row wrap', id: 'facet-dates' }, from, h('span', { class: 'small muted' }, 'et'), to,
       x.from || x.to ? h('button', { class: 'icon', title: 'Toutes les dates', onclick: () => set({ from: '', to: '' }) }, icon('close')) : null),
+    h('div', { class: 'fsub' }, 'Prises le'),
+    h('div', { class: 'row wrap', id: 'facet-day' }, partSel('day', 'Jour', Array.from({ length: 31 }, (_, i) => [i + 1, i ? String(i + 1) : '1er'])),
+      partSel('month', 'Mois', MONTHS_FR.map((m, i) => [i + 1, m])), partSel('year', 'Année', years.map(y => [y, String(y)])),
+      x.day || x.month || x.year ? h('button', { class: 'icon', title: 'Toutes les dates', onclick: () => set({ day: 0, month: 0, year: 0 }) }, icon('close')) : null),
     h('div', { class: 'fsub' }, 'Avec le mot-clé ou la personne'),
     x.tags.length ? h('div', { class: 'chips' }, ...x.tags.map(t => h('span', { class: 'chip' },
       t.includes('/') ? h('span', { class: 'par' }, t.slice(0, t.lastIndexOf('/') + 1)) : null, t.split('/').pop(),
       h('button', { class: 'x', title: 'Retirer', onclick: () => set({ tags: x.tags.filter(y => y !== t) }) }, '×')))) : null,
     h('div', { class: 'row', id: 'facet-tags' }, tagIn, h('button', { class: 'ghost', onclick: addTag }, 'Ajouter')),
     h('datalist', { id: 'dl-ftags' }, tagOpts.map(t => h('option', { value: t }))),
-    cams.size > 1 || x.camera != null ? h('div', { class: 'fsub' }, 'Prises avec') : null,
-    cams.size > 1 || x.camera != null ? h('div', { class: 'fchips', id: 'facet-camera' }, chip(x.camera == null, 'Tous les appareils', null, () => set({ camera: null })),
-      ...[...cams.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => chip(x.camera === c, c || 'Appareil inconnu', n, () => set({ camera: x.camera === c ? null : c })))) : null,
+    ...(brands.size > 1 || x.brand ? [h('div', { class: 'fsub' }, 'De la marque'), moreChips([...brands].map(([b, n]) => [b, b || 'Marque inconnue', n]), x.brand || [], setBrand,
+      { id: 'facet-brand', all: 'Toutes les marques', title: 'Marques' })] : []),
+    ...(cams.size > 1 || x.camera ? [h('div', { class: 'fsub' }, 'Prises avec'), moreChips([...cams].map(([c, n]) => [c, c || 'Appareil inconnu', n]), x.camera || [], (l) => set({ camera: orNull(l) }),
+      { id: 'facet-camera', all: 'Tous les appareils', title: 'Appareils' })] : []),
     h('div', { class: 'fsub' }, 'Autour d\'un lieu'),
     x.near ? h('div', { class: 'row wrap', id: 'facet-near' }, h('span', { class: 'chip' }, x.near.label, h('button', { class: 'x', title: 'Retirer', onclick: () => set({ near: null }) }, '×')),
       segBtns([1, 5, 25, 100].map(k => [k, `${k} km`]), x.near.km, (k) => set({ near: { ...x.near, km: k } }))) : null,
@@ -2680,7 +2737,7 @@ const CAPTIONS = {
   country: { label: 'Pays', get: it => placeOf(it, 'country') },
   size: { label: 'Taille', get: it => fmtSize(it.size) },
   type: { label: 'Type', get: it => `${typeOf(it)} · ${formatOf(it)}` },
-  camera: { label: 'Appareil', get: it => camOf(it) },
+  brand: { label: 'Marque', get: it => brandOf(it) }, camera: { label: 'Appareil', get: it => camOf(it) },
   author: { label: 'Auteur', get: it => (cur(it, 'author') || []).join(' ; ') },
   rating: { label: 'Note', get: it => '★'.repeat(Number(cur(it, 'rating')) || 0) },
   folder: { label: 'Dossier', get: it => it.rel || rootName() },
@@ -3160,6 +3217,22 @@ function dateSourceBlock(items) {
     note);
 }
 
+// Brand of a camera: one name whatever the maker field says ("samsung", "NIKON CORPORATION"…); else its first word.
+const BRANDS = [[/samsung|^SM-|^GT-|galaxy/i, 'Samsung'], [/apple|iphone|ipad/i, 'Apple'], [/google|^pixel/i, 'Google'], [/sony ?ericsson/i, 'Sony Ericsson'], [/sony/i, 'Sony'],
+  [/nikon/i, 'Nikon'], [/canon/i, 'Canon'], [/fuji/i, 'Fujifilm'], [/olympus|om digital/i, 'Olympus'], [/panasonic|lumix/i, 'Panasonic'], [/minolta/i, 'Konica Minolta'], [/kodak/i, 'Kodak'],
+  [/pentax/i, 'Pentax'], [/ricoh/i, 'Ricoh'], [/leica/i, 'Leica'], [/huawei/i, 'Huawei'], [/^honor\b/i, 'Honor'], [/xiaomi|redmi|\bpoco\b/i, 'Xiaomi'], [/oneplus/i, 'OnePlus'], [/oppo/i, 'Oppo'],
+  [/motorola/i, 'Motorola'], [/nokia|hmd global/i, 'Nokia'], [/^lge?\b/i, 'LG'], [/^htc\b/i, 'HTC'], [/hewlett|^hp\b/i, 'HP'], [/blackberry|research in motion/i, 'BlackBerry'], [/gopro/i, 'GoPro'],
+  [/^dji\b/i, 'DJI'], [/casio/i, 'Casio'], [/epson/i, 'Epson'], [/microsoft/i, 'Microsoft'], [/asus/i, 'Asus'], [/sigma/i, 'Sigma'], [/hasselblad/i, 'Hasselblad']];
+const brandMemo = new Map();
+function brandOf(it) {
+  const c = camOf(it); if (!c) return '';
+  let b = brandMemo.get(c);
+  if (b == null) {
+    const k = BRANDS.find(([re]) => re.test(c)), w = c.split(/[\s,]+/)[0];
+    brandMemo.set(c, b = k ? k[1] : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  }
+  return b;
+}
 // Two photos of the same instant taken with two cameras: shift every photo of one camera so its clock matches the other.
 const camOf = (it) => (it.meta && it.meta.camera) || '';
 const camLabel = (c) => c || 'appareil inconnu';
@@ -6346,8 +6419,7 @@ function openFacesFilter() {
     const m = facesModel(), named = !!m.named;
     const pick = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); draw(); };
     const sec = named
-      ? sheetSec('Personne', h('div', { class: 'fchips', id: 'uf-who' }, fchip(!fui.who, 'Toutes', () => pick('who', ''), { n: m.all.length, k: '' }),
-          ...[...m.people.keys()].sort((a, b) => NAME_ORDER.compare(a, b)).map(n => fchip(fui.who === n, n, () => pick('who', fui.who === n ? '' : n), { n: m.people.get(n), k: n }))))
+      ? sheetSec('Personne', moreChips([...m.people].map(([n, c]) => [n, n, c]), fui.who ? [fui.who] : [], (l) => pick('who', l[0] || ''), { id: 'uf-who', all: 'Toutes', title: 'Personne', one: true }))
       : sheetSec('Afficher', h('div', { class: 'fchips', id: 'uf-show' },
           ...Object.entries(FUI_SHOW).map(([k, l]) => fchip(fui.show === k, l, () => pick('show', k), { n: m.counts[k], k }))));
     return [sheetHead('Filtres', plural(m.list.length, 'visage')), sec,
@@ -6731,7 +6803,7 @@ function exportCsv() {
     ['Latitude', it => cur(it, 'gps') ? cur(it, 'gps').lat : ''], ['Longitude', it => cur(it, 'gps') ? cur(it, 'gps').lon : ''],
     ['Altitude', it => cur(it, 'gps') && cur(it, 'gps').alt != null ? cur(it, 'gps').alt : ''],
     ['Lieu', it => placeOf(it, 'sublocation')], ['Ville', it => placeOf(it, 'city')], ['Région', it => placeOf(it, 'state')],
-    ['Pays', it => placeOf(it, 'country')], ['Code pays', it => placeOf(it, 'countryCode')], ['Appareil', it => camOf(it)],
+    ['Pays', it => placeOf(it, 'country')], ['Code pays', it => placeOf(it, 'countryCode')], ['Marque', it => brandOf(it)], ['Appareil', it => camOf(it)],
     ['Largeur', it => (it.meta && it.meta.width) || ''], ['Hauteur', it => (it.meta && it.meta.height) || ''],
     ['Durée (s)', it => (it.meta && it.meta.duration) ? Math.round(it.meta.duration) : ''], ['Photo animée', it => it.meta && it.meta.motion ? 'oui' : ''],
     ['Type', it => typeOf(it)], ['Taille (octets)', it => it.size || ''],
@@ -6930,6 +7002,7 @@ function simpleRows(it) {
     ['Dossier', it.rel || rootName()],
     ['Date et heure', cur(it, 'date') ? fmtDate(cur(it, 'date')) : '', pend('date')],
     ['Fuseau horaire', offMin != null ? fmtOff(offMin) : (off || ''), pend('offset')],
+    ['Marque', brandOf(it)],
     ['Appareil', camOf(it)],
     ['Type', type, pend('motion')],
     ['Taille', [fmtSize(it.size), it.meta && it.meta.width ? `${it.meta.width} × ${it.meta.height}` : ''].filter(Boolean).join(' · ')],
@@ -6947,7 +7020,7 @@ function simpleRows(it) {
     ['Position GPS', g ? `${g.lat}, ${g.lon}${g.alt != null ? ` · ${g.alt} m` : ''}` : '', pend('gps')],
   ];
 }
-const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Appareil', 'Type', 'Taille', 'Note', 'Titre', 'Légende',
+const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Marque', 'Appareil', 'Type', 'Taille', 'Note', 'Titre', 'Légende',
   'Auteur', 'Copyright', 'Mots-clés', 'Personnes', 'Lieu', 'Ville', 'Région', 'Pays', 'Position GPS'];
 // Simple-view row -> panel section that edits it (rows without one are not editable).
 const SIMPLE_EDIT = { 'Fichier': 'Renommer', 'Date et heure': 'Date et heure de prise de vue', 'Fuseau horaire': 'Fuseau horaire',
