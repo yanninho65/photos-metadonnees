@@ -21,6 +21,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -35,6 +36,7 @@ import android.view.WindowInsetsController
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -61,11 +63,12 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    private lateinit var web: WebView
+    private lateinit var web: PageView
     private var reply: JavaScriptReplyProxy? = null
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pickId = 0
+    private val opened = SystemClock.elapsedRealtime()
     private var writeAccessId = 0
     private var allFilesId = 0
     private val shared = mutableListOf<Uri>()
@@ -99,7 +102,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = FrameLayout(this)
-        web = WebView(this)
+        web = PageView(this)
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         // Edge to edge (target SDK 35): keep the page clear of the status, navigation and keyboard areas.
@@ -142,6 +145,14 @@ class MainActivity : Activity() {
                 try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: Exception) { Log.w(TAG, "open", e) }
                 return true
             }
+
+            // The page's process was ended (memory): without this, Android closes the whole app, analysis included.
+            // onDestroy() hands the analysis over (AnalysisService.pageGone); on screen, the page opens again (not twice within a minute).
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "renderer gone, crash: ${detail.didCrash()}")
+                if (visible && SystemClock.elapsedRealtime() - opened > 60_000L) recreate() else finish()
+                return true
+            }
         }
         web.webChromeClient = WebChromeClient() // alert / confirm / prompt dialogs
         web.setBackgroundColor(getColor(R.color.bg))
@@ -150,6 +161,7 @@ class MainActivity : Activity() {
         askPermissions()
         index.addListener(onIndex)
         AnalysisService.appPage = { js -> main.post { try { web.evaluateJavascript(js, null) } catch (e: Exception) { Log.w(TAG, "command", e) } } }
+        AnalysisService.appFree = { web.release() }
         try { index.scheduleBackground() } catch (e: Exception) { Log.w(TAG, "background", e) }
         web.loadUrl("$ORIGIN/assets/index.html")
     }

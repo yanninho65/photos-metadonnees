@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.text.NumberFormat
@@ -24,7 +25,8 @@ import kotlin.concurrent.thread
  * Keeps the long analyses (faces, file check) going once the app is left: a foreground service with a notification
  * that shows how far they are and stops them. The work itself is done by the page, which tells its progress
  * (op 'job'): the app's own WebView (DAY), or one that is never shown (NightFaces) at night (NIGHT) or when the app
- * was closed in the middle of an analysis. Pauses when the phone is hot or the battery low.
+ * was closed in the middle of an analysis. The app's page is kept awake by PageView. If Android ends the whole app, it
+ * starts this service again (START_STICKY, intent null), which goes on off screen with what was kept (KEEP). Pauses when the phone is hot or the battery low.
  */
 class AnalysisService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -46,13 +48,16 @@ class AnalysisService : Service() {
             finish(false)
             return START_NOT_STICKY
         }
-        if (inst === this) return START_NOT_STICKY
+        if (inst === this) return START_STICKY
         inst = this; ended = false
+        val kept = if (intent == null) keep.getString(KEEP, "") ?: "" else ""
+        if (action == NIGHT) keep(NIGHT)
         lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "photosmeta:analysis").apply { setReferenceCounted(false) }
         tick.run()
-        if (action == NIGHT) offScreen("", true)
+        if (action == NIGHT || kept == NIGHT) offScreen("", true)
+        else if (kept.isNotEmpty()) offScreen(kept, false)
         else if (synchronized(jobs) { jobs.isEmpty() }) endSoon()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     /** The page in a WebView never shown; what: "faces|checks", or "" for the night settings. */
@@ -87,12 +92,21 @@ class AnalysisService : Service() {
                 !charging() && battery in 1..(if (was == LOW) 20 else 15) -> LOW
                 else -> ""
             }
+            if (pause != was) { since = null; told = SystemClock.elapsedRealtime() }
             if (pause != was) command(if (pause.isEmpty()) "go" else "pause", pause)
             if (pause.isEmpty()) lock?.acquire(MAX_MS) else lock?.release()
             show()
             main.postDelayed(this, 10_000)
         }
     }
+
+    private val keep by lazy { getSharedPreferences("analysis", Context.MODE_PRIVATE) }
+    private var keptNow: String? = null
+    /** What to go on with if Android ends the app: NIGHT, "faces|checks", or "" (nothing). */
+    private fun keep(what: String) { if (what != keptNow) { keptNow = what; keep.edit().putString(KEEP, what).apply() } }
+
+    // Only the phone's photos can be found again without the app's page
+    private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.joinToString("|") } else "") }
 
     private fun charging(): Boolean {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
@@ -111,7 +125,13 @@ class AnalysisService : Service() {
     private fun note(): Notification {
         val l = synchronized(jobs) { jobs.map { Triple(it.key, it.value[0], it.value[1]) } }
         val nf = NumberFormat.getIntegerInstance(Locale.FRANCE)
-        val text = l.joinToString(" · ") { "${LABELS[it.first] ?: it.first} ${nf.format(it.second)} / ${nf.format(it.third)}" }.ifEmpty { "Préparation…" }
+        val counts = l.joinToString(" · ") { "${LABELS[it.first] ?: it.first} ${nf.format(it.second)} / ${nf.format(it.third)}" }.ifEmpty { "Préparation…" }
+        val silent = (SystemClock.elapsedRealtime() - told) / 60_000L
+        val text = when {
+            l.isEmpty() || pause.isNotEmpty() -> counts
+            silent >= 2 -> "$counts · rien depuis $silent min"
+            else -> counts + remaining(l.sumOf { it.third - it.second })
+        }
         val stop = PendingIntent.getService(this, 1, Intent(this, AnalysisService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val b = builder(CHANNEL).setContentTitle(if (pause.isEmpty()) "Analyse des photos" else "Analyse en pause : $pause").setContentText(text)
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(Notification.CATEGORY_PROGRESS)
@@ -119,6 +139,16 @@ class AnalysisService : Service() {
             .addAction(Notification.Action.Builder(null, "Arrêter", stop).build())
         if (android.os.Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
+    }
+
+    // Speed since the first count (or the last pause), once it is known well enough
+    private fun remaining(left: Int): String {
+        val from = since ?: return ""
+        val done = from.second - left
+        val ms = told - from.first
+        if (done < 5 || ms < 20_000L || left <= 0) return ""
+        val min = (left.toLong() * ms / done + 59_999L) / 60_000L
+        return if (min < 60) " · encore $min min" else " · encore ${min / 60} h ${"%02d".format(min % 60)}"
     }
 
     private fun stopAll() {
@@ -138,7 +168,9 @@ class AnalysisService : Service() {
         main.removeCallbacks(tick)
         if (pause.isNotEmpty()) command("go", "")
         lock?.release()
+        keep("")
         if (inst === this) inst = null
+        appFree?.invoke()
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (tell && last.isNotEmpty()) try {
             notes.notify(ID + 1, builder(CHANNEL).setContentTitle("Analyse terminée").setContentText(last).setAutoCancel(true).build())
@@ -154,6 +186,7 @@ class AnalysisService : Service() {
         main.removeCallbacks(tick)
         lock?.release()
         if (inst === this) inst = null
+        appFree?.invoke()
         super.onDestroy()
     }
 
@@ -163,6 +196,7 @@ class AnalysisService : Service() {
         private const val ID = 7
         private const val STOP = "stop"
         private const val NIGHT = "night"
+        private const val KEEP = "going"
         private const val MAX_MS = 5 * 3600_000L + 30 * 60_000L
         private const val HOT = "téléphone chaud"
         private const val LOW = "batterie faible"
@@ -179,7 +213,14 @@ class AnalysisService : Service() {
         @Volatile var appPage: ((String) -> Unit)? = null
         @Volatile var hiddenPage: ((String) -> Unit)? = null
 
+        /** The service is over: the app's page may sleep again (main thread). */
+        @Volatile var appFree: (() -> Unit)? = null
+        @Volatile private var told = 0L // last progress (elapsedRealtime)
+        @Volatile private var since: Pair<Long, Int>? = null // when the speed is counted from, and what was left then
+
         val running get() = inst != null
+        /** The app's page has an analysis going on. */
+        val working get() = running || synchronized(jobs) { jobs.isNotEmpty() }
 
         private fun command(cmd: String, why: String) {
             val js = "window.__photoMetaJob && __photoMetaJob(${JSONObject.quote(cmd)}, ${JSONObject.quote(why)})"
@@ -192,15 +233,22 @@ class AnalysisService : Service() {
             val end = j.optString("state") == "end"
             val counts = intArrayOf(j.optInt("done"), j.optInt("total"))
             synchronized(jobs) {
+                told = SystemClock.elapsedRealtime()
+                if (end || !jobs.containsKey(kind)) since = null
                 if (end) {
                     jobs.remove(kind)
                     last = "${LABELS[kind] ?: kind} : ${NumberFormat.getIntegerInstance(Locale.FRANCE).format(counts[0])}"
                 } else jobs[kind] = counts
+                if (since == null && counts[0] > 0) since = told to jobs.values.sumOf { it[1] - it[0] }
             }
             val s = inst
-            if (end) { if (s != null && !fromHidden) s.main.post { s.show(); s.endSoon() }; return }
+            if (end) {
+                if (s == null) Handler(Looper.getMainLooper()).post { if (!working) appFree?.invoke() }
+                else if (!fromHidden) s.main.post { s.keepJobs(); s.show(); s.endSoon() }
+                return
+            }
             if (!fromHidden) phone = j.optBoolean("phone")
-            if (s != null) { s.main.post { s.show() }; return }
+            if (s != null) { s.main.post { s.keepJobs(); s.show() }; return }
             if (!fromHidden && MainActivity.visible) try {
                 ctx.startForegroundService(Intent(ctx, AnalysisService::class.java))
             } catch (e: Exception) { Log.w(TAG, "start", e) } // the app was left meanwhile: no notification
@@ -215,12 +263,13 @@ class AnalysisService : Service() {
 
         /** The app's page is gone (app closed): what it was doing goes on without it. */
         fun pageGone() {
-            appPage = null
+            appPage = null; appFree = null
             val s = inst ?: return
             if (hidden) return
             val kinds = synchronized(jobs) { val k = jobs.keys.toList(); jobs.clear(); k }
             if (kinds.isEmpty() || !phone) { s.finish(false); return }
             synchronized(resume) { resume.clear(); resume.addAll(kinds) }
+            s.keep(kinds.joinToString("|"))
             s.offScreen(kinds.joinToString("|"), false)
         }
 

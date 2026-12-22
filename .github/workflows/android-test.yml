@@ -1,0 +1,50 @@
+name: Android background test
+
+# On request only: tests/android/background.py on an emulator, for changes to AnalysisService, PageView or NightFaces.
+on:
+  push:
+    branches: [test-arriere-plan]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [old, new]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: matrix.app == 'old'
+        run: git fetch --depth 1 origin main && rm android/app/src/main/java/com/yann/photosmeta/PageView.kt && git checkout FETCH_HEAD -- android
+      - run: npm ci && npm run build && node scripts/apk-assets.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: gradle -p android assembleRelease --no-daemon && cp android/app/build/outputs/apk/release/app-release.apk app.apk
+      - run: pip install pillow websocket-client
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 6144M
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: python3 -u tests/android/background.py app.apk
