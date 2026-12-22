@@ -1434,8 +1434,16 @@ const SEARCH_IN = {
   people: { label: 'Personnes', of: it => peopleOf(it) },
   author: { label: 'Auteur', of: it => cur(it, 'author') || [] },
   place: { label: 'Lieu', of: it => Object.values(cur(it, 'place') || {}) },
+  date: { label: 'Date', of: it => [dayWords(dateKey(it).slice(0, 10))] },
   folder: { label: 'Dossier', of: it => [it.rel] },
 };
+// Everything a day can be searched by: « 25/12/2026 25/12/26 vendredi 25 décembre 2026 »
+const dayWordsMemo = new Map();
+function dayWords(day) {
+  let w = dayWordsMemo.get(day);
+  if (w == null) { const p = dtParts(day + ' 00:00:00'); w = p ? `${pad(p[2])}/${pad(p[1])}/${p[0]} ${pad(p[2])}/${pad(p[1])}/${pad(p[0] % 100)} ${dayLabel(p[0], p[1], p[2])}` : ''; dayWordsMemo.set(day, w); }
+  return w;
+}
 let searchIn = new Set(); // read in boot()
 // Folded search text of a photo, kept until the photo or the searched fields change.
 function searchFolded(it, scope) {
@@ -1584,7 +1592,7 @@ function groupHead(g, o) {
     h('span', { class: 'gchev' }, icon('chevdown')),
     h('span', { class: 'gt', title: g.label }, o.icon ? icon(o.icon) : null, h('span', {}, g.label)),
     h('span', { class: 'gn' }, String(g.n ?? g.items.length)),
-    h('button', { class: 'gsel ghost' + (o.allSel ? ' on' : ''), 'aria-label': 'Sélectionner ce groupe', 'aria-pressed': String(!!o.allSel), title: o.selTitle || 'Sélectionner ce groupe (Ctrl+clic : l\'ajouter à la sélection)',
+    !o.onSelect ? null : h('button', { class: 'gsel ghost' + (o.allSel ? ' on' : ''), 'aria-label': 'Sélectionner ce groupe', 'aria-pressed': String(!!o.allSel), title: o.selTitle || 'Sélectionner ce groupe (Ctrl+clic : l\'ajouter à la sélection)',
       onclick: (e) => { e.stopPropagation(); o.onSelect(e); } }, ...gselContent(o.allSel)));
 }
 const gselContent = (all) => [icon(all ? 'check' : 'selectall')];
@@ -1598,7 +1606,7 @@ function listGroups(L, groups, o) {
     const fkey = o.fkey(g), folded = o.folded.has(fkey);
     listRow(L, () => groupHead(g, { folded, icon: o.icon, allSel: g.items.every(o.isSel), selTitle: o.selTitle,
       onFold: () => { folded ? o.folded.delete(fkey) : o.folded.add(fkey); const y = L.host.scrollTop; o.redraw(); L.host.scrollTop = y; },
-      onSelect: (e) => o.onSelect(g, e) }), g);
+      onSelect: o.onSelect && ((e) => o.onSelect(g, e)) }), g);
     if (!folded) for (const it of g.items) listCard(L, it, o.card, g);
   }
 }
@@ -1655,7 +1663,8 @@ function renderGrid() {
   io.disconnect();
   listReset(gridList);
   renderPickbar();
-  if (state.phone && phoneGridTop(grid)) { updateFloatbar(); renderFacetbar(); return; }
+  if (albumList()) { drawAlbums(grid, keepY); updateFloatbar(); renderFacetbar(); return; }
+  if (state.phone) phoneGridTop(grid);
   if (!state.items.length) {
     grid.append(state.phone ? phoneEmpty() : h('div', { class: 'empty' }, icon('photos', 'hero'),
       h('div', { class: 'big' }, state.root ? 'Aucune photo ni vidéo prise en charge dans ce dossier.' : 'Ouvrez un dossier de photos pour commencer.'),
@@ -1801,11 +1810,11 @@ const GROUPS = {
 
 // "Afficher seulement": photos WITH a value (minimum rating, period, day / month / year each optional (0 = any), keyword
 // or person, brands and cameras (null = any, else a list), around a place).
-const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', day: 0, month: 0, year: 0, tags: [], words: [], brand: null, camera: null, near: null, type: '' });
+const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', day: 0, month: 0, year: 0, tags: [], words: [], brand: null, camera: null, near: null, type: '', folder: null });
 facet.has = HAS_EMPTY();
 function hasCount() {
   const x = facet.has;
-  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.day || x.month || x.year ? 1 : 0) + (x.brand ? 1 : 0) + (x.camera ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0);
+  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.day || x.month || x.year ? 1 : 0) + (x.brand ? 1 : 0) + (x.camera ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0) + (x.folder ? 1 : 0);
 }
 function kmBetween(a, b) {
   const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad;
@@ -1845,6 +1854,7 @@ function matchesHas(it) {
   if (x.brand && !x.brand.includes(brandOf(it))) return false;
   if (x.camera && !x.camera.includes(camOf(it))) return false;
   if (x.type && typeOf(it) !== x.type) return false;
+  if (x.folder && !x.folder.includes(it.rel || '')) return false;
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
   return true;
 }
@@ -2096,6 +2106,7 @@ function facetSummary(f = facet) {
   if (x.type) parts.push('Type : ' + x.type.toLowerCase());
   if (x.brand) parts.push('Marque : ' + x.brand.map(b => b || 'inconnue').join(', '));
   if (x.camera) parts.push('Appareil : ' + x.camera.map(camLabel).join(', '));
+  if (x.folder) parts.push('Dossier : ' + x.folder.map(relName).join(', '));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
   if (f.group && GROUPS[f.group]) {
     const roots = f.group === 'tag' ? (f === facet ? facet.tagRoots : f.tags || []) : [];
@@ -2108,16 +2119,16 @@ function renderFacetbar() {
   const bar = $('#facetbar'); if (!bar) return;
   bar.textContent = '';
   // Phone mode: not over a list of albums, nor in a folder with no photo of its own
-  const stale = facet.group || facetFiltering() ? facetStale() : 0;
-  const albums = !!(state.phone && phone.view === 'albums' && phone.album == null), q = state.filter.trim();
-  const filt = (facetFiltering() || stale > 0) && !(state.phone && (albums || !phoneScope().length));
+  const stale = !albumList() && (facet.group || facetFiltering()) ? facetStale() : 0;
+  const albums = albumList(), q = state.filter.trim();
+  const filt = (facetFiltering() || stale > 0) && !(state.phone && !albums && !phoneScope().length);
   const on = state.items.length > 0 && (filt || !!q);
   bar.classList.toggle('hidden', !on);
   updateFilterButton();
-  $('#foldslot').replaceChildren(...[facet.group && state.items.length ? foldAllButton() : null].filter(Boolean));
+  $('#foldslot').replaceChildren(...[albums ? albumFoldAll() : facet.group && state.items.length ? foldAllButton() : null].filter(Boolean));
   if (!on) return;
   const n = filteredItems().length;
-  bar.append(...facetBarKids({ text: [q && quoted(q), filt && facetSummary(), !albums && plural(n, 'photo')].filter(Boolean).join(' · '),
+  bar.append(...facetBarKids({ text: [q && quoted(q), filt && facetSummary(albums ? { ...facet, group: '' } : facet), albums ? plural(albumData().list.length, 'album') : plural(n, 'photo')].filter(Boolean).join(' · '),
     onOpen: filt ? openFilters : () => setSearchOpen(true),
     extra: filt && stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
@@ -2157,8 +2168,8 @@ let searchOpen = false;
 function updateFloatbar() {
   const bar = $('#fbar'); if (!bar) return;
   requestAnimationFrame(() => fsUpdate(gridList, false));
-  // Albums (phone): the search filters the albums by name; no filters, groups nor selection. Nothing open: Vue and Paramètres.
-  const albums = !!(state.phone && phone.view === 'albums' && phone.album == null);
+  // Albums (phone): search by name or date, same filters as the photos, own groups and sort; no selection. Nothing open: Vue and Paramètres.
+  const albums = albumList();
   bar.classList.toggle('bare', !state.items.length); document.body.classList.toggle('noitems', !state.items.length || albums);
   bar.classList.toggle('albums', albums);
   $('#appbar h1').textContent = albums ? 'Albums' : 'Photos';
@@ -2170,9 +2181,10 @@ function updateFloatbar() {
   $('#btn-view').classList.toggle('on', state.view === 'map');
   $('#btn-search').classList.toggle('hidden', open);
   const g = $('#btn-group');
-  g.classList.toggle('on', !!facet.group);
-  g.title = facet.group ? facetSummary({ group: facet.group, tags: facet.tagRoots }) : 'Regrouper et trier les photos';
-  $('span:not(.ic)', g).replaceChildren(...(facet.group && GROUPS[facet.group] ? [GROUPS[facet.group].label] : fbLabel('Regrouper', 'Grouper')));
+  const gl = albums ? ALB_GROUPS[alb.group] : facet.group && GROUPS[facet.group] ? GROUPS[facet.group].label : '';
+  g.classList.toggle('on', !!gl);
+  g.title = albums ? 'Regrouper et trier les albums' : facet.group ? facetSummary({ group: facet.group, tags: facet.tagRoots }) : 'Regrouper et trier les photos';
+  $('span:not(.ic)', g).replaceChildren(...(gl ? [gl] : fbLabel('Regrouper', 'Grouper')));
   const vis = state.items.length ? visibleItems() : [];
   const all = vis.length > 0 && vis.every(it => state.selected.has(it.id));
   const b = $('#btn-all');
@@ -2272,6 +2284,7 @@ const FS_MIN = 40;
 const fastScrollEl = () => h('div', { class: 'fastscroll hidden' }, h('div', { class: 'fs-label' }), h('div', { class: 'fs-thumb', title: 'Défilement rapide' }));
 function fsLabel(it) {
   if (!it) return '';
+  if (it.album) return it.name;
   if (byName()) return (it.name || '').charAt(0).toUpperCase();
   if (sortField(state.sort) === 'size') return fmtSize(it.size);
   return monthOfKey(dateKey(it));
@@ -2395,6 +2408,7 @@ const sortIsName = (v) => sortField(v) === 'name', sortIsDesc = (v) => Object.va
 let groupDialog = null;
 function openGroups() {
   if (groupDialog && groupDialog.open) return;
+  if (albumList()) return openAlbumGroups();
   groupTreeUi.q = ''; groupTreeUi.top = 0;
   const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
   const draw = () => d.replaceChildren(...groupSheetBody({ count: plural(filteredItems().length, 'photo'),
@@ -2598,7 +2612,7 @@ function renderFilters() {
   const chip = (on, label, n, onclick, title) => fchip(on, label, onclick, { n, title });
   const toggleMissing = (k) => { const s = new Set(facet.missing); s.has(k) ? s.delete(k) : s.add(k); setFacet({ missing: s }); renderFilters(); };
   const secs = [...new Set(MISSING.map(m => m.sec))];
-  const n = filteredItems().length;
+  const al = albumList() ? albumData() : null, n = al ? al.photos : filteredItems().length;
   d.replaceChildren(
     sheetHead('Filtres', `${plural(n, 'photo')} affichée${n > 1 ? 's' : ''} sur ${state.items.length}`),
     ...[savedFiltersSection(chip)].filter(Boolean),
@@ -2613,7 +2627,7 @@ function renderFilters() {
     hasFilterSection(chip),
     h('div', { class: 'frow' },
       h('button', { class: 'ghost', disabled: !facetFiltering() || null, onclick: () => { clearFilters(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
-      h('button', { onclick: () => d.close() }, icon('check'), `Voir ${plural(n, 'photo')}`)));
+      h('button', { onclick: () => d.close() }, icon('check'), `Voir ${al ? plural(al.list.length, 'album') : plural(n, 'photo')}`)));
   foldableSections(d, 'pm.filterFold', renderFilters);
   d.scrollTop = y;
 }
@@ -2674,6 +2688,14 @@ function setupToTop() {
 
 // "Afficher seulement les photos…": minimum rating, period, keywords / people, camera, around a place.
 let nearResults = null; // place search results shown in the sheet
+const relName = (rel) => rel ? leafOf(rel) : state.phone ? folderLabel('') : rootName();
+// Folders holding photos: [[path, name (whole path when two have the same), number]]
+function folderOpts(items, chosen) {
+  const m = new Map(chosen.map(f => [f, 0])), names = new Map();
+  for (const it of items) m.set(it.rel || '', (m.get(it.rel || '') || 0) + 1);
+  for (const f of m.keys()) names.set(relName(f), (names.get(relName(f)) || 0) + 1);
+  return [...m].map(([f, n]) => [f, names.get(relName(f)) > 1 && f ? f : relName(f), n]);
+}
 function hasFilterSection(chip) {
   const x = facet.has;
   const loaded = state.items.filter(it => it.meta);
@@ -2697,6 +2719,7 @@ function hasFilterSection(chip) {
   const cams = new Map(), brands = new Map(), brandCams = new Map(), add = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const it of loaded) { const b = brandOf(it), c = camOf(it); add(brands, b); brandCams.set(c, b); if (!x.brand || x.brand.includes(b)) add(cams, c); }
   for (const c of x.camera || []) if (!cams.has(c)) cams.set(c, 0);
+  const folders = folderOpts(state.items, x.folder || []);
   const orNull = (l) => l.length ? [...l].sort() : null;
   const setBrand = (l) => set({ brand: orNull(l), camera: l.length && x.camera ? orNull(x.camera.filter(c => l.includes(brandCams.get(c)))) : x.camera });
   // Day, month and year, each optional: « tous les 15 janvier », « janvier », « 2019 »…
@@ -2740,6 +2763,7 @@ function hasFilterSection(chip) {
     h('div', { class: 'row wrap', id: 'facet-day' }, partSel('day', 'Jour', Array.from({ length: 31 }, (_, i) => [i + 1, i ? String(i + 1) : '1er'])),
       partSel('month', 'Mois', MONTHS_FR.map((m, i) => [i + 1, m])), partSel('year', 'Année', years.map(y => [y, String(y)])),
       x.day || x.month || x.year ? h('button', { class: 'icon', title: 'Toutes les dates', onclick: () => set({ day: 0, month: 0, year: 0 }) }, icon('close')) : null),
+    ...(folders.length > 1 || x.folder ? [h('div', { class: 'fsub' }, 'Dans le dossier'), moreChips(folders, x.folder || [], (l) => set({ folder: orNull(l) }), { id: 'facet-folder', all: 'Tous les dossiers', title: 'Dossiers' })] : []),
     h('div', { class: 'fsub' }, 'Avec le mot-clé ou la personne'),
     x.tags.length ? h('div', { class: 'chips' }, ...x.tags.map(t => h('span', { class: 'chip' },
       t.includes('/') ? h('span', { class: 'par' }, t.slice(0, t.lastIndexOf('/') + 1)) : null, t.split('/').pop(),
@@ -5710,8 +5734,8 @@ function viewerStep(d) {
 
 // Thumbnail size 's' / 'm' / 'l' (pm.thumbs) → <html data-thumbs>; layout 'grid' / 'list' (pm.layout) → <html data-layout>.
 // The CSS sets the grid columns / list rows. Both chosen in the Vue sheet of the floating bar.
-// Mosaïque: pictures alone, edge to edge; on a phone 3 to 6 columns (pm.cols, <html data-cols>), else the thumbnail size.
-const COLS = [3, 4, 5, 6];
+// Mosaïque: pictures alone, edge to edge; on a phone 2 to 6 columns (pm.cols, <html data-cols>), else the thumbnail size.
+const COLS = [2, 3, 4, 5, 6];
 const mosaicCols = () => { const n = Number(lsGet('pm.cols', '4')); return COLS.includes(n) ? n : 4; };
 // Pinch on a list (touch): columns of the mosaic, or size of the thumbnails; the photo under the fingers stays there.
 function onPinch(host) {
@@ -5784,13 +5808,13 @@ function viewSheetBody(d, o = {}) {
     sheetSec('Affichage', seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['mosaic', 'Mosaïque', 'Photos seules, bord à bord'], ['list', 'Liste'],
       ...(o.big ? [['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']] : [])])),
     cls(sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])), 'sizesec'),
-    cls(sheetSec('Colonnes', seg('cols-seg', 'pm.cols', 'cols', COLS.map(n => [String(n), String(n)]))), 'colsec'), ...(o.caps || []).map(x => cls(x, 'capsec')),
+    cls(sheetSec('Colonnes', seg('cols-seg', 'pm.cols', 'cols', COLS.map(n => [String(n), String(n)]))), 'colsec'), ...(o.caps || []).map(x => cls(x, 'capsec')), ...(o.tail || []),
     h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer'))].filter(Boolean);
 }
 function openViewSheet() {
   if ($('#viewdlg')) return;
   const d = openSheet({ id: 'viewdlg' });
-  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, { big: true, caps: captionSecs(draw) })); applyThumbs(); d.scrollTop = y; };
+  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, albumList() ? { tail: [albumCapSec(draw)] } : { big: true, caps: captionSecs(draw) })); applyThumbs(); d.scrollTop = y; };
   draw();
   d.showModal();
 }
@@ -7461,7 +7485,7 @@ function phoneGo(change) {
   renderGrid(); grid.scrollTop = 0; renderPanel();
   if (!state.saving && !faceRun.on && !job.stops.size) setStatus(phoneCount());
 }
-const phoneCount = () => (phone.view === 'albums' && phone.album == null && state.items.length ? `${plural(folderDates().size, 'album')} · ` : '') + countText() + (!phone.status ? '' : !phone.status.perm ? ' · accès refusé' : phone.status.running && phone.status.total ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
+const phoneCount = () => (albumList() && state.items.length ? `${plural(folderDates().size, 'album')} · ` : '') + countText() + (!phone.status ? '' : !phone.status.perm ? ' · accès refusé' : phone.status.running && phone.status.total ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
 
 // Rows changed since phone.seq (all of them the first time), by pages.
 async function phonePull() {
@@ -7524,13 +7548,11 @@ function phoneScope() {
 }
 
 // Top of the grid in phone mode: title of an album or of checked folders, folder path and sub-folders,
-// album tiles. Returns true when nothing else is drawn (list of albums).
+// (the list of albums is drawAlbums()).
 function phoneGridTop(grid) {
-  if (phone.view === 'albums' && phone.album == null) { grid.append(albumTiles()); return true; }
   if (phone.view === 'albums') grid.append(phoneTitle(folderLabel(phone.album), () => phoneGo({ album: null }), 'Albums', () => folderMenu(phone.album, isExcluded(phone.album))));
   if (phone.view === 'checked') grid.append(phoneTitle(`Dossiers cochés (${phone.checked.size})`, () => phoneGo({ view: 'folders' }), 'Dossiers'));
   if (phone.view === 'folders') grid.append(folderBlock());
-  return false;
 }
 function phoneTitle(label, back, backLabel, menu) {
   return h('div', { class: 'ptitle' }, h('button', { class: 'ghost', title: 'Retour', onclick: back }, icon('back'), h('span', {}, backLabel)),
@@ -7557,30 +7579,75 @@ function periodText(a, b) {
   const m = (x) => MONTH_SHORT[x[1] - 1];
   return p[0] !== q[0] ? `${p[0]} – ${q[0]}` : p[1] !== q[1] ? `${m(p)} – ${m(q)} ${q[0]}` : `${m(q)} ${q[0]}`;
 }
-// Albums: one per folder holding photos, the most recent first, with the latest photo as cover.
-function albumTiles() {
-  const by = new Map();
+// Albums: one per folder holding photos that pass the filters, with the latest of them as cover; grouped by day, month or
+// year of that photo, sorted, drawn by the list engine of the photos. Settings: pm.alb.group / sort / caps.
+const albumList = () => !!(state.phone && phone.view === 'albums' && phone.album == null);
+const ALB_GROUPS = { day: 'Jour', month: 'Mois', year: 'Année' };
+const ALB_CAPS = { n: 'Nombre', dates: 'Dates', size: 'Taille', folder: 'Dossier' };
+const alb = { group: ALB_GROUPS[lsGet('pm.alb.group', '')] ? lsGet('pm.alb.group', '') : '', sort: SORTS.includes(lsGet('pm.alb.sort', '')) ? lsGet('pm.alb.sort', '') : 'recent',
+  caps: lsJson('pm.alb.caps', ['n', 'dates']), folded: new Set(), memo: null };
+const albKey = (g) => alb.group + '\u0001' + g.key;
+// → { list, groups (null: not grouped), photos (number), all (number of albums before search and filters) }
+function albumData() {
+  const k = JSON.stringify([dataVer, state.filter, [...facet.missing], facet.any, facet.has, facet.rules, alb.group, alb.sort, peopleRoot()]);
+  if (alb.memo && alb.memo.k === k && alb.memo.items === state.items) return alb.memo.v;
+  const by = new Map(), q = fold(state.filter.trim()), words = q.split(/\s+/).filter(Boolean), filt = facetFiltering();
   for (const it of state.items) {
+    if (filt && !facetMatch(it)) continue;
     let a = by.get(it.rel);
-    if (!a) by.set(it.rel, a = { rel: it.rel, n: 0, cover: it, last: '', first: '' });
-    a.n++;
-    const d = dateKey(it);
+    if (!a) by.set(it.rel, a = { album: true, id: 'al:' + it.rel, rel: it.rel, name: folderLabel(it.rel), n: 0, size: 0, cover: it, last: '', first: '', days: new Set() });
+    a.n++; a.size += it.size || 0;
+    const d = dateKey(it); if (!d) continue;
     if (d > a.last) { a.last = d; a.cover = it; }
-    if (d && (!a.first || d < a.first)) a.first = d;
+    if (!a.first || d < a.first) a.first = d;
+    if (q) a.days.add(d.slice(0, 10));
   }
-  const q = fold(state.filter.trim());
-  const list = [...by.values()].sort((a, b) => b.last.localeCompare(a.last))
-    .filter(a => !q || fold(folderLabel(a.rel)).includes(q) || fold(a.rel).includes(q));
-  const box = h('div', { class: 'albums' });
-  if (!by.size) box.append(phoneEmpty());
-  else if (!list.length) box.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Aucun album')));
-  // Opening an album leaves the album search (it would filter the photos)
-  const open = (rel) => { if (state.filter || searchOpen) { state.filter = ''; $('#filter').value = ''; searchOpen = false; } phoneGo({ album: rel }); };
-  for (const a of list) box.append(h('button', { class: 'album', title: a.rel || folderLabel(''), onclick: () => open(a.rel) },
-    h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
-    h('div', { class: 'an' }, folderLabel(a.rel)), h('div', { class: 'ac' }, [plural(a.n, 'élément'), periodText(a.first, a.last)].filter(Boolean).join(' · '))));
-  return box;
+  // Search: name or path, or a day of its photos (« déc 2026 », « 25/12 », « 2019 »)
+  const hit = (a) => fold(a.name).includes(q) || fold(a.rel).includes(q) || [...a.days].some(d => { const t = fold(dayWords(d)); return words.every(w => t.includes(w)); });
+  const list = [...by.values()].filter(a => !q || hit(a)), f = sortField(alb.sort), s = sortIsDesc(alb.sort) ? -1 : 1;
+  const name = (a, b) => NAME_ORDER.compare(a.name, b.name);
+  list.sort((a, b) => f === 'name' ? s * name(a, b) : f === 'size' ? s * (a.size - b.size) || name(a, b)
+    : !a.last || !b.last ? (a.last ? -1 : b.last ? 1 : name(a, b)) : s * PLAIN_ORDER.compare(a.last, b.last) || name(a, b));
+  let groups = null;
+  if (alb.group) {
+    const m = new Map(), len = { day: 10, month: 7, year: 4 }[alb.group];
+    for (const a of list) {
+      const p = dtParts(a.last), key = p ? a.last.slice(0, len) : '';
+      if (!m.has(key)) m.set(key, { key, none: !p, items: [], label: !p ? 'Sans date' : alb.group === 'day' ? dayLabel(p[0], p[1], p[2]) : alb.group === 'month' ? monthLabel(p[0], p[1]) : String(p[0]) });
+      m.get(key).items.push(a);
+    }
+    groups = [...m.values()].sort((a, b) => !a.key - !b.key || s * PLAIN_ORDER.compare(a.key, b.key));
+  }
+  const v = { list, groups, photos: list.reduce((n, a) => n + a.n, 0) };
+  alb.memo = { k, items: state.items, v };
+  return v;
 }
+function drawAlbums(grid, keepY) {
+  const { list, groups } = albumData();
+  if (!state.items.length) { grid.append(phoneEmpty()); return; }
+  if (!list.length) { grid.append(h('div', { class: 'empty' }, icon('search', 'hero'), h('div', { class: 'big' }, 'Aucun album ne correspond.'))); return; }
+  // Opening an album leaves the album search (it would filter the photos); the filters stay
+  const open = (a) => { if (state.filter || searchOpen) { state.filter = ''; $('#filter').value = ''; searchOpen = false; } phoneGo({ album: a.rel }); };
+  const info = { n: a => plural(a.n, 'élément'), dates: a => periodText(a.first, a.last), size: a => fmtSize(a.size), folder: a => a.rel };
+  const card = (a) => h('div', { class: 'card album', tabindex: 0, role: 'button', title: a.rel || folderLabel(''), onclick: () => open(a),
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); open(a); } } },
+    h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
+    h('div', { class: 'cap' }, h('div', { class: 'an' }, a.name),
+      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t)))));
+  if (groups) listGroups(gridList, groups, { folded: alb.folded, fkey: albKey, icon: 'calendar', isSel: () => false, card, redraw: renderGrid });
+  else for (const a of list) listCard(gridList, a, card);
+  listFinish(gridList, keepY);
+}
+const albumFoldAll = () => { const { groups } = albumData(); return groups ? foldAllBtn(groups.map(albKey), alb.folded, () => { $('#grid').scrollTop = 0; renderGrid(); }) : null; };
+function openAlbumGroups() {
+  const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
+  const put = (k, v) => { alb[k] = v; lsSet('pm.alb.' + k, v); alb.folded.clear(); renderGrid(); draw(); };
+  const draw = () => d.replaceChildren(...groupSheetBody({ count: `${plural(albumData().list.length, 'album')} · date de la photo la plus récente`, groups: Object.entries(ALB_GROUPS), group: alb.group,
+    onGroup: (k) => put('group', k), sort: alb.sort, onSort: (v) => put('sort', v), close: () => d.close() }));
+  draw(); d.showModal();
+}
+const albumCapSec = (redraw) => sheetSec('Infos sous les albums', h('div', { class: 'fchips', id: 'albcaps-chips' }, ...Object.entries(ALB_CAPS).map(([k, l]) => fchip(alb.caps.includes(k), l, () => {
+  alb.caps = alb.caps.includes(k) ? alb.caps.filter(x => x !== k) : [...alb.caps, k]; lsSet('pm.alb.caps', JSON.stringify(alb.caps)); renderGrid(); redraw(); }, { k }))));
 
 // Dossiers: path of the folder, its sub-folders (check box: see and search them together; menu: exclude from
 // the index), then its photos below (with those of its sub-folders when "Sous-dossiers" is on).
@@ -7939,6 +8006,7 @@ async function renameFolder(rel) {
   const re = (p) => p != null && inside(p) ? to + p.slice(rel.length) : p;
   phone.checked = new Set([...phone.checked].map(re)); lsSet('pm.phone.checked', JSON.stringify([...phone.checked]));
   await phonePull(); await refreshFolders(true);
+  if (facet.has.folder) setFacet({ has: { folder: facet.has.folder.map(re) } });
   phoneGo({ path: re(phone.path), album: re(phone.album) });
   toast(`Dossier renommé : ${name}`, 'ok');
 }

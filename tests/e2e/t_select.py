@@ -82,9 +82,30 @@ async def phone(b):
     await hold('#grid .card >> nth=2'); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/sel_mosaic.png'); await pg.evaluate(f'{P}.back()')
     # albums
     await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]')
-    ac = await pg.evaluate("[...document.querySelectorAll('.album .ac')].map(e => e.textContent)"); print(ac, await pg.inner_text('#appbar h1'), await pg.inner_text('#status'))
+    ac = await pg.evaluate("[...document.querySelectorAll('.album .ac')].map(e => [...e.children].map(c => c.textContent).join(' · '))"); print(ac, await pg.inner_text('#appbar h1'), await pg.inner_text('#status'))
     assert ac == ['31 éléments · 2025 – 2026', '2 éléments · 2019 – 2026'] and await pg.inner_text('#appbar h1') == 'Albums' and (await pg.inner_text('#status')).startswith('2 albums · 33 photos')
     await pg.screenshot(path='tests/output/sel_albums.png')
+    # albums: infos, groups, fold, search by date, filters (dates, folder), bar, columns
+    alb = lambda: pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)"); fil = lambda c: pg.evaluate(f"{P}.setFacet({{ has: {json.dumps(c)} }})")
+    await pg.click('#btn-view'); await pg.click('#albcaps-chips [data-k=size]'); await pg.click('#layout-seg [data-layout=grid]'); await pg.click('#viewdlg .frow button')
+    assert 'Ko' in await pg.inner_text('.album .ac'); await pg.click('#btn-group')
+    for k, g in (('day', ['Jeudi 24 décembre 2026', 'Vendredi 2 octobre 2026']), ('year', ['2026']), ('month', ['Décembre 2026', 'Octobre 2026'])):
+        await pg.click(f'#facet-group [data-k={k}]'); h = await pg.evaluate("[...document.querySelectorAll('#grid .ghead .gt')].map(e => e.textContent)")
+        print(h); assert len(h) == len(g) and (k != 'month' or h == g) and (k != 'year' or h == g), h
+    await pg.click('#groupdlg [data-k=close]'); assert await pg.locator('#grid .gsel').count() == 0 and (await pg.inner_text('#btn-group')).strip() == 'Mois'
+    await pg.screenshot(path='tests/output/alb_month.png')
+    await pg.click('#foldslot button'); assert await alb() == []; await pg.click('#foldslot button'); assert await alb() == ['Camera', 'Voyage']
+    await pg.click('#btn-search')
+    for q, w in (('mai 2019', ['Voyage']), ('oct 2026', ['Voyage']), ('24/12', ['Camera']), ('2026', ['Camera', 'Voyage']), ('voy', ['Voyage']), ('1999', [])):
+        await pg.fill('#filter', q); assert await alb() == w, (q, await alb())
+    await pg.fill('#filter', ''); await pg.press('#filter', 'Enter')
+    await fil({'year': 2019}); assert await alb() == ['Voyage'] and (await pg.inner_text('.album .ac')).startswith('1 élément'); assert '1 album' in await pg.inner_text('#facetbar')
+    await pg.click('.album'); assert await pg.locator('#grid .card').count() == 1; await pg.evaluate(f'{P}.back()'); await fil({'year': 0})
+    await pg.click('#btn-filter'); await pg.click('#facet-folder .fchip:has-text("Voyage")'); assert 'Voir 1 album' in await pg.inner_text('#filterdlg .frow'); await pg.screenshot(path='tests/output/alb_filter.png'); await pg.click('#filterdlg .frow button >> nth=1')
+    assert await alb() == ['Voyage']; await pg.click('#btn-view'); await pg.click('#place-chips [data-k=gallery]'); assert await pg.locator('#grid .card').count() == 2
+    await fil({'folder': None}); await pg.click('#btn-search'); await pg.click('#fscopes [data-k=date]'); await pg.fill('#filter', 'mai 2019'); assert await pg.locator('#grid .card').count() == 1; await pg.click('#fscopes [data-k=all]'); await pg.click('#btn-search-close')
+    await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]'); await pg.click('#btn-view'); await pg.click('#layout-seg [data-layout=mosaic]'); await pg.click('#cols-seg [data-cols="2"]'); await pg.screenshot(path='tests/output/alb_view.png'); await pg.click('#viewdlg .frow button')
+    assert await cols() == 2; await pg.screenshot(path='tests/output/alb_mosaic.png'); await pinch(300, 100); assert await cols() > 2; await pg.screenshot(path='tests/output/alb_mosaic4.png')
     # trash
     await pg.click('#btn-view'); await pg.click('#place-chips [data-k=trash]'); await pg.wait_for_selector('#trashdlg .card'); await pg.click('#trashdlg .card'); await pg.wait_for_timeout(300)
     await pg.screenshot(path='tests/output/sel_trash.png'); await pg.click('#trashdlg button:has-text("Restaurer")')

@@ -60,8 +60,8 @@ async def main():
         await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]')
         tiles = await pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)")
         print('albums', tiles); assert sorted(tiles) == ['Camera', 'Movies', 'Screenshots'], tiles
-        # Albums: the floating bar has only the search, which filters the albums; the keyboard's Search key closes the keyboard
-        assert await pg.is_visible('#fbar') and await pg.is_visible('#btn-search') and await pg.is_hidden('#btn-filter')
+        # Albums: search, filters and groups in the bar; the search filters the albums; the keyboard's Search key closes the keyboard
+        assert await pg.is_visible('#fbar') and await pg.is_visible('#btn-search') and await pg.is_visible('#btn-filter') and await pg.is_visible('#btn-group')
         await pg.click('#btn-search'); await pg.fill('#filter', 'scr')
         tiles = await pg.evaluate("[...document.querySelectorAll('.album .an')].map(e => e.textContent)")
         assert tiles == ['Screenshots'], tiles
@@ -73,7 +73,7 @@ async def main():
         assert await pg.evaluate(f"{P}.back()")
         assert await pg.evaluate("document.querySelectorAll('.album').length") == 3
         # Fast scroll over the albums (no dates): by scroll ratio, bubble = album name at the top
-        await pg.evaluate("""() => { const box = document.querySelector('#grid .albums'), t = [...box.children];
+        await pg.evaluate("""() => { const box = document.querySelector('#grid'), t = [...box.querySelectorAll('.album')];
             for (let i = 0; i < 40; i++) for (const a of t) { const c = a.cloneNode(true); c.querySelector('.an').textContent = 'Album ' + String(i).padStart(2, '0'); box.append(c); } }""")
         await pg.evaluate("() => { const g = document.querySelector('#grid'); g.scrollTop = 300; }"); await pg.wait_for_timeout(150)
         assert await pg.evaluate("document.querySelector('#fastscroll').classList.contains('show')"), 'no fast scroll on albums'

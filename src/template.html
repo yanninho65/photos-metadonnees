@@ -164,7 +164,7 @@ body.big #fbar { display: none; }
   .fb .lg { display: none; }
   .fb .sh { display: inline; }
 }
-.fbar.bare :is([data-k=search], [data-k=filter], [data-k=group], [data-k=pick], [data-k=all]), .fbar.albums :is([data-k=filter], [data-k=group], [data-k=pick], [data-k=all]) { display: none; }
+.fbar.bare :is([data-k=search], [data-k=filter], [data-k=group], [data-k=pick], [data-k=all]), .fbar.albums :is([data-k=pick], [data-k=all]) { display: none; }
 /* Over the bar: Enregistrer… (when something changed) and, on a phone, the blue Modifier / Photos button */
 #actions { position: fixed; right: 16px; bottom: 14px; z-index: 50; display: flex; align-items: center; justify-content: flex-end; gap: 6px; pointer-events: none; }
 #actions > * { pointer-events: auto; }
@@ -729,15 +729,17 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 .ptitle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; }
 .ptitle .t { font-weight: 700; font-size: 17px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ptitle .gn, .frow2 .gn { background: var(--surface2); color: var(--muted); border-radius: 999px; font-size: 12.5px; padding: 2px 9px; font-weight: 600; flex: none; }
-.albums { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tmin), 1fr)); gap: 14px 10px; }
-.album { display: flex; flex-direction: column; align-items: stretch; gap: 2px; background: transparent; color: var(--ink); padding: 0; text-align: left; border-radius: 17px; }
-.album .thumb img { object-fit: cover; }
-.album .an { padding: 6px 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tagprops { margin: 2px 0 8px; display: flex; flex-direction: column; gap: 6px; }
 .tagprops .fchip .ic { width: 16px; height: 16px; }
+.album .thumb img { object-fit: cover; }
+.album .an { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.album .ac { color: var(--muted); font-size: 13px; line-height: 1.3; display: flex; flex-wrap: wrap; gap: 0 10px; }
+/* Mosaic: name (and infos while there is room) over the picture */
+[data-layout="mosaic"] .album { position: relative; }
+[data-layout="mosaic"] .album .cap { display: block; position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 7px 6px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.72)); }
+[data-layout="mosaic"] .album .an { font-size: 13px; }
+[data-layout="mosaic"] .album .ac { color: rgba(255,255,255,.88); font-size: 11.5px; }
 #trashdlg .plist { padding: 4px 4px 12px; min-height: 40vh; }
-.album .ac { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.album .ac { color: var(--muted); font-size: 13px; font-weight: 500; padding: 0 4px; }
 .pfolders { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
 .crumbs button { background: transparent; color: var(--ink); padding: 6px 8px; min-height: 34px; font-weight: 500; gap: 6px; }
@@ -801,7 +803,10 @@ body.mapv #grid, body.mapv #viewer { display: none; }
   [data-thumbs="s"] .plist { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   [data-thumbs="l"] .plist { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   html[data-layout="mosaic"] .plist { --cols: 4; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 2px; padding-left: 0; padding-right: 0; }
+  html[data-layout="mosaic"][data-cols="2"] .plist { --cols: 2; }
   html[data-layout="mosaic"][data-cols="3"] .plist { --cols: 3; }
+  html[data-layout="mosaic"]:is([data-cols="4"], [data-cols="5"], [data-cols="6"]) .album .ac { display: none; }
+  html[data-layout="mosaic"]:is([data-cols="5"], [data-cols="6"]) .album :is(.cap, .an) { font-size: 11px; padding-left: 4px; padding-right: 2px; }
   html[data-layout="mosaic"][data-cols="5"] .plist { --cols: 5; }
   html[data-layout="mosaic"][data-cols="6"] .plist { --cols: 6; }
   [data-layout="mosaic"] .chk { width: 24px; height: 24px; line-height: 20px; font-size: 13px; left: 5px; top: 5px; }
