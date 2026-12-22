@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@6over3/zeroperl-ts": "1.0.10",
+    "@tensorflow/tfjs-backend-wasm": "4.22.0",
     "@vladmandic/face-api": "1.7.15",
     "leaflet": "1.9.4",
     "libheif-js": "1.23.7"

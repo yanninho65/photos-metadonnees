@@ -143,6 +143,7 @@ class MainActivity : Activity() {
         handleIntent(intent)
         askPermissions()
         index.addListener(onIndex)
+        AnalysisService.appPage = { js -> main.post { try { web.evaluateJavascript(js, null) } catch (e: Exception) { Log.w(TAG, "command", e) } } }
         try { index.scheduleBackground() } catch (e: Exception) { Log.w(TAG, "background", e) }
         web.loadUrl("$ORIGIN/assets/index.html")
     }
@@ -175,6 +176,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         index.removeListener(onIndex)
+        AnalysisService.pageGone()
         io.shutdown()
         web.destroy()
         super.onDestroy()
@@ -192,6 +194,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIF) return
         if (!hasOriginal()) Toast.makeText(this,
             "Sans l'accès à toutes les photos et à leur position, Android retire la position GPS des fichiers.",
             Toast.LENGTH_LONG).show()
@@ -200,6 +203,16 @@ class MainActivity : Activity() {
     }
 
     private fun hasOriginal() = files.hasOriginal()
+
+    private fun canNotify() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    private var notifAsked = false
+    // At the first long analysis
+    private fun askNotifications() {
+        if (notifAsked || canNotify() || !visible) return
+        notifAsked = true
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+    }
+    private fun open(i: Intent) { try { startActivity(i) } catch (e: Exception) { Log.w(TAG, "open", e) } }
 
     // --- Share menu / Open with
 
@@ -253,6 +266,7 @@ class MainActivity : Activity() {
                 .put("version", BuildConfig.VERSION_NAME)
                 .put("inPlace", Build.VERSION.SDK_INT >= 30)
                 .put("index", true)
+                .put("job", true)
             "list" -> JSONArray(children(uri!!))
             "child" -> findChild(uri!!, j.getString("name")) ?: throw FsError(j.getString("name") + " introuvable", "NotFoundError")
             "create" -> entry(DocumentsContract.createDocument(contentResolver, uri!!, "application/octet-stream", j.getString("name"))
@@ -280,10 +294,18 @@ class MainActivity : Activity() {
             // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
             "askPerm" -> { main.post { askPermissions() }; true }
             "appSettings" -> {
-                main.post { try { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (e: Exception) { Log.w(TAG, "settings", e) } }
+                main.post { open(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
                 true
             }
-            "idxStatus" -> index.status()
+            "idxStatus" -> index.status().put("battery", AnalysisService.unrestricted(this)).put("notif", canNotify())
+            // Long analyses of the page: notification (AnalysisService)
+            "job" -> {
+                if (j.optString("state") != "end") main.post { askNotifications() }
+                AnalysisService.report(this, j, false); true
+            }
+            "jobResume" -> JSONArray(AnalysisService.takeResume())
+            "askBattery" -> { main.post { open(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }; true }
+            "askNotif" -> { main.post { open(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) }; true }
             "idxSync" -> { index.requestSync(); true }
             "idxRows" -> RawJson(index.rows(j.optLong("after"), j.optInt("limit", 1000).coerceIn(1, 5000)))
             "idxFolders" -> index.folders()
@@ -540,6 +562,7 @@ class MainActivity : Activity() {
         const val REQ_DIR = 1
         const val REQ_PERM = 2
         const val REQ_WRITE = 3
+        const val REQ_NOTIF = 4
         const val LOCAL_PICKER = "com.android.providers.media.photopicker"
     }
 }

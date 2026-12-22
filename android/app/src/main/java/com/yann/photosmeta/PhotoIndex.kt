@@ -390,7 +390,8 @@ class PhotoIndex private constructor(ctx: Context) {
 /**
  * Nightly update of the index (while charging and idle), scheduled by PhotoIndex.scheduleBackground(); then, with the
  * time left (a worker gets 10 minutes), the faces and the file check (NightFaces), unless the app is on screen. While
- * there is work left and it goes forward, another session follows after a pause, at most SESSIONS a night.
+ * there is work left and it goes forward, another session follows after a pause, at most SESSIONS a night. When the user
+ * allowed it, AnalysisService does that work in one go instead.
  */
 class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
@@ -402,6 +403,9 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
         try {
             val index = PhotoIndex.get(applicationContext)
             index.sync()
+            if (AnalysisService.running) return Result.success() // an analysis is already going on
+            // Allowed by the user (battery without restriction): one long analysis with a notification
+            if (session == 1 && index.canRead() && !MainActivity.visible && AnalysisService.startNight(applicationContext)) return Result.success()
             val stop = { isStopped || MainActivity.visible }
             val left = 9 * 60_000L - (System.currentTimeMillis() - t0)
             var more = left <= 90_000L // the index took all the time

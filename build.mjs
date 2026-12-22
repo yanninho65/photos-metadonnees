@@ -1,5 +1,5 @@
 // Builds dist/Photos-metadonnees.html: one self-contained file with the app, two Web
-// Workers (ExifTool, HEIC decoder), the Perl/ExifTool WebAssembly runtime, Leaflet and
+// Workers (ExifTool, HEIC decoder, faces), the Perl/ExifTool WebAssembly runtime, Leaflet and
 // the face-detection models. No network access is needed at run time (except map tiles).
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -16,9 +16,10 @@ const common = {
   external: ['node:*'], logLevel: 'warning', target: 'es2022',
 };
 
-const [et, heif, app] = await Promise.all([
+const [et, heif, face, app] = await Promise.all([
   build({ ...common, entryPoints: ['src/worker-et.js'], plugins: [zeroperlPatch] }),
   build({ ...common, entryPoints: ['src/worker-heif.js'], define: { 'process.env.NODE_ENV': '"production"' } }),
+  build({ ...common, entryPoints: ['src/worker-face.js'] }),
   build({ ...common, entryPoints: ['src/app.js'] }),
 ]);
 
@@ -44,6 +45,9 @@ const parts = {
   '/*LEAFLET_JS*/': esc(readFileSync(nm('leaflet/dist/leaflet.js'), 'utf8')),
   '/*WORKER_ET*/': esc(et.outputFiles[0].text),
   '/*WORKER_HEIF*/': esc(heif.outputFiles[0].text),
+  '/*WORKER_FACE*/': esc(face.outputFiles[0].text),
+  // Same TensorFlow.js version as the one inside face-api
+  '/*WASM_TF*/': gz64(readFileSync(nm('@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-simd.wasm'))),
   '/*FACE_API*/': esc(readFileSync(nm('@vladmandic/face-api/dist/face-api.js'), 'utf8')),
   '<!--MODELS-->': modelTags,
   '/*WASM_PERL*/': gz64(wasm),

@@ -20,9 +20,9 @@
         const p = j.uri ? path(j.uri) : '';
         log.push(j.op + ' ' + (j.uri || '') + ' ' + (j.name || ''));
         switch (j.op) {
-          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex }; break;
+          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex }; break;
           // Phone index (window.__mockIndex = { rows: [[id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta]], gone: [[id, seq]], excl: [], seq })
-          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, bg: I.bg !== false, last: Date.now(), seq: I.seq }; break; }
+          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, bg: I.bg !== false, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
           case 'idxRows': {
             const I = window.__mockIndex;
             const all = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]), rows = all.slice(0, j.limit), more = all.length > rows.length;
@@ -47,6 +47,9 @@
             window.__mockReindexed = (window.__mockReindexed || []).concat(j.uris); res = I.seq; break;
           }
           case 'idxSync': case 'idxBackground': case 'idxReset': case 'askPerm': case 'appSettings': res = true; break;
+          case 'job': (window.__mockJobs = window.__mockJobs || []).push(j); res = true; break;
+          case 'jobResume': res = window.__mockResume || []; window.__mockResume = []; break;
+          case 'askBattery': case 'askNotif': res = true; break;
           case 'night': window.__mockNight = j; res = true; break;
           case 'pickDir': res = ent(''); break;
           case 'list': res = kids(p).map(ent); break;

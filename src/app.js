@@ -6,13 +6,15 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { REPAIRS } from './check.js';
+import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
 // ---------------------------------------------------------------------------
 // Workers
 // ---------------------------------------------------------------------------
-function makeWorker(id) {
-  const src = document.getElementById(id).textContent;
-  return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+function makeWorker(...ids) { // scripts of the page, one after the other
+  const u = URL.createObjectURL(new Blob(ids.map(id => document.getElementById(id).textContent + '\n'), { type: 'text/javascript' }));
+  const w = new Worker(u); setTimeout(() => URL.revokeObjectURL(u), 60000);
+  return w;
 }
 
 class WorkerClient {
@@ -4288,13 +4290,29 @@ let faceApiReady = null;
 function hasWebGL() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
 }
+// Contents of an embedded gzip + base64 script
+const embedded = (el) => new Response(new Blob([b64ToBytes(el.textContent)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const tfWasm = async () => new Blob([await embedded($('#wasm-tf'))], { type: 'application/wasm' });
+const modelData = (el) => el.id.endsWith('.json') ? el.textContent : embedded(el);
 async function modelFetch(url) {
   const name = String(url).split('/').pop().split('?')[0];
   const el = document.getElementById('model-' + name);
   if (!el) throw new Error('Modèle introuvable : ' + name);
-  if (name.endsWith('.json')) return new Response(el.textContent, { headers: { 'Content-Type': 'application/json' } });
-  const stream = new Blob([b64ToBytes(el.textContent)]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Response(await new Response(stream).arrayBuffer(), { headers: { 'Content-Type': 'application/octet-stream' } });
+  return new Response(await modelData(el));
+}
+// Workers for the analysis of many photos: they leave the page free, work with the screen off and share the processor
+// cores (one less on a phone: heat). null: not possible here (or another engine forced by pm.tfBackend).
+async function facePool() {
+  if (lsGet('pm.tfBackend', '')) return null;
+  const n = Math.max(1, Math.min(apkIndex() ? 3 : 4, Math.floor((navigator.hardwareConcurrency || 2) / 2)));
+  const ws = [];
+  try {
+    const wasm = await tfWasm(), models = new Map();
+    for (const el of $$('script[id^="model-"]')) models.set(el.id.slice(6), await modelData(el));
+    for (let i = 0; i < n; i++) ws.push(new WorkerClient(makeWorker('face-api', 'worker-face')));
+    await Promise.all(ws.map(w => w.call({ type: 'init', wasm, models })));
+    return ws;
+  } catch (e) { console.warn('face workers', e); for (const w of ws) w.w.terminate(); return null; }
 }
 function ensureFaceApi() {
   if (!faceApiReady) {
@@ -4323,18 +4341,14 @@ function ensureFaceApi() {
         createCanvasElement: () => document.createElement('canvas'),
         createImageElement: () => document.createElement('img'),
       });
-      // WebGL (GPU) when the browser offers it, otherwise plain JavaScript. Asking TensorFlow.js
-      // for WebGL where it is missing makes it fall back to its WASM backend, whose files are not
-      // bundled here, so WebGL support is checked first.
-      // Night analysis (app in the background, WebView off screen): plain JavaScript, which needs no screen.
-      const forced = NIGHT ? 'cpu' : lsGet('pm.tfBackend', '');
-      let backend = forced || (hasWebGL() ? 'webgl' : 'cpu');
-      if (!(await fa.tf.setBackend(backend).catch(() => false))) await fa.tf.setBackend(backend = 'cpu');
+      // WebGL (GPU) when the browser offers it, otherwise WebAssembly, otherwise plain JavaScript (about 20 times slower).
+      // WebGL support is checked first: TensorFlow.js would look for its own WebAssembly files.
+      const forced = lsGet('pm.tfBackend', '');
+      const start = async (b) => b === 'wasm' ? useWasm(fa, await tfWasm()) : fa.tf.setBackend(b).catch(() => false);
+      for (const b of [forced || (hasWebGL() && !NIGHT ? 'webgl' : 'wasm'), 'wasm', 'cpu']) if (await start(b)) break;
       await fa.tf.ready();
       console.debug('faces: backend', fa.tf.getBackend());
-      await fa.nets.ssdMobilenetv1.loadFromUri('models');
-      await fa.nets.faceLandmark68Net.loadFromUri('models');
-      await fa.nets.faceRecognitionNet.loadFromUri('models');
+      await loadNets(fa);
       console.debug('faces: models loaded');
       return fa;
     })();
@@ -4343,7 +4357,8 @@ function ensureFaceApi() {
   return faceApiReady;
 }
 
-async function photoCanvas(it, max = Number(lsGet('pm.faceMax', '')) || 1280) {
+const faceMax = () => Number(lsGet('pm.faceMax', '')) || 1280;
+async function photoCanvas(it, max = faceMax()) {
   const img = new Image();
   img.src = await bigPreviewUrl(it);
   await img.decode();
@@ -4371,18 +4386,19 @@ async function withFaceApi(fn) {
   return true;
 }
 const roundDesc = (d) => Array.from(d, v => Math.round(v * 1e4) / 1e4);
-// Every face the detector finds on a photo: { cv (the canvas analysed), hits: [{ box (canvas pixels),
-// rect (normalized, stored orientation), desc }] }.
-async function findFaces(fa, it) {
-  const cv = await photoCanvas(it);
-  const res = await fa.detectAllFaces(cv, new fa.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 60 }))
-    .withFaceLandmarks().withFaceDescriptors();
+// Every face the detector finds on a photo: [{ rect (normalized, stored orientation), desc, thumb }].
+// eng: face-api (this page), or a worker of facePool(). thumbs: also a small picture of each face.
+async function findFaces(eng, it, thumbs = false) {
+  let r;
+  if (eng instanceof WorkerClient) r = await eng.call({ type: 'faces', blob: await (await fetch(await bigPreviewUrl(it))).blob(), max: faceMax() });
+  else {
+    const cv = await photoCanvas(it), hits = await facesOf(eng, cv);
+    if (thumbs) for (const f of hits) f.thumb = await faceThumb(cv, f.box);
+    r = { w: cv.width, h: cv.height, hits };
+  }
   const o = dispOrient(it);
-  return { cv, hits: res.map(r => {
-    const b = r.detection.box;
-    return { box: b, desc: roundDesc(r.descriptor),
-      rect: clampRect(mapRect(dispToStored, o, { x: b.x / cv.width, y: b.y / cv.height, w: b.width / cv.width, h: b.height / cv.height })) };
-  }) };
+  return r.hits.map(({ box: b, desc, thumb }) => ({ desc, thumb,
+    rect: clampRect(mapRect(dispToStored, o, { x: b.x / r.w, y: b.y / r.h, w: b.width / r.w, h: b.height / r.h })) }));
 }
 async function detectFacesFor(items) {
   items = items.filter(it => !isVideo(it));
@@ -4392,7 +4408,7 @@ async function detectFacesFor(items) {
     for (const it of items) {
       setStatus(`Détection des visages ${++done} / ${items.length}…`);
       try {
-        const { hits } = await findFaces(fa, it);
+        const hits = await findFaces(fa, it);
         const faces = (cur(it, 'faces') || []).map(f => ({ ...f }));
         for (const { rect, desc } of hits) {
           const same = faces.findIndex(f => iou(f, rect) > 0.3);
@@ -5040,7 +5056,7 @@ async function openCheck() {
   if (state.loading) return toast('Lecture des photos en cours…');
   if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
   ck.more.clear();
-  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run) ck.run.stop = true; } });
+  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; } });
   ck.zones = true; await checkLoad(); renderCheck(); checkDlg.showModal();
   try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
   ck.zones = false; renderCheck();
@@ -5089,7 +5105,7 @@ function renderCheck() {
   d.replaceChildren(...[sheetHead('Vérifier', groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
       run ? h('button', { class: 'ghost', onclick: () => { run.stop = true; } }, 'Arrêter')
-        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: checkFiles }, icon('search'), `Contrôler les fichiers en entier (${todo})`) : null) : null,
+        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: () => checkFiles() }, icon('search'), `Contrôler les fichiers en entier (${todo})`) : null) : null,
     ...groups.map(section),
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
@@ -5143,28 +5159,33 @@ const checkPending = (l) => l.filter(it => it.meta && !it.fchk);
 async function checkRun(list, run, { until = 0, each = null } = {}) {
   if (!list.length || (until && Date.now() > until)) return 0;
   const gen = loadGen;
-  await startEngines();
+  jobStart('checks', list.length, () => { run.stop = true; });
   let done = 0;
-  for (let i = 0; i < list.length && !run.stop && gen === loadGen && !(until && Date.now() > until);) {
-    const its = []; let bytes = 0;
-    while (i < list.length && its.length < 8 && (!its.length || bytes + (list[i].size || 0) < 48 * 1048576)) { bytes += list[i].size || 0; its.push(list[i++]); }
-    if (NIGHT) lsSet('pm.checkTry', JSON.stringify(its.map(faceBase)));
-    await hydrate(its, { quiet: true }); // phone index: the encoding of the accents is only known from the full read
-    const files = [];
-    for (const it of its) try { files.push({ key: it.id, file: await snapshotOf(it), ext: etExt(it) }); } catch (e) { run.failed++; console.warn('check', it.name, e); }
-    let res = [];
-    try { res = await etCall({ type: 'check', files }); } catch (e) { run.failed += files.length; console.warn('check', e); }
-    const put = [];
-    for (const { key, r, error } of res) {
-      const it = state.byId.get(key); if (!it) continue;
-      if (!r) { run.failed++; console.warn('check', it.name, error); continue; }
-      if (it.meta.lat) r.lat = it.meta.lat;
-      takeCheck(it, r); done++;
-      const b = faceBase(it), s = checkStamp(it); if (b && s) put.push([b, { s, t: Date.now(), r }]);
+  try {
+    await startEngines();
+    for (let i = 0; i < list.length && !run.stop && gen === loadGen && !(until && Date.now() > until);) {
+      if (job.gate) { await job.gate; continue; }
+      const its = []; let bytes = 0;
+      while (i < list.length && its.length < 8 && (!its.length || bytes + (list[i].size || 0) < 48 * 1048576)) { bytes += list[i].size || 0; its.push(list[i++]); }
+      if (NIGHT) lsSet('pm.checkTry', JSON.stringify(its.map(faceBase)));
+      await hydrate(its, { quiet: true }); // phone index: the encoding of the accents is only known from the full read
+      const files = [];
+      for (const it of its) try { files.push({ key: it.id, file: await snapshotOf(it), ext: etExt(it) }); } catch (e) { run.failed++; console.warn('check', it.name, e); }
+      let res = [];
+      try { res = await etCall({ type: 'check', files }); } catch (e) { run.failed += files.length; console.warn('check', e); }
+      const put = [];
+      for (const { key, r, error } of res) {
+        const it = state.byId.get(key); if (!it) continue;
+        if (!r) { run.failed++; console.warn('check', it.name, error); continue; }
+        if (it.meta.lat) r.lat = it.meta.lat;
+        takeCheck(it, r); done++;
+        const b = faceBase(it), s = checkStamp(it); if (b && s) put.push([b, { s, t: Date.now(), r }]);
+      }
+      if (put.length) try { const st = await checkStore('readwrite'); for (const [b, v] of put) { st.put(v, b); if (checkSt) checkSt.set(b, v); } } catch { /* kept until the page is closed */ }
+      if (each) each(i);
+      jobTell('checks', i, list.length);
     }
-    if (put.length) try { const st = await checkStore('readwrite'); for (const [b, v] of put) { st.put(v, b); if (checkSt) checkSt.set(b, v); } } catch { /* kept until the page is closed */ }
-    if (each) each(i);
-  }
+  } finally { jobTell('checks', done, list.length, 'end'); }
   if (NIGHT) localStorage.removeItem('pm.checkTry');
   return done;
 }
@@ -5179,9 +5200,9 @@ async function checkNight(until) {
   return checkRun(todo, { stop: false, failed: 0 }, { until });
 }
 // Button of « Vérifier »: every file of the place not checked yet
-async function checkFiles() {
+async function checkFiles(from = checkScope()) {
   if (ck.run) return;
-  const list = checkPending(checkScope()), run = ck.run = { stop: false, text: '', failed: 0 };
+  const list = checkPending(from), run = ck.run = { stop: false, text: '', failed: 0 };
   let drawn = Date.now(), seen = 0;
   const tell = (i) => { run.text = `Contrôle ${i} / ${list.length}…`; const s = $('#ckrun'); if (s) s.textContent = run.text; };
   tell(0); renderCheck();
@@ -5596,22 +5617,15 @@ async function facePending() {
 }
 
 // One photo: its faces, those of named regions taught to the library, the others kept with a thumbnail.
-async function scanOne(fa, it) {
+async function scanOne(eng, it) {
   const kept = !!it.bigUrl;
   try {
-    const { cv, hits } = await findFaces(fa, it);
+    const hits = await findFaces(eng, it, true);
     const named = (cur(it, 'faces') || []).filter(f => f.name);
     const scan = [];
-    for (const { box: b, rect, desc } of hits) {
+    for (const { rect, desc, thumb } of hits) {
       const nf = named.find(f => iou(f, rect) > 0.3);
-      if (nf) { learnFace(nf.name, desc); continue; }
-      const mx = b.width * 0.25, my = b.height * 0.25;
-      const sx = Math.max(0, b.x - mx), sy = Math.max(0, b.y - my);
-      const sw = Math.min(cv.width - sx, b.width + 2 * mx), sh = Math.min(cv.height - sy, b.height + 2 * my);
-      const t = document.createElement('canvas'); t.width = 80; t.height = 80;
-      const s = Math.max(sw, sh);
-      t.getContext('2d').drawImage(cv, sx + (sw - s) / 2, sy + (sh - s) / 2, s, s, 0, 0, 80, 80);
-      scan.push({ ...rect, desc, thumb: t.toDataURL('image/jpeg', 0.78) });
+      if (nf) learnFace(nf.name, desc); else scan.push({ ...rect, desc, thumb });
     }
     it.faceScan = scan; it.faceScanned = true; it.faceStamp = faceStampOf(it);
     await faceStore(it);
@@ -5621,33 +5635,66 @@ async function scanOne(fa, it) {
     if (!kept && it.bigUrl && !state.selected.has(it.id)) { const u = it.bigUrl; it.bigUrl = null; it.bigSrc = null; u.then(x => URL.revokeObjectURL(x)).catch(() => {}); }
   }
 }
-// Analysis of photos one at a time (manual detection waits only for the photo in progress); stopped by
-// faceRun.stop, another folder, or the time limit (night).
+// Long analyses (faces, file check) in the Android app: a notification shows how far they are and keeps them going once
+// the app is left (AnalysisService.kt). The app answers with __photoMetaJob('pause' | 'go' | 'stop', why).
+const job = { gate: null, open: null, why: '', stopped: false, stops: new Map(), told: new Map() };
+const hasJobs = () => !!(window.PhotosMetaApk && window.PhotosMetaApk.job);
+window.__photoMetaJob = (cmd, why = '') => {
+  if (cmd === 'stop') { job.stopped = true; for (const f of job.stops.values()) f(); }
+  if (cmd === 'pause' && !job.gate) job.gate = new Promise(r => { job.open = r; });
+  if (cmd !== 'pause' && job.gate) { job.open(); job.gate = null; }
+  job.why = cmd === 'pause' ? why : '';
+  if (job.why && !NIGHT) setStatus(`Analyse en pause : ${job.why}`);
+};
+// kind: 'faces' | 'checks'; stop() ends it (button of the notification). A few photos need no notification.
+function jobStart(kind, total, stop) {
+  job.stopped = false;
+  if (!hasJobs() || total < (NIGHT ? 1 : 10)) return;
+  job.stops.set(kind, stop); jobTell(kind, 0, total);
+}
+function jobTell(kind, done, total, state = 'run') {
+  if (!job.stops.has(kind)) return;
+  if (state === 'end') { job.stops.delete(kind); job.told.delete(kind); }
+  else if (job.stopped || (done && Date.now() - (job.told.get(kind) || 0) < 1000)) return;
+  else job.told.set(kind, Date.now());
+  idx('job', { kind, state, done, total, phone: state === 'end' ? false : !!phone.byMid.size }).catch(() => {});
+}
+// Lets the page breathe between two photos (a timer would be slowed down once the app is left).
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+
+// Analysis of photos, one per worker at a time (or in the page when workers are not possible: manual detection then waits
+// only for the photo in progress); stopped by faceRun.stop, another folder, or the time limit (night).
 const faceRun = { on: false, stop: false, done: 0, total: 0, found: 0, bg: false };
 async function faceScanRun(items, { bg = false, until = 0 } = {}) {
   if (faceRun.on || !items.length) return 0;
   const gen = loadGen;
   Object.assign(faceRun, { on: true, stop: false, done: 0, total: items.length, found: 0, bg });
-  facesProgress();
-  try {
-    const fa = await ensureFaceApi();
-    for (const it of items) {
-      if (faceRun.stop || gen !== loadGen || (until && Date.now() > until)) break;
-      while (faceBusy || faceWant) await sleep(150);
-      if (faceRun.stop || gen !== loadGen) break;
-      faceBusy = true;
-      try { faceRun.found += await scanOne(fa, it); } catch (e) { console.warn('scan', it.name, e); }
-      finally { faceBusy = false; }
+  facesProgress(); jobStart('faces', items.length, () => { faceRun.stop = true; });
+  const ended = () => faceRun.stop || gen !== loadGen || (until && Date.now() > until);
+  let pool = null, next = 0;
+  const lane = async (eng) => {
+    while (next < items.length && !ended()) {
+      if (job.gate) { await job.gate; continue; }
+      if (!pool) { while (faceBusy || faceWant) await sleep(150); if (ended()) break; faceBusy = true; }
+      const it = items[next++];
+      try { faceRun.found += await scanOne(eng, it); }
+      catch (e) { console.warn('scan', it.name, e); if (pool && ENGINE_BROKEN.test(e.message)) break; } // this worker is out of memory: the others go on
+      finally { if (!pool) faceBusy = false; }
       faceRun.done++;
-      if (!NIGHT) setStatus(`${state.phone ? phoneCount() : countText()} · visages ${faceRun.done} / ${faceRun.total}`);
-      facesProgress();
-      await sleep(0);
+      if (!NIGHT && !job.gate) setStatus(`${state.phone ? phoneCount() : countText()} · visages ${faceRun.done} / ${faceRun.total}`);
+      facesProgress(); jobTell('faces', faceRun.done, faceRun.total);
+      await breathe();
     }
+  };
+  try {
+    pool = await facePool();
+    await Promise.all((pool || [await ensureFaceApi()]).map(lane));
   } catch (e) {
     if (!NIGHT) toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
     else console.warn('night faces', e);
   } finally {
-    faceRun.on = false;
+    if (pool) for (const w of pool) w.w.terminate();
+    faceRun.on = false; jobTell('faces', faceRun.done, faceRun.total, 'end');
     if (!NIGHT) setStatus(state.phone ? phoneCount() : countText());
     if (facesDlg) renderFaces(); else if (faceRun.found && !bg && !NIGHT) toast(`${plural(faceRun.found, 'visage')} à identifier.`, 'ok');
   }
@@ -6990,6 +7037,7 @@ async function phoneOpen(view) {
   await phonePull();
   setStatus(phoneCount());
   if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
+  takeStored(); resumeJobs();
 }
 function phoneSetView(v) {
   phone.view = v; lsSet('pm.phone.view', v);
@@ -7223,6 +7271,9 @@ async function drawPhoneSettings() {
         (e) => lsSet('pm.faceAuto', e.target.checked ? '1' : '0')),
       sw('Contrôle des fichiers la nuit', st.checksAt ? `${plural(st.checksN || 0, 'fichier')} contrôlé${st.checksN > 1 ? 's' : ''} · ${dt(st.checksAt)}` : 'après les visages', checkAutoOn(),
         (e) => lsSet('pm.checkAuto', e.target.checked ? '1' : '0')),
+      ...(st.battery === false || st.notif === false ? [h('div', { class: 'row wrap' },
+        st.battery === false ? h('button', { class: 'ghost', id: 'btn-battery', onclick: () => idx('askBattery').catch(e => toast(e.message, 'error')) }, icon('check'), 'Autoriser toute la nuit') : null,
+        st.notif === false ? h('button', { class: 'ghost', id: 'btn-notif', onclick: () => idx('askNotif').catch(e => toast(e.message, 'error')) }, icon('check'), 'Autoriser la notification') : null)] : []),
       h('div', { class: 'fsub' }, 'Dossiers exclus'),
       phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
         h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure')))) : h('div', { class: 'small' }, 'Aucun'),
@@ -7384,6 +7435,7 @@ function boot() {
   const apk = window.PhotosMetaApk;
   if (apk && apk.ready) {
     apk.onIndex = onIndexEvent;
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') takeStored(); });
     apk.ready.then(() => { if (apkIndex() && !state.items.length && !state.shared) phoneOpen(); });
   }
   // Start the engines early so the first folder opens faster.
@@ -7405,7 +7457,10 @@ async function nightRun() {
   try {
     if (!apk) throw new Error('hors de l\'application');
     await apk.ready;
-    if (!faceAutoOn() && !checkAutoOn()) why = 'off';
+    // quoi=faces|checks: analysis started by the user, taken over because the app was closed
+    const asked = (/[?&]quoi=([\w|]+)/.exec(decodeURIComponent(location.search)) || [])[1];
+    const faces = asked ? asked.includes('faces') : faceAutoOn(), checks = asked ? asked.includes('checks') : checkAutoOn();
+    if (!faces && !checks) why = 'off';
     else if (!apkIndex()) why = 'index';
     else {
       const fin = Number((/[?&]fin=(\d+)/.exec(location.search) || [])[1]) || Date.now() + 8 * 60000;
@@ -7417,15 +7472,37 @@ async function nightRun() {
         seq = Math.max(seq, r.seq); more = r.more;
       }
       const rev = libRev;
-      if (faceAutoOn()) n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
+      if (faces) n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
       if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
       clearTimeout(libTimer); libStore();
-      if (checkAutoOn()) c = await checkNight(fin - 40000); // last: only when every face is done
+      if (checks && !job.stopped) c = await checkNight(fin - 40000); // last: only when every face is done
       // Work left: the app opens another session of the same night
-      left = (faceAutoOn() ? (await facePending()).length : 0) + (checkAutoOn() ? checkTodo().length : 0);
+      left = job.stopped ? 0 : (faces ? (await facePending()).length : 0) + (checks ? checkTodo().length : 0);
     }
   } catch (e) { why = String((e && e.message) || e); console.warn('night', e); }
   try { await idx('night', { n, c, more: left > 0, why }); } catch { /* the app stopped waiting */ }
+}
+
+// Back in the app: what an analysis without the page (night, or app closed) has stored since.
+async function takeStored() {
+  if (NIGHT || !apkIndex() || !state.phone) return;
+  const st = await idx('idxStatus').catch(() => null); if (!st) return;
+  phone.status = { ...(phone.status || {}), ...st };
+  if ($('#moredlg').open) drawPhoneSettings();
+  const at = `${st.facesAt}/${st.checksAt}`;
+  if (phone.storedAt === at) return;
+  const first = phone.storedAt == null; phone.storedAt = at;
+  if (first || faceRun.on || ck.run) return;
+  try { libData = libMerge(lib(), JSON.parse(lsGet('pm.lib', 'null'))); } catch { /* unreadable: keep ours */ }
+  faceStP = null; await faceLoad(); if (facesDlg) renderFaces();
+  checkSt = null; await checkLoad(); renderCheck();
+}
+// An analysis the user had started, cut short by closing the app and reopening it, goes on in the page.
+async function resumeJobs() {
+  if (!hasJobs()) return;
+  const kinds = (await idx('jobResume').catch(() => null)) || [];
+  if (kinds.includes('faces')) await faceScanRun(await facePending(), { bg: true });
+  if (kinds.includes('checks') && !job.stopped) { await checkLoad(); await checkFiles(state.items); }
 }
 
 // ---------------------------------------------------------------------------
