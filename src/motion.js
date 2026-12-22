@@ -129,7 +129,17 @@ function sefIndex(sef, kept, newPos, newDir) {
   return new Uint8Array([...body, ...le32(body.length), ...new TextEncoder().encode('SEFT')]);
 }
 
-// JPEG motion photo → still JPEG. Returns null when no embedded video is found.
+// What another program left of a Samsung motion block after removing the video or breaking the index: from the
+// block's start to the end of the file. (The phone's reader takes that name for a motion photo.)
+function orphanMotion(b, eoi) {
+  const name = new TextEncoder().encode('MotionPhoto_');
+  for (let p = eoi; p + name.length <= b.length; p++)
+    if (b[p] === name[0] && name.every((c, i) => b[p + i] === c)) return Math.max(eoi, p - 8);
+  return -1;
+}
+
+// JPEG motion photo → still JPEG. Returns null when the file holds nothing to cut (no video, no Samsung motion
+// block): only the XMP flags, removed by ExifTool, may still announce a motion.
 export function stripMotionJpeg(b) {
   const eoi = jpegEnd(b);
   if (eoi < 0) throw new Error('JPEG illisible');
@@ -137,10 +147,10 @@ export function stripMotionJpeg(b) {
   const sef = parseSef(b, b.length);
   const cut = [];
   let video = null;
-  const samsung = sef ? sef.entries.filter(e => e.type === SEF_VIDEO) : [];
-  for (const e of sef ? sef.entries.filter(x => isMotionBlock(x) && x.type !== SEF_VIDEO) : []) cut.push([e.pos, e.pos + e.size]);
+  const samsung = sef ? sef.entries.filter(isMotionBlock) : [];
   for (const e of samsung) {
     cut.push([e.pos, e.pos + e.size]);
+    if (e.type !== SEF_VIDEO) continue;
     const r = mp4At(b, e.dataPos, e.pos + e.size);
     if (r) video = r;
     else if (ascii(b, e.dataPos, 4) === 'mpv2') {
@@ -154,7 +164,10 @@ export function stripMotionJpeg(b) {
     video = findMp4(b, eoi, sef ? sef.start : b.length);
     if (video) cut.push(video);
   }
-  if (!video && !samsung.length) return null;
+  if (!video && !samsung.length) {
+    const p = sef ? -1 : orphanMotion(b, eoi);
+    return p < 0 ? null : b.slice(0, p);
+  }
   if (!sef || !samsung.length) return cutRanges(b, cut).out;
   // Samsung: keep the other blocks, rewrite the index (which is rebuilt at the end of the file)
   const kept = sef.entries.filter(e => !isMotionBlock(e));

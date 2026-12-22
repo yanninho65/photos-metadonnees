@@ -128,6 +128,27 @@ async def main():
         }""")
         print('stale', stale)
         assert stale['staleErr'] and stale['calls'] >= 2 and stale['motion'] is False and stale['dirty'] == 0 and stale['size'] < sizes['MOTION_0006.jpg'] - 8000
+        # Video already removed by another program, flags left: saving clears them (all bytes of the image kept)
+        ghost = await pg.evaluate("""async () => {
+            const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('ghost', { create: true });
+            const src = new Uint8Array(await (await fetch('fixtures/MOTION_0006.jpg')).arrayBuffer());
+            const find = (s, from = 0) => { const n = [...s].map(c => c.charCodeAt(0)); for (let i = from; i < src.length; i++) if (n.every((c, k) => src[i + k] === c)) return i; return -1; };
+            const name = find('MotionPhoto_Data', 5000), utc = find('Image_UTC_Data', name) - 8;
+            const files = { 'flag.jpg': [src.slice(0, name - 8)], 'name.jpg': [src.slice(0, name + 16)], 'stale.jpg': [src.slice(0, name + 16), src.slice(utc)] };
+            for (const [n, parts] of Object.entries(files)) { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(new Blob(parts)); await w.close(); }
+            await __photoMeta.loadFolder(d);
+            const items = __photoMeta.state.items;
+            while (items.length < 3 || !items.every(i => i.meta)) await new Promise(r => setTimeout(r, 100));
+            const before = items.map(i => i.meta.motion);
+            for (const it of items) __photoMeta.setEdit(it, 'motion', false);
+            __photoMeta.afterEdit(items);
+            await __photoMeta.saveAll();
+            const left = [];
+            for (const it of items) { const f = await it.fileHandle.getFile(); await createImageBitmap(f); left.push((await f.text()).includes('MotionPhoto')); }
+            return { before, after: items.map(i => i.meta.motion), dirty: items.map(i => Object.keys(i.edits).length), left };
+        }""")
+        print('ghost', ghost)
+        assert ghost == {'before': [True] * 3, 'after': [False] * 3, 'dirty': [0] * 3, 'left': [False] * 3}
         bad = [l for l in logs if 'PAGEERROR' in l]
         print('errors:', bad); assert not bad
         print('OK t_motion')

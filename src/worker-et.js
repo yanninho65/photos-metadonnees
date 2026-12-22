@@ -63,11 +63,8 @@ async function readRaw(file, ext, name, modified) {
 async function write(file, ext, args, stripMotion) {
   if (stripMotion) {
     const b = new Uint8Array(await file.arrayBuffer());
-    if (/^jpe?g$/i.test(ext)) {
-      const s = stripMotionJpeg(b);
-      if (!s) throw new Error('vidéo de la photo animée introuvable dans le fichier');
-      file = s;
-    } else file = stripMotionHeicSef(b);
+    // No video left (removed by another program): the file is kept as is, only its flags go
+    file = /^jpe?g$/i.test(ext) ? stripMotionJpeg(b) || b : stripMotionHeicSef(b);
   }
   const inPath = `/src.${ext}`;
   const outPath = `/dst.${ext}`;

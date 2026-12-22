@@ -58,6 +58,13 @@ const UTC = [0x0a01, 'Image_UTC_Data', enc('1764600030000')];
     cat(head, box('sefd', sef([UTC]))));
   // A HEIC whose video was already removed but still holds the AutoPlay clip
   assert.deepEqual(stripMotionHeicSef(cat(head, box('sefd', sef([UTC, VER, AUTO])))), cat(head, box('sefd', sef([UTC]))));
+  // Video already removed by another program: what is left of the Samsung block goes, the image stays
+  const full = sef([[0x0a30, 'MotionPhoto_Data', MP4], UTC]), at = 24, idx = full.subarray(full.length - 44);
+  assert.deepEqual(stripMotionJpeg(cat(JPEG, full.subarray(0, at))), JPEG, 'block name alone');
+  assert.deepEqual(stripMotionJpeg(cat(JPEG, full.subarray(0, at), full.subarray(at + MP4.length))), JPEG, 'video cut, stale index');
+  assert.equal(stripMotionJpeg(cat(JPEG, idx)), null, 'index alone: nothing to cut');
+  assert.deepEqual(stripMotionJpeg(cat(JPEG, sef([VER, UTC]))), cat(JPEG, sef([UTC])), 'other motion block alone');
+  assert.equal(stripMotionJpeg(cat(JPEG, sef([UTC]))), null);
   console.log('motion: byte-level checks ok');
 }
 
