@@ -112,9 +112,9 @@ Yann's standing wishes:
   selection too; for regions written for another orientation). Unnamed regions are not written.
 - **Personnes window** (`openPeople(mode)`, `#facesdlg`, whole screen, not modal: Enregistrer stays usable): same header, filter bar, list and
   bar as the photo grid. Mode **À identifier** / **Identifiées** chosen in the Vue sheet (`#people-seg`, shown only in Personnes, opened by the Personnes chip in the last mode used; `fui.mode`, prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`);
-  Analyser / Arrêter button in the header (`.ufrun`); `.plist` on `facesList`; Filtrer `openFacesFilter()` (à identifier / avec / sans proposition / ignorés,
+  Analyser / Arrêter button in the header (`.ufrun`); `.plist` on `facesList`; Filtrer `openFacesFilter()` (à identifier / avec / sans proposition / ignorés / pas un visage,
   or Personne); Regrouper `openFacesGroups()` (`FUI_GSORT`); Vue `openFacesView()` (+ Visages / Photos). Checked faces: `.ufbar` in `.dock` over the bar: name +
-  Nommer / Renommer, then one line Accepter (n) / Ignorer (or Rétablir, Retirer le nom) / Ouvrir. No buttons under group titles.
+  Nommer / Renommer, then one line (never two; `.acts`, icons dropped on a phone when Accepter is there) Accepter (n) / Ignorer / Pas un visage (or Rétablir, Retirer le nom) / Ouvrir (eye). No buttons under group titles.
   Cards: `.card.fcard` (face; `.named` = head crop, `data-ck`) or `.card.fphoto` (photo standing for its faces in the group,
   `photoCards()`); a card's check box / Ctrl / Shift select faces (`fui.sel`, `fui.anchor`), a plain tap opens the viewer.
   Groups `faceGroupsOf()` → `{ key, label, items, suggest, none }` (likeness « Ressemble à X » / « Groupe n », proposed person
@@ -134,7 +134,8 @@ Yann's standing wishes:
   results per photo in IndexedDB `photos-meta-faces` (`st` base → stamp `size:mtime`, `scan` base → faces with 80 px
   thumb); base = `m:<mid>` (phone) or `cacheKeyOf()`; `'*'` = saved here (`faceKeepScans()` in `saveAll`), next stamp
   taken. Auto (`pm.faceAuto`, default on, off under webdriver): computer `faceAutoSoon()` after `readAllMeta`; phone at
-  night (`nightRun()`, see Android). Ignored faces: library `nofaces`, key `name#x,y` (match ±0.02).
+  night (`nightRun()`, see Android). Faces put aside: library `nofaces`, key `name#x,y` (match ±0.02), `no: 1` = « Pas un visage », else ignored person; `f.off` = '' / `ign` / `not`, `ignoreFaces(faces, off)`; naming one brings it back; « Détecter les visages » skips `not`.
+  On a photo: chips « 2 ignorés » / « 1 pas un visage » (`asideFaces()`, `asideChips()`, kinds shown `faceUi.off`) show their frames (`.face.off`) in the viewer (`v.extra` = current one) and in the panel (`asideBox()`, `faceUi.drawOff`); buttons `faceBtn.ign/not/back`.
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw
