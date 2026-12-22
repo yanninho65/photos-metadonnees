@@ -69,6 +69,13 @@ async def main():
           it.faceFull = false; it.faceScan = it.faceScan.filter(f => Math.abs(f.x - n.x) > 0.02 || Math.abs(f.y - n.y) > 0.02); delete M.lib().faces['Test Personne'];
           const done = await M.faceReview(); return { done, full: it.faceFull, learned: (M.lib().faces['Test Personne'] || { d: [] }).d.length, again: await M.faceReview(), found: M.unknownFaces().length }; }""")
         print('review', redo); assert redo == { 'done': 1, 'full': True, 'learned': 1, 'again': 0, 'found': found - 1 }, redo
+        # its button becomes « Arrêter » and stops it
+        await pg.evaluate("() => { const M = __photoMeta; for (const it of M.state.items) { it.faceFull = false; it.meta.faces = [{ name: 'Z', x: 0, y: 0, w: 0.01, h: 0.01 }]; } return M.openUnknownFaces(); }")
+        await pg.click('#facesdlg .ufrun[data-k="review"]')
+        await pg.click('#facesdlg .ufrun:has-text("Arrêter")', timeout=5000)
+        await pg.wait_for_function("!__photoMeta.faceRun.on", timeout=60000)
+        stopped = await pg.evaluate("[__photoMeta.faceRun.done, __photoMeta.faceRun.total]"); print('stopped', stopped)
+        assert stopped[0] < stopped[1], stopped
         await pg.close()
 
         # Night analysis in the Android app (mock bridge): rows of the index, files served by the mock

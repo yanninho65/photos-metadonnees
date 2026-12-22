@@ -6404,7 +6404,9 @@ async function faceReview({ until = 0 } = {}) {
   await faceLoad();
   const known = new Map(unknownFaces().map(f => [`${f.it.id}|${faceIgnKey(f.it, f.rect)}`, f.sugg]));
   const todo = state.items.filter(faceNeedsFull);
-  const n = todo.length ? await faceScanRun(todo, { bg: true, until }) : 0;
+  const run = todo.length ? faceScanRun(todo, { bg: true, until }) : 0;
+  if (todo.length && facesDlg) renderFaces(); // its button: Arrêter
+  const n = await run;
   relearnFaces();
   if (!state.items.some(faceNeedsFull)) lsSet('pm.faceRev', faceRev());
   if (NIGHT) return n;
