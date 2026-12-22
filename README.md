@@ -135,7 +135,7 @@ Yann's standing wishes:
   thumb); base = `m:<mid>` (phone) or `cacheKeyOf()`; `'*'` = saved here (`faceKeepScans()` in `saveAll`), next stamp
   taken. Auto (`pm.faceAuto`, default on, off under webdriver): computer `faceAutoSoon()` after `readAllMeta`; phone at
   night (`nightRun()`, see Android). Faces put aside: library `nofaces`, key `name#x,y` (match ±0.02), `no: 1` = « Pas un visage », else ignored person; `f.off` = '' / `ign` / `not`, `ignoreFaces(faces, off)`; naming one brings it back; « Détecter les visages » skips `not`.
-  On a photo: chips « 2 ignorés » / « 1 pas un visage » (`asideFaces()`, `asideChips()`, kinds shown `faceUi.off`) show their frames (`.face.off`) in the viewer (`v.extra` = current one) and in the panel (`asideBox()`, `faceUi.drawOff`); buttons `faceBtn.ign/not/back`.
+  On a photo: chip « 2 ignorés » (`asideFaces()`, `asideChip()`, shown `faceUi.off`) shows their frames (`.face.off`) in the viewer (`v.extra` = current one) and in the panel (`asideBox()`, `faceUi.drawOff`); `not` = an error, never mentioned on a photo, only in its list (Filtrer); buttons `faceBtn.ign/not/back`.
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement**.
 - **Videos** (MP4/MOV/M4V/3GP): same fields except faces; thumbnail, playback.
 - **Views**: large photo (Enter/double-click, Vue ▸ Grande photo, arrows, swipe), folder map (M or Vue ▸ Carte; select zone, place photos by drag), **Détail** = raw

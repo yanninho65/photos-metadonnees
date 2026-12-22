@@ -351,17 +351,18 @@ async def main():
         await pg.click(f'#facesdlg .card[data-id="{ida}:3"]'); await pg.click('#faceviewdlg [data-k="notface"]'); await pg.keyboard.press('Escape')
         await pg.click(f'#facesdlg .card[data-id="{ida}:1"]')
         OFF = "document.querySelectorAll('#faceviewdlg .face.off').length"
-        assert '1 ignoré' in await pg.inner_text('#faceviewdlg [data-k="off-ign"]') and '1 pas un visage' in await pg.inner_text('#faceviewdlg [data-k="off-not"]')
+        assert '1 ignoré' in await pg.inner_text('#faceviewdlg [data-k="off-ign"]')
+        assert 'as un visage' not in await pg.inner_text('#faceviewdlg .ufpeople')  # an error: never mentioned on the photo
         assert await pg.evaluate(OFF) == 0
-        await pg.click('#faceviewdlg [data-k="off-ign"]'); await pg.click('#faceviewdlg [data-k="off-not"]')
-        assert await pg.evaluate(OFF) == 2
+        await pg.click('#faceviewdlg [data-k="off-ign"]')
+        assert await pg.evaluate(OFF) == 1
         await pg.click('#faceviewdlg .face.off[title="Ignoré"]')
         assert await pg.locator('#faceviewdlg [data-k="restore"]').count() == 1 and await pg.locator('#faceviewdlg .ufact input').count() == 1
         await pg.set_viewport_size({'width': 360, 'height': 780}); await pg.wait_for_timeout(300)
         await pg.screenshot(path='tests/output/viewer.png')
         await pg.set_viewport_size({'width': 1400, 'height': 1000})
         await pg.click('#faceviewdlg [data-k="restore"]')
-        assert await pg.evaluate(OFF) == 1 and await pg.locator('#faceviewdlg [data-k="off-ign"]').count() == 0
+        assert await pg.evaluate(OFF) == 0 and await pg.locator('#faceviewdlg [data-k="off-ign"]').count() == 0
         assert await pg.evaluate(NO) == [1]
         await pg.click('#faceviewdlg [data-k="ignore"]'); await pg.keyboard.press('Escape')
         assert sorted(await pg.evaluate(NO)) == [0, 1]
@@ -370,13 +371,11 @@ async def main():
         await pg.evaluate(f"__photoMeta.state.selected.clear(); __photoMeta.state.selected.add({ida}); __photoMeta.renderPanel ? __photoMeta.renderPanel() : 0")
         await pg.click(f'#grid .card[data-id="{ida}"] .nm') if not await pg.locator('#panel .offbox .offrow').count() else None
         await pg.wait_for_selector('#panel .offbox .offrow')
-        assert await pg.locator('#panel .offbox .offrow').count() == 2 and await pg.locator('#panel .face.off').count() == 2
+        assert await pg.locator('#panel .offbox .offrow').count() == 1 and await pg.locator('#panel .face.off').count() == 1
         await pg.locator('#panel .offbox').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/panel.png')
         await pg.fill('#panel .offrow input', 'Zoé'); await pg.keyboard.press('Enter')
         await pg.wait_for_function(f"__photoMeta.state.byId.get({ida}).edits.faces.some(f => f.name === 'Zoé')")
-        assert await pg.evaluate(NO) == [1] and await pg.locator('#panel .offbox .offrow').count() == 1
-        await pg.click('#panel .offrow [data-k="restore"]')
-        assert await pg.evaluate(NO) == [] and await pg.locator('#panel .offbox .offrow').count() == 0
+        assert await pg.evaluate(NO) == [1] and await pg.locator('#panel .offbox *').count() == 0
         await pg.evaluate("__photoMeta.openUnknownFaces()"); await pg.wait_for_selector('#facesdlg .plist .card')
         await sheet('group', 'ugroupdlg', '#facet-group [data-k="like"]')
         await pg.click('#facesdlg .fbar [data-k="photos"]')

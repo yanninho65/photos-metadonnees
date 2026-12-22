@@ -4053,7 +4053,7 @@ let peopleRootV = null; // read once (called for every photo when filtering)
 function peopleRoot() { return peopleRootV || (peopleRootV = lsGet('pm.peopleRoot', 'Personnes') || 'Personnes'); }
 function personTag(name) { return `${peopleRoot()}/${name}`; }
 
-const faceUi = { draw: false, sel: -1, itemId: null, off: new Set(), drawOff: null };
+const faceUi = { draw: false, sel: -1, itemId: null, off: false, drawOff: null };
 
 // Orientation of the shown picture against the stored one (MWG regions are relative to the stored image): JPEG/PNG/WebP
 // are rotated by the browser according to EXIF Orientation, HEIC by libheif (its rotation box, which EXIF Orientation
@@ -4118,15 +4118,14 @@ function faceBoxBtn() {
     onclick: (e) => { e.stopPropagation(); lsSet('pm.faceBoxes', faceBoxesOn() ? '0' : '1'); applyFaceBoxes(); } }, icon('face'));
   return b;
 }
-// Frames of the faces put aside, when their chip is on (after the photo's own frames)
+// Frames of the ignored faces, when their chip is on (after the photo's own frames)
 function asideFrames(layer, it) {
   $$('.face.off', layer).forEach(b => b.remove());
-  if (!faceUi.off.size) return;
+  if (!faceUi.off) return;
   for (const f of asideFaces(it)) {
-    if (!faceUi.off.has(f.off)) continue;
     const r = mapRect(storedToDisp, dispOrient(it), f.rect);
-    layer.append(h('div', { class: 'face unnamed off', style: `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`, title: FACE_OFF_LABEL[f.off],
-      onclick: (e) => { e.stopPropagation(); const i = $(`.offrow[data-f="${f.id}"] input`, editHost()); if (i) i.focus(); } }, h('span', {}, FACE_OFF_LABEL[f.off])));
+    layer.append(h('div', { class: 'face unnamed off', style: `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`, title: 'Ignoré',
+      onclick: (e) => { e.stopPropagation(); const i = $(`.offrow[data-f="${f.id}"] input`, editHost()); if (i) i.focus(); } }, h('span', {}, 'Ignoré')));
   }
 }
 function faceLayer(it) {
@@ -4217,21 +4216,19 @@ function removeFace(it, i) {
   faceUi.sel = -1; setFaces(it, faces); afterEdit([it]);
 }
 
-// Panel: chips of the faces put aside on this photo, and when shown one line each (name it, put it back, not a face)
+// Panel: chip of the ignored faces of this photo, and when shown one line each (name it, put it back, not a face)
 function asideBox(it) {
   const box = h('div', { class: 'offbox' });
   const draw = () => {
     if (faceUi.drawOff !== draw) return;
     const all = asideFaces(it);
-    box.replaceChildren(...(all.length ? [h('div', { class: 'chips' }, asideChips(all, draw))] : []),
-      ...all.filter(f => faceUi.off.has(f.off)).map(f => {
-        const inp = f.off === 'ign' ? h('input', { type: 'text', list: 'dl-people', placeholder: 'Nom', class: 'grow' }) : h('span', { class: 'grow small muted' }, FACE_OFF_LABEL.not);
-        if (f.off === 'ign') {
-          inp.addEventListener('change', () => { if (inp.value.trim()) nameFaces([f], inp.value); });
-          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
-        }
+    box.replaceChildren(...(all.length ? [h('div', { class: 'chips' }, asideChip(all, draw))] : []),
+      ...(faceUi.off ? all : []).map(f => {
+        const inp = h('input', { type: 'text', list: 'dl-people', placeholder: 'Nom', class: 'grow' });
+        inp.addEventListener('change', () => { if (inp.value.trim()) nameFaces([f], inp.value); });
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
         return h('div', { class: 'row offrow', 'data-f': f.id }, h('img', { src: f.thumb, alt: '' }), inp,
-          f.off === 'ign' ? faceBtn.not(() => ignoreFaces([f], 'not'), 'ghost ico') : null,
+          faceBtn.not(() => ignoreFaces([f], 'not'), 'ghost ico'),
           faceBtn.back(() => { ignoreFaces([f], ''); toast('Visage remis dans « À identifier ».', 'ok'); }, 'ghost ico'));
       }));
     $$(`.faces[data-id="${it.id}"]`).forEach(l => asideFrames(l, it));
@@ -5862,19 +5859,16 @@ function ignoreFaces(faces, on) {
   if (n) { libChanged(); if (faceUi.drawOff) faceUi.drawOff(); }
   return n;
 }
-// Faces of a photo put aside, and the chips « 2 ignorés » / « 1 pas un visage » that show them (faceUi.off: kinds shown,
-// the same in the panel and in the viewer).
-const FACE_OFF = { ign: (n) => plural(n, 'ignoré'), not: (n) => `${n} pas un visage` };
-const FACE_OFF_LABEL = { ign: 'Ignoré', not: 'Pas un visage' };
-const asideFaces = (it) => unknownFaces([it]).filter(f => f.off);
-function asideChips(faces, redraw) {
-  return Object.keys(FACE_OFF).map(k => {
-    const n = faces.filter(f => f.off === k).length; if (!n) return null;
-    const on = faceUi.off.has(k);
-    const b = fchip(on, FACE_OFF[k](n), () => { if (on) faceUi.off.delete(k); else faceUi.off.add(k); redraw(); }, { k: 'off-' + k, title: on ? 'Masquer' : 'Afficher' });
-    b.classList.add('mini'); if (!on) b.prepend(icon('eye'));
-    return b;
-  }).filter(Boolean);
+// Ignored faces of a photo, and the chip « 2 ignorés » that shows them (faceUi.off, the same in the panel and in the
+// viewer). What is not a face is an error: never mentioned on a photo, only in its list (Personnes ▸ Filtrer).
+const FACE_OFF = { ign: 1, not: 1 };
+const asideFaces = (it) => unknownFaces([it]).filter(f => f.off === 'ign');
+function asideChip(faces, redraw) {
+  if (!faces.length) return null;
+  const on = faceUi.off;
+  const b = fchip(on, plural(faces.length, 'ignoré'), () => { faceUi.off = !on; redraw(); }, { k: 'off-ign', title: on ? 'Masquer' : 'Afficher' });
+  b.classList.add('mini'); if (!on) b.prepend(icon('eye'));
+  return b;
 }
 const faceBtn = {
   ign: (go, cls = 'ghost') => h('button', { class: cls, 'data-k': 'ignore', title: 'Ne plus proposer cette personne', onclick: go }, icon('close'), h('span', {}, 'Ignorer')),
@@ -6417,9 +6411,9 @@ function renderFaceViewer(m) {
   const it = v.mode === 'face' ? seq[pos].it : seq[pos];
   if (v.it !== it) { dropViewerBig(); v.it = it; it.viewerBig = !it.bigUrl; }
   const faces = m.list.filter(f => f.it === it);
-  // Faces of this photo put aside (not those the window already lists); one of them can be the current face (v.extra)
+  // Ignored faces of this photo (not those the window already lists); one of them can be the current face (v.extra)
   const aside = asideFaces(it).filter(f => m.named || f.off !== fui.show);
-  const extra = aside.find(f => f.id === v.extra && faceUi.off.has(f.off)) || null;
+  const extra = (faceUi.off && aside.find(f => f.id === v.extra)) || null;
   if (!extra) v.extra = null;
   const named = !!m.named && !extra;
   const curF = extra || (v.mode === 'face' ? seq[pos] : (faces.find(f => f.id === v.face) || faces[0]));
@@ -6470,7 +6464,7 @@ function renderFaceViewer(m) {
     for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
     for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), pickFace(f));
   }
-  for (const f of aside) if (faceUi.off.has(f.off)) box(f.rect, f === extra ? 'cur' : 'off', FACE_OFF_LABEL[f.off], () => { v.extra = f.id; renderFaceViewer(m); });
+  if (faceUi.off) for (const f of aside) box(f.rect, f === extra ? 'cur' : 'off', 'Ignoré', () => { v.extra = f.id; renderFaceViewer(m); });
   // Face mode: the face zoomed (drawn from the large picture once it is loaded)
   const zoom = v.mode === 'face' ? h('div', { class: 'ufzoom', title: 'Zoomer sur le visage dans la photo', onclick: () => zoomFace() }, named ? h('img', { src: faceCrops.get(cropKey(it, curF.rect)) || '', alt: '' }) : h('img', { src: curF.thumb, alt: '' })) : null;
   const drawZoom = () => {
@@ -6528,7 +6522,7 @@ function renderFaceViewer(m) {
     h('div', { class: 'ufpeople' }, h('span', { class: 'small muted' }, 'Sur cette photo :'),
       people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip', style: 'padding-right:12px' }, p)))
         : h('span', { class: 'small' }, ' aucune personne identifiée'),
-      ...asideChips(aside, () => renderFaceViewer(m))),
+      asideChip(aside, () => renderFaceViewer(m))),
     act || h('div', { class: 'ufact' },
       v.mode === 'photo' && faces.length > 1 && !extra ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length}${curF.off ? '' : ' à identifier'} sur cette photo`) : null,
       curF.sugg && !curF.off ? h('div', { class: 'row' },
