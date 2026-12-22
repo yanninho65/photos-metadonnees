@@ -45,11 +45,12 @@ Yann's standing wishes:
 | Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)` (per list) |
 | The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
-| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ Photos); height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = `.ufbar` (selection) + bar |
+| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ Photos), and on a phone `#btn-all` left of it; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
+| Select / deselect all | `FB.all`, look `drawAll(b, all, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
 | Filter summary bar (only when filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
 | Height of every window | `--sheet-max` (whole screen but a strip), last row (`.frow` / `.cancel`) sticky: never hide the bottom while there is room above |
 | One line on phone | fold button as icon beside search or tools (`.secttools`, `.picktools`, `.find`), `.foldbar` on the title's line |
-| Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places + Sous-dossiers + people, extra sections, Grille/Liste, size, captions) |
+| Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
@@ -79,7 +80,7 @@ Yann's standing wishes:
   panel; put inside the open dialog).
 - **Bar** (`#fbar`, hidden in large view; `.bare` = nothing open): Photos (`showGrid()`: back, or top of the list), Rechercher (field chips `#fscopes`: Tout or
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
-  sélectionner/désélectionner, Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
+  sélectionner/désélectionner (computer), Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
   touch keyboard blurs any `input[type=search]`.
 - **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line.
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
@@ -109,7 +110,7 @@ Yann's standing wishes:
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Pivoter les cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
   selection too; for regions written for another orientation). Unnamed regions are not written.
 - **Personnes window** (`openPeople(mode)`, `#facesdlg`, whole screen, not modal: Enregistrer stays usable): same header, filter bar, list and
-  bar as the photo grid. Mode **À identifier** / **Identifiées** chosen in the Vue sheet (`#people-seg`; `fui.mode`, prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`);
+  bar as the photo grid. Mode **À identifier** / **Identifiées** chosen in the Vue sheet (`#people-seg`, shown only in Personnes, opened by the Personnes chip in the last mode used; `fui.mode`, prefs `pm.uf.*` / `pm.pf.*` via `fuiLoad()`);
   Analyser / Arrêter button in the header (`.ufrun`); `.plist` on `facesList`; Filtrer `openFacesFilter()` (à identifier / avec / sans proposition / ignorés,
   or Personne); Regrouper `openFacesGroups()` (`FUI_GSORT`); Vue `openFacesView()` (+ Visages / Photos). Checked faces: `.ufbar` in `.dock` over the bar: name +
   Nommer / Renommer, then one line Accepter (n) / Ignorer (or Rétablir, Retirer le nom) / Ouvrir. No buttons under group titles.
