@@ -1996,7 +1996,7 @@ function updateFilterButton() {
   updateFloatbar();
 }
 // The only bar of the page (#fbar, over the thumbnails): Photos, search, Filtrer, Regrouper (with the sort), Vue (what is
-// shown and how), select / deselect all, Paramètres. The Personnes window has the same one. On a phone the blue button
+// shown and how), select / deselect all (computer), Paramètres. The Personnes window has the same one. On a phone the blue button
 // above it (#tab-edit) opens the edit view and comes back.
 let searchOpen = false;
 function updateFloatbar() {
@@ -2020,9 +2020,21 @@ function updateFloatbar() {
   const vis = state.items.length ? visibleItems() : [];
   const all = vis.length > 0 && vis.every(it => state.selected.has(it.id));
   const b = $('#btn-all');
+  drawAll(b, all, 'Sélectionner toutes les photos affichées (Ctrl+A)', 'Désélectionner toutes les photos');
+}
+// Select / deselect all: in the bar on a computer; on a phone, icon alone over the bar, left of « Modifier » (photos) or
+// over what floats there (Personnes).
+function drawAll(b, all, on, off) {
   b.classList.toggle('on', all);
-  b.title = all ? 'Désélectionner toutes les photos' : 'Sélectionner toutes les photos affichées (Ctrl+A)';
-  b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucune') : fbLabel('Tout sélectionner', 'Tout'))));
+  b.title = all ? off : on;
+  b.setAttribute('aria-label', all ? 'Tout désélectionner' : 'Tout sélectionner');
+  b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucun') : fbLabel('Tout sélectionner', 'Tout'))));
+}
+function placeAll() {
+  const put = (b, bar, host, ref) => { if (isMobile()) host.insertBefore(b, ref); else bar.insertBefore(b, $('[data-k="settings"]', bar)); };
+  put($('#btn-all'), $('#fbar .fbtns'), $('#actions'), $('#tab-edit'));
+  const dock = facesDlg && $('.dock', facesDlg);
+  if (dock) put($('[data-k="all"]', dock), $('.fbtns', dock), dock, dock.firstChild);
 }
 // Height of the floating bar in use (it grows with the search): the buttons over it (#actions) follow (--fbar-h).
 function placeActions() {
@@ -4760,19 +4772,20 @@ function applyThumbs() {
   for (const b of document.querySelectorAll('#layout-seg button')) b.classList.toggle('on', b.dataset.layout === l);
   const vi = $('#btn-view .ic'); if (vi) vi.replaceWith(icon(l === 'list' ? 'list' : 'grid'));
 }
-// First sections of every Vue sheet: which photos (Galerie, on the phone Albums / Dossiers, Carte), with or without the
-// sub-folders, or which people. One tap goes there from anywhere.
+// First sections of every Vue sheet: the place (Galerie, on the phone Albums / Dossiers, Personnes, Carte), with or
+// without the sub-folders; in Personnes, which faces. One tap goes there from anywhere.
 function placeSecs(d) {
-  const ph = apkIndex(), cur = facesDlg ? '' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
+  const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
   const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['map', 'Carte']]
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte']]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
-  sheetSec('Personnes', segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], facesDlg ? fui.mode : '', (k) => { d.close(); openPeople(k); }, { attr: 'mode', id: 'people-seg' }))];
+  facesDlg ? sheetSec('Personnes', segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], fui.mode, (k) => { d.close(); openPeople(k); }, { attr: 'mode', id: 'people-seg' })) : null];
 }
 function goPlace(k) {
+  if (k === 'people') { closeLibrary(); openPeople(); return; }
   if (facesDlg) facesDlg.close();
   closeLibrary();
   if (k === 'map') { if (state.items.length) setView('map'); return; }
@@ -5559,9 +5572,8 @@ function renderFaces() {
     const fl = $('[data-k="filter"]', fb); fl.classList.toggle('on', filtered); $('.fcount', fl).textContent = filtered ? '1' : '';
     const g = $('[data-k="group"]', fb); g.classList.toggle('on', grouped);
     $('span:not(.ic)', g).replaceChildren(...(grouped ? [(named ? FUI_GROUP_N : FUI_GROUP)[fui.group]] : fbLabel('Regrouper', 'Grouper')));
-    const all = allFaces.length > 0 && allFaces.every(f => fui.sel.has(f.id)), b = $('[data-k="all"]', fb);
-    b.classList.toggle('on', all);
-    b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucun') : fbLabel('Tout sélectionner', 'Tout'))));
+    const all = allFaces.length > 0 && allFaces.every(f => fui.sel.has(f.id)), b = $('[data-k="all"]', dock);
+    drawAll(b, all, 'Sélectionner tous les visages affichés', 'Désélectionner tous les visages');
     requestAnimationFrame(() => facesList && fsUpdate(facesList, false));
   };
   const sub = named ? (m.all.length ? `${plural(m.all.length, 'visage')} · ${plural(m.people.size, 'personne')}` : 'Aucun visage identifié')
@@ -5570,6 +5582,7 @@ function renderFaces() {
   d.replaceChildren(facesHead(sub, ...[run, foldAll].filter(Boolean)), fbar,
     h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n }))),
     h('div', { class: 'ufwrap' }, host, fast, dock));
+  placeAll();
   d.classList.remove('typing');
   fbarRO.disconnect(); fbarRO.observe($('#fbar')); fbarRO.observe(fb);
   const L = facesList = makeList(host, { fast, bar: () => dock, label: (x) => sortIsName(fui.sort) ? (x.it.name || '').charAt(0).toUpperCase() : sortField(fui.sort) === 'size' ? fmtSize(x.it.size) : monthOfKey(x.dk) });
@@ -6684,6 +6697,7 @@ function boot() {
       FB.group('Regrouper et trier les photos', { id: 'btn-group' }),
       FB.view('Galerie, carte ou personnes ; grille ou liste ; taille', { id: 'btn-view' }),
       FB.all('Sélectionner toutes les photos affichées (Ctrl+A)', { id: 'btn-all' }), FB.settings({ id: 'btn-more' })] }));
+  placeAll();
   fbarRO.observe($('#fbar'));
   gridList = makeList($('#grid'), { fast: $('#fastscroll'), bar: () => $('#fbar'), label: fsLabel, on: () => state.view === 'grid' });
   fillIcons(); applyTheme(); applyThumbs(); applyFaceBoxes();
@@ -6715,7 +6729,7 @@ function boot() {
   });
   $('#tab-edit').onclick = () => setMobileTab(!document.body.classList.contains('m-edit'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
-  mobileMq.addEventListener('change', () => { renderPanel(); queueViewer(); });
+  mobileMq.addEventListener('change', () => { placeAll(); renderPanel(); queueViewer(); });
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   $('#filter').onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSearchOpen(false); } };

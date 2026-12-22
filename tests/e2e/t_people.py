@@ -72,7 +72,8 @@ async def main():
             M.setFaces(by('B.heic'), [{{ name: 'Céleste', x: 0.3, y: 0.3, w: 0.2, h: 0.25 }}]);
             M.setFaces(by('C.jpg'), [{{ name: 'Yann', x: 0.4, y: 0.1, w: 0.2, h: 0.3 }}]);
             M.afterEdit(M.state.items); }}""")
-        await pg.click('#btn-view'); await pg.click('#people-seg button[data-mode="todo"]')
+        await pg.click('#btn-view'); assert not await pg.locator('#people-seg, #ufby-seg').count()  # only in Personnes
+        await pg.click('#place-chips [data-k=people]')
         await pg.wait_for_selector('#facesdlg[open]')
         assert (await pg.inner_text('#facesdlg .appbar')).startswith('Personnes')
         # Whole window
@@ -107,6 +108,19 @@ async def main():
         await pg.click('#facesdlg .fbar [data-k="filter"]')
         await pg.click('#ufilterdlg #uf-who [data-k=""]')
         await pg.click('#ufilterdlg .frow button')
+        # Phone: select / deselect all over the bar, back in the bar on a computer
+        await pg.set_viewport_size({'width': 360, 'height': 780}); await pg.wait_for_timeout(200)
+        await pg.screenshot(path='tests/output/people_phone.png')
+        await pg.click('#facesdlg .dock > [data-k="all"]')
+        assert await pg.locator('#facesdlg .card.sel').count() == 4
+        await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/people_phone_all.png')
+        await pg.click('#facesdlg .dock > [data-k="all"]')
+        assert await pg.locator('#facesdlg .card.sel').count() == 0
+        await pg.click('#facesdlg .fbar [data-k="view"]'); await pg.wait_for_timeout(400); await pg.screenshot(path='tests/output/people_phone_view.png')
+        assert await pg.locator('#place-chips .on').get_attribute('data-k') == 'people'
+        await pg.click('#uviewdlg .frow button')
+        await pg.set_viewport_size({'width': 1280, 'height': 860}); await pg.wait_for_timeout(200)
+        assert await pg.locator('#facesdlg .fbtns [data-k="all"]').count() == 1
         # Search
         await pg.click('#facesdlg .fbar [data-k="search"]')
         await pg.fill('#facesdlg .fsearch input', 'mari')

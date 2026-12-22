@@ -166,6 +166,8 @@ async def main():
         fb, sg = await pg.locator('#fbar').bounding_box(), await pg.locator('#savegroup').bounding_box()
         mb = await pg.locator('#tab-edit').bounding_box()
         assert sg['y'] + sg['height'] <= fb['y'] + 1 and mb['y'] + mb['height'] <= fb['y'] + 1, (fb, sg, mb)
+        ab = await pg.locator('#btn-all').bounding_box()
+        assert sg['x'] + sg['width'] <= ab['x'] and ab['x'] + ab['width'] <= mb['x'] and abs(ab['y'] - mb['y']) < 2, (sg, ab, mb)  # left of Modifier
         assert sg['x'] >= 0 and sg['x'] + sg['width'] <= mb['x'] and mb['x'] + mb['width'] <= 380, (sg, mb)
         await pg.screenshot(path='output/floatbar_phone.png')
         await pg.click('#btn-search')
