@@ -2,6 +2,7 @@
 faces included), the view refreshes on close. Settings: order of the panel sections and of the simple-view rows."""
 import asyncio, sys
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 NAMES = ['IMG_0001.heic', 'IMG_0002.heic', 'PHOTO_0003.jpg']
 
@@ -12,6 +13,7 @@ async def main():
         errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL)
         await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("localStorage.removeItem('pm.order.panel'); localStorage.removeItem('pm.order.simple'); localStorage.removeItem('pm.group')")

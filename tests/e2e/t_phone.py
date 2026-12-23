@@ -5,6 +5,7 @@
 # Usage: python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   (after tests/kotlin/run.sh)
 import asyncio, json, subprocess, sys, shutil, os
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
 shutil.copy('/tmp/kt-fixtures/rich.jpg', 'tests/output/rich.jpg')
@@ -30,6 +31,7 @@ async def main():
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("""async () => { const fs = __mockFs; const files = %s;
           for (const [rel, n, src] of files) fs.set(rel + n, { data: new Uint8Array(await (await fetch(src)).arrayBuffer()), mtime: 1766000000000 }); }""" % json.dumps(FILES))

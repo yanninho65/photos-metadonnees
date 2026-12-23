@@ -3,6 +3,7 @@ accept, choose, ignore, added to the photos. Then the save told to the app (noti
 Usage: python3 tests/e2e/t_links.py http://localhost:8765/apk.html"""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
 P = [] # (sublocation, city, state, country, tags)
@@ -25,6 +26,7 @@ async def main():
         await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script=INIT)
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function(f'window.__photoMeta && __photoMeta.state.items.length === {len(rows)}')
         S = "(() => { const s = __photoMeta.linkScan(); return { starts: s.starts.map(x => [x.f, x.p, x.n]), list: Object.fromEntries(s.list.map(e => [e.f + ':' + e.v, [e.how, ...e.tags]])) }; })()"
         s = await pg.evaluate(S); print(json.dumps(s, ensure_ascii=False))

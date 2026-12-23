@@ -113,12 +113,15 @@ class PhotoIndex private constructor(ctx: Context) {
             .put("seq", kv("seq")?.toLongOrNull() ?: 0)
             .put("facesAt", kv("facesAt")?.toLongOrNull() ?: 0).put("facesN", kv("facesN")?.toLongOrNull() ?: 0)
             .put("checksAt", kv("checksAt")?.toLongOrNull() ?: 0).put("checksN", kv("checksN")?.toLongOrNull() ?: 0)
+            .put("dupsAt", kv("dupsAt")?.toLongOrNull() ?: 0).put("dupsN", kv("dupsN")?.toLongOrNull() ?: 0)
     }
 
     /** Last night analysis of faces (NightFaces): when, and how many photos. */
     fun noteFaces(n: Int, add: Boolean) = note("faces", n, add)
     /** Last night check of the files: when, and how many. */
     fun noteChecks(n: Int, add: Boolean) = note("checks", n, add)
+    /** Last night preparation of the duplicates: when, and how many photos. */
+    fun noteDups(n: Int, add: Boolean) = note("dups", n, add)
     // add: a later session of the same night, counted with the others
     private fun note(k: String, n: Int, add: Boolean) {
         setKv("${k}At", System.currentTimeMillis().toString())

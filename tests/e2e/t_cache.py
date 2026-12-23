@@ -2,6 +2,7 @@
 # Uses the Android folder mock (mock_native.js, no phone index). Usage: python3 tests/e2e/t_cache.py http://localhost:8765/apk.html
 import asyncio, sys
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 async def main():
     async with async_playwright() as p:
@@ -11,6 +12,7 @@ async def main():
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("""async () => { await __photoMeta.engines(); const fs = __mockFs;
           for (const n of ['PHOTO_0003.jpg', 'IMG_0001.heic', 'IMG_0002.heic', 'VID_0001.mp4']) fs.set(n, { data: new Uint8Array(await (await fetch('fixtures/' + n)).arrayBuffer()), mtime: 1766000000000 });

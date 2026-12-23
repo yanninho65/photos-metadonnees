@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Analysis without the app on screen (IndexWorker, AnalysisService): faces, then the check of the files (« Vérifier »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
+ * Analysis without the app on screen (IndexWorker, AnalysisService): faces, the check of the files (« Vérifier »), then the duplicates made ready (« Doublons »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
  * what it needs of the bridge (index rows, original files). It takes the photos not done yet, newest first,
  * keeps the results in its own storage (shared with the app's WebView) and answers op 'night' when done.
  */
@@ -70,10 +70,12 @@ object NightFaces {
                     "night" -> {
                         val n = j.optInt("n", 0)
                         val c = j.optInt("c", 0)
-                        Log.i(TAG, "done: $n photos, $c files checked, ${j.optString("why")}")
+                        val d = j.optInt("d", 0)
+                        Log.i(TAG, "done: $n photos, $c files checked, $d ready for the duplicates, ${j.optString("why")}")
                         if (night || n > 0) index.noteFaces(n, add)
                         if (c > 0) index.noteChecks(c, add)
-                        more.set(j.optBoolean("more") && n + c > 0); answered.set(true); done.countDown()
+                        if (d > 0) index.noteDups(d, add)
+                        more.set(j.optBoolean("more") && n + c + d > 0); answered.set(true); done.countDown()
                         true
                     }
                     else -> throw IllegalStateException("Opération indisponible la nuit : $op")

@@ -216,7 +216,7 @@ class AnalysisService : Service() {
         private const val MAX_MS = 5 * 3600_000L + 30 * 60_000L
         private const val HOT = "téléphone chaud"
         private const val LOW = "batterie faible"
-        private val LABELS = mapOf("faces" to "Visages", "checks" to "Vérification", SAVES to "Photos")
+        private val LABELS = mapOf("faces" to "Visages", "checks" to "Vérification", "dups" to "Doublons", SAVES to "Photos")
 
         @Volatile private var inst: AnalysisService? = null
         @Volatile private var hidden = false

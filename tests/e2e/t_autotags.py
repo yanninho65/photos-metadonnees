@@ -3,6 +3,7 @@ lists the photos where they differ (a deeper keyword is right, its parent must b
 import asyncio, base64, io, sys
 from PIL import Image
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 B = io.BytesIO(); Image.new('RGB', (300, 200), (90, 140, 180)).save(B, format='JPEG')
 LOAD = """async (b) => { const root = await navigator.storage.getDirectory(); try { await root.removeEntry('auto', { recursive: true }); } catch {}
@@ -21,6 +22,7 @@ async def main():
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
         pg = await b.new_page(viewport={'width': 1300, 'height': 900}); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta'); await pg.evaluate(LOAD, base64.b64encode(B.getvalue()).decode())
         await pg.evaluate(SET); await pg.wait_for_function("__photoMeta.state.items.every(i => !Object.keys(i.edits).length) && !__photoMeta.state.loading && !__photoMeta.state.saving", timeout=90000)
         tags = lambda n: pg.evaluate("n => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n + '.jpg'), 'tags')", n)

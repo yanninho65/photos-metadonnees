@@ -4,6 +4,7 @@ all of it in the library. Usage: python3 tests/e2e/t_todo.py http://localhost:87
 import asyncio, json, os, sys
 from datetime import datetime, timedelta
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
 now = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0); rows = []
@@ -34,6 +35,7 @@ async def main():
         await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script=INIT)
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function(f'window.__photoMeta && __photoMeta.state.items.length === {len(rows)}', timeout=30000)
         M = '__photoMeta'; D = '#tododlg'
         cur = lambda n, f: pg.evaluate("([n, f]) => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n), f)", [n, f])

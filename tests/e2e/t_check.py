@@ -4,6 +4,7 @@ import asyncio, base64, json, subprocess, sys, tempfile
 from pathlib import Path
 from PIL import Image
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 ROOT = Path(__file__).resolve().parents[2]
 ET = ROOT / f".cache/exiftool-{json.loads((ROOT / 'package.json').read_text())['config']['exiftool']}/exiftool"
@@ -57,6 +58,7 @@ async def main():
         pg = await b.new_page(viewport={'width': 1400, 'height': 950})
         errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda x: asyncio.create_task(x.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta'); await pg.evaluate(LOAD, FILES)
         async def open_():
             await pg.click('#btn-view'); await pg.click('#place-chips button[data-k="check"]'); await pg.wait_for_selector('#checkdlg[open]')

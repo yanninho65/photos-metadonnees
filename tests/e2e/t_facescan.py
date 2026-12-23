@@ -4,6 +4,7 @@ kept after a save; night analysis of the Android app (page ?nuit=1 with the mock
 Usage: python3 tests/e2e/t_facescan.py   (server on 8765 serving tests/, apk.html built for the night part)"""
 import asyncio, glob, json, os
 from playwright.async_api import async_playwright
+from ask import auto_ask
 NAMES = sorted(os.path.basename(p) for p in glob.glob('tests/fixtures/faces/sample*.jpg'))[:4]
 assert NAMES, 'photos with faces needed in tests/fixtures/faces/'
 LOAD = """async (names) => {
@@ -21,6 +22,7 @@ async def main():
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+        await auto_ask(pg)
         pg.on('console', lambda m: errs.append(m.text) if 'face workers' in m.text else None)  # the analysis must not fall back to the page
         await pg.goto('http://localhost:8765/Photos-metadonnees.html'); await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("localStorage.setItem('pm.faceAuto', '1'); localStorage.setItem('pm.faceMax', '800')")

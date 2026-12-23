@@ -7,6 +7,7 @@ Needs the site laid out as on GitHub Pages plus the fixtures, e.g.:
   cp -r tests/fixtures /tmp/site/ && (cd /tmp/site && python3 -m http.server 8766 &) ; python3 tests/e2e/t_share.py"""
 import asyncio, sys, tempfile
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8766/'
 TITLE = 'Partagé depuis la Galerie'
 
@@ -29,8 +30,9 @@ async def main():
         pg = await ctx.new_page()
         errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         dialogs = []
-        async def on_dialog(d): dialogs.append(d.message); await d.accept()
-        pg.on('dialog', on_dialog)
+        yes = [True]
+        def answer(text): dialogs.append(text); return yes[0]
+        await auto_ask(pg, answer)
         await pg.goto(URL)
         await pg.wait_for_function("navigator.serviceWorker.ready.then(() => true)", timeout=60000)
         await pg.reload(); await pg.wait_for_function('window.__photoMeta && !!navigator.serviceWorker.controller')
@@ -66,7 +68,7 @@ async def main():
         await pg.wait_for_function("!__photoMeta.state.saving && !__photoMeta.state.items.some(i => Object.keys(i.edits).length)", timeout=120000)
         await pg.wait_for_timeout(500)
         assert await pg.evaluate('window.__picks') == 1, await pg.evaluate('window.__picks')
-        assert any('existent déjà' in d for d in dialogs), dialogs
+        assert any('existe déjà' in d for d in dialogs), dialogs
         assert await pg.text_content('#btn-dest') == 'Copies dans : copies'
 
         async def read_dest():
@@ -84,9 +86,7 @@ async def main():
             await pg.evaluate(SHARE, ['IMG_0001.heic'])
         await pg.wait_for_function("window.__photoMeta && document.querySelector('#status').textContent.includes('1 photo')", timeout=90000)
         await pg.evaluate("() => { window.showDirectoryPicker = async () => { throw new Error('picker should not open'); }; }")
-        pg.remove_listener('dialog', on_dialog)
-        async def dismiss(d): dialogs.append(d.message); await d.dismiss()
-        pg.on('dialog', dismiss)
+        yes[0] = False
         await pg.click('#tab-edit')   # the only photo is already selected
         await pg.fill(sel, 'Deuxième'); await pg.press(sel, 'Tab')
         await pg.click('#btn-save')

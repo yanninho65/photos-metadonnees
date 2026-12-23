@@ -2,6 +2,7 @@
 « Modifier » / « Photos » (on their own line when changes are pending), back-to-top first of them. Usage: python3 tests/e2e/t_files.py http://localhost:8765/apk.html"""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
 FILES = [('Photos/2019/Paris/', f'P{i}.jpg') for i in range(4)] + [('DCIM/Camera/', 'C1.jpg'), ('DCIM/Camera/', 'C2.jpg')]
@@ -16,6 +17,7 @@ async def main():
         pg = await ctx.new_page(); errs = []; answers = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept(answers.pop(0)) if d.type == 'prompt' else d.accept()))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("""async (files) => { const d = new Uint8Array(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer());
           for (const [rel, n] of files) __mockFs.set(rel + n, { data: d.slice(), mtime: 1766000000000 }); }""", FILES)

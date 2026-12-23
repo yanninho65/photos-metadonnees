@@ -6,6 +6,7 @@ both changes saved at once. Then from the ⋮ menu "Sélectionner plusieurs" on 
 everything below them disappears. Moving a keyword under itself is refused. Annuler leaves the mode."""
 import asyncio, sys
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 NAMES = ['IMG_0001.heic', 'PHOTO_0003.jpg']
 
@@ -23,6 +24,7 @@ async def main():
         pg.on('pageerror', lambda e: logs.append('PAGEERROR: ' + str(e)))
         answers = []
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept() if answers.pop(0) else d.dismiss()))
+        await auto_ask(pg, lambda text: answers.pop(0))
         await pg.goto(URL)
         await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("""async (names) => {

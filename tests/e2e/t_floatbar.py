@@ -2,6 +2,7 @@
 Sous-dossiers switch of the header (remembered, reads the open folder again, asks first when edits are pending)."""
 import asyncio, sys
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 
 async def names(pg):
@@ -19,6 +20,7 @@ async def main():
         async def on_dialog(d):
             dialogs.append(d.message); await d.dismiss()
         pg.on('dialog', lambda d: asyncio.ensure_future(on_dialog(d)))
+        await auto_ask(pg, lambda text: dialogs.append(text))
         await pg.goto(URL)
         await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("localStorage.removeItem('pm.recursive'); localStorage.removeItem('pm.sort'); localStorage.removeItem('pm.group')")
@@ -52,7 +54,7 @@ async def main():
         # pending edits: asks, and refusing keeps the folder, the edits and the switch as they were
         await pg.evaluate("() => { const M = __photoMeta, it = M.state.items[0]; M.setEdit(it, 'title', 'Essai'); M.afterEdit([it]); }")
         await subdirs(); await pg.wait_for_timeout(300)
-        assert dialogs and 'ne sont pas enregistrées' in dialogs[-1], dialogs
+        assert dialogs and 'non enregistrée' in dialogs[-1], dialogs
         await subdirs(False)
         assert await pg.evaluate("__photoMeta.state.items.length") == 2
         assert await pg.evaluate("__photoMeta.state.items[0].edits.title") == 'Essai'

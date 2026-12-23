@@ -8,6 +8,7 @@ template, deletes a keyword; device A then sees the deletion. Also checks that "
 originaux" is off by default."""
 import asyncio, json, subprocess, sys, time, urllib.request, urllib.parse
 from playwright.async_api import async_playwright
+from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 SCRIPT = 'https://script.google.com/macros/s/TEST/exec'
 KEY = 'test-key'
@@ -189,6 +190,7 @@ async def main():
 
             # ---- Library editor on device A (photos of the open folder have Lieux/France/Paris)
             a.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
+            await auto_ask(a)
             node = lambda name: f'#libdlg .tree .node:has(> .lbl:text-matches("^{name}( [0-9]+)?$"))'
             await lib_go(a, 'Mots-clés')
             for t in ['Animaux/Tigre', 'Lion']:

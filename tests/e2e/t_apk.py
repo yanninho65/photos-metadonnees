@@ -1,5 +1,6 @@
 import asyncio, json
 from playwright.async_api import async_playwright
+from ask import auto_ask
 import sys
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 async def main():
@@ -9,6 +10,7 @@ async def main():
         await ctx.add_init_script(path='tests/e2e/mock_native.js')
         pg = await ctx.new_page(); errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: (print('DIALOG:', d.message[:80]), asyncio.ensure_future(d.accept())))
+        await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
         print('apk', await pg.evaluate('JSON.stringify(window.PhotosMetaApk)'), 'install hidden', await pg.evaluate("document.querySelector('#btn-install')?.classList.contains('hidden')"))
         await pg.evaluate("""async () => { await __photoMeta.engines(); const fs = __mockFs;
