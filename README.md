@@ -298,7 +298,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
   only via `clearKeep()`. Returned lists are shared: never sort/splice them. On phone the hidden panel is drawn when the
   edit view opens. Mixed values, text fields: name kept over the field, `fileValues()` + `fillField()` → « n valeurs », and on touch the values of the files with their count (`attachSuggest(el, vals)`; `run` = custom pick, e.g. a whole position); other fields `common()` → "valeurs différentes". Written only if picked or typed (altitude alone: each photo keeps its position).
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
-- Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.`; library `pm.lib`; backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
+- Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.` (5 MB in all: nothing that grows goes there); library in IndexedDB `photos-meta`/`kv`/`lib` (`libReady()` awaited in `boot()`, `libStore()`; `pm.lib` only without a database, taken in at the next start); backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
 - Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`, `autotags`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
 - Backup: page POSTs `{ key, action: 'sync', lib }` as `text/plain`; script merges under lock, JSON in 40,000-char cells of hidden "Données" sheet.
 - ExifTool JSON groups: `IFD0:…`, `ExifIFD:…` on read; `EXIF:…` is enough on write.
@@ -336,7 +336,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
