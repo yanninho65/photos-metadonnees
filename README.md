@@ -191,8 +191,8 @@ Yann's standing wishes:
 - **Library** (Paramètres): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
   **Sélectionner** / ⋮ Sélectionner plusieurs → check boxes (`libUi.pick`, parent covers its sub-keywords), bar `.libpick`
   Déplacer under one parent / Supprimer, drag of a checked row moves all; an existing target is merged),
-  **Analyser les mots-clés** (phone index only, `state.phone`; `openTagAudit()`, `#tagauditdlg`, data `tagAudit()`): Sans photo (0 photo in the index, pending removals still counted; starts of automatic keywords and `Personnes` left out; check boxes → Supprimer),
-  Même nom (`sameNameKey()`: last level without case / accents; per keyword « Déplacer l'autre ici » = `moveTags()`, faces and learned faces follow between two persons, or Supprimer), Ne pas comparer (`pm.tagApart` = pairs of branches, on this device; from a card or typed; follows renames in `rewriteTags()`);
+  **Analyser les mots-clés** (`openTagAudit()`, `#tagauditdlg`, data `tagAudit()`): Sans photo (**phone index only**, `state.phone`: 0 photo in the index, pending removals still counted; starts of automatic keywords and `Personnes` left out; check boxes → Supprimer),
+  Même nom (`sameNameKey()`: last level without case / accents; per keyword « Déplacer l'autre ici » = `moveTags()`, faces and learned faces follow between two persons, or Supprimer), Ne pas comparer (`tagApart()` = pairs of branches, library `autotags['apart|a|b']` = `{ a, b, s, p }`, so in the backup without a new collection; from a card or typed; follows renames in `rewriteTags()`);
   faces, authors, rename/place templates, filters, saved keyword changes, ignored faces, automatic keywords; online backup to a Google Sheet
   (`sync.old` = labels of collections the deployed script lacks → « Copier le script » notice).
 
