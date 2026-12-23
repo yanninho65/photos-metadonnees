@@ -101,7 +101,14 @@ async def phone(b):
     await pg.fill('#filter', ''); await pg.press('#filter', 'Enter')
     await fil({'year': 2019}); assert await alb() == ['Voyage'] and (await pg.inner_text('.album .ac')).startswith('1 élément'); assert '1 album' in await pg.inner_text('#facetbar')
     await pg.click('.album'); assert await pg.locator('#grid .card').count() == 1; await pg.evaluate(f'{P}.back()'); await fil({'year': 0})
-    await pg.click('#btn-filter'); await pg.click('#facet-folder .fchip:has-text("Voyage")'); assert 'Voir 1 album' in await pg.inner_text('#filterdlg .frow'); await pg.screenshot(path='tests/output/alb_filter.png'); await pg.click('#filterdlg .frow button >> nth=1')
+    await pg.click('#btn-filter'); await pg.click('#facet-folder .tw[title="Déplier"]:near(:text("Pictures"))') if await pg.locator('#facet-folder [data-p="Pictures/Voyage"]').count() == 0 else None
+    # Folders as a tree: with sub-folders, the folder alone, off
+    fold = lambda p: pg.click(f'#facet-folder [data-p="{p}"]'); has = lambda: pg.evaluate("__photoMeta.facet.has.folder")
+    await fold('Pictures'); assert await has() == ['Pictures/*'] and 'Voir 1 album' in await pg.inner_text('#filterdlg .frow'); await pg.locator('#facet-folder').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/folder_tree.png')
+    assert await pg.is_disabled('#facet-folder [data-p="Pictures/Voyage"] input')
+    await fold('Pictures'); assert await has() == ['Pictures'] and await pg.evaluate("document.querySelector('#facet-folder [data-p=Pictures] input').indeterminate"); await pg.screenshot(path='tests/output/folder_tree2.png')
+    await fold('Pictures'); assert await has() is None
+    await fold('Pictures/Voyage'); assert await has() == ['Pictures/Voyage']; assert 'Voir 1 album' in await pg.inner_text('#filterdlg .frow'); await pg.screenshot(path='tests/output/alb_filter.png'); await pg.click('#filterdlg .frow button >> nth=1')
     assert await alb() == ['Voyage']; await pg.click('#btn-view'); await pg.click('#place-chips [data-k=gallery]'); assert await pg.locator('#grid .card').count() == 2
     await fil({'folder': None}); await pg.click('#btn-search'); await pg.click('#fscopes [data-k=date]'); await pg.fill('#filter', 'mai 2019'); assert await pg.locator('#grid .card').count() == 1; await pg.click('#fscopes [data-k=all]'); await pg.click('#btn-search-close')
     await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]'); await pg.click('#btn-view'); await pg.click('#layout-seg [data-layout=mosaic]'); await pg.click('#cols-seg [data-cols="2"]'); await pg.screenshot(path='tests/output/alb_view.png'); await pg.click('#viewdlg .frow button')

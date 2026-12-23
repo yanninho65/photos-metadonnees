@@ -1,16 +1,16 @@
 // The library: what is kept between folders and synchronized online (keywords, learned faces,
-// authors, rename templates, place templates, saved filters, ignored faces). Shared by the page (src/app.js) and by the Google
+// authors, rename templates, place templates, saved filters, ignored faces, automatic keywords). Shared by the page (src/app.js) and by the Google
 // Apps Script backend (apps-script/Code.gs, which gets this file inlined by the build with the
 // `export` keywords removed), so both sides merge in exactly the same way.
 //
-// Shape: { v: 1, tags: {…}, faces: {…}, authors: {…}, renames: {…}, places: {…}, filters: {…}, nofaces: {…} }
+// Shape: { v: 1, tags: {…}, faces: {…}, authors: {…}, renames: {…}, places: {…}, filters: {…}, nofaces: {…}, autotags: {…} }
 // Each collection maps a key (keyword path, person name, author, template name, ignored face) to an entry
 // { t: <ms timestamp of the last change>, …data } or a deletion marker { t, del: 1 }.
 // Merging keeps, for each key, the entry with the latest t; learned faces of a person that is
 // alive on both sides are united (descriptors learned on another device are not lost), without those taken away from
 // that person on either side (x: their descKey()).
 
-export const LIB_KINDS = ['tags', 'faces', 'authors', 'renames', 'places', 'filters', 'nofaces'];
+export const LIB_KINDS = ['tags', 'faces', 'authors', 'renames', 'places', 'filters', 'nofaces', 'autotags'];
 export const FACE_MAX = 30;
 
 export function libEmpty() {

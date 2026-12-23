@@ -187,6 +187,10 @@ async def main():
         aid = await pg.evaluate(f"() => {{ const by = {by}; return by('A.heic').id; }}")
         await pg.click(f'#grid .card[data-id="{aid}"]')
         await pg.wait_for_selector('#panel .faces .face')
+        # The button does not move when the picture's size changes (thumbnail, then large picture; drag)
+        moved = await pg.evaluate("""() => { const b = document.querySelector('#panel .fbtoggle'), w = document.querySelector('#panel .pimg .fwrap'), i = w.querySelector('img'), at = () => { const r = b.getBoundingClientRect(); return [r.left, r.top].join(); }, a = at();
+          i.style.width = '60px'; const c = at(); i.style.width = ''; w.style.transform = 'translateX(80px)'; const d = at(); w.style.transform = ''; return [a, c, d]; }""")
+        assert len(set(moved)) == 1, moved
         await pg.click('#panel .fbtoggle')
         assert await pg.evaluate("document.documentElement.dataset.faceboxes") == 'off'
         assert not await pg.is_visible('#panel .faces .face >> nth=0')

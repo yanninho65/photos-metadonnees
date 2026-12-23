@@ -142,7 +142,7 @@ function sel() {
 
 function setEdit(item, field, value) {
   const orig = item.meta ? item.meta[field] : undefined;
-  if (same(orig, value)) delete item.edits[field]; else item.edits[field] = value;
+  withAutoTags(item, field, () => { if (same(orig, value)) delete item.edits[field]; else item.edits[field] = value; });
   touch(item);
 }
 // Version of the photos' data, bumped by every change (edit, metadata read, photo added or removed; it.v per photo).
@@ -1913,6 +1913,8 @@ function hasWord(it, q) {
   const w = fold(q);
   return (cur(it, 'tags') || []).some(t => fold(t).includes(w)) || peopleOf(it).some(n => fold(n).includes(w));
 }
+// Chosen folders: « A/B » = that folder alone, « A/B/* » = with its sub-folders
+const inFolders = (list, rel) => list.some(f => f.endsWith('/*') ? under(rel, f.slice(0, -2)) : f === rel);
 function matchesHas(it) {
   if (!hasCount()) return true;
   if (!it.meta) return false;
@@ -1931,7 +1933,7 @@ function matchesHas(it) {
   if (x.brand && !x.brand.includes(brandOf(it))) return false;
   if (x.camera && !x.camera.includes(camOf(it))) return false;
   if (x.type && typeOf(it) !== x.type) return false;
-  if (x.folder && !x.folder.includes(it.rel || '')) return false;
+  if (x.folder && !inFolders(x.folder, it.rel || '')) return false;
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
   return true;
 }
@@ -2183,7 +2185,7 @@ function facetSummary(f = facet) {
   if (x.type) parts.push('Type : ' + x.type.toLowerCase());
   if (x.brand) parts.push('Marque : ' + x.brand.map(b => b || 'inconnue').join(', '));
   if (x.camera) parts.push('Appareil : ' + x.camera.map(camLabel).join(', '));
-  if (x.folder) parts.push('Dossier : ' + x.folder.map(relName).join(', '));
+  if (x.folder) parts.push('Dossier : ' + x.folder.map(f => f.endsWith('/*') ? relName(f.slice(0, -2)) + ' et sous-dossiers' : relName(f)).join(', '));
   if (x.near) parts.push(`À moins de ${x.near.km} km de ${x.near.label}`);
   if (f.group && GROUPS[f.group]) {
     const roots = f.group === 'tag' ? (f === facet ? facet.tagRoots : f.tags || []) : [];
@@ -2262,18 +2264,16 @@ function updateFloatbar() {
   g.classList.toggle('on', !!gl);
   g.title = albums ? 'Regrouper et trier les albums' : facet.group ? facetSummary({ group: facet.group, tags: facet.tagRoots }) : 'Regrouper et trier les photos';
   $('span:not(.ic)', g).replaceChildren(...(gl ? [gl] : fbLabel('Regrouper', 'Grouper')));
-  const vis = state.items.length ? visibleItems() : [];
-  const all = vis.length > 0 && vis.every(it => state.selected.has(it.id));
-  const b = $('#btn-all');
-  drawAll(b, all, 'Sélectionner toutes les photos affichées (Ctrl+A)', 'Désélectionner toutes les photos');
+  drawAll($('#btn-all'), state.selected.size > 0, 'Sélectionner toutes les photos affichées (Ctrl+A)', 'Annuler la sélection');
 }
 // Select / deselect all: in the bar on a computer; on a phone, icon alone over the bar, left of « Modifier » (photos) or
 // over what floats there (Personnes).
-function drawAll(b, all, on, off) {
-  b.classList.toggle('on', all);
-  b.title = all ? off : on;
-  b.setAttribute('aria-label', all ? 'Tout désélectionner' : 'Tout sélectionner');
-  b.replaceChildren(icon(all ? 'close' : 'selectall'), h('span', {}, ...(all ? fbLabel('Tout désélectionner', 'Aucun') : fbLabel('Tout sélectionner', 'Tout'))));
+// any: something is selected → the button cancels the selection
+function drawAll(b, any, on, off) {
+  b.classList.toggle('on', any);
+  b.title = any ? off : on;
+  b.setAttribute('aria-label', any ? 'Annuler la sélection' : 'Tout sélectionner');
+  b.replaceChildren(icon(any ? 'close' : 'selectall'), h('span', {}, ...(any ? fbLabel('Annuler la sélection', 'Annuler') : fbLabel('Tout sélectionner', 'Tout'))));
 }
 function placeAll() {
   const put = (b, bar, host, ref) => { if (isMobile()) host.insertBefore(b, ref); else bar.insertBefore(b, $('[data-k="settings"]', bar)); };
@@ -2349,8 +2349,7 @@ function searchFolds(input, host, fold) {
 }
 const quoted = (q) => `« ${q.trim()} »`;
 function toggleSelectAll() {
-  const vis = visibleItems();
-  if (vis.length && vis.every(it => state.selected.has(it.id))) { state.selected.clear(); syncSelection(); }
+  if (state.selected.size) { state.selected.clear(); syncSelection(); }
   else selectAll();
 }
 // Fast scroll (.fastscroll, right edge of a long list): shown while scrolling; dragging the handle jumps by row
@@ -2745,6 +2744,7 @@ function foldableSections(d, key, redraw) {
 }
 // "Remonter" arrow: shown at the bottom right of any list scrolled down by more than its height (grid, sheets,
 // library, panel…); goes back to the top. Inside an open dialog it is put in the dialog (top layer).
+let placeToTop = () => {};
 function setupToTop() {
   const btn = h('button', { id: 'totop', class: 'hidden', title: 'Remonter en haut', 'aria-label': 'Remonter en haut' }, icon('chevdown'));
   document.body.append(btn);
@@ -2752,7 +2752,9 @@ function setupToTop() {
   const hide = () => { btn.classList.add('hidden'); clearInterval(watch); watch = 0; };
   btn.onclick = () => { if (target) target.scrollTo({ top: 0, behavior: 'smooth' }); hide(); };
   const place = (el) => {
-    const host = el.closest('dialog[open]') || document.body;
+    const host = el.closest('dialog[open]') || document.body, body = document.body.classList;
+    // Buttons of the photos shown (files of the phone): first of their line
+    if (host === document.body && body.contains('files') && !body.contains('over')) { if (btn.parentNode !== $('#actions')) $('#actions').prepend(btn); return; }
     if (btn.parentNode !== host) host.append(btn);
     const r = el.getBoundingClientRect();
     // In the middle, over whatever floats there: bar, selection, Enregistrer, Modifier, last row of a window
@@ -2776,16 +2778,49 @@ function setupToTop() {
     } else if (target === el) hide();
   }, true);
   addEventListener('resize', hide);
+  placeToTop = () => { if (target && !btn.classList.contains('hidden')) place(target); };
 }
 
 // "Afficher seulement les photos…": minimum rating, period, keywords / people, camera, around a place.
 let nearResults = null; // place search results shown in the sheet
 const relName = (rel) => rel ? leafOf(rel) : state.phone ? folderLabel('') : rootName();
-// Folders holding photos (counts: Map path → number): [[path, name (whole path when two have the same), number]]
-function folderOpts(counts, chosen) {
-  const m = new Map([...chosen.map(f => [f, 0]), ...counts]), names = new Map();
-  for (const f of m.keys()) tally(names, relName(f));
-  return [...m].map(([f, n]) => [f, names.get(relName(f)) > 1 && f ? f : relName(f), n]);
+// Tree of the folders holding photos (own: Map path → number). A touch: the folder and its sub-folders, then the folder
+// alone, then off (without sub-folder: on, off).
+const folderTree = { open: null, q: '', top: 0 };
+function folderSection(own, chosen, onPick) {
+  const count = new Map(), first = !folderTree.open, open = folderTree.open || (folderTree.open = new Set());
+  for (const [p, n] of own) for (const k of p ? levels(p) : ['']) count.set(k, (count.get(k) || 0) + n);
+  for (const f of chosen) { const p = f.replace(/\/\*$/, ''); if (p) addLevels(open, p, false); if (!count.has(p)) count.set(p, 0); }
+  const root = pathTree([...count.keys()].filter(Boolean));
+  if (first) for (let m = root; m.size === 1;) { const n = [...m.values()][0]; open.add(n.path); m = n.kids; }
+  const covered = (p) => chosen.some(f => f.endsWith('/*') && p.startsWith(f.slice(0, -1)));
+  const next = (p, kids) => {
+    const all = p + '/*', rest = chosen.filter(f => f !== p && f !== all);
+    if (chosen.includes(all)) onPick(kids ? [...rest, p] : rest);
+    else if (chosen.includes(p)) onPick(rest);
+    else onPick(kids ? [...rest.filter(f => !f.startsWith(p + '/')), all] : [...rest, p]);
+  };
+  const line = (p, name, kids) => {
+    const cov = covered(p), all = chosen.includes(p + '/*'), alone = chosen.includes(p), cb = h('input', { type: 'checkbox', checked: all || cov || (alone && !kids) || null, disabled: cov || null, onchange: () => next(p, kids) });
+    cb.indeterminate = alone && kids;
+    return h('label', { class: 'lbl', title: p || name, 'data-p': p }, cb, h('span', { class: 'nm' }, name),
+      kids && (all || alone) ? h('small', { class: 'muted' }, all ? '+ sous-dossiers' : 'dossier seul') : null, h('span', { class: 'cnt' }, String(alone && kids ? own.get(p) || 0 : count.get(p) || 0)));
+  };
+  const box = h('div', { class: 'picktree grouptree', onscroll: () => { folderTree.top = box.scrollTop; } });
+  const foldAll = treeFoldBtn(() => treeBranches(root), open, () => render());
+  const render = () => {
+    foldAll.refresh();
+    const top = box.scrollTop, matches = treeMatcher(folderTree.q), hit = [...root.values()].some(matches);
+    box.replaceChildren(...[count.has('') && !folderTree.q.trim() ? h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), line('', relName(''), false)))) : null,
+      hit ? treeList(root, { matches, isOpen: (n) => !!folderTree.q.trim() || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); render(); }, row: (n, o, kids) => [line(n.path, leafOf(n.path), kids)] })
+        : root.size ? h('p', { class: 'intro' }, 'Aucun dossier.') : null].filter(Boolean));
+    box.scrollTop = top;
+  };
+  const search = h('input', { type: 'search', placeholder: 'Chercher un dossier', 'aria-label': 'Chercher un dossier', value: folderTree.q });
+  search.addEventListener('input', () => { folderTree.q = search.value; box.scrollTop = 0; render(); });
+  render();
+  requestAnimationFrame(() => { box.scrollTop = folderTree.top; });
+  return h('div', { id: 'facet-folder' }, h('div', { class: 'fchips' }, fchip(!chosen.length, 'Tous les dossiers', () => onPick([]))), pickTools(search, foldAll), box);
 }
 function hasFilterSection(chip) {
   const x = facet.has, stats = filterStats();
@@ -2807,7 +2842,6 @@ function hasFilterSection(chip) {
   // Brand, camera (of the chosen brands only)
   const { brands, camBrand } = stats, cams = new Map([...stats.cams].filter(([c]) => !x.brand || x.brand.includes(camBrand.get(c))));
   for (const c of x.camera || []) if (!cams.has(c)) cams.set(c, 0);
-  const folders = folderOpts(stats.folders, x.folder || []);
   const orNull = (l) => l.length ? [...l].sort() : null;
   const setBrand = (l) => set({ brand: orNull(l), camera: l.length && x.camera ? orNull(x.camera.filter(c => l.includes(camBrand.get(c)))) : x.camera });
   // Day, month and year, each optional: « tous les 15 janvier », « janvier », « 2019 »…
@@ -2851,7 +2885,7 @@ function hasFilterSection(chip) {
     h('div', { class: 'row wrap', id: 'facet-day' }, partSel('day', 'Jour', Array.from({ length: 31 }, (_, i) => [i + 1, i ? String(i + 1) : '1er'])),
       partSel('month', 'Mois', MONTHS_FR.map((m, i) => [i + 1, m])), partSel('year', 'Année', years.map(y => [y, String(y)])),
       x.day || x.month || x.year ? h('button', { class: 'icon', title: 'Toutes les dates', onclick: () => set({ day: 0, month: 0, year: 0 }) }, icon('close')) : null),
-    ...(folders.length > 1 || x.folder ? [h('div', { class: 'fsub' }, 'Dans le dossier'), moreChips(folders, x.folder || [], (l) => set({ folder: orNull(l) }), { id: 'facet-folder', all: 'Tous les dossiers', title: 'Dossiers' })] : []),
+    ...(stats.folders.size > 1 || x.folder ? [h('div', { class: 'fsub' }, 'Dans le dossier'), folderSection(stats.folders, x.folder || [], (l) => set({ folder: orNull(l) }))] : []),
     h('div', { class: 'fsub' }, 'Avec le mot-clé ou la personne'),
     x.tags.length ? h('div', { class: 'chips' }, ...x.tags.map(t => h('span', { class: 'chip' },
       t.includes('/') ? h('span', { class: 'par' }, t.slice(0, t.lastIndexOf('/') + 1)) : null, t.split('/').pop(),
@@ -3075,7 +3109,7 @@ function renderPanel() {
     const src = it.bigSrc || it.thumbUrl;
     pv.append(h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
       it.bigSrc ? mediaEl(it, it.bigSrc) : src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…'),
-      faceLayer(it))));
+      faceLayer(it)), faceBtnOf(it)));
     onSwipe(pv.firstChild, photoStep, (d) => { const l = visibleItems(); return !!l[l.indexOf(it) + d]; });
     const info = [it.rel ? it.rel + '/' + it.name : it.name];
     if (it.meta && it.meta.camera) info.push(it.meta.camera);
@@ -3269,6 +3303,7 @@ function sectionTools() {
     clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Choisir les données de ${clip.from} à coller (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
     items.length ? h('button', { class: 'text', 'data-k': 'simple', onclick: () => openSimple(items[0]), title: 'Toutes les données modifiables de la photo sur un seul écran (V)' }, icon('eye'), 'Simple') : null,
     items.length === 1 ? h('button', { class: 'text', 'data-k': 'raw', onclick: () => openRaw(items[0]), title: 'Toutes les métadonnées du fichier, onglet par onglet (EXIF, IPTC, XMP…), sans les modifier (I)' }, icon('raw'), 'Détail') : null,
+    items.length === 1 && inPlaceOf(items[0]) ? h('button', { class: 'text', 'data-k': 'openwith', title: 'Ouvrir avec une autre application', 'aria-label': 'Ouvrir avec', onclick: () => window.PhotosMetaApk.openWith(items[0].src.media).catch(e => toast(e.message, 'error')) }, icon('expand')) : null,
     h('span', { class: 'grow' }), h('span', { class: 'tfold' }));
 }
 function updateSectionTools() {
@@ -4492,6 +4527,8 @@ function applyFaceBoxes() {
   document.documentElement.dataset.faceboxes = on ? 'on' : 'off';
   for (const b of $$('.fbtoggle')) { b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Masquer les cadres des visages' : 'Afficher les cadres des visages'; }
 }
+// In the corner of the frame, not of the picture: it stays in place while the picture loads, changes or is dragged.
+const faceBtnOf = (it) => !isVideo(it) && (cur(it, 'faces') || []).length ? faceBoxBtn() : null;
 function faceBoxBtn() {
   const stop = (e) => e.stopPropagation();
   const b = h('button', { class: 'fbtoggle', 'data-k': 'faceboxes', 'aria-pressed': String(faceBoxesOn()),
@@ -4514,7 +4551,6 @@ function faceLayer(it) {
   if (isVideo(it)) return null;
   const layer = h('div', { class: 'faces' + (faceUi.draw && faceUi.itemId === it.id ? ' draw' : ''), 'data-id': it.id });
   const o = dispOrient(it);
-  if ((cur(it, 'faces') || []).length) layer.append(faceBoxBtn());
   (cur(it, 'faces') || []).forEach((f, i) => {
     const r = mapRect(storedToDisp, o, f);
     const label = f.name || (f.suggest ? `${f.suggest} ?` : '?');
@@ -5145,12 +5181,10 @@ function undoChange(it, ch) {
   if (ch.f === 'fix') { setFix(it, ch.k, false); return; }
   if (ch.f === 'tags' && ch.tag) {
     const tags = cur(it, 'tags') || [];
-    const next = ch.add ? tags.filter(t => t !== ch.tag) : [...tags, ch.tag];
-    const orig = (it.meta && it.meta.tags) || [];
-    if (next.length === orig.length && next.every(t => orig.includes(t))) delete it.edits.tags; else setEdit(it, 'tags', next);
+    putTags(it, ch.add ? tags.filter(t => t !== ch.tag) : [...new Set([...tags, ch.tag])]);
     return;
   }
-  delete it.edits[ch.f];
+  withAutoTags(it, ch.f, () => { delete it.edits[ch.f]; });
 }
 function pendingTotal() { const plan = plannedNames(); return state.items.filter(isDirty).reduce((n, it) => n + pendingOf(it, plan).length, 0); }
 
@@ -5323,6 +5357,95 @@ const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC',
 const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => hasFix(it, k));
 const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 
+// --- Automatic keywords (Paramètres): a field gives the keyword « start/value ». Library entry autotags[field] = { p: start, s: label }.
+// Filling a field follows it in the keywords (withAutoTags, from setEdit); « Vérifier » lists the photos where they differ.
+// A value counts as present at any level under the start (Ville/Paris/Paris 15 is right for Paris).
+const placeField = (k, label) => ({ label, f: 'place', get: it => [(cur(it, 'place') || {})[k]],
+  put: (it, v) => setEdit(it, 'place', { sublocation: '', city: '', state: '', country: '', countryCode: '', ...(cur(it, 'place') || {}), [k]: v }) });
+const AUTO_FIELDS = {
+  sublocation: placeField('sublocation', 'Lieu précis'), city: placeField('city', 'Ville'), state: placeField('state', 'Région / État'), country: placeField('country', 'Pays'),
+  author: { label: 'Auteur', f: 'author', get: it => cur(it, 'author') || [], put: (it, v) => setEdit(it, 'author', [v]) },
+  year: { label: 'Année', f: 'date', get: it => { const p = dtParts(cur(it, 'date')); return p ? [String(p[0])] : []; } },
+  brand: { label: 'Marque', get: it => [brandOf(it)] }, camera: { label: 'Appareil', get: it => [camOf(it)] },
+};
+function autoRules() {
+  const c = lib().autotags, out = [];
+  for (const k of Object.keys(AUTO_FIELDS)) if (c[k] && !c[k].del && c[k].p) out.push({ k, p: c[k].p, F: AUTO_FIELDS[k] });
+  return out;
+}
+const autoSig = () => autoRules().map(r => r.k + '=' + r.p).join('|');
+// « / » and « | » separate the levels of a keyword: not kept inside a value
+const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
+const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(v));
+const autoUnder = (t, p) => fold(t).startsWith(fold(p) + '/');
+// Keywords under the start of a rule, without those of a rule whose start is deeper
+const autoOwn = (tags, r, rules) => tags.filter(t => autoUnder(t, r.p) && !rules.some(x => autoUnder(x.p, r.p) && (autoUnder(t, x.p) || fold(t) === fold(x.p))));
+// Keywords put back in their first state are no longer an edit, whatever their order
+function putTags(it, next) {
+  const orig = (it.meta && it.meta.tags) || [];
+  if (next.length === orig.length && next.every(t => orig.includes(t))) { delete it.edits.tags; touch(it); } else setEdit(it, 'tags', next);
+}
+// change() modifies a field: the keyword of a value taken away goes, the one of a new value comes (as it was in the file, else start/value).
+function withAutoTags(it, field, change) {
+  const rules = it.meta && (field === 'place' || field === 'author' || field === 'date') ? autoRules() : [], mine = rules.filter(r => r.F.f === field);
+  const before = mine.map(r => autoVals(it, r));
+  change();
+  if (!mine.length) return;
+  const old = cur(it, 'tags') || []; let tags = old;
+  mine.forEach((r, i) => {
+    const now = autoVals(it, r), has = (l, v) => l.some(x => fold(x) === fold(v));
+    const gone = before[i].filter(v => !has(now, v)), come = now.filter(v => !has(before[i], v)); if (!gone.length && !come.length) return;
+    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v))));
+    tags = tags.filter(t => !off.has(t));
+    for (const v of come) {
+      if (autoOwn(tags, r, rules).some(t => autoHas(t, r, v))) continue;
+      const file = autoOwn(it.meta.tags || [], r, rules).filter(t => autoHas(t, r, v));
+      if (!file.length) addKnownTag(`${r.p}/${v}`);
+      tags = [...tags, ...(file.length ? file : [`${r.p}/${v}`])];
+    }
+  });
+  if (tags !== old && !same(tags, old)) putTags(it, tags);
+}
+// Photos whose keywords do not say what the field says (an empty field says nothing)
+function findAutoTags(k, list) {
+  const rules = autoRules(), r = rules.find(x => x.k === k); if (!r) return [];
+  const mates = rules.filter(x => fold(x.p) === fold(r.p)), out = [];
+  for (const it of list) {
+    const vals = autoVals(it, r); if (!vals.length) continue;
+    const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoHas(t, r, v)));
+    // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
+    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !said.flat().some(v => autoHas(t, r, v))) : [];
+    if (!miss.length && !bad.length) continue;
+    const add = miss.map(v => `${r.p}/${v}`), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
+    out.push({ it, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent'}`, to: [
+      { k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } },
+      ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${seg[0]}`, hint: 'garder le mot-clé', run: () => r.F.put(it, seg[0]) }] : [])] });
+  }
+  return out;
+}
+async function openAutoTags() {
+  if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
+  const d = openSheet({ id: 'autotagdlg' }); d.setAttribute('autofocus', ''); // no keyboard before a field is touched
+  // Changed in place: leaving a field for this button must not take it away under the finger
+  const txt = h('span', {}), note = h('span', { class: 'note' }), btn = h('button', { class: 'sheetbtn', 'data-k': 'check', onclick: () => { d.close(); openCheck('auto-'); } }, icon('search'), txt, note), foot = h('div', { class: 'sheetacts' }, btn);
+  const count = () => {
+    const l = checkScope().filter(it => it.meta), rules = autoRules(), n = new Set(rules.flatMap(r => findAutoTags(r.k, l).filter(e => !ckIgnored('auto-' + r.k, e)).map(e => e.it.id))).size;
+    foot.classList.toggle('hidden', !l.length || !rules.length); btn.disabled = !n;
+    txt.textContent = n ? 'Voir les photos à corriger' : 'Toutes les photos sont conformes'; note.textContent = n ? plural(n, 'photo') : '';
+  };
+  d.append(sheetHead('Mots-clés automatiques', 'Début du mot-clé pour chaque champ (« / » : niveaux)'),
+    h('div', { class: 'sheetsec orderlist' }, h('datalist', { id: 'dl-autotags' }, allKnownTags().map(t => h('option', { value: t }))), ...Object.entries(AUTO_FIELDS).map(([k, F]) => {
+      const e = lib().autotags[k], inp = h('input', { type: 'text', class: 'grow', list: 'dl-autotags', 'data-k': k, 'aria-label': F.label, value: e && !e.del ? e.p : '' });
+      inp.addEventListener('change', () => {
+        const p = cleanPath(inp.value); inp.value = p; if (p === (autoRules().find(r => r.k === k) || { p: '' }).p) return;
+        if (p) libPut('autotags', k, { p, s: F.label }); else libDel('autotags', k);
+        count();
+      });
+      return h('label', { class: 'orderrow autorow' }, h('span', { class: 'autolbl' }, F.label), inp, h('span', { class: 'muted' }, '/ …'));
+    })), foot, closeRow(d));
+  count(); d.showModal();
+}
+
 // Problems: k, label, find(items) → [{ it, from, to: [{ k, label (of « Tout… »), text, run() }], sig? }]
 const CK_FIELDS = ['date', 'offset', 'tags', 'title', 'desc', 'author', 'rights', 'rating', 'gps', 'place'];
 const CK_CONFLICT = { date: 'Dates contradictoires', offset: 'Fuseaux contradictoires', tags: 'Mots-clés contradictoires', title: 'Titres contradictoires', desc: 'Légendes contradictoires',
@@ -5362,9 +5485,11 @@ const CK_INFO = {
   chars: ['Des accents ont été remplacés par « Ã© », « � » ou « ? » par un logiciel.', 'Le texte s\'affiche mal partout, et une recherche avec le bon accent ne trouve pas la photo.', '« Ã© » est décodé à coup sûr. Pour « � » et « ? », la lettre est perdue : la proposition vient de vos autres textes ou de mots français courants. Relisez-la, ou tapez le bon texte.'],
   people: ['Un visage porte un nom, mais ce nom manque dans les mots-clés.', 'Les logiciels qui ne lisent pas les visages (Explorateur Windows, Google Photos…) ne trouvent pas la photo avec ce nom.', 'Le nom est ajouté aux mots-clés, sous « Personnes ». Le visage ne change pas.'],
 };
+for (const [k, F] of Object.entries(AUTO_FIELDS)) CK_INFO['auto-' + k] = [`Le champ « ${F.label} » et le mot-clé prévu dans Paramètres ▸ Mots-clés automatiques ne disent pas la même chose, ou le mot-clé manque. Un sous-mot-clé plus précis n'est pas une erreur.`,
+  'Une recherche ou un regroupement par mot-clé ne donne pas les mêmes photos que par le champ.', '« Corriger le mot-clé » ajoute celui du champ et retire celui qui le contredit.' + (F.put ? ' « Garder le mot-clé » change au contraire le champ.' : '')];
 const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure de prise de vue', 'c-offset': 'Fuseau horaire', 'c-tags': 'Mots-clés', 'c-title': 'Titre et légende', 'c-desc': 'Titre et légende',
   'c-author': 'Auteur et droits', 'c-rights': 'Auteur et droits', 'c-rating': 'Titre et légende', 'c-gps': 'Localisation', 'c-place': 'Localisation', date: 'Date et heure de prise de vue', zone: 'Fuseau horaire',
-  far: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null };
+  far: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
@@ -5412,6 +5537,7 @@ const CHECKS = [
   }) },
   { k: 'far', label: 'Position improbable', whole: true, find: findFarPositions },
   { k: 'tags', label: 'Mots-clés en double', whole: true, find: findTagVariants },
+  ...Object.entries(AUTO_FIELDS).map(([k, F]) => ({ k: 'auto-' + k, label: `${F.label} : mot-clé différent ou absent`, find: (l) => findAutoTags(k, l) })),
   { k: 'people', label: 'Personne sans mot-clé', find: (l) => l.flatMap(it => {
     const leaves = new Set((cur(it, 'tags') || []).map(leafOf)), miss = [...new Set((cur(it, 'faces') || []).map(f => f.name).filter(n => n && !leaves.has(n)))];
     return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), hint: 'ajouter aux mots-clés', run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];
@@ -5547,8 +5673,8 @@ const ckIgnored = (k, e) => ((ckOff || {})[ckKey(e.it)] || {})[k] === ckSig(e);
 let ckSeen = null;
 function problemsOf(list) {
   let m = ckSeen;
-  if (!m || m.zones !== gpsZoneCache.size || m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i))
-    m = ckSeen = { zones: gpsZoneCache.size, pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map() };
+  if (!m || m.zones !== gpsZoneCache.size || m.auto !== autoSig() || m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i))
+    m = ckSeen = { zones: gpsZoneCache.size, auto: autoSig(), pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map() };
   const stale = list.filter((it, i) => { const a = m.at[i], v = it.v || 0; if (a && a[0] === v && a[1] === it.fchk) return false; m.at[i] = [v, it.fchk]; return true; });
   for (const c of CHECKS) {
     if (c.whole) continue;
@@ -5572,7 +5698,7 @@ function findProblems(items) {
 let checkDlg = null;
 const ck = { more: new Map(), run: null, zones: false };
 const checkScope = () => { const l = sortedScope(); return l.length ? l : state.items; };
-async function openCheck() {
+async function openCheck(at) { // at: start of the kind to show first
   if (checkDlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
@@ -5580,6 +5706,7 @@ async function openCheck() {
   ck.more.clear();
   checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; } });
   ck.zones = true; await checkLoad(); renderCheck(); checkDlg.showModal();
+  if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
   try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
   ck.zones = false; renderCheck();
 }
@@ -5773,7 +5900,7 @@ function updateTabs() {
   document.body.classList.toggle('hassel', n > 0);
   document.body.classList.toggle('files', fileItems().length > 0);
   $('#act-move').classList.toggle('hidden', !apkIndex());
-  placeActions();
+  placeActions(); placeToTop();
   const b = $('#tab-edit');
   b.title = edit ? 'Revenir aux photos' : 'Modifier les photos sélectionnées';
   b.replaceChildren(icon(edit ? 'back' : 'edit'), !edit && n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
@@ -5839,7 +5966,7 @@ function renderViewer() {
     img = oldImg && oldImg.getAttribute('src') === src ? oldImg : it.bigSrc ? mediaEl(it, src) : h('img', { src, alt: '' });
     img.onload = fitViewer; img.onloadedmetadata = fitViewer;
   }
-  stage.append(h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)),
+  stage.append(h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)), ...[faceBtnOf(it)].filter(Boolean),
     h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
     h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
   onSwipe(stage, viewerStep, (d) => !!list[idx + d]);
@@ -6838,7 +6965,7 @@ function renderFaces() {
     FB.group('Regrouper et trier', { onclick: openFacesGroups }),
     FB.view('À identifier ou identifiées, visages ou photos, grille ou liste, taille', { onclick: openFacesView }),
     FB.pick('Mode sélection : un clic sur un visage l\'ajoute ou le retire (Échap pour finir)', { onclick: () => { fui.picking = !fui.picking; showPicking(); } }),
-    FB.all('Sélectionner tous les visages affichés', { onclick: () => { const all = allFaces.length && allFaces.every(f => fui.sel.has(f.id)); if (all) fui.sel.clear(); else for (const f of allFaces) fui.sel.add(f.id); refreshSel(); } }),
+    FB.all('Sélectionner tous les visages affichés', { onclick: () => { if (fui.sel.size) fui.sel.clear(); else for (const f of allFaces) fui.sel.add(f.id); refreshSel(); } }),
     FB.settings()] });
   $('[data-k="pick"]', fb).classList.add('d-only');
   onLongPress(host, (c) => { const x = cardsById.get(c.dataset.id); if (!x) return; isSel(x) ? selProxy.delete(x.id) : selProxy.add(x.id); fui.anchor = { id: x.id, pos: Number(c.dataset.pos) }; refreshSel(); });
@@ -6857,8 +6984,7 @@ function renderFaces() {
     const fl = $('[data-k="filter"]', fb); fl.classList.toggle('on', filtered); $('.fcount', fl).textContent = filtered ? '1' : '';
     const g = $('[data-k="group"]', fb); g.classList.toggle('on', grouped);
     $('span:not(.ic)', g).replaceChildren(...(grouped ? [(named ? FUI_GROUP_N : FUI_GROUP)[fui.group]] : fbLabel('Regrouper', 'Grouper')));
-    const all = allFaces.length > 0 && allFaces.every(f => fui.sel.has(f.id)), b = $('[data-k="all"]', dock);
-    drawAll(b, all, 'Sélectionner tous les visages affichés', 'Désélectionner tous les visages');
+    drawAll($('[data-k="all"]', dock), fui.sel.size > 0, 'Sélectionner tous les visages affichés', 'Annuler la sélection');
     requestAnimationFrame(() => facesList && fsUpdate(facesList, false));
   };
   const sub = named ? (m.all.length ? `${plural(m.all.length, 'visage')} · ${plural(m.people.size, 'personne')}` : 'Aucun visage identifié')
@@ -7540,28 +7666,29 @@ function renderSimple() {
 
 // Edit window opened from a row of the simple view: the panel section of that row, for that photo only.
 // While it is open, renderPanel() refreshes it instead of the panel (the map and face tools live here).
-const editUi = { dlg: null, it: null, title: null };
+const editUi = { dlg: null, items: [], title: null };
 const editHost = () => editUi.dlg || $('#panel');
 function dropMap() { if (map) { map.remove(); map = null; mapMarkers = []; tempMarker = null; } }
+// One section for one photo, or for several (an array)
 function openRowEdit(it, title) {
-  if (!it || !title) return;
+  const items = [].concat(it || []); if (!items.length || !title) return;
   const d = openSheet({ cls: 'rowedit', id: 'editdlg', onClose: () => {
-    dropMap(); editUi.dlg = null; editUi.it = null; faceUi.draw = false;
+    dropMap(); editUi.dlg = null; editUi.items = []; faceUi.draw = false;
     renderPanel(); renderSimple(); renderCheck();
   } });
-  Object.assign(editUi, { dlg: d, it, title });
+  Object.assign(editUi, { dlg: d, items, title });
   renderRowEdit(); d.showModal();
 }
 function renderRowEdit() {
-  const d = editUi.dlg, it = editUi.it; if (!d) return;
+  const d = editUi.dlg, items = editUi.items, it = items[0]; if (!d) return;
   const keep = d.scrollTop;
   dropMap();
-  const sec = buildSection(editUi.title, [it]);
+  const sec = buildSection(editUi.title, items);
   if (!sec) { d.close(); return; }
   sec.classList.remove('closed');
   const pv = editUi.title === 'Personnes' ? h('div', { class: 'preview' }, h('div', { class: 'pimg' }, h('div', { class: 'fwrap' },
-    it.bigSrc ? mediaEl(it, it.bigSrc) : it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' }) : h('div', { class: 'ph' }, '…'), faceLayer(it)))) : null;
-  d.replaceChildren(...[sheetHead(editUi.title, it.name), pv, sec].filter(Boolean),
+    it.bigSrc ? mediaEl(it, it.bigSrc) : it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '' }) : h('div', { class: 'ph' }, '…'), faceLayer(it)), faceBtnOf(it))) : null;
+  d.replaceChildren(...[sheetHead(editUi.title, filesLabel(items)), pv, sec].filter(Boolean),
     h('button', { class: 'sheetbtn cancel', onclick: () => d.close() }, 'Fermer'));
   d.scrollTop = keep;
   renderSimple();
@@ -8067,17 +8194,6 @@ function fileItems() {
 }
 const mediaOf = (items) => items.map(it => it.src.media);
 const filesLabel = (items) => items.length === 1 ? items[0].name : plural(items.length, items.some(isVideo) ? 'fichier' : 'photo');
-function openFileMenu(items) {
-  if (!items.length) return;
-  const one = items.length === 1;
-  actionSheet(filesLabel(items), one ? items[0].rel : null, [
-    { label: 'Partager', icon: 'share', run: () => shareItems(items) },
-    one ? { label: 'Ouvrir avec…', icon: 'expand', run: () => window.PhotosMetaApk.openWith(items[0].src.media).catch(e => toast(e.message, 'error')) } : null,
-    { label: 'Renommer', icon: 'rename', run: () => one ? renameFile(items[0]) : showSection('Renommer') },
-    apkIndex() ? { label: 'Déplacer', icon: 'move', run: () => openMove(items) } : null,
-    { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: () => trashItems(items) },
-  ]);
-}
 function shareItems(items) {
   if (!items.length) return;
   if (items.length > 500) return toast('500 photos au plus par partage.', 'error');
@@ -8291,7 +8407,7 @@ function boot() {
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
       ({ lib: () => openLibrary(), csv: exportCsv, keys: openShortcuts, undo: undoLast,
-        'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
+        autotags: () => openAutoTags(), 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
   });
@@ -8310,7 +8426,7 @@ function boot() {
   $('#act-share').onclick = () => shareItems(fileItems());
   $('#act-move').onclick = () => openMove(fileItems());
   $('#act-trash').onclick = () => trashItems(fileItems());
-  $('#act-more').onclick = () => openFileMenu(fileItems());
+  $('#act-rename').onclick = () => { const l = fileItems(); if (l.length === 1) renameFile(l[0]); else openRowEdit(l, 'Renommer'); };
   $('#tab-edit').onclick = () => setMobileTab(!document.body.classList.contains('m-edit'));
   new ResizeObserver(fitViewer).observe($('#viewer'));
   mobileMq.addEventListener('change', () => { placeAll(); renderPanel(); queueViewer(); });
@@ -8491,7 +8607,7 @@ function libDel(kind, key) {
 
 // --- Online backup (Google Apps Script web app)
 const LIB_KIND_LABELS = { tags: 'mots-clés', faces: 'personnes', authors: 'auteurs', renames: 'modèles de renommage', places: 'modèles de lieux',
-  filters: 'filtres', nofaces: 'visages ignorés' };
+  filters: 'filtres', nofaces: 'visages ignorés', autotags: 'mots-clés automatiques' };
 const sync = { busy: false, again: false, timer: null, error: '', at: Number(lsGet('pm.syncAt', '')) || 0, rev: -1, lastPull: 0 };
 function syncUrl() { return lsGet('pm.syncUrl', ''); }
 function syncKey() {
@@ -8731,6 +8847,7 @@ function rewriteTags(f, what, rule) {
     const n = f(t);
     if (n !== t) { state.knownTags.delete(t); if (n) addLevels(state.knownTags, n); }
   }
+  for (const r of autoRules()) { const n = f(r.p); if (n && n !== r.p) libPut('autotags', r.k, { p: n, s: r.F.label }); }
   for (const p of [...libUi.open]) { const n = f(p); if (n && n !== p) libUi.open.add(n); }
   if (rule) askSaveTagRule(rule);
 }
@@ -9215,4 +9332,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

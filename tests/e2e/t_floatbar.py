@@ -87,7 +87,7 @@ async def main():
         assert (await pg.inner_text('#btn-all')).strip() == 'Tout sélectionner'
         await pg.click('#btn-all')
         assert await pg.evaluate('__photoMeta.state.selected.size') == 3
-        assert (await pg.inner_text('#btn-all')).strip() == 'Tout désélectionner'
+        assert (await pg.inner_text('#btn-all')).strip() == 'Annuler la sélection'
         await pg.click('#btn-all')
         assert await pg.evaluate('__photoMeta.state.selected.size') == 0
         assert (await pg.inner_text('#btn-all')).strip() == 'Tout sélectionner'
