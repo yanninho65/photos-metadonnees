@@ -70,7 +70,7 @@ async def main():
         assert sorted(r) == ['Année/2026', 'Lieux/Italie', 'Lieux/Rome', 'Ville/Nantes'], r
         assert 'empty.jpg' not in str(await pg.evaluate(PROBS))
         # Kept in the browser with the library
-        await pg.wait_for_timeout(600); assert await pg.evaluate("JSON.parse(localStorage.getItem('pm.lib')).autotags.author") is None
+        await pg.wait_for_timeout(600); assert await pg.evaluate("__photoMeta.libStored().then(l => l.autotags.author || null)") is None
         c = await b.new_context(viewport={'width': 380, 'height': 800}, is_mobile=True, has_touch=True); m = await c.new_page(); m.on('pageerror', lambda e: errs.append(str(e)))
         await m.goto(URL); await m.wait_for_function('window.__photoMeta'); await m.evaluate('__photoMeta.openAutoTags()'); await m.wait_for_selector('#autotagdlg[open]')
         assert await m.evaluate("(() => { const d = document.querySelector('#autotagdlg'); return d.scrollWidth <= d.clientWidth + 1; })()"); await m.screenshot(path='tests/output/autotags_phone.png')

@@ -8796,7 +8796,7 @@ function phoneBack() {
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
-function boot() {
+async function boot() {
   const fast = fastScrollEl(); fast.id = 'fastscroll';
   $('#mapview').after(fast, floatBar({ id: 'fbar', cls: 'bare', scopes: true, ids: { scopes: 'fscopes', search: 'fsearch', input: 'filter', close: 'btn-search-close' },
     buttons: [FB.photos('Revenir aux photos, ou en haut de la liste', { id: 'tab-photos', onclick: showGrid }),
@@ -8886,7 +8886,7 @@ function boot() {
     $('#compat').classList.remove('hidden');
   }
   setupInstall();
-  lib(); setupSync();
+  await libReady(); setupSync();
   if (NIGHT) { nightRun(); return; }
   undoLoad();
   renderGrid(); renderPanel(); updateSaveButton();
@@ -8943,7 +8943,7 @@ async function nightRun() {
         if (state.items.some(faceNeedsFull) || lsGet('pm.faceRev', '') !== faceRev()) n += await faceReview({ until: fin - 20000 });
       }
       if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
-      clearTimeout(libTimer); libStore();
+      clearTimeout(libTimer); await libStore();
       if (checks && !job.stopped) c = await checkNight(fin - 40000); // last: only when every face is done
       // Work left: the app opens another session of the same night
       left = job.stopped ? 0 : (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0);
@@ -8962,7 +8962,7 @@ async function takeStored() {
   if (phone.storedAt === at) return;
   const first = phone.storedAt == null; phone.storedAt = at;
   if (first || faceRun.on || ck.run) return;
-  try { libData = libMerge(lib(), JSON.parse(lsGet('pm.lib', 'null'))); } catch { /* unreadable: keep ours */ }
+  libData = libMerge(lib(), await idbGet('lib'));
   faceStP = null; await faceLoad(); if (facesDlg) renderFaces();
   checkSt = null; await checkLoad(); renderCheck();
 }
@@ -8977,26 +8977,29 @@ async function resumeJobs() {
 // ---------------------------------------------------------------------------
 // Library (keywords, learned faces, authors, rename and place templates) and online backup
 // ---------------------------------------------------------------------------
-// Kept in localStorage ('pm.lib', merge rules in src/library.js) and, once set up, synchronized
+// Kept in IndexedDB (photos-meta / kv / 'lib': learned faces outgrow the 5 MB of localStorage; merge rules in src/library.js) and, once set up, synchronized
 // with a Google Apps Script web app (apps-script/Code.gs) that stores it in a Google Sheet.
 let libData = null, libTimer = null, libRev = 0, libLastT = 0;
-function lib() {
-  if (!libData) {
-    try { libData = libNormalize(JSON.parse(lsGet('pm.lib', 'null'))); } catch { libData = libEmpty(); }
-    // Faces learned before the library existed
-    try {
-      const old = JSON.parse(lsGet('pm.faceLib', 'null'));
-      if (old && typeof old === 'object') {
-        for (const [name, list] of Object.entries(old)) if (!libData.faces[name] && Array.isArray(list) && list.length) libData.faces[name] = { t: libNow(), d: list };
-        localStorage.removeItem('pm.faceLib'); libStore();
-      }
-    } catch { /* nothing to migrate */ }
-  }
-  return libData;
-}
+const lib = () => libData || (libData = libEmpty());
+// Read once at start. Whatever is found in localStorage (older versions, or no database) is taken in, then moved.
+let libReadP = null;
+const libReady = () => libReadP || (libReadP = (async () => {
+  const stored = await idbGet('lib'), old = lsJson('pm.lib', null), faces = lsJson('pm.faceLib', null);
+  let l = stored && old ? libMerge(stored, old) : libNormalize(stored || old);
+  for (const [name, d] of Object.entries(faces || {})) if (!l.faces[name] && Array.isArray(d) && d.length) l.faces[name] = { t: libNow(), d };
+  libData = libData ? libMerge(l, libData) : l;
+  if (old || faces) libStore();
+})());
 function libNow() { libLastT = Math.max(Date.now(), libLastT + 1); return libLastT; }
-function libStore() {
-  if (!lsSet('pm.lib', JSON.stringify(libData))) toast('Le navigateur refuse d\'enregistrer la bibliothèque (stockage plein ?).', 'error');
+async function libStore() {
+  await libReady();
+  try {
+    await idb('readwrite', st => st.put(libData, 'lib'));
+    localStorage.removeItem('pm.lib'); localStorage.removeItem('pm.faceLib');
+  } catch (e) {
+    console.warn('lib', e);
+    if (!lsSet('pm.lib', JSON.stringify(libData))) toast('Le navigateur refuse d\'enregistrer la bibliothèque (stockage plein ?).', 'error');
+  }
 }
 // Saves soon (several changes in a row are written once), then synchronizes.
 function libChanged() {
@@ -9752,4 +9755,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

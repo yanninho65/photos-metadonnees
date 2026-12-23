@@ -17,7 +17,7 @@ async def main():
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
         await pg.goto(URL)
         await pg.wait_for_function('window.__photoMeta')
-        await pg.evaluate("localStorage.removeItem('pm.group'); localStorage.removeItem('pm.lib')")
+        await pg.evaluate("localStorage.removeItem('pm.group')")
         await pg.evaluate("""async (names) => {
             const root = await navigator.storage.getDirectory();
             try { await root.removeEntry('Vacances 2026', { recursive: true }); } catch {}
