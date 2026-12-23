@@ -64,6 +64,8 @@ Yann's standing wishes:
 | Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
 | Chips of a long list of values (cameras, brands, Personne) | `moreChips(opts, sel, onPick, {id, all, title, one})`: `CHIPS_MAX` (6) most frequent + chosen, « Plus (n)… » → `pickValues()` (`#valuesdlg`, search, check boxes) |
 | Put rows in order (never arrows: Yann's rule) | `dragOrder(host, done(rows))`: handle `.grip` at the end of each `.orderrow[data-t]` (finger, mouse, arrow keys; window scrolls near its edges) |
+| Last row of a window whose changes wait to be saved | `saveRow(d, dirty, …more)` |
+| Strip of photos (tap = left out) / one condition of a rule | `photoStrip(items, off(it), onTap(it))` / `ruleRow(r, { id, loaded, upd, drop })` |
 | Many library changes in a row | `libBatch(run)` (window drawn once) |
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword and folder trees (names always in full: they wrap, small indent, never an ellipsis; same for folder rows and albums) | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
@@ -126,6 +128,14 @@ Yann's standing wishes:
   until **Appliquer**, create from search); **Proposés** (`proposedTags()`, `tagProposals()`): keywords of photos of the same day / place (500 m or same place name), added on tap to the photos concerned only.
 - **Automatic keywords** (Paramètres, `openAutoTags()`, `#autotagdlg`): start of the keyword per field (`AUTO_FIELDS`: place fields, author, year, brand, camera), library `autotags[field] = { p, s }`. `setEdit()` / `undoChange()` go through `withAutoTags()`: old value's keyword
   removed, new one added (the file's own deeper keyword when there is one). A deeper keyword is right (`autoHas()`: value at any level under the start) but the value's own keyword must be there too (`autoIs()`, `autoPath()`); `findAutoTags()` = Vérifier kinds `auto-<field>` (empty field = no error; fix the keyword or the field). The start follows a rename in the library.
+- **À traiter** (Vue ▸ À traiter, `openTodo()`, `#tododlg`; period `pm.todoDays`, 30 days on the phone, all in a folder): `TODO[kind] = { label, find(items) → [{ key, label, items, run(it) | all(items) }] }`, in the order they build on each other: `date` (file name), `habit`, `near` (neighbour < 30 min), `place`, `zone`, `rule`, `link`, `event`, `face` (sure ones). New proposal = one entry.
+  Only empty fields are filled, as pending edits. Accepter / Ignorer per group (kv `todoOff`, per device), tap = photo left out, « Tout accepter » `todoAll()` (3 passes); kinds not wanted `autotags.boite`. Also frequent places to name (`frequentPlaces()`) and links to the trips and the rules. `todoTell()`: message once a day when the app opens. `takenHere()` leaves out received / captured pictures.
+- **Names of a position** (`namesOf(gpsZoneOf(it))`): nearest city offline (`geoZones` in the worker: `{ zone, city, region, cc, country, km }`, district → large city around), kept in kv `geoCells` (filled at night), then the spelling most used on the user's own photos near that city (`placeSpelling()`), else French names (`FR_NAMES`, `Intl.DisplayNames`).
+- **Usual places**: place template with `r` (m) and `tag` (`habitOf(g)`).
+- **Automatic rules** (Paramètres ▸ Règles automatiques, `openAutoRules()`, `#autorulesdlg`): conditions = those of the filters, values `RULE_DO` (`[AAAA]` = year); `guessRules()` proposes camera → author. Used by « À traiter » only.
+- **Trips and events** (Vue ▸ Voyages, `openEvents()`, `#eventsdlg`, `eventScan()`): > 60 km from the cell most lived in within ± 3 months, no break > 3 days, ≥ 10 photos; else ≥ 20 photos without a 3 h break. Left out when named (`evt|…`) or carrying a keyword of their own. Naming = one keyword (+ title), later photos of the period proposed.
+- **Known places**: every place name read or typed (`learnPlaces()`), proposed while typing with what it is in (`suggestPlaces()`, `inp.more`), list in Bibliothèque ▸ Lieux (`knownPlaces()`: rename, take off).
+- **Place → keyword** (`putLink()`, `linkTags()`): after a place is applied, `askPlaceLinks()` asks once per value when a keyword has that name (fields without an automatic start); then `withAutoTags()` adds / removes it. List in Mots-clés automatiques.
 - **Location**: map, paste coords, online address search (Nominatim → Photon) + offline cities, reverse geocoding,
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
@@ -306,7 +316,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
   edit view opens. Mixed values, text fields: name kept over the field, `fileValues()` + `fillField()` → « n valeurs », and on touch the values of the files with their count (`attachSuggest(el, vals)`; `run` = custom pick, e.g. a whole position); other fields `common()` → "valeurs différentes". Written only if picked or typed (altitude alone: each photo keeps its position).
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
 - Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.` (5 MB in all: nothing that grows goes there); library in IndexedDB `photos-meta`/`kv`/`lib` (`libReady()` awaited in `boot()`, `libStore()`; `pm.lib` only without a database, taken in at the next start); backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
-- Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`, `autotags`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
+- Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`, `autotags`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. `autotags` also holds, under prefixed keys (`apart|`, `lien|`, `vu|`, `regle|`, `evt|`, `coin|`, `debut|`, `boite`; list above `autoMem()`, the memo to read them), everything new the library remembers: no new collection, so the deployed script never has to be replaced. `s`, `p` = its two columns in the sheet. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
 - While Personnes is open the backup waits 15 s after the last change (or the page being left).
 - Backup: page POSTs `{ key, action: 'sync', lib }` as `text/plain`; script merges under lock, JSON in 40,000-char cells of hidden "Données" sheet.
 - ExifTool JSON groups: `IFD0:…`, `ExifIFD:…` on read; `EXIF:…` is enough on write.
@@ -357,7 +367,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_select t_apk t_tagaudit t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_select t_apk t_tagaudit t_todo t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
