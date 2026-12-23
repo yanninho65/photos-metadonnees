@@ -1425,6 +1425,7 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle class="f" cx="4.5" cy="6" r="1.4"/><circle class="f" cx="4.5" cy="12" r="1.4"/><circle class="f" cx="4.5" cy="18" r="1.4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  grip: '<path d="M4.5 9.5h15M4.5 14.5h15"/>',
   chevron: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
   chevdown: '<path d="M5.5 9l6.5 6.5L18.5 9"/>',
   foldall: '<path d="M7 3.5l5 5 5-5M7 20.5l5-5 5 5M4 12h16"/>',
@@ -2769,7 +2770,8 @@ function setupToTop() {
     const host = el.closest('dialog[open]') || document.body, body = document.body.classList;
     // Buttons of the photos shown (files of the phone): first of their line
     if (host === document.body && body.contains('files') && !body.contains('over')) { if (btn.parentNode !== $('#actions')) $('#actions').prepend(btn); return; }
-    if (btn.parentNode !== host) host.append(btn);
+    // First in a window: its last row must stay the last child (sticky)
+    if (btn.parentNode !== host) host === document.body ? host.append(btn) : host.prepend(btn);
     const r = el.getBoundingClientRect();
     // In the middle, over whatever floats there: bar, selection, Enregistrer, Modifier, last row of a window
     const x = r.left + r.width / 2 - 23;
@@ -3272,18 +3274,57 @@ function setUserOrder(kind, o) {
   lsSet('pm.order.' + kind, JSON.stringify(o.join('\n') === def.join('\n') ? [] : o));
   if (kind === 'panel') renderPanel(); else renderSimple();
 }
+// Rows put in order by dragging their handle (finger, mouse; arrow keys on the handle): every .orderrow of host gets one
+// at its end; done(rows) after a drop. The neighbours move in the page, never the row held (it would lose the pointer).
+function dragOrder(host, done) {
+  const box = host.closest('dialog') || host, rows = () => $$(':scope > .orderrow', host);
+  for (const row of rows()) {
+    let off = null, y = 0, tick = 0, from = '';
+    const ids = () => rows().map(r => r.dataset.t).join('\n');
+    const place = () => {
+      row.style.transform = '';
+      for (;;) {
+        const top = y - off, r = row.getBoundingClientRect(), next = row.nextElementSibling, prev = row.previousElementSibling;
+        const n = next && next.getBoundingClientRect(), p = prev && prev.getBoundingClientRect();
+        if (n && top + r.height > n.top + n.height / 2) row.before(next);
+        else if (p && top < p.top + p.height / 2) row.after(prev);
+        else { row.style.transform = `translateY(${top - r.top}px)`; return; }
+      }
+    };
+    // Held near an edge of the window: its content follows
+    const roll = () => {
+      const b = box.getBoundingClientRect(), v = y < b.top + 70 ? -8 : y > b.bottom - 90 ? 8 : 0, was = box.scrollTop;
+      if (v) { box.scrollTop += v; if (box.scrollTop !== was) place(); }
+      tick = requestAnimationFrame(roll);
+    };
+    const end = () => {
+      if (off == null) return;
+      off = null; cancelAnimationFrame(tick); row.style.transform = ''; row.classList.remove('held');
+      if (ids() !== from) done(rows());
+    };
+    const grip = h('button', { class: 'more grip', title: 'Glisser pour déplacer', 'aria-label': `Déplacer « ${row.dataset.t} »`,
+      onpointerdown: (e) => {
+        if (!e.isPrimary || e.button) return;
+        grip.setPointerCapture(e.pointerId); y = e.clientY; off = y - row.getBoundingClientRect().top; from = ids();
+        row.classList.add('held'); if (e.pointerType === 'touch' && navigator.vibrate) navigator.vibrate(15);
+        tick = requestAnimationFrame(roll);
+      },
+      onpointermove: (e) => { if (off != null) { y = e.clientY; place(); } }, onpointerup: end, onpointercancel: end, onlostpointercapture: end,
+      onkeydown: (e) => {
+        const o = e.key === 'ArrowUp' ? row.previousElementSibling : e.key === 'ArrowDown' ? row.nextElementSibling : null; if (!o) return;
+        e.preventDefault(); e.key === 'ArrowUp' ? row.after(o) : row.before(o); done(rows());
+      } }, icon('grip'));
+    row.append(grip);
+  }
+}
 function openOrder(kind) {
   const d = openSheet({ id: 'orderdlg' });
   const render = () => {
-    const o = userOrder(kind);
-    const move = (i, j) => { const n = [...o]; n.splice(j, 0, n.splice(i, 1)[0]); setUserOrder(kind, n); render(); };
-    d.replaceChildren(sheetHead('Ordre des rubriques', kind === 'panel' ? 'Modifier' : 'Simple'),
-      h('div', { class: 'sheetsec orderlist' }, ...o.map((t, i) => h('div', { class: 'orderrow', 'data-t': t },
-        h('span', { class: 'grow' }, t),
-        h('button', { class: 'more', title: 'Monter', 'data-k': 'up', disabled: i === 0 || null, onclick: () => move(i, i - 1) }, icon('chevdown', 'up')),
-        h('button', { class: 'more', title: 'Descendre', 'data-k': 'down', disabled: i === o.length - 1 || null, onclick: () => move(i, i + 1) }, icon('chevdown'))))),
+    const list = h('div', { class: 'sheetsec orderlist' }, ...userOrder(kind).map(t => h('div', { class: 'orderrow', 'data-t': t }, h('span', { class: 'grow' }, t))));
+    d.replaceChildren(sheetHead('Ordre des rubriques', kind === 'panel' ? 'Modifier' : 'Simple'), list,
       h('button', { class: 'sheetbtn', 'data-k': 'reset', onclick: () => { setUserOrder(kind, ORDER_DEFAULTS[kind]()); render(); } }, icon('undo'), 'Ordre par défaut'),
       h('button', { class: 'sheetbtn cancel', onclick: () => d.close() }, 'Fermer'));
+    dragOrder(list, (rows) => setUserOrder(kind, rows.map(r => r.dataset.t)));
   };
   render(); d.showModal();
 }
@@ -9345,9 +9386,13 @@ function libChanged() {
   libRev++;
   clearTimeout(libTimer);
   libTimer = setTimeout(() => { libStore(); scheduleSync(); }, 300);
+  if (libHold) return;
   updateSyncBadge();
   refreshLibrary();
 }
+// Many changes in a row: the window is drawn once, at the end
+let libHold = 0;
+function libBatch(run) { libHold++; try { run(); } finally { if (!--libHold) { updateSyncBadge(); refreshLibrary(); } } }
 // Adds or updates an entry. revive = false leaves an entry deleted by the user deleted.
 function libPut(kind, key, data = {}, revive = true) {
   key = String(key || '').trim(); if (!key) return;
@@ -9593,12 +9638,14 @@ const startEdit = (kind, key, mode) => { libUi.edit = { kind, key, mode }; rende
 
 // Applies f (old keyword -> new keyword, or null to remove) to the library and, if the user
 // agrees, to the photos of the open folder. Every keyword below a changed one follows it.
-function rewriteTags(f, what, rule) {
+// sure: already agreed for the photos too.
+function rewriteTags(change, what, rule, sure) {
+  const memo = new Map(), f = (t) => { if (!memo.has(t)) memo.set(t, change(t)); return memo.get(t); };
   const keys = new Set(libKeys(lib(), 'tags'));
   for (const it of state.items) for (const t of cur(it, 'tags') || []) keys.add(t);
   const changes = [...keys].map(t => [t, f(t)]).filter(([t, n]) => n !== t);
   const touched = state.items.filter(it => (cur(it, 'tags') || []).some(t => f(t) !== t));
-  if (touched.length && confirm(`${what} aussi dans ${touched.length} photo(s) du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
+  if (touched.length && (sure || confirm(`${what} aussi dans ${touched.length} photo(s) du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`))) {
     for (const it of touched) {
       const list = [];
       for (const t of cur(it, 'tags') || []) { const n = f(t); if (n && !list.includes(n)) list.push(n); }
@@ -9606,12 +9653,14 @@ function rewriteTags(f, what, rule) {
     }
     afterEdit(touched);
   }
-  for (const [t, n] of changes) { libDel('tags', t); if (n) libPut('tags', n); }
+  libBatch(() => { for (const [t, n] of changes) { libDel('tags', t); if (n) libPut('tags', n); } });
   for (const t of [...state.knownTags]) {
     const n = f(t);
     if (n !== t) { state.knownTags.delete(t); if (n) addLevels(state.knownTags, n); }
   }
   for (const r of autoRules()) { const n = f(r.p); if (n && n !== r.p) libPut('autotags', r.k, { p: n, s: r.F.label }); }
+  const apart = tagApart();
+  if (apart.length) setTagApart(apart.map(([a, b]) => [f(a), f(b), a === b]).filter(([a, b, one]) => a && b && (one || a !== b)).map(([a, b]) => [a, b]));
   for (const p of [...libUi.open]) { const n = f(p); if (n && n !== p) libUi.open.add(n); }
   if (rule) askSaveTagRule(rule);
 }
@@ -9723,12 +9772,12 @@ const under = (t, path) => t === path || t.startsWith(path + '/');
 const cleanPath = (s) => s.split('/').map(x => x.trim()).filter(Boolean).join('/');
 // Renames/moves keywords (pairs [from, to]; no from inside another), each with its sub-keywords.
 // A target that already exists is merged with the moved keyword. what(pairs) = text for the confirmation.
-function moveTags(pairs, what) {
+function moveTags(pairs, what, sure) {
   pairs = pairs.map(([f, t]) => [f, cleanPath(t)]).filter(([f, t]) => t && t !== f);
   if (!pairs.length) return false;
   if (pairs.some(([f, t]) => under(t, f))) { toast('Impossible de ranger un mot-clé sous lui-même.', 'error'); return false; }
   rewriteTags(t => { for (const [f, to] of pairs) if (under(t, f)) return to + t.slice(f.length); return t; }, what(pairs),
-    pairs.map(([path, to]) => ({ path, to, kids: to })));
+    pairs.map(([path, to]) => ({ path, to, kids: to })), sure);
   for (const [, to] of pairs) addLevels(libUi.open, to, false);
   return true;
 }
@@ -9861,6 +9910,7 @@ function libTags(body) {
   body.append(
     h('p', { class: 'intro' }, 'Touchez ▸ pour déplier, le nombre de photos pour les voir, ⋮ pour renommer, déplacer, grouper ou supprimer. Sur ordinateur, vous pouvez aussi glisser un mot-clé sur un autre.'),
     libAddRow('Nouveau mot-clé', (v) => { const t = cleanPath(v); addKnownTag(t); addLevels(libUi.open, t, false); }),
+    state.phone ? h('div', { class: 'row' }, h('button', { class: 'ghost', id: 'btn-tagaudit', onclick: openTagAudit }, icon('search'), 'Analyser les mots-clés')) : '',
     seg,
     h('div', { class: 'row find' }, searchBox(search),
       treeFoldBtn(() => treeBranches(root), libUi.open, renderLibrary),
@@ -9875,19 +9925,179 @@ function libTags(body) {
       h('button', { class: 'ghost small', onclick: () => forgetTagRule(r) }, 'Oublier'))))));
 }
 
+const photosWithFace = (n) => state.items.filter(it => (cur(it, 'faces') || []).some(f => f.name === n));
+function renameFaceIn(items, from, to) { for (const it of items) setFaces(it, (cur(it, 'faces') || []).map(f => f.name === from ? { ...f, name: to } : f)); }
+// Learned faces of one name given to another (united when both have some)
+function joinLearned(from, to) {
+  const e = lib().faces[from], ex = lib().faces[to]; if (!e || e.del) return;
+  libDel('faces', from);
+  libPut('faces', to, { d: mergeDescriptors(ex && !ex.del ? ex.d : [], e.d), ...(ex && !ex.del && ex.x ? { x: ex.x } : {}) });
+}
+
+// --- Keywords to tidy up (« Analyser », phone only: there every photo is known, so a count of 0 means something):
+// keywords no photo carries, keywords of the same name in several places (merge or delete), and the branches never
+// compared with each other (pm.tagApart: [[path, path]], sub-keywords included; twice the same = not compared inside it).
+const tagApart = () => { const l = lsJson('pm.tagApart', []); return Array.isArray(l) ? l.filter(x => Array.isArray(x) && x[0] && x[1]) : []; };
+function setTagApart(list) {
+  const seen = new Set();
+  lsSet('pm.tagApart', JSON.stringify(list.filter(([a, b]) => { const k = [fold(a), fold(b)].sort(byFr).join('|'); return !seen.has(k) && seen.add(k); })));
+}
+const tagIn = (t, p) => fold(t) === fold(p) || autoUnder(t, p);
+const sameNameKey = (t) => fold(leafOf(t)).replace(/\s+/g, ' ').trim();
+let tagAuditMemo = null;
+// → { usage, unused: Set of paths, dups: [[path, …]] most used first }
+function tagAudit() {
+  const apart = tagApart(), k = [dataVer, libRev, autoSig(), JSON.stringify(apart)].join('|');
+  if (tagAuditMemo && tagAuditMemo.k === k) return tagAuditMemo;
+  const usage = tagUsage(), nodes = new Set(), used = new Set(usage.keys());
+  // A keyword taken off but not saved yet is still in the file
+  for (const it of state.items) if (it.edits.tags && it.meta) for (const t of it.meta.tags || []) addLevels(used, t);
+  for (const t of libKeys(lib(), 'tags')) addLevels(nodes, t);
+  for (const t of usage.keys()) nodes.add(t);
+  const kept = [peopleRoot(), ...autoRules().map(r => r.p)];
+  const unused = new Set([...nodes].filter(t => !used.has(t) && !kept.some(p => tagIn(p, t))));
+  const n = (t) => (usage.get(t) || new Set()).size, off = (a, b) => apart.some(([p, q]) => (tagIn(a, p) && tagIn(b, q)) || (tagIn(a, q) && tagIn(b, p)));
+  const byName = new Map(), dups = [];
+  for (const t of nodes) addTo(byName, sameNameKey(t), t);
+  for (const l of byName.values()) {
+    if (l.length < 2) continue;
+    l.sort((a, b) => n(b) - n(a) || byFr(a, b));
+    // Under two keywords that are themselves of the same name: settled with them
+    const alike = (a, b) => { const p = parentOf(a), q = parentOf(b); return !off(a, b) && !(p && q && p !== q && sameNameKey(p) === sameNameKey(q) && !off(p, q)); };
+    const done = new Set(), key = (i, j) => i < j ? i + ',' + j : j + ',' + i;
+    // Groups in which every keyword may be compared with every other
+    for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+      if (done.has(key(i, j)) || !alike(l[i], l[j])) continue;
+      const g = [i, j];
+      for (let x = 0; x < l.length; x++) if (!g.includes(x) && g.every(y => alike(l[x], l[y]))) g.push(x);
+      for (const x of g) for (const y of g) if (x !== y) done.add(key(x, y));
+      dups.push(g.sort((a, b) => a - b).map(x => l[x]));
+    }
+  }
+  dups.sort((a, b) => byFr(leafOf(a[0]), leafOf(b[0])));
+  return tagAuditMemo = { k, usage, unused, dups };
+}
+// Where two paths part: Lieux/France/X and Lieux/Italie/X → [Lieux/France, Lieux/Italie]
+function apartOf(a, b) {
+  const A = a.split('/'), B = b.split('/'); let i = 0;
+  while (i < A.length - 1 && i < B.length - 1 && A[i] === B[i]) i++;
+  return [A.slice(0, i + 1).join('/'), B.slice(0, i + 1).join('/')];
+}
+async function openTagAudit() {
+  if (!state.phone) return;
+  const d = openSheet({ cls: 'wide', id: 'tagauditdlg' }), picked = new Set(), open = new Set(); let more = 30, wait = 0;
+  d.setAttribute('autofocus', '');
+  d.addEventListener('close', () => clearTimeout(wait));
+  await refreshFolders(true); if (!d.isConnected) return;
+  const say = (p) => `« ${p} »`, pairText = ([a, b]) => a === b ? `À l'intérieur de ${say(a)}` : `${say(a)} et ${say(b)}`;
+  const see = (path) => { d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`); };
+  const tree = () => pathTree(tagAudit().unused);
+  for (const p of treeBranches(tree())) open.add(p);
+
+  const merge = async (to, from) => {
+    const n = new Set(from.flatMap(p => [...(tagAudit().usage.get(p) || [])])).size;
+    if (!await askSheet(`Fusionner dans ${say(to)} ?`, `${from.map(say).join(', ')} → ${say(to)} · ${n ? plural(n, 'photo') + ' à enregistrer ensuite' : 'aucune photo à changer'}`, { icon: 'move', label: 'Fusionner' })) return;
+    // Two names of a person: the faces follow
+    const root = peopleRoot(), touched = new Set();
+    if (parentOf(to) === root) for (const p of from) if (parentOf(p) === root) {
+      const l = photosWithFace(leafOf(p)); renameFaceIn(l, leafOf(p), leafOf(to)); l.forEach(it => touched.add(it)); joinLearned(leafOf(p), leafOf(to));
+    }
+    moveTags(from.filter(p => !from.some(q => q !== p && under(p, q))).map(p => [p, to]), () => '', true);
+    if (touched.size) afterEdit([...touched]);
+    draw();
+  };
+  const remove = async (paths, ask) => {
+    const usage = tagAudit().usage, n = new Set(paths.flatMap(p => [...(usage.get(p) || [])])).size, kids = allKnownTags().filter(t => paths.some(p => t !== p && under(t, p))).length;
+    const names = paths.slice(0, 12).map(say).join(', ') + (paths.length > 12 ? ` et ${paths.length - 12} autres` : '');
+    if (!await askSheet(paths.length > 1 ? `Supprimer ${paths.length} mots-clés ?` : `Supprimer ${say(paths[0])} ?`,
+      [paths.length > 1 ? names : '', kids ? `avec ${plural(kids, 'sous-mot')}-clé${kids > 1 ? 's' : ''}` : '', n ? `retiré de ${plural(n, 'photo')}, à enregistrer ensuite` : 'aucune photo à changer'].filter(Boolean).join(' · '),
+      { icon: 'trash', label: 'Supprimer', danger: true })) return;
+    const set = new Set(paths);
+    rewriteTags(t => levels(t).some(p => set.has(p)) ? null : t, '', ask && n ? paths.map(p => ({ path: p, to: null, kids: null })) : null, true);
+    picked.clear(); draw();
+  };
+  const separate = (g) => {
+    const pairs = g.flatMap((a, i) => g.slice(i + 1).map(b => [a, b])), opts = new Map();
+    const put = (l) => { setTagApart([...tagApart(), ...l]); draw(); };
+    for (const [a, b] of pairs) {
+      const p = apartOf(a, b), r = a.split('/')[0];
+      if (p[0] !== a || p[1] !== b) opts.set(pairText(p), p);
+      if (r === b.split('/')[0]) opts.set(pairText([r, r]), [r, r]);
+    }
+    actionSheet('Ne pas comparer', g.map(say).join(', '), [
+      { icon: 'close', label: g.length > 2 ? `Seulement ces ${g.length} mots-clés` : 'Seulement ces deux mots-clés', run: () => put(pairs) },
+      ...[...opts].map(([label, p]) => ({ icon: 'ungroup', label, run: () => put([p]) }))]);
+  };
+
+  const unusedSec = ({ unused }) => {
+    const root = tree(), roots = [...unused].filter(p => !levels(p, false).some(x => unused.has(x)));
+    const all = roots.length && roots.every(p => picked.has(p));
+    const flip = (p, on) => { if (on) for (const t of unused) { if (under(t, p)) picked.add(t); } else { for (const t of unused) if (under(t, p) || under(p, t)) picked.delete(t); } draw(); };
+    return sheetSec('Sans photo',
+      phone.excluded.length ? h('p', { class: 'small muted' }, `Dossiers exclus de l'index non comptés : ${phone.excluded.join(', ')}`) : null,
+      !unused.size ? h('p', { class: 'small muted' }, 'Aucun') : null,
+      unused.size ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(unused.size, 'mot') + (unused.size > 1 ? '-clés' : '-clé')),
+        h('button', { class: 'ghost small', 'data-k': 'all', onclick: () => { picked.clear(); if (!all) for (const t of unused) picked.add(t); draw(); } }, all ? 'Tout désélectionner' : 'Tout sélectionner'),
+        treeFoldBtn(() => treeBranches(root), open, draw)) : null,
+      unused.size ? treeList(root, { matches: () => true, isOpen: (n) => open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); },
+        row: (n) => [unused.has(n.path) ? h('label', { class: 'lbl pk', title: n.path }, h('input', { type: 'checkbox', checked: picked.has(n.path) || null, onchange: (e) => flip(n.path, e.target.checked) }), h('span', { class: 'nm' }, leafOf(n.path)))
+          : h('span', { class: 'lbl group' }, leafOf(n.path))] }) : null);
+  };
+  const dupSec = ({ dups, usage }) => sheetSec('Même nom',
+    dups.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(dups.length, 'doublon'))) : h('p', { class: 'small muted' }, 'Aucun'),
+    ...dups.slice(0, more).map(g => h('div', { class: 'tagdup', 'data-n': leafOf(g[0]) }, ...g.map(p => {
+      const n = (usage.get(p) || new Set()).size, others = g.filter(q => q !== p), auto = autoRules().some(r => autoUnder(p, r.p));
+      return h('div', { class: 'tagduprow', 'data-p': p }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, p, auto ? h('small', {}, 'mot-clé automatique') : null),
+        useChip(n, () => see(p)) || h('span', { class: 'cnt' }, '0 photo')),
+      h('div', { class: 'row one' },
+        // Never into one of its own sub-keywords
+        h('button', { class: 'ghost', 'data-k': 'merge', disabled: others.some(q => under(p, q)) || null, title: `Déplacer ${others.map(say).join(', ')} vers ${say(p)}`, onclick: () => merge(p, others) }, icon('move'), others.length > 1 ? 'Déplacer les autres ici' : 'Déplacer l\'autre ici'),
+        h('button', { class: 'ghost io danger', 'data-k': 'del', title: 'Supprimer', 'aria-label': `Supprimer ${say(p)}`, onclick: () => remove([p], true) }, icon('trash'))));
+    }), h('button', { class: 'text small', 'data-k': 'apart', onclick: () => separate(g) }, 'Ne pas comparer…'))),
+    dups.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${dups.length - more})`) : null);
+  const apartSec = () => {
+    const list = tagApart(), inp = (k, label) => h('input', { type: 'text', class: 'grow', list: 'dl-apart', 'data-k': k, 'aria-label': label, placeholder: label });
+    const a = inp('a', 'Mot-clé'), b = inp('b', 'Autre mot-clé');
+    const add = () => { const p = cleanPath(a.value), q = cleanPath(b.value); if (!p || !q) return (p ? b : a).focus(); setTagApart([...list, [p, q]]); draw(); };
+    return sheetSec('Ne pas comparer', list.length ? h('div', { class: 'xlist' }, ...list.map(x => h('div', { class: 'xrow' }, h('span', { class: 't' }, pairText(x)),
+      h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${pairText(x)}`, onclick: () => { setTagApart(list.filter(y => y !== x)); draw(); } }, icon('close'))))) : null,
+    h('datalist', { id: 'dl-apart' }, allKnownTags().map(t => h('option', { value: t }))),
+    h('div', { class: 'row one apartadd' }, a, b, h('button', { class: 'io', title: 'Ajouter', 'data-k': 'add', onclick: add }, icon('plus'))));
+  };
+  const draw = () => {
+    if (!d.isConnected) return;
+    clearTimeout(wait);
+    // Counts mean nothing before every photo of the index has been read
+    const st = phone.status || {}, busy = phone.pulling || st.running;
+    if (busy || !state.items.length) {
+      if (busy) wait = setTimeout(draw, 700);
+      d.replaceChildren(sheetHead('Analyser les mots-clés'), emptyBox(icon('tag', 'hero'), busy ? 'Lecture des photos en cours…' : 'Aucune photo dans l\'index'), closeRow(d)); return;
+    }
+    const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount();
+    for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
+    const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
+    d.replaceChildren(...[sheetHead('Analyser les mots-clés'), unusedSec(m), dupSec(m), apartSec(),
+      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
+        picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null,
+        dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)]);
+    foldableSections(d, 'pm.tagAuditFold', draw);
+    d.scrollTop = y;
+  };
+  draw(); d.showModal();
+}
+
 function libFaces(body) {
   const names = libKeys(lib(), 'faces');
   const rename = (from, to) => {
     if (to === from) return;
-    const e = lib().faces[from], ex = lib().faces[to];
+    const ex = lib().faces[to];
     if (ex && !ex.del && !confirm(`« ${to} » existe déjà : réunir les visages des deux ?`)) return;
-    const touched = state.items.filter(it => (cur(it, 'faces') || []).some(f => f.name === from));
+    const touched = photosWithFace(from);
     if (touched.length && confirm(`Renommer aussi « ${from} » en « ${to} » dans ${touched.length} photo(s) du dossier ouvert (visages et mot-clé) ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
-      for (const it of touched) setFaces(it, (cur(it, 'faces') || []).map(f => f.name === from ? { ...f, name: to } : f));
+      renameFaceIn(touched, from, to);
       afterEdit(touched);
     }
-    libDel('faces', from);
-    libPut('faces', to, { d: mergeDescriptors(ex && !ex.del ? ex.d : [], e.d), ...(ex && !ex.del && ex.x ? { x: ex.x } : {}) });
+    joinLearned(from, to);
     const pf = personTag(from), pt = personTag(to);
     if (lib().tags[pf] && !lib().tags[pf].del) { libDel('tags', pf); libPut('tags', pt); }
   };
@@ -10096,4 +10306,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

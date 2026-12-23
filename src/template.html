@@ -574,7 +574,9 @@ dialog.sheet.rowedit { width: min(520px, 96vw); }
 .orderrow { display: flex; align-items: center; gap: 4px; padding: 4px 0 4px 8px; border-top: 1px solid var(--line); }
 .orderrow:first-child { border-top: 0; }
 .autorow { padding-left: 0; gap: 8px; } .autolbl { width: 104px; flex: none; } .autorow input { min-width: 0; } .autorow .muted { flex: none; }
-.orderrow .ic.up { transform: rotate(180deg); }
+.grip { touch-action: none; cursor: grab; }
+.orderrow.held { position: relative; z-index: 3; background: var(--surface2); border-radius: 14px; border-color: transparent; box-shadow: var(--shadow), 0 4px 14px rgba(0,0,0,.2); }
+.orderrow.held .grip { cursor: grabbing; color: var(--accent); }
 dialog.sheet.raw[open] { display: flex; flex-direction: column; overflow: hidden; }
 .rawhead { display: flex; align-items: center; gap: 2px; flex: none; padding-right: 4px; }
 .rawhead .sheethead { min-width: 0; }
@@ -632,6 +634,14 @@ button.ckthumb { flex: none; width: 64px; height: 64px; min-height: 0; padding: 
 .ckinfo p { margin: 0 0 4px; } .ckinfo p:last-child { margin: 0; }
 .ckfix button.text.small { flex-direction: row; align-items: center; gap: 4px; padding: 4px 8px 4px 0; min-height: 32px; }
 .ckfix button.text.small .ic { font-size: 16px; }
+.tagdup { padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.tagduprow + .tagduprow { margin-top: 10px; }
+.tagdupname { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.tagdupname .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 15px; }
+.tagdupname small { display: block; color: var(--muted); font-weight: normal; font-size: 12.5px; }
+.tagdupname .cnt { color: var(--muted); font-size: 12.5px; }
+.row.one > button.io.danger { color: var(--danger); }
+.apartadd { padding: 6px 0 10px; } .apartadd input { min-width: 0; flex: 1 1 0; }
 .ckedit { display: flex; gap: 6px; margin-top: 6px; } .ckedit input { flex: 1; min-width: 0; }
 .ckraw { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #checkdlg ul.ckraw li { display: list-item; min-height: 0; padding: 0; border: 0; }

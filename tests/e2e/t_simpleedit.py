@@ -73,8 +73,10 @@ async def main():
         # Settings: order of the simple-view rows
         await pg.click('#btn-more'); await pg.click('#moredlg [data-act="order-simple"]')
         await pg.wait_for_selector('#orderdlg[open]')
-        row = '#orderdlg .orderrow[data-t="Mots-clés"]'
-        for _ in range(13): await pg.click(f'{row} button[data-k="up"]')
+        async def drag_first(title): # by its handle, above the first row
+            g = await pg.locator(f'#orderdlg .orderrow[data-t="{title}"] .grip').bounding_box(); f = await pg.locator('#orderdlg .orderrow').first.bounding_box()
+            await pg.mouse.move(g['x'] + 20, g['y'] + 20); await pg.mouse.down(); await pg.mouse.move(g['x'] + 20, g['y'] - 60, steps=4); await pg.mouse.move(g['x'] + 20, f['y'] + 5, steps=8); await pg.mouse.up()
+        await drag_first('Mots-clés')
         assert await pg.locator('#orderdlg .orderrow').first.get_attribute('data-t') == 'Mots-clés'
         await pg.click('#orderdlg button.cancel')
         await pg.evaluate("__photoMeta.openSimple()")
@@ -84,7 +86,7 @@ async def main():
         # Settings: order of the panel sections
         await pg.click('#btn-more'); await pg.click('#moredlg [data-act="order-panel"]')
         await pg.wait_for_selector('#orderdlg[open]')
-        for _ in range(8): await pg.click('#orderdlg .orderrow[data-t="Renommer"] button[data-k="up"]')
+        await drag_first('Renommer')
         titles = await pg.evaluate("[...document.querySelectorAll('#panel section[data-title]')].map(s => s.dataset.title)")
         assert titles[0] == 'Renommer', titles
         await pg.click('#orderdlg button[data-k="reset"]')

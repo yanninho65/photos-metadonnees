@@ -1,0 +1,92 @@
+"""« Analyser les mots-clés » (phone only): keywords without photo (deleted together), same name in several places (merge, delete),
+branches never compared (from a card, by hand, kept after a rename); order of the sections by dragging with a finger.
+Usage: python3 tests/e2e/t_tagaudit.py http://localhost:8765/apk.html"""
+import asyncio, json, os, sys
+from playwright.async_api import async_playwright
+URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
+os.makedirs('tests/output', exist_ok=True)
+TAGS = [['Personnes/Yann', 'Auteur/Yann', 'Ville/Paris'], ['Lieux/Paris', 'Auteur/Yann'], ['Ville/Paris', 'Noël'], ['Fêtes/noel', 'Lieux/New York/New York'], ['A/Mer/Plage', 'B/Mer/Plage'], ['Personnes/yann']]
+rows = [[i + 1, f'mock:DCIM/P{i}.jpg', 'DCIM/', f'P{i}.jpg', 'image/jpeg', 5631, 1766000000 + i, 0, 64, 48, 0, i + 1, {'XMP-digiKam:TagsList': t}] for i, t in enumerate(TAGS)]
+INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': ['Prive/'], 'seq': len(rows)}) + ';'
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        ctx = await b.new_context(viewport={'width': 384, 'height': 832}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script=INIT)
+        pg = await ctx.new_page(); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('dialog', lambda d: errs.append('dialog ' + d.message))
+        await pg.goto(URL); await pg.wait_for_function('window.__photoMeta && __photoMeta.state.items.length === 6')
+        assert await pg.evaluate("__photoMeta.cur(__photoMeta.state.items.find(i => i.name === 'P0.jpg'), 'tags').length") == 3
+        await pg.evaluate("""() => { const L = __photoMeta.lib(), t = Date.now(); for (const k of ['Vide', 'Brouillon/Un', 'Brouillon/Deux', 'Ville/Rome', 'Auto/Commune']) L.tags[k] = { t };
+          L.autotags.city = { t, p: 'Auto/Commune' }; L.faces.yann = { t, d: [[1, 0, 0, 0]] }; L.faces.Yann = { t, d: [[0, 1, 0, 0]] };
+          const it = __photoMeta.state.items.find(i => i.name === 'P5.jpg'); __photoMeta.setEdit(it, 'faces', [{ name: 'yann', x: .5, y: .5, w: .2, h: .2 }]); __photoMeta.afterEdit([it]); __photoMeta.openLibrary('tags'); }""")
+        await pg.click('#btn-tagaudit'); D = '#tagauditdlg'; await pg.wait_for_selector(D + '[open]'); await pg.wait_for_timeout(300)
+        A = "(() => { const a = __photoMeta.tagAudit(); return { unused: [...a.unused].sort(), dups: a.dups.map(g => [...g].sort()) }; })()"
+        a = await pg.evaluate(A); print(a)
+        assert a['unused'] == ['Brouillon', 'Brouillon/Deux', 'Brouillon/Un', 'Vide', 'Ville/Rome']
+        assert sorted(a['dups']) == sorted([['A/Mer', 'B/Mer'], ['Lieux/New York', 'Lieux/New York/New York'], ['Fêtes/noel', 'Noël'], ['Lieux/Paris', 'Ville/Paris'], ['Auteur/Yann', 'Personnes/Yann', 'Personnes/yann']])
+        assert 'Prive' in await pg.inner_text(D)
+        assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
+        await pg.screenshot(path='tests/output/tagaudit.png')
+        # Without photo: a parent takes its sub-keywords, one kept frees the parent
+        await pg.check(D + ' .node:has-text("Brouillon") input'); assert '(3)' in await pg.inner_text(D + ' [data-k="delpicked"]')
+        await pg.uncheck(D + ' .node .lbl[title="Brouillon/Un"] input'); assert '(1)' in await pg.inner_text(D + ' [data-k="delpicked"]')
+        await pg.click(D + ' [data-k="all"]'); assert '(5)' in await pg.inner_text(D + ' [data-k="delpicked"]')
+        await pg.uncheck(D + ' .node .lbl[title="Vide"] input'); await pg.click(D + ' [data-k="delpicked"]')
+        await pg.screenshot(path='tests/output/tagaudit_del.png')
+        await pg.click('dialog.sheet[open] .sheetbtn.danger'); await pg.wait_for_function(f"{A}.unused.join() === 'Vide'")
+        assert await pg.evaluate("['Brouillon/Un', 'Ville/Rome'].every(k => __photoMeta.lib().tags[k].del) && !__photoMeta.lib().tags['Auto/Commune'].del")
+        # Persons and authors not compared, from the card: the two persons stay together
+        card = lambda n: f'{D} .tagdup[data-n="{n}"]'
+        y = f'{D} .tagdup:has([data-p="Auteur/Yann"])'
+        await pg.locator(y).scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/tagaudit_dup.png')
+        await pg.click(y + ' [data-k="apart"]'); await pg.screenshot(path='tests/output/tagaudit_apart.png')
+        await pg.click('dialog.sheet[open] .sheetbtn:has-text("Auteur »"):has-text("Personnes »")')
+        await pg.wait_for_function(f"{A}.dups.some(g => g.join() === 'Personnes/Yann,Personnes/yann')"); assert 'Auteur/Yann' not in str((await pg.evaluate(A))['dups'])
+        # Merge two persons: faces, learned faces and keywords follow; the change can be saved for later photos
+        await pg.click(f'{D} .tagduprow[data-p="Personnes/Yann"] [data-k="merge"]'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Fusionner")')
+        await pg.click('dialog.sheet[open] .sheetbtn:has-text("Enregistrer ce changement")')
+        await pg.wait_for_timeout(200)
+        r = await pg.evaluate("(() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'P5.jpg'), L = m.lib(); return [m.cur(it, 'tags'), m.cur(it, 'faces').map(f => f.name), !!L.faces.yann.del, L.faces.Yann.d.length, L.tags['Personnes/yann'].rule.to]; })()")
+        assert r == [['Personnes/Yann'], ['Yann'], True, 2, 'Personnes/Yann'], r
+        # Not into its own sub-keyword; not compared inside Lieux, by hand
+        assert await pg.is_disabled(f'{D} .tagduprow[data-p="Lieux/New York/New York"] [data-k="merge"]')
+        await pg.fill(D + ' [data-k="a"]', 'Lieux'); await pg.fill(D + ' [data-k="b"]', 'Lieux'); await pg.dispatch_event(D + ' [data-k="add"]', 'click')
+        assert 'New York' not in str((await pg.evaluate(A))['dups'])
+        # Merge Lieux/Paris into Ville/Paris, delete one Noël
+        await pg.click(f'{D} .tagduprow[data-p="Ville/Paris"] [data-k="merge"]'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Fusionner")'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
+        tags = lambda n: pg.evaluate("n => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n), 'tags')", n)
+        assert await tags('P1.jpg') == ['Ville/Paris', 'Auteur/Yann']
+        await pg.click(f'{D} .tagduprow[data-p="Fêtes/noel"] [data-k="del"]'); await pg.click('dialog.sheet[open] .sheetbtn.danger'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
+        assert await tags('P3.jpg') == ['Lieux/New York/New York']
+        a = await pg.evaluate(A); assert a['dups'] == [['A/Mer', 'B/Mer']], a
+        assert 'Enregistrer (3)' in await pg.inner_text(D + ' .frow'), await pg.inner_text(D + ' .frow')
+        await pg.evaluate(f"document.querySelector('{D}').scrollTop = 1e5"); await pg.screenshot(path='tests/output/tagaudit_end.png')
+        # The choice follows a rename of the branch, and can be taken back
+        await pg.click(D + ' .frow button:has-text("Fermer")')
+        await pg.evaluate("(() => { window.confirm = () => true; })()")
+        await pg.click('#libdlg .node:has(.lbl:text-is("Auteur")) .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")')
+        await pg.fill('#libdlg .inline input', 'Photographe'); await pg.click('#libdlg .inline button:has-text("OK")'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
+        assert 'Photographe' in await pg.evaluate("localStorage.getItem('pm.tagApart')")
+        await pg.click('#btn-tagaudit'); await pg.wait_for_selector(D + '[open]')
+        await pg.click(D + ' .xrow:has-text("Photographe") button'); assert 'Photographe/Yann' in str((await pg.evaluate(A))['dups'])
+        await pg.click(D + ' .frow button:has-text("Fermer")'); await pg.evaluate("document.querySelector('#libdlg').close()")
+        # Order of the sections with a finger
+        await pg.evaluate("document.querySelector('#btn-more').click()"); await pg.click('#moredlg [data-act="order-panel"]'); await pg.wait_for_selector('#orderdlg[open]'); await pg.wait_for_timeout(400)
+        order = lambda: pg.evaluate("[...document.querySelectorAll('#orderdlg .orderrow')].map(r => r.dataset.t)")
+        o = await order(); g = await pg.locator('#orderdlg .orderrow .grip').nth(1).bounding_box(); t = await pg.locator('#orderdlg .orderrow').nth(4).bounding_box()
+        cdp = await ctx.new_cdp_session(pg); x = g['x'] + 20; y0 = g['y'] + 20; y1 = t['y'] + t['height'] - 5
+        async def touch(k, y=None): await cdp.send('Input.dispatchTouchEvent', {'type': k, 'touchPoints': [] if y is None else [{'x': x, 'y': y}]})
+        await touch('touchStart', y0)
+        for i in range(1, 11): await touch('touchMove', y0 + (y1 - y0) * i / 10)
+        await pg.screenshot(path='tests/output/order_drag.png'); await touch('touchEnd')
+        n = await order(); assert n == [o[0], *o[2:5], o[1], *o[5:]], n
+        assert json.loads(await pg.evaluate("localStorage.getItem('pm.order.panel')")) == n
+        await pg.focus(f'#orderdlg .orderrow[data-t="{o[1]}"] .grip'); await pg.keyboard.press('ArrowUp'); assert (await order())[3] == o[1]
+        assert not errs, errs
+        # Not on a computer
+        w = await b.new_page(); await w.goto(URL.replace('apk.html', 'Photos-metadonnees.html')); await w.wait_for_function('window.__photoMeta'); await w.evaluate("__photoMeta.openLibrary('tags')")
+        assert await w.locator('#btn-tagaudit').count() == 0
+        await b.close(); print('t_tagaudit OK')
+asyncio.run(main())
