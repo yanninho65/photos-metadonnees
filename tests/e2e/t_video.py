@@ -73,7 +73,7 @@ async def main():
         print('mp4 edits', e); assert e['date'] == '2026:12:01 16:20:30' and e['offset'] == '+01:00'
 
         # Both videos + the photo: title, keywords, author
-        await pg.click('#btn-all')
+        await pg.click('#btn-all'); await pg.click('#btn-all') # the first one cancels the selection
         await pg.fill('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Réunion, été')
         await pg.press('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Tab')
         await pg.fill('#panel section.tags input', 'Lieux/États-Unis/Washington')

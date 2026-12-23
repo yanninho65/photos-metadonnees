@@ -68,7 +68,7 @@ async def main():
         await pg.click(f'{SEC} button:has-text("Garder le mouvement")')
         assert await pg.evaluate("Object.keys(__photoMeta.state.items.find(i => i.name === 'MOTION_0006.jpg').edits).length") == 0
         # Whole folder selected: the section counts the 3 motion photos, and a title is also edited
-        await pg.click('#btn-all')
+        await pg.click('#btn-all'); await pg.click('#btn-all') # the first one cancels the selection
         txt = await pg.text_content(SEC)
         print('section:', txt); assert '3 des 4 fichiers' in txt
         await pg.click(f'{SEC} button:has-text("Supprimer le mouvement (3 photos)")')
