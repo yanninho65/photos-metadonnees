@@ -73,6 +73,13 @@ async def computer(b):
     # zoomed together
     box = await pg.locator('#dupviewdlg .ufpic').first.bounding_box(); await pg.mouse.move(box['x'] + 60, box['y'] + 60); await pg.mouse.wheel(0, -400)
     t = await pg.evaluate("[...document.querySelectorAll('#dupviewdlg .zin')].map(z => z.style.transform)"); assert t[0] and t[0] == t[1], t
+    assert 'Dimensions' not in await pg.inner_text('#dupviewdlg') and 'WhatsApp' in await pg.inner_text('.duptable')
+    # large: tap on the picture or button; the other photo at the same zoom; Escape closes that view only
+    await pg.wait_for_timeout(300); await pg.click('#dupviewdlg .ufpic >> nth=0', position={'x': 80, 'y': 80}); await pg.wait_for_selector('#dupbigdlg[open]'); await pg.wait_for_timeout(300)
+    assert await pg.evaluate(fits) == []; await pg.screenshot(path='tests/output/dups_big.png'); await pg.mouse.move(400, 300); await pg.mouse.wheel(0, -500)
+    z = "document.querySelector('#dupbigdlg .zin').style.transform"; t = await pg.evaluate(z); assert 'scale' in t
+    await pg.keyboard.press('ArrowRight'); assert await pg.evaluate(z) == t and 'IMG-WA1' in await pg.inner_text('#dupbigdlg .bigname'); assert await pg.locator('#dupbigdlg .bigpic.off').count() == 1
+    await pg.keyboard.press('Escape'); await pg.wait_for_function("!document.querySelector('#dupbigdlg')"); assert await pg.locator('#dupviewdlg').count() == 1
     await pg.click('#dupviewdlg [data-k="off"]')
     assert await pg.evaluate(GROUPS) == [['A copie.jpg', 'A.jpg']]
     # data taken over, deletion, undo
@@ -93,6 +100,10 @@ async def computer(b):
     await pg.click('#dupdlg [data-k="del"]'); await pg.wait_for_selector('dialog[open]:has-text("absentes de la photo gardée")'); await pg.screenshot(path='tests/output/dups_data.png')
     await pg.click('dialog[open] .sheetbtn:has-text("Reprendre")'); await pg.wait_for_function(f'{M}.state.items.length === 6')
     await pg.wait_for_function(f"{M}.cur({M}.state.items.find(i => i.name === 'A.jpg'), 'desc') === 'Une belle legende'")
+    # fields compared: chosen in Paramètres, remembered
+    await pg.keyboard.press('Escape'); await pg.click('#btn-more'); await pg.click('[data-act="dupfields"]'); await pg.click('#dupfields [data-k="dims"]'); await pg.click('#dupfields [data-k="folder"]'); await pg.screenshot(path='tests/output/dups_fields.png'); await pg.click('#dupfieldsdlg .frow button')
+    await open_(pg); await pg.click('#dupby button[data-by="date"]'); await pg.click('#dupdlg .fchip:has-text("Toutes les dates")'); await go(pg); await pg.click('#dupdlg .card:has-text("IMG-WA1")'); await pg.wait_for_selector('.duptable')
+    t = await pg.inner_text('.duptable'); assert '600 × 450' in t and 'Dossier' not in t, t
     assert not errs, errs; await ctx.close()
 
 async def phone(b):
@@ -113,6 +124,8 @@ async def phone(b):
     await pg.click('#dupdlg .card:has-text("B2.jpg")'); await pg.wait_for_selector('#dupviewdlg[open]'); await pg.wait_for_timeout(500)
     assert await pg.evaluate(fits) == []; await pg.screenshot(path='tests/output/dups_p_view1.png')
     await pg.click('#dupviewdlg [data-k="next"]'); await pg.wait_for_timeout(500); await pg.screenshot(path="tests/output/dups_p_view2.png"); assert await pg.evaluate(fits) == [], await pg.evaluate(fits)
+    await pg.tap('#dupviewdlg [data-k="big"] >> nth=0'); await pg.wait_for_selector('#dupbigdlg[open]'); await pg.wait_for_timeout(400); assert await pg.evaluate(fits) == []; await pg.screenshot(path='tests/output/dups_p_big.png')
+    assert await pg.evaluate(f'{M}.back()'); await pg.wait_for_function("!document.querySelector('#dupbigdlg')")
     # trash refused, then accepted (Android asks); the next pair is shown
     await pg.click('#dupviewdlg [data-k="prev"]'); await pg.evaluate('window.__mockTrashOk = false'); await pg.click('#dupviewdlg .duppane:has-text("B2.jpg") .danger'); await pg.wait_for_timeout(300)
     assert await pg.evaluate(f'{M}.state.items.length') == 7

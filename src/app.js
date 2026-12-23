@@ -2805,8 +2805,8 @@ function folderSection(own, chosen, onPick) {
   const line = (p, name, kids) => {
     const cov = covered(p), all = chosen.includes(p + '/*'), alone = chosen.includes(p), cb = h('input', { type: 'checkbox', checked: all || cov || (alone && !kids) || null, disabled: cov || null, onchange: () => next(p, kids) });
     cb.indeterminate = alone && kids;
-    return h('label', { class: 'lbl', title: p || name, 'data-p': p }, cb, h('span', { class: 'nm' }, name),
-      kids && (all || alone) ? h('small', { class: 'muted' }, all ? '+ sous-dossiers' : 'dossier seul') : null, h('span', { class: 'cnt' }, String(alone && kids ? own.get(p) || 0 : count.get(p) || 0)));
+    return h('label', { class: 'lbl', title: p || name, 'data-p': p }, cb, h('span', { class: 'nm' }, name,
+      kids && (all || alone) ? h('small', { class: 'muted' }, all ? '+ sous-dossiers' : 'dossier seul') : null), h('span', { class: 'cnt' }, String(alone && kids ? own.get(p) || 0 : count.get(p) || 0)));
   };
   const box = h('div', { class: 'picktree grouptree', onscroll: () => { folderTree.top = box.scrollTop; } });
   const foldAll = treeFoldBtn(() => treeBranches(root), open, () => render());
@@ -6025,6 +6025,17 @@ function dupMissing(keep, it) {
   if (tags.length) out.tags = tags;
   return out;
 }
+// Fields of the comparison, chosen in Paramètres (pm.dup.fields): { key: [label, text(it), size of the value?] }
+const DUP_ROWS = { size: ['Taille', it => fmtSize(it.size), it => it.size || 0], dims: ['Dimensions', it => dupDims(it), it => dupPixels(it)], date: ['Date', it => fmtDate(dateKey(it), cur(it, 'offset'))],
+  folder: ['Dossier', it => it.rel || relName('')], type: ['Type', it => `${typeOf(it)} · ${formatOf(it)}`], camera: ['Appareil', it => camOf(it)], tags: ['Mots-clés', it => keywordsOf(it).map(leafOf).join(', ')],
+  people: ['Personnes', it => peopleOf(it).join(', ')], ...Object.fromEntries(DUP_FIELDS.map(f => [f, [FIELD_LABELS[f], it => clipHas(f, cur(it, f)) ? clipText(f, cur(it, f)) : '']])) };
+const dupFields = () => { const v = lsJson('pm.dup.fields', null); return Object.keys(DUP_ROWS).filter(k => Array.isArray(v) ? v.includes(k) : k !== 'dims'); };
+const dupNote = (it) => ['size', 'dims'].filter(k => dupFields().includes(k)).map(k => DUP_ROWS[k][1](it)).filter(Boolean).join(' · ');
+function openDupFields() {
+  const d = openSheet({ id: 'dupfieldsdlg' });
+  const draw = () => d.replaceChildren(sheetHead('Doublons'), capChips('Champs comparés', 'dupfields', Object.entries(DUP_ROWS).map(([k, [l]]) => [k, l]), dupFields(), (l) => { lsSet('pm.dup.fields', JSON.stringify(l)); draw(); }), closeRow(d));
+  draw(); d.showModal();
+}
 function dupTake(keep, it) {
   for (const [f, v] of Object.entries(dupMissing(keep, it))) setEdit(keep, f, f === 'tags' ? [...(cur(keep, 'tags') || []), ...v] : JSON.parse(JSON.stringify(v)));
 }
@@ -6126,7 +6137,7 @@ function renderDupList(d) {
       onclick: (e) => { if (cardClick(e, L.order, it, pos, dup.sel, dup.anchor) === 'plain') openDupView(it); else redraw(); } },
       h('div', { class: 'thumb' }, dupImg(it), h('span', { class: 'chk', title: 'Cocher pour supprimer' }, dup.sel.has(it.id) ? '✓' : ''),
         h('span', { class: 'vid' + (first.has(it) ? ' keep' : '') }, first.has(it) ? 'Meilleure' : dupPct(score.get(it)))),
-      h('div', { class: 'cap' }, h('div', { class: 'nm' }, it.name), h('div', { class: 'dt' }, [dupDims(it), fmtSize(it.size)].filter(Boolean).join(' · ')), h('div', { class: 'tg' }, it.rel || relName(''))));
+      h('div', { class: 'cap' }, h('div', { class: 'nm' }, it.name), h('div', { class: 'dt' }, dupNote(it)), h('div', { class: 'tg' }, it.rel || relName(''))));
     if (!it.thumbUrl) io.observe(c);
     return c;
   };
@@ -6145,6 +6156,29 @@ function renderDupList(d) {
   if (dup.failed) listRow(L, () => h('p', { class: 'intro duprow' }, `${plural(dup.failed, 'fichier')} sans aperçu, non comparé${dup.failed > 1 ? 's' : ''}.`));
   if (off.length) listRow(L, () => h('div', { class: 'duprow' }, h('button', { class: 'text small', 'data-k': 'unhide', onclick: () => { for (const [i, j] of off) dupOff.delete(dupKey(dup.items[i], dup.items[j])); idbSet('dupOff', [...dupOff]); dupGroups(); redraw(); } }, `Réafficher les ignorés (${off.length})`)));
   listFinish(L, y); host.scrollTop = y;
+}
+// One of the two photos on the whole screen; the other takes its place at the same zoom (arrows, buttons)
+function openDupBig(two, at) {
+  if ($('#dupbigdlg')) return;
+  const urls = [], d = openSheet({ cls: 'dupbig', id: 'dupbigdlg', backdrop: false, onClose: () => { for (const u of urls) URL.revokeObjectURL(u); } });
+  const stage = h('div', { class: 'bigstage' }), foot = h('div', { class: 'frow dupfoot' }), z = { k: 1, x: 0, y: 0 };
+  const pics = two.map(it => {
+    const el = h('div', { class: 'bigpic' }, dupImg(it)), put = (u) => { if (d.open) el.replaceChildren(mediaEl(it, u)); };
+    // HEIC: the usual preview, then every pixel (to compare sharpness)
+    bigPreviewUrl(it).then(put).then(() => HEIF_EXTS.includes(it.ext) && dupPixels(it) > 1600 * 1200 ? fileOf(it).then(file => heifDecoder().call({ file, maxSize: 1e5 })).then(b => { if (d.open) { const u = URL.createObjectURL(b); urls.push(u); put(u); } }) : null)
+      .catch(e => console.warn('dup big', it.name, e));
+    return el;
+  });
+  const inner = h('div', { class: 'zin' }, ...pics), show = (i) => {
+    at = i; pics.forEach((p, k) => p.classList.toggle('off', k !== i));
+    foot.replaceChildren(h('div', { class: 'bigname' }, h('b', {}, two[i].name), h('small', {}, dupNote(two[i]))),
+      segBtns([[0, '1'], [1, '2']], i, show, { id: 'dupbigseg', attr: 'n' }),
+      h('button', { class: 'danger', title: `Supprimer ${two[i].name}`, 'data-k': 'del', onclick: async () => { if (await dupDelete([two[i]])) d.close(); } }, icon('trash')),
+      h('button', { title: 'Fermer', 'data-k': 'close', onclick: () => d.close() }, icon('close')));
+  };
+  stage.append(inner); if (!two.some(isVideo)) zoomPic(stage, inner, z);
+  d.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(1 - at); } });
+  d.append(stage, foot); show(at); d.showModal();
 }
 const dupImg = (it) => it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', loading: 'lazy' }) : h('div', { class: 'ph' }, '…');
 
@@ -6180,19 +6214,19 @@ function renderDupView() {
       const m = mediaEl(it, u); if (!video) m.onload = () => { if (!w) fit(m.naturalWidth, m.naturalHeight); };
       inner.replaceChildren(m);
     }).catch(() => {});
+    // A tap (not the first of a double one, nor a drag) or the button shows it large
+    if (!video) { let t = 0; wrap.addEventListener('click', (e) => { if (e.target.closest('button')) return; clearTimeout(t); t = e.detail > 1 ? 0 : setTimeout(() => { if (wrap.isConnected) openDupBig(two, i); }, 260); }); }
+    wrap.append(h('button', { class: 'fbtoggle', 'data-k': 'big', title: 'Afficher en grand', onclick: () => openDupBig(two, i) }, icon('expand')));
     return h('div', { class: 'duppane', 'data-id': it.id }, h('div', { class: 'dupname' }, h('span', { class: 'nm', title: itemLabel(it) }, it.name),
       h('button', { class: 'danger small', title: `Supprimer ${it.name}`, onclick: () => dupDelete([it]) }, icon('trash'), 'Supprimer')), wrap);
   };
-  // What differs (dimensions, size and date always); the larger in bold
-  const list = (l) => l.join(', '), rows = [['Dimensions', dupDims, dupPixels], ['Taille', it => fmtSize(it.size), it => it.size || 0], ['Date', it => fmtDate(dateKey(it), cur(it, 'offset'))],
-    ['Dossier', it => it.rel || relName('')], ['Type', it => `${typeOf(it)} · ${formatOf(it)}`], ['Appareil', camOf], ['Mots-clés', it => list(keywordsOf(it).map(leafOf))], ['Personnes', it => list(peopleOf(it))],
-    ...DUP_FIELDS.map(f => [FIELD_LABELS[f], it => clipHas(f, cur(it, f)) ? clipText(f, cur(it, f)) : ''])]
-    .map(([l, get, n]) => [l, get(a) || '—', get(b) || '—', n && get(a) !== get(b) ? Math.sign(n(a) - n(b)) : 0]).filter(([, x, y], i) => i < 3 || x !== y);
+  // What differs among the chosen fields; the larger in bold
+  const rows = dupFields().map(k => DUP_ROWS[k]).map(([l, get, n]) => [l, get(a) || '—', get(b) || '—', n ? Math.sign(n(a) - n(b)) : 0]).filter(([, x, y]) => x !== y);
   const ignore = (l) => { for (let i = 0; i < l.length; i++) for (let j = 0; j < i; j++) dupOff.add(dupKey(l[i], l[j])); idbSet('dupOff', [...dupOff]); dupGroups(); renderDups(); };
   const take = [[a, b], [b, a]].filter(([k, o]) => Object.keys(dupMissing(k, o)).length);
   d.replaceChildren(sheetHead(s >= DUP_SAME ? 'Images identiques' : `Ressemblance ${dupPct(s)}`, `${dup.pos + 1} / ${P.length}`),
     h('div', { class: 'dupbody' }, h('div', { class: 'duppair' + (wide ? ' wide' : '') }, pane(a, 0), pane(b, 1)),
-      h('table', { class: 'duptable' }, h('tbody', {}, ...rows.map(([l, x, y, n]) => h('tr', {}, h('th', {}, l), h('td', { class: n > 0 ? 'best' : '' }, x), h('td', { class: n < 0 ? 'best' : '' }, y))))),
+      !rows.length ? h('p', { class: 'intro' }, 'Aucune différence dans les champs comparés.') : h('table', { class: 'duptable' }, h('tbody', {}, ...rows.map(([l, x, y, n]) => h('tr', {}, h('th', {}, l), h('td', { class: n > 0 ? 'best' : '' }, x), h('td', { class: n < 0 ? 'best' : '' }, y))))),
       take.length ? h('div', { class: 'ckfix' }, ...take.map(([k, o]) => h('button', { class: 'ghost small', 'data-k': k === a ? 'take-b' : 'take-a', onclick: () => { dupTake(k, o); afterEdit([k]); toast('Données reprises : elles restent à enregistrer.', 'ok'); renderDupView(); } },
         h('span', {}, `Copier vers ${k.name}`), h('small', {}, dupLacks(k, o))))) : null),
     h('div', { class: 'frow dupfoot' }, h('button', { class: 'ghost', title: 'Précédent (←)', disabled: !dup.pos || null, 'data-k': 'prev', onclick: () => dupStep(-1) }, icon('back')),
@@ -8793,7 +8827,7 @@ function boot() {
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
       ({ lib: () => openLibrary(), csv: exportCsv, keys: openShortcuts, undo: undoLast,
-        autotags: () => openAutoTags(), 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
+        autotags: () => openAutoTags(), dupfields: openDupFields, 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
   });
