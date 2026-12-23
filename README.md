@@ -30,7 +30,8 @@ Yann's standing wishes:
 - Universal metadata (MWG), Lightroom-compatible; rating stars yes, colour labels no. Photos live in OneDrive: keep
   saving in place (OneDrive version history must survive).
 - Proposals (GPS from neighbouring photos, saved keyword changes…) are never applied without his click.
-- Weekly optimization pass (scheduled task, Saturday evening): duplicates, dead code, harmonized dialogs, **no loss of
+- What the phone does faster by itself goes to the app's native side (see « Done by the phone itself »), with the page's own code as fallback and the same function in browsers.
+- Weekly optimization pass (scheduled task, Saturday evening): duplicates, dead code, harmonized dialogs, Android speed, **no loss of
   function** (check with `t_same.py` + e2e). Weekly ExifTool update check (Saturday 19:30).
 - Library backup via Google Apps Script, same method as his Pokédex and finance app.
 - Workflows delete runs/artifacts/caches older than 48 h.
@@ -152,6 +153,7 @@ Yann's standing wishes:
   after naming, the next one.
 - **Face frames**: one round button (`.fbtoggle`) on every picture with faces (panel, large view, viewer) hides / shows them
   everywhere (`pm.faceBoxes`, `<html data-faceboxes>`); a frame being drawn stays visible.
+- **Photos that cannot be analysed** (unreadable even by the last engine): kv `faceErrs` (`faceFailed()`, `faceErrOf()`), no longer pending until the file changes; Vérifier kind `face` with « Réessayer » (`faceRetry()`), tried again by Réanalyser; not recorded when nearly everything fails (no access).
 - **Face analysis** (`faceScanRun()`, one photo at a time; `withFaceApi()` users wait only for the photo in progress):
   results per photo in IndexedDB `photos-meta-faces` (`st` base → stamp `size:mtime`, `scan` base → faces with 80 px
   thumb); base = `m:<mid>` (phone) or `cacheKeyOf()`; `'*'` = saved here (`faceKeepScans()` in `saveAll`), next stamp
@@ -173,7 +175,7 @@ Yann's standing wishes:
   From the values read: wrong extension, old-encoding accents (`readable()` decodes ExifTool's `base64:` texts → `meta.lat`), broken accents (`findBrokenTexts()` then `mendAccents()`: mojibake decoded, « � » / « ? » guessed from `ckVocabulary()`, typed by hand),
   GPS 0,0, contradictory copies per field (`conflictsOf()` → `meta.alt`), suspicious date, zone ≠ GPS, impossible position, keyword variants, named face without keyword.
   Whole-file check, by button (`checkFiles()`) or at night (`checkNight()`, strictly after index and faces, `pm.checkAuto`), both through `checkRun()` → `it.fchk = { cut, warn, fix, req, lat? }`, kept in IndexedDB `photos-meta-check`
-  (`checkLoad()`; stamp `CHECK_V:size:mtime`: bump `CHECK_V` when the check changes); `checkFiles(run, files)` in `src/check.js` validates a batch per ExifTool run (`READ_MAX` files, `CHECK_BYTES`; each file read once for `hydrate()` and the check, next batch read meanwhile; repairs tried per kind for the whole batch, `tryRepair()`): incomplete file and ExifTool `-validate` warnings by kind (`warningKind()`, `CK_TECH`);
+  (`checkLoad()`; stamp `CHECK_V:size:mtime`: bump `CHECK_V` when the check changes); `checkFiles(run, files)` in `src/check.js` validates a batch per ExifTool run (`CHECK_MAX` files, `CHECK_BYTES`; several ExifTool workers `checkEngines()`; files from `checkFileOf()`: app = prepared by the phone, `hydrate()` only when `old`; a JPEG is checked without its picture data, `jpegScan()`; next batch read meanwhile; repairs tried per kind for the whole batch, `tryRepair()`): incomplete file and ExifTool `-validate` warnings by kind (`warningKind()`, `CK_TECH`);
   each repair is tried in memory (warnings left, tags lost shown). `minor` kinds hidden until asked (`pm.checkMinor`).
   Corrections are pending edits; those that change no value go in `edits.fix` (`setFix()`: field names rewritten everywhere, a `REPAIRS` key or `required`; blocks rewritten → original always copied to `_originaux/`).
   « Ignorer » → IndexedDB kv `checkOff` (per device). A renamed file with a wrong extension takes `meta.realExt`; ExifTool always gets `etExt(it)`.
@@ -229,7 +231,7 @@ confirms when `IS_ANDROID` and not the app).
 | `src/worker-et.js` | ExifTool worker: read batches, write, `readRaw`, `geoSearch`, `geoReverse`, `geoZones` |
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
-| `src/motion.js` | `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video / orphan block; null = nothing to cut; refuses `QDIOBS`), `stripMotionHeicSef` |
+| `src/motion.js` | `jpegScan()` (picture data of a JPEG, same rules as `JpegScan.kt`), `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video / orphan block; null = nothing to cut; refuses `QDIOBS`), `stripMotionHeicSef` |
 | `src/check.js` | file checks: `isCut()`, `warningsOf()`, `REPAIRS` (one block rewritten, the rest kept, motion video included), `lostTags()`, `checkFile()` |
 | `src/dups.js` | `fingerprint()`, `likeness()`, `alikePairs()`, `groupPairs()`, `jpegPicture()`, `mdatRange()` |
 | `src/library.js` | library model + `libMerge()` (shared with Apps Script) |
@@ -239,8 +241,9 @@ confirms when `IS_ANDROID` and not the app).
 | `build.mjs` | bundles to `dist/Photos-metadonnees.html` (~29 MB; big binaries gzip+base64, `DecompressionStream`) |
 | `scripts/fetch-exiftool.mjs` | clones ExifTool tag `package.json` `config.exiftool` (13.68) into `.cache/`, packs lib (`#exiftool-lib`, unpacked to `/lib`, first in `@INC`); `$SIG{INT/CONT}` lines commented |
 | `scripts/zeroperl-patch.mjs` | esbuild plugin replacing zeroperl `fd_read` (read-ahead cache `node.__c`) and `fd_write` (buffer sized by `globalThis.__etOutHint`), and handing stdout over as bytes (decoded in one stream by `etcore.mjs`); build fails if source not found |
-| `scripts/apk-assets.mjs` | built page + `android/shim.js` → `android/app/src/main/assets/index.html` |
-| `android/` | `MainActivity.kt`, `PhotoIndex.kt`, `MetaReader.kt`, `Xmp.kt` + `shim.js` (see Android) |
+| `scripts/apk-assets.mjs` | built page + `android/shim.js` → `android/app/src/main/assets/index.html`; large binaries out of the page into `assets/parts/` (`data-src`, read by `partBytes()`) so that the app opens faster |
+| `scripts/face-onnx.py` | face-api's three networks → `assets/faces/*.onnx` (CI and tests; not committed) |
+| `android/` | `MainActivity.kt`, `MediaFiles.kt`, `FaceEngine.kt`, `FaceMath.kt`, `JpegScan.kt`, `PhotoIndex.kt`, `MetaReader.kt`, `Xmp.kt` + `shim.js` (see Android) |
 | `tests/kotlin/` | `run.sh`: compiles the reader on the JVM (kotlinc from GitHub) and `compare.mjs` checks it against ExifTool |
 
 Key choices: File System Access API (`showDirectoryPicker` readwrite, `createWritable` in place); ExifTool not a JS lib;
@@ -271,7 +274,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Speed | `dataVer`, `touch(it)`, `viewMemos`, `searchFolded()` (`it.sf`), `groupKeysOf()` (`it.gk` = [context id, keys, sig, v]; loops over photos wrap in `withGroupCtx()`), `monthLabel()`, `facetStale()` (`staleMemo`, `facet.sigMemo/sigV`), `panelStale`/`panelHidden()`, `peopleRootV` | see Data model |
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
-| Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `facePool()` (workers), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; engines: many photos (`faceScanRun()`) → `facePool()`, 1-4 workers (`worker-face.js` = face-api + `facecore.js`) on TF.js WebAssembly SIMD (`#wasm-tf`, same version as face-api's TF.js, ≈ 20× plain JS, same results), ended after the run; the worker answers the `models/` requests itself (`self.fetch`); picture of the next photo prepared ahead (`pictureOf()`), 2 HEIC decoders when several workers (`heifDecoder()`, `setHeifMore()`); a start failure falls back to the page (console « face workers », `t_facescan.py` fails on it); manual detection → page, WebGL else WASM else CPU; `pm.tfBackend` forces one (no workers) |
+| Faces | `dispOrient()` (JPEG/PNG/WebP/HEIC: `meta.orientation`), `storedToDisp`/`dispToStored`/`mapRect()`, `faceLayer()`, `setFaces()`, `selectFace()`, `withFaceApi()` (`faceBusy`, `faceWant`), `facePool()` (workers), `findFaces()`, `detectFacesFor()`, `learnFromFolder()` | no faces on videos; engines: app → `PHONE` (`apk.faces()`, as many photos at once as `native.faces`), what it cannot do → the page's; many photos (`faceScanRun()`) → `facePool()`, 1-4 workers (`worker-face.js` = face-api + `facecore.js`) on TF.js WebAssembly SIMD (`#wasm-tf`, same version as face-api's TF.js, ≈ 20× plain JS, same results), ended after the run; the worker answers the `models/` requests itself (`self.fetch`); picture of the next photo prepared ahead (`pictureOf()`), 2 HEIC decoders when several workers (`heifDecoder()`, `setHeifMore()`); a start failure falls back to the page (console « face workers », `t_facescan.py` fails on it); manual detection → page, WebGL else WASM else CPU; `pm.tfBackend` forces one (no workers) |
 | Personnes window | `faceTx()` (DB v2: `st`, `scan`, `crop`), `thumbDb` (thumbnails apart, `faceImg(it, i)`; older records moved by `moveThumbs()`), `lazyStore()` (pictures read by lots when a card is drawn: `faceThumbs`, `faceCrops`), `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (memo on the face: `near`, `gen`; only people changed since are compared, `distAt()`), `nearSave()`/`nearLoad()` (comparisons and likeness groups kept in `photos-meta`/`kv`/`faceNear`), `facesReady()` (read + `matchAll()` + `likeWarm()` by slices: before the window is drawn, ahead on the phone `facesWarm()`, end of the night), `runAll()`/`runSliced()` (generators), `scanFaceOf()`, `faceReview()`, `unknownFaces()`, `likeWork()` (groups kept from one drawing to the next, `like`; only the `LIKE_MAX` latest faces until `likeFull()` has grouped all of them: end of the night, « Réanalyser »; `LIKE_NEAR` strict, far from the centre = `f.far` « À vérifier », last in the group; a lone face goes with its proposed person, else « Visages isolés » `g0`; an open page takes the night's groups: `nearFresh()`, key `likeAt`), `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `fuiLoad()`, `openPeople()`, `setFacesMode()`, `namedFaces()`, `renameFaces()`, `unnameFaces()`, crops (`faceCrops`, `cropKey()`, `cropBox()`, `cropImg()`, `cropWatch()`, `cropNext()`), `facesModel()` (`named`, search `fui.q`; kept until `dataVer`, `libRev`, `facesVer` or a setting moves: bump `facesVer` when `faceScan` changes), `faceGroupsOf()`, `photoCards()`, `renderFaces()` (list on `facesList`, and the viewer if open), `openFacesFilter/Groups/View()` (`facesSheet()`), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `moveTags()`/`relocateTag()`/`relocateTags()`, `pickedTags()`, `askSaveTagRule()` (one rule or an array), `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
@@ -317,6 +320,10 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 ## Android app
 
 - `MediaFiles.kt`: `/fs/read`, `/fs/thumb` (`intercept()`), `entry()`, `openOriginal()`, `hasOriginal()`; used by both WebViews.
+- **Done by the phone itself** (`MediaFiles.kt`; `hello` → `apk.native` = `{faces, picture, check}`, page side `nat()`, `natUri(it)`, `apk.faces/picture/forCheck` in the shim; any failure → the page's way):
+  `/fs/faces` (`ImageDecoder` ≤ 1280 px → `FaceMath.find()`, a step-by-step port of face-api: descriptors compatible with those of browsers → `FaceEngine` = ONNX Runtime, `LANES` photos at once, XNNPACK or plain processor whichever is faster on this phone, freed after a minute),
+  `/fs/picture` (HEIC, DNG upright, partial files accepted), `/fs/check` (JPEG without its picture data + `cut`, `old` = text not UTF-8).
+  `intercept()` is called for one address at a time: anything slow goes through `answer()` (own threads, `LaterStream`). Only arm64 in the APK (`APK_ABIS`, emulator x86_64).
 - `NightFaces.kt`: `IndexWorker` after `sync()` (≤ 9 min in all, app not on screen: `MainActivity.visible`) loads
   `index.html?nuit=1&fin=<ms>` in an off-screen WebView with ops `hello`, `shared`, `idx*` and `night` (`{n, c, why}` →
   `PhotoIndex.noteFaces()` / `noteChecks()`, status `facesAt`/`facesN`/`checksAt`/`checksN` shown in Paramètres ▸ Téléphone). `nightRun()` order: faces, then file check with the time left; answer `more` (work left) and progress made → `IndexWorker` schedules another session 3 min later (`scheduleNext()`, same constraints, ≤ 6 a night, dropped after 10 h; counts added up); stops when unplugged or the app is opened.
@@ -345,16 +352,18 @@ python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, relo
 mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp web/* /tmp/site/ && cp -r tests/fixtures /tmp/site/
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
-node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html
-for t in t_select t_apk t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
+for t in t_select t_apk t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
 python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,000 photos, CPU ×4 (args: count, slowdown, limit ms)
 python3 tests/e2e/t_faceperf.py http://localhost:8765/apk.html # Personnes with 26,000 faces, CPU ×2 (args: faces, slowdown; --measure = no limits)
 ```
 
-- `tests/android/background.py`: real Android (emulator, `gh workflow run android-test.yml`, about 25 min): analysis with the app left, screen off, page then app ended by the system. To run after any change to `AnalysisService`, `PageView`, `NightFaces`.
-- `mock_native.js`: phone index served when `window.__mockIndex` is set (rows, gone, excl, `hidden`, `extraFolders`), by pages (`more`).
+- `tests/android/native.py`: real Android (`android-test.yml`, input `background=false` for this one alone, 8 min, on any branch, publishes nothing): native faces, pictures and check = the page's, time per photo of both. To run after any change to the native side.
+- `tests/android/background.py`: same workflow, about 25 min more: analysis with the app left, screen off, page then app ended by the system. To run after any change to `AnalysisService`, `PageView`, `NightFaces`.
+- `mock_native.js`: native side with `window.__mockNative`; phone index served when `window.__mockIndex` is set (rows, gone, excl, `hidden`, `extraFolders`), by pages (`more`).
 - `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` and
   `t_facescan.py` need photos with faces in `tests/fixtures/faces/` (not committed; face-api's `demo/sample1-6.jpg` from
   raw.githubusercontent.com work for `t_facescan.py`). OSM tiles may be blocked in the sandbox (not needed).
