@@ -122,7 +122,7 @@ Yann's standing wishes:
 - **Keywords**: hierarchical (`A/B/C`), add/remove on selection, autocomplete, picker tree (L key, mixed state, staged
   until **Appliquer**, create from search); **Proposés** (`proposedTags()`, `tagProposals()`): keywords of photos of the same day / place (500 m or same place name), added on tap to the photos concerned only.
 - **Automatic keywords** (Paramètres, `openAutoTags()`, `#autotagdlg`): start of the keyword per field (`AUTO_FIELDS`: place fields, author, year, brand, camera), library `autotags[field] = { p, s }`. `setEdit()` / `undoChange()` go through `withAutoTags()`: old value's keyword
-  removed, new one added (the file's own deeper keyword when there is one). A value counts at any level under the start (`autoHas()`); `findAutoTags()` = Vérifier kinds `auto-<field>` (empty field = no error; fix the keyword or the field). The start follows a rename in the library.
+  removed, new one added (the file's own deeper keyword when there is one). A deeper keyword is right (`autoHas()`: value at any level under the start) but the value's own keyword must be there too (`autoIs()`, `autoPath()`); `findAutoTags()` = Vérifier kinds `auto-<field>` (empty field = no error; fix the keyword or the field). The start follows a rename in the library.
 - **Location**: map, paste coords, online address search (Nominatim → Photon) + offline cities, reverse geocoding,
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,

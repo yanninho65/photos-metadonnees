@@ -5359,7 +5359,7 @@ const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 
 // --- Automatic keywords (Paramètres): a field gives the keyword « start/value ». Library entry autotags[field] = { p: start, s: label }.
 // Filling a field follows it in the keywords (withAutoTags, from setEdit); « Vérifier » lists the photos where they differ.
-// A value counts as present at any level under the start (Ville/Paris/Paris 15 is right for Paris).
+// A deeper keyword (Ville/Paris/Paris 15) is right for Paris, but the value's own keyword (Ville/Paris) must be there too.
 const placeField = (k, label) => ({ label, f: 'place', get: it => [(cur(it, 'place') || {})[k]],
   put: (it, v) => setEdit(it, 'place', { sublocation: '', city: '', state: '', country: '', countryCode: '', ...(cur(it, 'place') || {}), [k]: v }) });
 const AUTO_FIELDS = {
@@ -5377,6 +5377,12 @@ const autoSig = () => autoRules().map(r => r.k + '=' + r.p).join('|');
 // « / » and « | » separate the levels of a keyword: not kept inside a value
 const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
 const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(v));
+const autoIs = (t, r, v) => autoHas(t, r, v) && fold(leafOf(t)) === fold(v);
+// Keyword of a value: the level of a deeper keyword that says it, else start/value
+function autoPath(own, r, v) {
+  const t = own.find(x => autoHas(x, r, v)); if (!t) return `${r.p}/${v}`;
+  const l = t.split('/'), n = r.p.split('/').length; return l.slice(0, n + 1 + l.slice(n).findIndex(x => fold(x) === fold(v))).join('/');
+}
 const autoUnder = (t, p) => fold(t).startsWith(fold(p) + '/');
 // Keywords under the start of a rule, without those of a rule whose start is deeper
 const autoOwn = (tags, r, rules) => tags.filter(t => autoUnder(t, r.p) && !rules.some(x => autoUnder(x.p, r.p) && (autoUnder(t, x.p) || fold(t) === fold(x.p))));
@@ -5398,10 +5404,11 @@ function withAutoTags(it, field, change) {
     const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v))));
     tags = tags.filter(t => !off.has(t));
     for (const v of come) {
-      if (autoOwn(tags, r, rules).some(t => autoHas(t, r, v))) continue;
-      const file = autoOwn(it.meta.tags || [], r, rules).filter(t => autoHas(t, r, v));
-      if (!file.length) addKnownTag(`${r.p}/${v}`);
-      tags = [...tags, ...(file.length ? file : [`${r.p}/${v}`])];
+      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => autoHas(t, r, v))])];
+      const own = autoOwn(tags, r, rules);
+      // Field back to the file's value: its keywords as they were
+      if (own.some(t => autoIs(t, r, v)) || (own.some(t => autoHas(t, r, v)) && !(field in it.edits))) continue;
+      const t = autoPath(own, r, v); addKnownTag(t); tags = [...tags, t];
     }
   });
   if (tags !== old && !same(tags, old)) putTags(it, tags);
@@ -5412,12 +5419,12 @@ function findAutoTags(k, list) {
   const mates = rules.filter(x => fold(x.p) === fold(r.p)), out = [];
   for (const it of list) {
     const vals = autoVals(it, r); if (!vals.length) continue;
-    const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoHas(t, r, v)));
+    const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
     // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
     const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !said.flat().some(v => autoHas(t, r, v))) : [];
     if (!miss.length && !bad.length) continue;
-    const add = miss.map(v => `${r.p}/${v}`), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
-    out.push({ it, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent'}`, to: [
+    const add = miss.map(v => autoPath(own, r, v)), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
+    out.push({ it, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
       { k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } },
       ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${seg[0]}`, hint: 'garder le mot-clé', run: () => r.F.put(it, seg[0]) }] : [])] });
   }
@@ -5485,7 +5492,7 @@ const CK_INFO = {
   chars: ['Des accents ont été remplacés par « Ã© », « � » ou « ? » par un logiciel.', 'Le texte s\'affiche mal partout, et une recherche avec le bon accent ne trouve pas la photo.', '« Ã© » est décodé à coup sûr. Pour « � » et « ? », la lettre est perdue : la proposition vient de vos autres textes ou de mots français courants. Relisez-la, ou tapez le bon texte.'],
   people: ['Un visage porte un nom, mais ce nom manque dans les mots-clés.', 'Les logiciels qui ne lisent pas les visages (Explorateur Windows, Google Photos…) ne trouvent pas la photo avec ce nom.', 'Le nom est ajouté aux mots-clés, sous « Personnes ». Le visage ne change pas.'],
 };
-for (const [k, F] of Object.entries(AUTO_FIELDS)) CK_INFO['auto-' + k] = [`Le champ « ${F.label} » et le mot-clé prévu dans Paramètres ▸ Mots-clés automatiques ne disent pas la même chose, ou le mot-clé manque. Un sous-mot-clé plus précis n'est pas une erreur.`,
+for (const [k, F] of Object.entries(AUTO_FIELDS)) CK_INFO['auto-' + k] = [`Le champ « ${F.label} » et le mot-clé prévu dans Paramètres ▸ Mots-clés automatiques ne disent pas la même chose, ou le mot-clé manque. Un sous-mot-clé plus précis n'est pas une erreur, mais il ne remplace pas le mot-clé lui-même.`,
   'Une recherche ou un regroupement par mot-clé ne donne pas les mêmes photos que par le champ.', '« Corriger le mot-clé » ajoute celui du champ et retire celui qui le contredit.' + (F.put ? ' « Garder le mot-clé » change au contraire le champ.' : '')];
 const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure de prise de vue', 'c-offset': 'Fuseau horaire', 'c-tags': 'Mots-clés', 'c-title': 'Titre et légende', 'c-desc': 'Titre et légende',
   'c-author': 'Auteur et droits', 'c-rights': 'Auteur et droits', 'c-rating': 'Titre et légende', 'c-gps': 'Localisation', 'c-place': 'Localisation', date: 'Date et heure de prise de vue', zone: 'Fuseau horaire',

@@ -1,5 +1,5 @@
 """Automatic keywords (Paramètres): start of the keyword per field; filling a field follows in the keywords; undo; « Vérifier »
-lists the photos where they differ (a deeper keyword is right), both corrections; saved in the library; the start follows a rename."""
+lists the photos where they differ (a deeper keyword is right, its parent must be there too), both corrections; saved in the library; the start follows a rename."""
 import asyncio, base64, io, sys
 from PIL import Image
 from playwright.async_api import async_playwright
@@ -32,9 +32,9 @@ async def main():
         await start('city', ' Ville / '); await start('author', 'Auteur')
         assert await pg.input_value('#autotagdlg input[data-k="city"]') == 'Ville'
         assert await pg.evaluate("__photoMeta.lib().autotags.city.p") == 'Ville'
-        assert '3 photos' in await pg.inner_text('#autotagdlg [data-k="check"]'), await pg.inner_text('#autotagdlg')
+        assert '4 photos' in await pg.inner_text('#autotagdlg [data-k="check"]'), await pg.inner_text('#autotagdlg')
         await pg.screenshot(path='tests/output/autotags.png')
-        assert await pg.evaluate(PROBS) == {'auto-city': ['none.jpg', 'wrong.jpg'], 'auto-author': ['authors.jpg']}, await pg.evaluate(PROBS)
+        assert await pg.evaluate(PROBS) == {'auto-city': ['deep.jpg', 'none.jpg', 'wrong.jpg'], 'auto-author': ['authors.jpg']}, await pg.evaluate(PROBS)
         # Vérifier: keep the keyword or the field
         await pg.click('#autotagdlg [data-k="check"]'); await pg.wait_for_selector('#checkdlg [data-k="auto-city"]'); await pg.wait_for_timeout(300)
         await pg.screenshot(path='tests/output/autotags_check.png')
@@ -42,6 +42,8 @@ async def main():
         assert await tags('wrong') == ['Ville/Nantes', 'Vacances']
         assert await pg.evaluate("__photoMeta.cur(__photoMeta.state.items.find(i => i.name === 'wrong.jpg'), 'place').city") == 'Nantes'
         await pg.click('#checkdlg [data-k="auto-city"] li:has-text("none.jpg") button[data-k="fix"]'); assert await tags('none') == ['Ville/Paris']
+        # The deeper keyword stays, its parent is added
+        await pg.click('#checkdlg [data-k="auto-city"] button[data-k="fix"]'); assert await tags('deep') == ['Ville/Paris/Paris 15', 'Ville/Paris'], await tags('deep')
         await pg.click('#checkdlg [data-k="auto-author"] button[data-k="fix"]'); assert await tags('authors') == ['Auteur/Yann', 'Auteur/Marine']
         assert await pg.evaluate(PROBS) == {}
         # A change of the setting is seen by Vérifier at once
@@ -50,10 +52,14 @@ async def main():
         # Filling the field in the panel; undoing it brings the file's keyword back
         async def city(v):
             f = pg.locator('#panel section[data-title="Localisation"]'); await f.locator('input[placeholder="Ville"]').fill(v); await f.locator('button:has-text("Appliquer")').first.click()
+        await pg.evaluate("(() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'deep.jpg'); m.setEdit(it, 'tags', it.meta.tags); m.afterEdit([it]); })()")
         await pick('deep'); await city('Nantes'); assert await tags('deep') == ['Ville/Nantes'], await tags('deep')
         await city('Paris'); assert await tags('deep') == ['Ville/Paris/Paris 15']
         assert await pg.evaluate("Object.keys(__photoMeta.state.items.find(i => i.name === 'deep.jpg').edits).length") == 0
         await city('A/B'); assert await tags('deep') == ['Ville/A-B']; assert await pg.evaluate(PROBS) == {}
+        # Filled where only a deeper keyword exists: the parent comes
+        r = await pg.evaluate("""() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'empty.jpg'); m.setEdit(it, 'tags', ['Ville/Italie/Rome/Centre']); m.setEdit(it, 'place', { sublocation: '', city: 'Rome', state: '', country: '', countryCode: '' }); const t = m.cur(it, 'tags'); it.edits = {}; m.afterEdit([it]); return t; }""")
+        assert r == ['Ville/Italie/Rome/Centre', 'Ville/Italie/Rome'], r
         await pg.evaluate("(() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'deep.jpg'); m.undoChange(it, { f: 'place' }); m.afterEdit([it]); })()")
         assert await pg.evaluate("Object.keys(__photoMeta.state.items.find(i => i.name === 'deep.jpg').edits).length") == 0
         await pick('ok'); await city('Lyon'); assert await tags('ok') == ['Vacances', 'Ville/Lyon']
