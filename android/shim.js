@@ -5,6 +5,7 @@
 //   requests  JSON {id, op, ...}            → replies JSON {id, ok, result | error, errName}
 //   writes    writeBegin, binary chunks (ArrayBuffer, or base64 'chunk' messages), writeEnd
 //   reads     GET /fs/read?u=<content uri>  (served by the app: the original file, GPS included)
+//   native    GET /fs/faces, /fs/picture, /fs/check (MediaFiles.kt): done by the phone itself, see apk.nativeFaces…
 //   events    JSON {event: 'shared' | 'perm' | 'idx', ...} sent by the app
 //   index     idx* requests (phone index, PhotoIndex.kt); thumbnails GET /fs/thumb?u=<content uri>&v=<date>
 (() => {
@@ -127,6 +128,24 @@
   // Phone index: requests (idxStatus, idxRows, idxFolders, idxExclude…), handle of an indexed file, events.
   apk.idx = (op, args) => call(op, args || {});
   apk.mediaHandle = (e) => new FileHandle(e);
+  // Work done by the phone itself, much faster than in the page (apk.native: what this version of the app can do). Each
+  // fails when the phone cannot: the page then does it as in a browser.
+  const get = async (what, uri, s) => { const r = await fetch(`/fs/${what}?u=${encodeURIComponent(uri)}${s ? '&s=' + s : ''}&t=${Date.now()}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
+  apk.picture = async (uri, max) => (await get('picture', uri, max)).blob();  // upright JPEG, max pixels on its long side
+  apk.faces = async (uri, max) => {                                          // as src/worker-face.js
+    const r = await (await get('faces', uri, max)).json();
+    if (r.error) throw Object.assign(new Error(r.error), { engine: !!r.engine });
+    return r;
+  };
+  // A photo for the file check: { file, old, known: { cut } or null }, a JPEG without its picture data
+  const NOTHING = new Blob([new Uint8Array(1 << 20)]);
+  const nothing = (n) => { const l = []; for (; n > 0; n -= NOTHING.size) l.push(n < NOTHING.size ? NOTHING.slice(0, n) : NOTHING); return l; };
+  apk.forCheck = async (uri) => {
+    const b = await (await get('check', uri)).arrayBuffer(), n = new DataView(b).getUint32(0, true);
+    const j = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), at = 4 + n, cut = j.gap ? at + j.gap[0] : b.byteLength;
+    return { old: j.old, known: 'cut' in j ? { cut: j.cut } : null,
+      file: new Blob([new Uint8Array(b, at, cut - at), ...(j.gap ? nothing(j.gap[1]) : []), new Uint8Array(b, cut)]) };
+  };
   apk.onIndex = null;
   // A folder handle kept in IndexedDB comes back as a plain object: make it a handle again.
   apk.revive = (o) => (o && o._e && o.kind === 'directory' && !(o instanceof DirHandle)) ? new DirHandle(o._e) : o;

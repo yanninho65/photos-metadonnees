@@ -4,6 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -13,11 +20,21 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.util.Size
 import android.webkit.WebResourceResponse
+import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
+import java.io.SequenceInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Collections
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * The phone's files as the page reads them: the original (GPS kept), Android's thumbnails, document entries.
@@ -34,12 +51,18 @@ class MediaFiles(private val ctx: Context) {
         return media && granted(Manifest.permission.ACCESS_MEDIA_LOCATION)
     }
 
-    /** GET /fs/read and /fs/thumb of the page; null for any other address. */
+    /**
+     * GET /fs/… of the page; null for any other address. The WebView asks here for one address at a time: what takes
+     * long (thumb, picture, faces, check) is done by the threads of each kind, the answer being read when it is ready.
+     */
     fun intercept(u: Uri): WebResourceResponse? {
         if (u.host != MainActivity.HOST) return null
         return when (u.path) {
             "/fs/read" -> serve(u.getQueryParameter("u"))
             "/fs/thumb" -> thumb(u.getQueryParameter("u"), u.getQueryParameter("s")?.toIntOrNull() ?: 320)
+            "/fs/picture" -> later(PICTURES, "image/jpeg", u) { jpeg(decode(it, size(u, 2560)), 90) }
+            "/fs/faces" -> later(FACES, "application/json", u) { faces(it, size(u, 1280)).toByteArray().inputStream() }
+            "/fs/check" -> later(CHECKS, "application/octet-stream", u) { forCheck(it) }
             else -> null
         }
     }
@@ -105,15 +128,98 @@ class MediaFiles(private val ctx: Context) {
     /** Android's own thumbnail of a photo or video (cached by the system), as JPEG; the URL carries the file's date. */
     private fun thumb(param: String?, size: Int): WebResourceResponse {
         if (param == null) return error(400, "Paramètre manquant")
-        return try {
-            val bmp = cr.loadThumbnail(Uri.parse(param), Size(size, size), null)
-            val bo = ByteArrayOutputStream(32768)
-            bmp.compress(Bitmap.CompressFormat.JPEG, 82, bo)
-            bmp.recycle()
-            WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "max-age=31536000, immutable"),
-                ByteArrayInputStream(bo.toByteArray()))
-        } catch (x: FileNotFoundException) { error(404, x.message ?: "Introuvable") }
-        catch (x: Exception) { Log.w(TAG, "thumb", x); error(500, x.toString()) }
+        return answer("image/jpeg", "max-age=31536000, immutable", THUMBS) { jpeg(cr.loadThumbnail(Uri.parse(param), Size(size, size), null), 82) }
+    }
+
+    private fun size(u: Uri, default: Int) = (u.getQueryParameter("s")?.toIntOrNull() ?: default).coerceIn(64, 16384)
+    private fun later(pool: ExecutorService, mime: String, u: Uri, make: (Uri) -> InputStream): WebResourceResponse {
+        val param = u.getQueryParameter("u") ?: return error(400, "Paramètre manquant")
+        return answer(mime, "no-store", pool) { make(Uri.parse(param)) }
+    }
+    private fun answer(mime: String, cache: String, pool: ExecutorService, make: () -> InputStream): WebResourceResponse {
+        val f = pool.submit<InputStream> { try { make() } catch (e: OutOfMemoryError) { throw IOException("mémoire", e) } }
+        return WebResourceResponse(mime, null, 200, "OK", mapOf("Cache-Control" to cache), LaterStream(f))
+    }
+
+    /** An answer being prepared; a failure ends the request (the page sees a network error). */
+    private class LaterStream(private val f: Future<InputStream>) : InputStream() {
+        private val s: InputStream by lazy { try { f.get() } catch (e: Exception) { Log.w(TAG, "answer", e.cause ?: e); throw IOException(e.cause ?: e) } }
+        override fun read() = s.read()
+        override fun read(b: ByteArray, off: Int, len: Int) = s.read(b, off, len)
+        override fun available() = s.available()
+        override fun close() { if (!f.cancel(false)) s.close() } // no longer wanted (scrolled away): not made if not begun
+    }
+
+    private fun jpeg(bmp: Bitmap, quality: Int): InputStream {
+        val bo = ByteArrayOutputStream(65536)
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, bo)
+        bmp.recycle()
+        return ByteArrayInputStream(bo.toByteArray())
+    }
+
+    /** The picture upright, at most max pixels wide or high, by Android's own decoders (HEIC by the processor's video part). */
+    private fun decode(u: Uri, max: Int): Bitmap {
+        val bmp = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, u)) { d, info, _ ->
+                val k = max.toDouble() / maxOf(info.size.width, info.size.height)
+                if (k < 1) d.setTargetSize(maxOf(1, Math.round(info.size.width * k).toInt()), maxOf(1, Math.round(info.size.height * k).toInt()))
+                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                d.setOnPartialImageListener { true } // a file cut short: what there is of it
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "decode $u", e)
+            try { cr.loadThumbnail(u, Size(max, max), null) } catch (x: Exception) { throw IOException(e.message ?: e.toString(), e) }
+        }
+        if (cr.getType(u)?.contains("dng") != true) return bmp
+        // Raw pictures come as the sensor saw them
+        val o = try { cr.openInputStream(u)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (e: Exception) { 1 }
+        val deg = when (o) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
+        if (deg == 0f || (deg != 180f && bmp.height > bmp.width)) return bmp
+        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+    }
+
+    /** { w, h, hits: [{ box, desc, thumb }] } as src/worker-face.js; { error, engine } when the photo cannot be read or the networks do not start. */
+    private fun faces(u: Uri, max: Int): String {
+        val b0 = try { decode(u, max) } catch (e: Exception) { return JSONObject().put("error", e.message ?: e.toString()).toString() }
+        val bmp = if (b0.config == Bitmap.Config.ARGB_8888) b0 else b0.copy(Bitmap.Config.ARGB_8888, false)
+        val px = IntArray(bmp.width * bmp.height); bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val hits = try { FaceEngine.find(ctx, FaceMath.Pic(bmp.width, bmp.height, px)) }
+        catch (e: Throwable) { Log.w(TAG, "faces", e); return JSONObject().put("error", e.message ?: e.toString()).put("engine", true).toString() }
+        val l = JSONArray()
+        for (f in hits) {
+            val desc = JSONArray(); for (v in f.desc) desc.put(Math.round(v * 1e4) / 1e4)
+            l.put(JSONObject().put("box", JSONObject().put("x", f.x).put("y", f.y).put("width", f.w).put("height", f.h)).put("desc", desc).put("thumb", faceThumb(bmp, f)))
+        }
+        return JSONObject().put("w", bmp.width).put("h", bmp.height).put("hits", l).toString().also { bmp.recycle() }
+    }
+
+    // As faceThumb() of src/facecore.js
+    private fun faceThumb(bmp: Bitmap, f: FaceMath.Hit): String {
+        val sx = maxOf(0.0, f.x - f.w * 0.25); val sy = maxOf(0.0, f.y - f.h * 0.25)
+        val sw = minOf(bmp.width - sx, f.w * 1.5); val sh = minOf(bmp.height - sy, f.h * 1.5); val s = maxOf(sw, sh)
+        val k = (80 / s).toFloat()
+        val t = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)
+        val x = -(sx + (sw - s) / 2).toFloat() * k; val y = -(sy + (sh - s) / 2).toFloat() * k
+        Canvas(t).drawBitmap(bmp, null, RectF(x, y, x + bmp.width * k, y + bmp.height * k), Paint(Paint.FILTER_BITMAP_FLAG))
+        return "data:image/jpeg;base64," + Base64.encodeToString(jpeg(t, 78).readBytes(), Base64.NO_WRAP)
+    }
+
+    /**
+     * A photo for the file check: length of the JSON (4 bytes, little end first), JSON { cut?, old, gap? }, bytes. A JPEG
+     * comes without its picture data: gap = [where it was, its length when its room counts, else 0]. old: some text is not UTF-8.
+     */
+    private fun forCheck(u: Uri): InputStream {
+        val b = openOriginal(u).use { it.readBytes() }
+        val meta = MetaReader.read(ByteSrc(b))
+        val j = JSONObject().put("old", MetaReader.oldText.get() == true || Json.write(meta).contains('\uFFFD'))
+        val s = JpegScan.scan(b)
+        if (JpegScan.isJpeg(b)) j.put("cut", s == null)
+        if (s != null) j.put("gap", JSONArray().put(s.from).put(if (s.fill) s.to - s.from else 0))
+        val head = j.toString().toByteArray()
+        val parts = mutableListOf<InputStream>(ByteBuffer.allocate(4 + head.size).order(ByteOrder.LITTLE_ENDIAN).putInt(head.size).put(head).array().inputStream())
+        if (s == null) parts.add(b.inputStream()) else { parts.add(ByteArrayInputStream(b, 0, s.from)); parts.add(ByteArrayInputStream(b, s.to, b.size - s.to)) }
+        return SequenceInputStream(Collections.enumeration(parts))
     }
 
     private fun error(code: Int, msg: String) = WebResourceResponse("text/plain", "utf-8", code,
@@ -121,6 +227,13 @@ class MediaFiles(private val ctx: Context) {
 
     companion object {
         const val TAG = "PhotosMeta"
+        private fun pool(n: Int, name: String) = Executors.newFixedThreadPool(n) { Thread(it, name).apply { isDaemon = true } }
+        private val THUMBS = pool(4, "thumbs")
+        private val PICTURES = pool(2, "pictures")
+        private val FACES = pool(FaceEngine.LANES, "faces")
+        private val CHECKS = pool(3, "checks")
+        /** What the page may ask of the phone itself (op 'hello'): faces = photos at the same time. */
+        fun native(): JSONObject = JSONObject().put("faces", FaceEngine.LANES).put("picture", true).put("check", true)
         val COLS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
             Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
     }

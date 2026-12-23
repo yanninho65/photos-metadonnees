@@ -1,6 +1,6 @@
 // Checks of the file itself (window « Vérifier »): incomplete file, damaged EXIF structure and its repair.
 // Shared by the ExifTool worker and the Node tests.
-import { jpegEnd } from './motion.js';
+import { jpegScan } from './motion.js';
 
 // ExifTool arguments: validation warnings of one file, in order.
 export const CHECK_ARGS = ['-json', '-a', '-G4', '-m', '-validate', '-warning', '-error'];
@@ -59,15 +59,26 @@ export function requiredArgs(warnings) {
   return [...names].flatMap(n => REQUIRED[n] || []);
 }
 
+// What the check needs of a file: a JPEG goes without its picture data (much less to read, copy and write again).
+// known: already told by the app (file prepared by JpegScan.kt). → { cut, data }
+async function prepared({ file, known }) {
+  if (known) return { cut: !!known.cut, data: file };
+  const h = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (h[0] !== 0xff || h[1] !== 0xd8 || file.size < 16) return { cut: await isCut(file), data: file };
+  const b = new Uint8Array(await file.arrayBuffer()), s = jpegScan(b);
+  return { cut: !s, data: s && !s.fill ? new Blob([b.subarray(0, s.from), b.subarray(s.to)]) : b };
+}
+const FIX_BYTES = 48 * 1048576; // files written again in memory at the same time
+
 const jsonAll = (r) => { try { return JSON.parse(r.stdout || '[]'); } catch (e) { return []; } };
 const bySource = async (run, args, files) => new Map(jsonAll(await run([...args, ...files.map(f => f.path)], files)).map(o => [o.SourceFile, o]));
-// Problems of files [{ key, file, ext }] → [{ key, r }] (or { key, error }), validated together in one ExifTool run, then
+// Problems of files [{ key, file, ext, known? }] → [{ key, r }] (or { key, error }), validated together in one ExifTool run, then
 // one series of runs per kind of repair (Perl's start-up is most of the cost of a run).
 // r: { cut, warn: { kind: [warnings] }, fix: { repair: { left, lost } }, req }. run(args, files, outputs): etcore's.
 export async function checkFiles(run, files) {
   const all = await Promise.all(files.map(async (f, i) => {
-    const x = { key: f.key, ext: f.ext, src: { path: `/chk${i}.${f.ext}`, data: f.file } };
-    try { x.r = { cut: await isCut(f.file), warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
+    const x = { key: f.key, ext: f.ext, src: { path: `/chk${i}.${f.ext}`, data: null } };
+    try { const { cut, data } = await prepared(f); x.src.data = data; x.r = { cut, warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
     return x;
   }));
   const ok = all.filter(x => x.r && !x.r.cut);
@@ -81,10 +92,14 @@ export async function checkFiles(run, files) {
       if (x.r.req.length) x.r.fix.required = { left: { required: w.required.filter(t => !requiredArgs([t]).length).length }, lost: [] };
     }
     for (const [k, kinds] of [['exif', ['exif', 'order', 'maker']], ['xmp', ['xmp']], ['iptc', ['iptc']], ['digest', ['digest']]])
-      await tryRepair(run, k, fixable.filter(x => x.r && kinds.some(n => x.r.warn[n])));
+      for (let l = fixable.filter(x => x.r && kinds.some(n => x.r.warn[n])); l.length;) {
+        let n = 0, bytes = 0; while (n < l.length && (!n || bytes + sizeOf(l[n]) < FIX_BYTES)) bytes += sizeOf(l[n++]);
+        await tryRepair(run, k, l.slice(0, n)); l = l.slice(n);
+      }
   }
   return all.map(({ key, r, error }) => r ? { key, r } : { key, error });
 }
+const sizeOf = (x) => x.src.data.size ?? x.src.data.byteLength;
 function fail(x, e) { delete x.r; x.error = String(e && e.message || e); }
 export const checkFile = async (run, file, ext) => (await checkFiles(run, [{ key: 0, file, ext }]))[0].r;
 // A repair tried in memory on every file that may need it: left = warnings it does not cure, lost = readable tags it would lose.
@@ -114,7 +129,7 @@ export async function isCut(file) {
   const part = async (a, n) => new Uint8Array(await file.slice(a, a + n).arrayBuffer());
   const h = await part(0, 16), size = file.size;
   if (h.length < 16) return true;
-  if (h[0] === 0xff && h[1] === 0xd8) return jpegEnd(new Uint8Array(await file.arrayBuffer())) < 0;
+  if (h[0] === 0xff && h[1] === 0xd8) return !jpegScan(new Uint8Array(await file.arrayBuffer()));
   if (txt(h, 1, 3) === 'PNG') {
     for (let p = 8; p + 12 <= size;) {
       const c = await part(p, 8);

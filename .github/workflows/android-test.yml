@@ -1,8 +1,12 @@
 name: Android background test
 
-# On request only: tests/android/background.py on an emulator, for changes to AnalysisService, PageView or NightFaces.
+# On request only: tests/android/native.py and background.py on an emulator, for changes to the native code.
 on:
   workflow_dispatch:
+    inputs:
+      background:
+        description: Also the long test with the app left (true / false)
+        default: 'true'
 
 permissions:
   contents: read
@@ -18,6 +22,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci && npm run build && node scripts/apk-assets.mjs
+      - run: pip install onnx numpy && python3 scripts/face-onnx.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,8 +30,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      - run: gradle -p android assembleRelease --no-daemon && cp android/app/build/outputs/apk/release/app-release.apk app.apk
-      - run: pip install pillow websocket-client
+      - env:
+          APK_ABIS: x86_64
+        run: gradle -p android assembleRelease --no-daemon && cp android/app/build/outputs/apk/release/app-release.apk app.apk
+      - run: pip install pillow pillow-heif websocket-client && python3 tests/e2e/make_fixtures.py
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -40,4 +47,6 @@ jobs:
           ram-size: 6144M
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: python3 -u tests/android/background.py app.apk
+          script: |
+            python3 -u tests/android/native.py app.apk
+            if [ "${{ inputs.background }}" != "false" ]; then python3 -u tests/android/background.py app.apk; fi

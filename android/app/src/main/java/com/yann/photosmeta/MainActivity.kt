@@ -284,7 +284,7 @@ class MainActivity : Activity() {
         return when (op) {
             "hello" -> JSONObject().put("original", hasOriginal())
                 .put("arrayBuffer", WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER))
-                .put("version", BuildConfig.VERSION_NAME)
+                .put("version", BuildConfig.VERSION_NAME).put("native", MediaFiles.native())
                 .put("inPlace", Build.VERSION.SDK_INT >= 30)
                 .put("index", true)
                 .put("job", true)

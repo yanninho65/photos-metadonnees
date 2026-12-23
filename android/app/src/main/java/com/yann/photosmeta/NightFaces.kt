@@ -61,7 +61,7 @@ object NightFaces {
             try {
                 val r: Any? = when (op) {
                     "hello" -> JSONObject().put("original", files.hasOriginal()).put("arrayBuffer", false)
-                        .put("version", BuildConfig.VERSION_NAME).put("inPlace", false).put("index", true).put("night", true).put("job", AnalysisService.running)
+                        .put("version", BuildConfig.VERSION_NAME).put("native", MediaFiles.native()).put("inPlace", false).put("index", true).put("night", true).put("job", AnalysisService.running)
                     "shared" -> JSONArray()
                     "idxStatus" -> index.status()
                     "idxFolders" -> index.folders()

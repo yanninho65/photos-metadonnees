@@ -1,11 +1,11 @@
 """Real Android (emulator): an analysis goes on once the app is left, screen off, and after Android ends the app.
 Usage: python3 tests/android/background.py app.apk [minutes]   (adb device ready; pip install pillow websocket-client)
 Started by .github/workflows/android-test.yml (on request)."""
-import json, os, random, re, subprocess, sys, tempfile, time, urllib.request
+import json, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.request
 import websocket
 from PIL import Image
 APK, MIN = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 8
-PKG, N = 'com.yann.photosmeta', 5000
+PKG, N = 'com.yann.photosmeta', 30000
 def sh(*a, check=False): return subprocess.run(['adb', *a], capture_output=True, text=True, check=check).stdout
 def pid(): return sh('shell', 'pidof', PKG).strip()
 def note():
@@ -30,9 +30,10 @@ def watch(what, minutes):
 sh('root'); time.sleep(3); sh('wait-for-device')
 with tempfile.TemporaryDirectory() as d:
     p = os.path.join(d, 'Camera'); os.mkdir(p)
-    for i in range(N):
+    for i in range(300):
         im = Image.new('RGB', (8, 6)); im.putdata([tuple(random.randrange(256) for _ in range(3)) for _ in range(48)])
-        im.resize((1280, 960)).save(f'{p}/IMG_{i:05}.jpg', quality=60)
+        im.resize((960, 720)).save(f'{p}/IMG_{i:05}.jpg', quality=60)
+    for i in range(300, N): shutil.copy(f'{p}/IMG_{i % 300:05}.jpg', f'{p}/IMG_{i:05}.jpg')
     sh('push', p, '/sdcard/DCIM/', check=True)
 sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
 print(sh('install', '-r', '-g', APK), sh('shell', 'dumpsys', 'webviewupdate').split('\n')[1:4])
@@ -43,7 +44,7 @@ for _ in range(60):
     try: n = page('window.__photoMeta ? __photoMeta.state.items.length : 0')
     except Exception as e: n = repr(e)
     print('photos', n, flush=True)
-    if n == N: break
+    if isinstance(n, int) and n >= N: break
 page("void __photoMeta.facePending().then(l => __photoMeta.faceScanRun(l))")
 for _ in range(30):
     time.sleep(5)

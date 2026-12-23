@@ -29,6 +29,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node scripts/apk-assets.mjs
+      - run: pip install onnx numpy && python3 scripts/face-onnx.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

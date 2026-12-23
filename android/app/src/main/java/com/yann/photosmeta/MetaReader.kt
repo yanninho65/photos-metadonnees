@@ -70,7 +70,11 @@ object MetaReader {
 
     private const val MAX_BLOCK = 8 shl 20 // a metadata block larger than this is not read
 
+    /** After read(), on the same thread: some text was not UTF-8. */
+    val oldText = ThreadLocal<Boolean>()
+
     fun read(src: Src): LinkedHashMap<String, Any?> {
+        oldText.set(false)
         val out = LinkedHashMap<String, Any?>()
         val h = src.read(0, 16)
         if (h.size < 12) return out
@@ -600,7 +604,7 @@ object MetaReader {
     fun decodeText(b: ByteArray): String = try {
         Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(b)).toString()
-    } catch (e: CharacterCodingException) { String(b, Charsets.ISO_8859_1) }
+    } catch (e: CharacterCodingException) { oldText.set(true); String(b, Charsets.ISO_8859_1) }
 
     private fun trimNul(b: ByteArray): ByteArray { var n = b.size; while (n > 0 && b[n - 1] == 0.toByte()) n--; return if (n == b.size) b else b.copyOf(n) }
     fun round(d: Double, places: Int): Double { val f = Math.pow(10.0, places.toDouble()); return Math.round(d * f) / f }

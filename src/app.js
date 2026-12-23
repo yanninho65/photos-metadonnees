@@ -50,17 +50,26 @@ function b64ToBytes(b64) {
   return out;
 }
 
+// A large binary of the page: inside it (base64), or in the app a file beside it (scripts/apk-assets.mjs)
+const partBytes = async (el) => el.dataset.src ? new Uint8Array(await (await fetch(el.dataset.src)).arrayBuffer()) : b64ToBytes(el.textContent);
+// What the phone does itself in the Android app (android/shim.js), {} in a browser; address of a photo for it, or null
+const nat = () => (window.PhotosMetaApk && window.PhotosMetaApk.native) || {};
+const natUri = (it) => (it.src && it.src.media) || null;
+
 function startEngines() {
   if (etReady) return etReady;
   heifDecoder();
   return startEt();
 }
+async function initEt(w) {
+  const [gz, lib] = await Promise.all(['wasm-perl', 'exiftool-lib'].map(id => partBytes(document.getElementById(id))));
+  await w.call({ type: 'init', gz, lib }, [gz.buffer, lib.buffer]);
+  return w;
+}
+const newEt = () => new WorkerClient(makeWorker('worker-et'));
 function startEt() {
-  et = new WorkerClient(makeWorker('worker-et'));
-  const gz = b64ToBytes(document.getElementById('wasm-perl').textContent);
-  const lib = b64ToBytes(document.getElementById('exiftool-lib').textContent);
-  etReady = et.call({ type: 'init', gz, lib }, [gz.buffer, lib.buffer]);
-  return etReady;
+  et = newEt();
+  return etReady = initEt(et);
 }
 // The ExifTool engine out of memory (WebAssembly trap) after the worker's own retry: a new worker, with all its memory free.
 const ENGINE_BROKEN = /memory access out of bounds|out of bounds|unreachable|RuntimeError|Erreur du module|trop volumineux pour la mémoire/i;
@@ -74,6 +83,7 @@ async function restartEt() {
 }
 // An ExifTool call (read, write); a broken engine is restarted and the call tried once more.
 async function etCall(msg) {
+  await startEngines();
   try { return await et.call(msg); }
   catch (e) {
     if (!ENGINE_BROKEN.test(e && e.message || '')) throw e;
@@ -3150,8 +3160,12 @@ function renderPanel() {
   panel.scrollTop = sameSel ? keepScroll : 0;
 }
 
-// Large preview (cached per photo): the browser shows JPEG/PNG/WebP itself, HEIC is decoded by libheif.
+// Large preview (cached per photo): the browser shows JPEG/PNG/WebP itself; HEIC is decoded by the phone (app), else by libheif.
+const PHONE_PIC = 2560;
 async function pictureOf(it) {
+  if (nat().picture && natUri(it) && !isVideo(it) && !BROWSER_IMG.includes(it.ext)) {
+    try { return await window.PhotosMetaApk.picture(natUri(it), PHONE_PIC); } catch (e) { console.warn('phone picture', it.name, e); }
+  }
   const file = await fileOf(it);
   if (BROWSER_IMG.includes(it.ext) || isVideo(it)) return file;
   if (HEIF_EXTS.includes(it.ext)) return heifDecoder().call({ file, maxSize: 1600 });
@@ -4480,7 +4494,7 @@ const faceUi = { draw: false, sel: -1, itemId: null, off: false, drawOff: null }
 // Orientation of the shown picture against the stored one (MWG regions are relative to the stored image): JPEG/PNG/WebP
 // are rotated by the browser according to EXIF Orientation, HEIC by libheif (its rotation box, which EXIF Orientation
 // mirrors).
-function dispOrient(it) { return (BROWSER_IMG.includes(it.ext) || HEIF_EXTS.includes(it.ext)) && it.meta ? (it.meta.orientation || 1) : 1; }
+function dispOrient(it) { return (BROWSER_IMG.includes(it.ext) || HEIF_EXTS.includes(it.ext) || (it.ext === 'dng' && nat().picture)) && it.meta ? (it.meta.orientation || 1) : 1; }
 function storedToDisp(o, x, y) {
   switch (o) { case 2: return [1 - x, y]; case 3: return [1 - x, 1 - y]; case 4: return [x, 1 - y];
     case 5: return [y, x]; case 6: return [1 - y, x]; case 7: return [1 - y, 1 - x]; case 8: return [y, 1 - x]; default: return [x, y]; }
@@ -4756,7 +4770,7 @@ function hasWebGL() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
 }
 // Contents of an embedded gzip + base64 script
-const embedded = (el) => new Response(new Blob([b64ToBytes(el.textContent)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const embedded = async (el) => new Response(new Blob([await partBytes(el)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 const tfWasm = async () => new Blob([await embedded($('#wasm-tf'))], { type: 'application/wasm' });
 const modelData = (el) => el.id.endsWith('.json') ? el.textContent : embedded(el);
 async function modelFetch(url) {
@@ -4837,27 +4851,31 @@ async function photoCanvas(it, max = faceMax()) {
 let faceBusy = false, faceWant = 0;
 // Runs fn(faceapi) once the detection models are loaded, one analysis at a time (false: one is already running).
 // The analysis of photos in the background (faceScanRun) gives way after the photo in progress.
-async function withFaceApi(fn) {
+async function withFaceApi(fn, now = true) { // now false: fn gets ensureFaceApi itself, for when it is needed
   if (faceBusy && !faceRun.on) { toast('Une analyse est déjà en cours.'); return false; }
   faceWant++;
   try { while (faceBusy) await sleep(100); } finally { faceWant--; }
   faceBusy = true;
   try {
     setStatus('Chargement de la détection de visages…');
-    await fn(await ensureFaceApi());
+    await fn(now ? await ensureFaceApi() : ensureFaceApi);
   } catch (e) {
     toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
   } finally { faceBusy = false; setStatus(countText()); }
   return true;
 }
+const PHONE = { phone: true };
+let phoneFacesOff = false; // its engine did not start: as in a browser
+const phoneFaces = (it) => !phoneFacesOff && nat().faces && !lsGet('pm.tfBackend', '') && !!natUri(it) && !isVideo(it);
 const roundDesc = (d) => Array.from(d, v => Math.round(v * 1e4) / 1e4);
 // Every face the detector finds on a photo: [{ rect (normalized, stored orientation), desc, thumb }].
-// eng: face-api (this page), or a worker of facePool(). thumbs: also a small picture of each face. pic: promise of its picture.
+// eng: PHONE (the app's own engine, FaceEngine.kt), a function giving face-api (this page), or a worker of facePool(). thumbs: also a small picture of each face. pic: promise of its picture.
 async function findFaces(eng, it, thumbs = false, pic = null) {
   let r;
-  if (eng instanceof WorkerClient) r = await eng.call({ type: 'faces', blob: await (pic || pictureOf(it)), max: faceMax() });
+  if (eng === PHONE) r = await window.PhotosMetaApk.faces(natUri(it), faceMax());
+  else if (eng instanceof WorkerClient) r = await eng.call({ type: 'faces', blob: await (pic || pictureOf(it)), max: faceMax() });
   else {
-    const cv = await photoCanvas(it), hits = await facesOf(eng, cv);
+    const cv = await photoCanvas(it), hits = await facesOf(await eng(), cv);
     if (thumbs) for (const f of hits) f.thumb = await faceThumb(cv, f.box);
     r = { w: cv.width, h: cv.height, hits };
   }
@@ -4873,7 +4891,7 @@ async function detectFacesFor(items) {
     for (const it of items) {
       setStatus(`Détection des visages ${++done} / ${items.length}…`);
       try {
-        const hits = await findFaces(fa, it);
+        const hits = await (phoneFaces(it) ? findFaces(PHONE, it).catch(() => findFaces(fa, it)) : findFaces(fa, it));
         const faces = (cur(it, 'faces') || []).map(f => ({ ...f })), aside = ignoredIndex(), match = faceMatcher();
         for (const { rect, desc } of hits) {
           if (ignoredOf(aside, it, rect).off === 'not') continue;
@@ -4890,7 +4908,7 @@ async function detectFacesFor(items) {
         setFaces(it, faces);
       } catch (e) { console.warn('detection', it.name, e); }
     }
-  });
+  }, false);
   if (!started) return;
   afterEdit(items);
   if (done) toast(found ? `${found} nouveau(x) visage(s) trouvé(s). Donnez-leur un nom (ou confirmez les propositions).` : 'Aucun nouveau visage trouvé.');
@@ -5480,6 +5498,7 @@ const ckOffset = (r) => fmtOff(offsetToMin(r));
 const CK_READ = 'Chaque logiciel lit une copie différente : ';
 const CK_FIXALL = 'La valeur choisie est écrite dans tous les champs, les autres valeurs sont remplacées.';
 const CK_INFO = {
+  face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
   exif: ['Une partie du bloc EXIF pointe au mauvais endroit ou est illisible.', 'La date, l\'appareil ou la position peuvent disparaître selon le logiciel, et un prochain enregistrement peut échouer ou aggraver les dégâts.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est copié dans « _originaux ».'],
   digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
@@ -5531,8 +5550,15 @@ function ckWarnText(k, w) {
   return what && names.length ? `${what}${names.length > 1 ? 's' : ''} : ${names.join(', ')}` : null;
 }
 // find looks at each photo on its own (end: entries completed with the whole list), or whole: at the list as a whole.
+// « Réessayer » of one photo or of all: one analysis for those asked together
+let faceAgainL = null;
+function faceAgain(it) {
+  if (!faceAgainL) { faceAgainL = []; Promise.resolve().then(() => { const l = faceAgainL; faceAgainL = null; if (faceRun.on) return toast('Une analyse est déjà en cours.'); faceRetry(l); }); }
+  faceAgainL.push(it);
+}
 const CHECKS = [
   { k: 'cut', label: 'Fichier incomplet', tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: null, to: [] })) },
+  { k: 'face', label: 'Visages non analysés', tech: true, find: (l) => l.filter(faceErrOf).map(it => ({ it, from: null, raw: [faceErrOf(it).m], to: [{ k: 'fix', label: 'Réessayer', text: 'Réessayer', hint: 'analyser de nouveau', run: () => faceAgain(it) }] })) },
   techCheck(CK_TECH[0]),
   { k: 'ext', label: 'Mauvaise extension', find: (l) => l.filter(it => it.meta.realExt && it.rename == null).map(it => ({ it, from: null,
     to: [{ k: 'fix', label: 'Corriger', text: `.${extOf(it.name)} → .${it.meta.realExt}`, hint: 'renommer', run: () => { it.rename = '[nom]'; touch(it); } }] })) },
@@ -5730,7 +5756,7 @@ async function openCheck(at) { // at: start of the kind to show first
   if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
   ck.more.clear();
   checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; } });
-  ck.zones = true; await checkLoad(); renderCheck(); checkDlg.showModal();
+  ck.zones = true; await checkLoad(); await faceErrsReady(); renderCheck(); checkDlg.showModal();
   if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
   try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
   ck.zones = false; renderCheck();
@@ -5822,32 +5848,62 @@ async function checkLoad() {
   }
 }
 function takeCheck(it, r) { it.fchk = r; if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
-const CHECK_BYTES = 48 * 1048576; // of files in a batch; the next batch is read meanwhile
+const CHECK_BYTES = 64 * 1048576; // of files in a batch (read whole in a browser); the next batch is read meanwhile
 const checkPending = (l) => l.filter(it => it.meta && !it.fchk);
-// Checks files (src/check.js, in the ExifTool worker) by small batches; run.stop or `until` ends it. Returns how many were done.
+// ExifTool workers for the check of many files: the page's own and others beside it (less on a phone: memory, heat), ended after
+// the run. Each: call(msg); one that breaks is left out (the page's is restarted by etCall()).
+async function checkEngines(n) {
+  await startEngines();
+  const cores = navigator.hardwareConcurrency || 2, more = Math.min(apkIndex() ? 1 : 2, Math.floor(cores / 3), Math.ceil(n / CHECK_MAX) - 1), l = [{ call: etCall, end() {} }];
+  await Promise.all(Array.from({ length: Math.max(0, more) }, async () => {
+    const w = newEt(); try { await initEt(w); l.push({ own: true, call: (m) => w.call(m), end: () => w.w.terminate() }); } catch (e) { w.w.terminate(); console.warn('check engine', e); }
+  }));
+  return l;
+}
+const CHECK_MAX = 48; // files in a batch: starting ExifTool takes as long as some 15 files
+// A photo as the check needs it: { file, known, old }; in the app prepared by the phone (JpegScan.kt), without its picture data
+const phoneChecks = (it) => !!nat().check && !!natUri(it) && !isVideo(it) && (it.size || 0) < 64 * 1048576;
+async function checkFileOf(it) {
+  if (phoneChecks(it)) {
+    try { return await window.PhotosMetaApk.forCheck(natUri(it)); } catch (e) { console.warn('phone check', it.name, e); }
+  }
+  return { file: await snapshotOf(it), known: null, old: true };
+}
+// Checks files (src/check.js, in the ExifTool workers) by batches; run.stop or `until` ends it. Returns how many were done.
 async function checkRun(list, run, { until = 0, each = null } = {}) {
   if (!list.length || (until && Date.now() > until)) return 0;
   const gen = loadGen;
   jobStart('checks', list.length, () => { run.stop = true; });
-  let done = 0;
-  try {
-    await startEngines();
-    let i = 0, ahead = null;
-    const batch = () => {
-      const its = []; let bytes = 0;
-      while (i < list.length && its.length < READ_MAX && (!its.length || bytes + (list[i].size || 0) < CHECK_BYTES)) { bytes += list[i].size || 0; its.push(list[i++]); }
-      const files = new Map();
-      return { its, at: i, big: bytes > CHECK_BYTES, files, read: Promise.all(its.map(async (it) => { try { files.set(it, await snapshotOf(it)); } catch (e) { run.failed++; console.warn('check', it.name, e); } })) };
-    };
-    while ((ahead || i < list.length) && !run.stop && gen === loadGen && !(until && Date.now() > until)) {
+  let done = 0, seen = 0, i = 0, engines = [];
+  const back = [], going = new Set(); // batches to do again; in progress
+  const ended = () => run.stop || gen !== loadGen || (until && Date.now() > until);
+  const room = (it) => (it.size || 0) / (phoneChecks(it) && /^jpe?g$/.test(it.ext) ? 6 : 1); // the phone leaves the picture data out
+  const batch = () => {
+    if (back.length) return back.pop();
+    if (i >= list.length) return null;
+    const its = []; let bytes = 0;
+    while (i < list.length && its.length < CHECK_MAX && (!its.length || bytes + room(list[i]) < CHECK_BYTES)) { bytes += room(list[i]); its.push(list[i++]); }
+    const files = new Map();
+    return { its, big: bytes > CHECK_BYTES, files, read: eachOf(its, 6, async (it) => { try { files.set(it, await checkFileOf(it)); } catch (e) { run.failed++; console.warn('check', it.name, e); } }) };
+  };
+  const lane = async (eng) => {
+    let ahead = null;
+    while (!ended()) {
       if (job.gate) { await job.gate; continue; }
-      const { its, at, big, files: got, read } = ahead || batch();
-      await read; ahead = i < list.length && !big && (list[i].size || 0) <= CHECK_BYTES ? batch() : null; // never two large videos in memory
-      if (NIGHT) lsSet('pm.checkTry', JSON.stringify(its.map(faceBase)));
-      await hydrate(its, { quiet: true, files: got }); // phone index: the encoding of the accents is only known from the full read
-      const files = its.filter(it => got.has(it)).map(it => ({ key: it.id, file: got.get(it), ext: etExt(it) }));
+      const b = ahead || batch(); ahead = null; if (!b) break;
+      await b.read; if (!b.big && i < list.length && room(list[i]) <= CHECK_BYTES) ahead = batch(); // never two large videos in memory
+      going.add(b); if (NIGHT) lsSet('pm.checkTry', JSON.stringify([...going].flatMap(x => x.its.map(faceBase))));
+      // Phone index: the encoding of the accents is only known from the full read
+      const { its, files: got } = b, old = its.filter(it => got.has(it) && got.get(it).old);
+      if (old.some(it => it.meta.light)) await hydrate(old, { quiet: true, files: new Map(old.map(it => [it, got.get(it).file])) });
+      const files = its.filter(it => got.has(it)).map(it => ({ key: it.id, file: got.get(it).file, known: got.get(it).known, ext: etExt(it) }));
       let res = [];
-      try { res = await etCall({ type: 'check', files }); } catch (e) { run.failed += files.length; console.warn('check', e); }
+      try { if (files.length) res = await eng.call({ type: 'check', files }); }
+      catch (e) {
+        console.warn('check', e);
+        if (eng.own) { going.delete(b); back.push(b); if (ahead) back.push(ahead); return; } // left to the others
+        run.failed += files.length;
+      }
       const put = [];
       for (const { key, r, error } of res) {
         const it = state.byId.get(key); if (!it) continue;
@@ -5857,13 +5913,21 @@ async function checkRun(list, run, { until = 0, each = null } = {}) {
         const b = faceBase(it), s = checkStamp(it); if (b && s) put.push([b, { s, t: Date.now(), r }]);
       }
       if (put.length) try { const st = await checkStore('readwrite'); for (const [b, v] of put) { st.put(v, b); if (checkSt) checkSt.set(b, v); } } catch { /* kept until the page is closed */ }
-      if (each) each(at);
-      jobTell('checks', at, list.length);
+      going.delete(b); seen += its.length;
+      if (each) each(seen);
+      jobTell('checks', seen, list.length);
     }
-  } finally { jobTell('checks', done, list.length, 'end'); }
+  };
+  try {
+    engines = await checkEngines(list.length);
+    await Promise.all(engines.map(lane));
+    if (back.length && !ended()) await lane(engines[0]);
+  } finally { for (const e of engines) e.end(); jobTell('checks', done, list.length, 'end'); }
   if (NIGHT) localStorage.removeItem('pm.checkTry');
   return done;
 }
+// run(x) for each of a list, at most n at the same time
+const eachOf = (list, n, run) => { let i = 0; return Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) await run(list[i++]); })); };
 const checkAutoOn = () => lsGet('pm.checkAuto', navigator.webdriver ? '0' : '1') === '1';
 const checkTodo = () => checkPending(state.items).filter(it => (it.size || 0) < 150 * 1048576);
 // Night (after the index and the faces): newest first; the files being checked when a night was cut short go last.
@@ -6710,8 +6774,8 @@ async function faceRead(only, tell) {
 }
 // Photos still to analyse, newest first.
 async function facePending() {
-  const st = await faceStamps();
-  return state.items.filter(it => canScan(it) && !faceUpToDate(it, st)).sort((a, b) => byText(dateKey(b), dateKey(a)));
+  const st = await faceStamps(); await faceErrsReady();
+  return state.items.filter(it => canScan(it) && !faceUpToDate(it, st) && !faceErrOf(it)).sort((a, b) => byText(dateKey(b), dateKey(a)));
 }
 
 // One photo: its faces, kept with a thumbnail; those of named regions are taught to the library.
@@ -6763,42 +6827,61 @@ const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1
 
 // Analysis of photos, one per worker at a time (or in the page when workers are not possible: manual detection then waits
 // only for the photo in progress); stopped by faceRun.stop, another folder, or the time limit (night).
-const faceRun = { on: false, stop: false, done: 0, total: 0, found: 0, bg: false };
+const faceRun = { on: false, stop: false, done: 0, total: 0, found: 0, ok: 0, bg: false };
 async function faceScanRun(items, { bg = false, until = 0 } = {}) {
   if (faceRun.on || !items.length) return 0;
   const gen = loadGen;
-  Object.assign(faceRun, { on: true, stop: false, done: 0, total: items.length, found: 0, bg });
+  Object.assign(faceRun, { on: true, stop: false, done: 0, total: items.length, found: 0, ok: 0, bg });
   facesProgress(); jobStart('faces', items.length, () => { faceRun.stop = true; });
   const ended = () => faceRun.stop || gen !== loadGen || (until && Date.now() > until);
-  let pool = null, next = 0;
+  let pool = null, next = 0, list = items;
   const ready = new Map(); // photo → promise of its picture, one ahead for each worker
   const take = (it) => { const p = ready.get(it); ready.delete(it); return p; };
   const prepare = () => {
-    const it = items[next + ready.size]; if (!pool || !it || ready.size >= pool.length || ended()) return;
+    const it = list[next + ready.size]; if (!pool || !it || ready.size >= pool.length || ended()) return;
     const p = pictureOf(it); p.catch(() => {}); ready.set(it, p);
   };
+  const bad = [], broken = []; // photos that cannot be analysed [[photo, why]]; lost by a worker out of memory
+  const own = async () => ensureFaceApi();
   const lane = async (eng) => {
-    while (next < items.length && !ended()) {
+    const page = eng === own;
+    while (next < list.length && !ended()) {
       if (job.gate) { await job.gate; continue; }
-      if (!pool) { while (faceBusy || faceWant) await sleep(150); if (ended()) break; faceBusy = true; }
-      const it = items[next++], pic = take(it);
-      prepare();
-      try { faceRun.found += await scanOne(eng, it, pic); }
-      catch (e) { console.warn('scan', it.name, e); if (pool && ENGINE_BROKEN.test(e.message)) break; } // this worker is out of memory: the others go on
-      finally { if (!pool) faceBusy = false; }
+      if (page) { while (faceBusy || faceWant) await sleep(150); if (ended()) break; faceBusy = true; }
+      const it = list[next++], pic = take(it);
+      if (eng !== PHONE) prepare();
+      let ok = true;
+      try { faceRun.found += await scanOne(eng, it, pic); faceRun.ok++; }
+      catch (e) {
+        console.warn('scan', it.name, e); ok = false;
+        if (eng === PHONE) { rest.push(it); if (e.engine) phoneFacesOff = true; if (phoneFacesOff) break; continue; } // the page's way for this one
+        if (!page && ENGINE_BROKEN.test(e.message)) { broken.push(it); break; } // this worker is out of memory: the others go on
+        bad.push([it, String(e && e.message || e)]);
+      } finally { if (page) faceBusy = false; }
       faceRun.done++;
       if (!NIGHT && !job.gate) setStatus(`${placeCount()} · visages ${faceRun.done} / ${faceRun.total}`);
       facesProgress(); jobTell('faces', faceRun.done, faceRun.total);
-      await breathe();
+      if (ok || page) await breathe();
     }
   };
+  const rest = [];
   try {
-    pool = await facePool();
-    if (pool && pool.length > 1) setHeifMore(1);
-    await Promise.all((pool || [await ensureFaceApi()]).map(lane));
-    if (pool && next < items.length && !ended()) { // every worker stopped (memory): the rest in the page
-      for (const w of pool) w.w.terminate();
-      pool = null; ready.clear(); await lane(await ensureFaceApi());
+    // Android app: the phone's own engine, then the page for what it could not do
+    if (items.some(phoneFaces)) {
+      list = items.filter(phoneFaces); rest.push(...items.filter(it => !phoneFaces(it)));
+      await Promise.all(Array.from({ length: nat().faces }, () => lane(PHONE)));
+      list = [...rest, ...list.slice(next)]; next = 0;
+    }
+    if (next < list.length && !ended()) {
+      pool = await facePool();
+      if (pool && pool.length > 1) setHeifMore(1);
+      if (!pool) await ensureFaceApi();
+      await Promise.all((pool || [own]).map(lane));
+      if (pool) { // every worker stopped (memory): the rest in the page
+        for (const w of pool) w.w.terminate();
+        pool = null; ready.clear(); list = [...broken, ...list.slice(next)]; next = 0;
+        if (list.length && !ended()) { await ensureFaceApi(); await lane(own); }
+      }
     }
   } catch (e) {
     if (!NIGHT) toast('La détection de visages n\'a pas pu démarrer : ' + e.message, 'error');
@@ -6806,11 +6889,32 @@ async function faceScanRun(items, { bg = false, until = 0 } = {}) {
   } finally {
     if (pool) for (const w of pool) w.w.terminate();
     ready.clear(); setHeifMore(0);
+    // Few of them: these photos are at fault, set apart (else: no access to the files, tried again next time)
+    const kept = bad.length && gen === loadGen && (bad.length <= 200 || bad.length < faceRun.ok);
+    if (kept) await faceFailed(bad);
     faceRun.on = false; jobTell('faces', faceRun.done, faceRun.total, 'end');
     if (!NIGHT) showCount();
     if (facesDlg) renderFaces(); else if (faceRun.found && !bg && !NIGHT) toast(`${plural(faceRun.found, 'visage')} à identifier.`, 'ok');
+    if (bad.length && !NIGHT) toast(`${plural(bad.length, 'photo')} impossible${bad.length > 1 ? 's' : ''} à analyser.`, 'error', kept ? { label: 'Voir', run: () => { if (facesDlg) facesDlg.close(); openCheck('face'); } } : undefined);
+    if (checkDlg) renderCheck();
   }
   return faceRun.done;
+}
+// Photos that could not be analysed: not asked for again until the file changes or « Réessayer » / « Réanalyser »
+// (kv 'faceErrs': faceBase() → { s: stamp, m: why }), listed in « Vérifier ».
+let faceErrs = {}, faceErrsP = null;
+const faceErrsReady = () => faceErrsP || (faceErrsP = idbGet('faceErrs').then(v => { faceErrs = v || {}; }, () => {}));
+const faceErrOf = (it) => { const b = canScan(it) && faceBase(it), e = b && faceErrs[b]; return e && (e.s === faceStampOf(it) || !e.s) ? e : null; };
+async function faceFailed(list) {
+  await faceErrsReady();
+  for (const [it, m] of list) { const b = faceBase(it); if (b) { faceErrs[b] = { s: faceStampOf(it), m }; touch(it); } }
+  await idbSet('faceErrs', faceErrs).catch(() => {});
+}
+async function faceRetry(items) {
+  await faceErrsReady();
+  for (const it of items) { delete faceErrs[faceBase(it)]; touch(it); }
+  await idbSet('faceErrs', faceErrs).catch(() => {});
+  return faceScanRun(items);
 }
 // Computer: the new photos of a folder are analysed once it is read (Visages à identifier ▸ switch).
 let faceAutoTimer = null;
@@ -7177,12 +7281,15 @@ async function faceReview({ until = 0 } = {}) {
   if (faceRun.on) return 0;
   await faceLoad();
   const known = new Map(unknownFaces().map(f => [`${f.it.id}|${faceIgnKey(f.it, f.rect)}`, f.sugg]));
-  const todo = state.items.filter(faceNeedsFull);
+  await faceErrsReady();
+  const again = NIGHT ? [] : state.items.filter(faceErrOf), todo = [...state.items.filter(it => faceNeedsFull(it) && !faceErrOf(it)), ...again];
+  for (const it of again) { delete faceErrs[faceBase(it)]; touch(it); }
+  if (again.length) idbSet('faceErrs', faceErrs).catch(() => {});
   const run = todo.length ? faceScanRun(todo, { bg: true, until }) : 0;
   if (todo.length && facesDlg) renderFaces(); // its button: Arrêter
   const n = await run;
   relearnFaces();
-  if (!state.items.some(faceNeedsFull)) lsSet('pm.faceRev', faceRev());
+  if (!state.items.some(it => faceNeedsFull(it) && !faceErrOf(it))) lsSet('pm.faceRev', faceRev());
   if (NIGHT) return n;
   await likeFull({ force: true, tell: (a, b) => { const el = facesDlg && $('.stat', facesDlg); if (el) el.textContent = `Regroupement… ${Math.floor(a / b * 100)} %`; } });
   const faces = unknownFaces().filter(f => !f.off), sugg = faces.filter(f => f.sugg);
@@ -9168,10 +9275,10 @@ async function nightRun() {
       }
       const rev = libRev;
       if (faces) n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
-      const facesLeft = async () => (await facePending()).length + state.items.filter(faceNeedsFull).length;
+      const facesLeft = async () => (await facePending()).length + state.items.filter(it => faceNeedsFull(it) && !faceErrOf(it)).length;
       if (faces && !job.stopped && Date.now() < fin - 40000 && !(await facePending()).length) {
         await faceLoad();
-        if (state.items.some(faceNeedsFull) || lsGet('pm.faceRev', '') !== faceRev()) n += await faceReview({ until: fin - 20000 });
+        if (state.items.some(it => faceNeedsFull(it) && !faceErrOf(it)) || lsGet('pm.faceRev', '') !== faceRev()) n += await faceReview({ until: fin - 20000 });
         await facesReady(); await likeFull({ until: fin - 20000 }); await nearSave(); // Personnes opens at once in the morning
       }
       if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
@@ -9989,4 +10096,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

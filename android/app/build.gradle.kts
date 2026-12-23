@@ -18,6 +18,7 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        ndk { abiFilters += (System.getenv("APK_ABIS") ?: "arm64-v8a").split(",") } // native code: ONNX Runtime (emulator: x86_64)
     }
 
     signingConfigs {
@@ -47,5 +48,6 @@ android {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("androidx.work:work-runtime:2.9.1")
 }

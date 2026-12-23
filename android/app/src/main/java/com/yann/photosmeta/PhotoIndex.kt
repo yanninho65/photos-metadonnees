@@ -202,13 +202,14 @@ class PhotoIndex private constructor(ctx: Context) {
 
     /** Reads the files on a few threads; rows are written in batches. */
     private fun readAll(todo: List<Row>) {
-        val pool = Executors.newFixedThreadPool(3)
+        val threads = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6) // mostly waiting for the storage
+        val pool = Executors.newFixedThreadPool(threads)
         try {
             val cs = ExecutorCompletionService<Pair<Row, String>>(pool)
             var next = 0; var inFlight = 0
             val batch = ArrayList<Pair<Row, String>>(100)
             fun submit() { val r = todo[next++]; inFlight++; cs.submit { r to read(r) } }
-            while (next < todo.size && inFlight < 12) submit()
+            while (next < todo.size && inFlight < 4 * threads) submit()
             while (inFlight > 0) {
                 val res = cs.take().get(); inFlight--
                 batch.add(res)

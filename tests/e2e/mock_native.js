@@ -20,7 +20,7 @@
         const p = j.uri ? path(j.uri) : '';
         log.push(j.op + ' ' + (j.uri || '') + ' ' + (j.name || ''));
         switch (j.op) {
-          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex }; break;
+          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex, native: window.__mockNative || {} }; break;
           // Phone index (window.__mockIndex = { rows: [[id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta]], gone: [[id, seq]], excl: [], seq })
           case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, bg: I.bg !== false, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
           case 'idxRows': {
@@ -108,6 +108,15 @@
       const f = fs.get(path(url.searchParams.get('u')));
       if (!f) return new Response('nf', { status: 404 });
       return new Response(f.data, { headers: { 'x-modified': String(f.mtime) } });
+    }
+    // window.__mockNative = { faces: lanes, picture, check }: what the app does itself (MediaFiles.kt); __mockFaces(path) → answer
+    if (/^\/fs\/(faces|check|picture)$/.test(url.pathname)) {
+      const p = path(url.searchParams.get('u')), f = fs.get(p); (window.__mockAsks = window.__mockAsks || []).push(url.pathname.slice(4) + ' ' + p);
+      if (url.pathname === '/fs/faces') return new Response(JSON.stringify(f && window.__mockFaces ? await window.__mockFaces(p) : { error: 'illisible' }));
+      if (!f || url.pathname === '/fs/picture') throw new TypeError('Failed to fetch');
+      const j = new TextEncoder().encode(JSON.stringify(window.__mockCheck ? window.__mockCheck(p, f.data) : { old: false }));
+      const g = window.__mockCheck && window.__mockCheck(p, f.data).gap, n = new Uint8Array(4); new DataView(n.buffer).setUint32(0, j.length, true);
+      return new Response(new Blob(g ? [n, j, f.data.subarray(0, g[0]), f.data.subarray(g[2])] : [n, j, f.data]));
     }
     return of(u, o);
   };

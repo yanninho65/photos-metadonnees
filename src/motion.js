@@ -21,31 +21,37 @@ const u32be = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p
 const ascii = (b, p, n) => String.fromCharCode(...b.subarray(p, p + n));
 const le32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
 
-// End of the primary JPEG image (offset just after its EOI), or -1.
-export function jpegEnd(b) {
-  if (b[0] !== 0xff || b[1] !== 0xd8) return -1;
-  let p = 2;
+// Primary JPEG image: { from, to } = its picture data (to: place of its EOI), or null without an end. fill: the room of
+// that data counts for what follows (another picture found by its address), else the file reads the same without it.
+// Same in the app: JpegScan.kt.
+export function jpegScan(b) {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let p = 2, sos = -1, mpf = false;
   while (p + 2 <= b.length) {
-    if (b[p] !== 0xff) return -1;
+    if (b[p] !== 0xff) return null;
     const m = b[p + 1];
     if (m === 0xff) { p++; continue; }
-    if (m === 0xd9) return p + 2;
+    if (m === 0xd9) return { from: sos < 0 ? p : sos, to: p, fill: mpf || !(p + 2 === b.length || ascii(b, b.length - 4, 4) === 'SEFT') };
     if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { p += 2; continue; }
-    if (p + 4 > b.length) return -1;
+    if (p + 4 > b.length) return null;
     const len = (b[p + 2] << 8) | b[p + 3];
+    if (m === 0xe2 && p + 8 <= b.length && ascii(b, p + 4, 4) === 'MPF\0') mpf = true;
     p += 2 + len;
     if (m === 0xda) {
+      if (sos < 0) sos = p;
       // Entropy-coded data: the next marker other than a stuffed 0x00 or a restart marker
       for (;;) {
         p = b.indexOf(0xff, p);
-        if (p < 0 || p + 1 >= b.length) return -1;
+        if (p < 0 || p + 1 >= b.length) return null;
         if (b[p + 1] !== 0 && !(b[p + 1] >= 0xd0 && b[p + 1] <= 0xd7)) break;
         p++;
       }
     }
   }
-  return -1;
+  return null;
 }
+// End of the primary JPEG image (offset just after its EOI), or -1.
+export const jpegEnd = (b) => { const s = jpegScan(b); return s ? s.to + 2 : -1; };
 
 const BOX_TYPE = /^[A-Za-z0-9 ©_-]{4}$/;
 // An MP4 that starts at `start`: [start, end) following its top-level boxes, or null.
