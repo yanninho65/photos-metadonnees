@@ -4,7 +4,6 @@ folder when asked, copies the original to _originaux first with "Copie des origi
 A photo shared by an app that is not a file of the phone (no media address) still goes to the copies folder."""
 import asyncio, sys
 from playwright.async_api import async_playwright
-from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 PRE = """(() => { const load = (n) => { const x = new XMLHttpRequest(); x.open('GET', 'fixtures/' + n, false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send();
   const t = x.responseText, d = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) d[i] = t.charCodeAt(i) & 255; return d; };
@@ -26,7 +25,6 @@ async def main():
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
-        await auto_ask(pg)
         await pg.goto(URL)
         await pg.wait_for_function("__photoMeta.state.items.length === 2 && __photoMeta.state.items.every(i => i.meta)", timeout=90000)
         assert await pg.evaluate("__photoMeta.state.items.every(i => i.src && i.src.media)")

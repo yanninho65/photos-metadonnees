@@ -5308,7 +5308,7 @@ async function saveItems(items) {
 
 function clearEdits(it) { it.edits = {}; it.rename = null; it.renameN = null; touch(it); }
 async function revertAll() {
-  if (!await askLose('Tout annuler')) return;
+  if (!await askLose('Les abandonner')) return;
   for (const it of state.items) clearEdits(it);
   renderGrid(); renderPanel(); updateSaveButton();
 }
@@ -9755,7 +9755,7 @@ const askSheet = (title, sub, action, no) => new Promise(res => {
 const subTags = (n) => `${plural(n, 'sous-mot')}-clé${n > 1 ? 's' : ''}`;
 const askDelete = (title, sub, label = 'Supprimer') => askSheet(title, sub, { icon: 'trash', label, danger: true });
 const askReplace = (what) => askSheet(`Remplacer ${what} ?`, 'Il en existe déjà un du même nom.', { label: 'Remplacer' });
-const askLose = (label) => askSheet('Abandonner les modifications ?', `${plural(dirtyCount(), 'photo')} modifiée${dirtyCount() > 1 ? 's' : ''} et non enregistrée${dirtyCount() > 1 ? 's' : ''}.`, { icon: 'undo', label, danger: true });
+const askLose = (label) => askSheet('Abandonner les modifications ?', `${plural(dirtyCount(), 'photo')} modifiée${dirtyCount() > 1 ? 's' : ''} et non enregistrée${dirtyCount() > 1 ? 's' : ''}.`, { icon: 'undo', label, danger: true }, 'Garder les modifications');
 // A change of the library that can also be made in the open photos
 const askPhotosToo = (title, n) => askSheet(title, `${plural(n, 'photo')} à enregistrer ensuite.`, { label: n > 1 ? 'Changer aussi les photos' : 'Changer aussi la photo' }, 'Seulement la bibliothèque');
 const moreBtn = (title, fn) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); fn(); } }, icon('more'));

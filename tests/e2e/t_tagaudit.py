@@ -67,7 +67,7 @@ async def main():
         await pg.click(D + ' .frow button:has-text("Fermer")')
         await pg.evaluate("(() => { window.confirm = () => true; })()")
         await pg.click('#libdlg .node:has(.lbl:text-is("Auteur")) .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")')
-        await pg.fill('#libdlg .inline input', 'Photographe'); await pg.click('#libdlg .inline button:has-text("OK")'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
+        await pg.fill('#libdlg .inline input', 'Photographe'); await pg.click('#libdlg .inline button:has-text("OK")'); await pg.click('dialog.ask .sheetbtn.cancel'); await pg.wait_for_selector('dialog.ask', state='detached'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
         assert 'Photographe' in str(await pg.evaluate("Object.values(__photoMeta.lib().autotags).filter(e => !e.del && e.a).map(e => e.p)"))
         await pg.click('#btn-tagaudit'); await pg.wait_for_selector(D + '[open]')
         await pg.click(D + ' .xrow:has-text("Photographe") button'); assert 'Photographe/Yann' in str((await pg.evaluate(A))['dups'])

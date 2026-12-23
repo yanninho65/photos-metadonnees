@@ -110,10 +110,9 @@ async def main():
         await pg.keyboard.press('l')
         await pg.wait_for_selector('#tagpickdlg[open]')
         await pg.click(box('Lieux/France/Paris'))
-        pg.once('dialog', lambda dlg: asyncio.ensure_future(dlg.accept()))
         await pg.click('#tagpickdlg .sheethead')
         await pg.keyboard.press('Escape')
-        await pg.wait_for_selector('#tagpickdlg', state='detached')
+        await pg.click('dialog.ask .sheetbtn:has-text("Appliquer")'); await pg.wait_for_selector('dialog.ask', state='detached')
         assert await pg.evaluate("__photoMeta.state.items.every(i => !i.edits.tags.includes('Lieux/France/Paris'))")
 
         # Phone layout

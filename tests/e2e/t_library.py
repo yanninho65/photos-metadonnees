@@ -175,8 +175,8 @@ async def main():
 
             # Delete "Événements" (and Noël) from the library on B
             await lib_go(bp, 'Mots-clés')
-            bp.once('dialog', lambda d: asyncio.ensure_future(d.accept()))
             await sheet_do(bp, '#libdlg .node:has(> .lbl:text-matches("^Événements( [0-9]+)?$"))', 'Supprimer')
+            await bp.click('dialog.ask .sheetbtn.danger')
             await answer_save(bp, True)  # the saved change is backed up with the library
             await bp.wait_for_function("!__photoMeta.lib().tags['Événements/Noël'] || __photoMeta.lib().tags['Événements/Noël'].del")
             await bp.wait_for_timeout(500)
