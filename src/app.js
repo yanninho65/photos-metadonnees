@@ -6903,52 +6903,60 @@ function faceMatcher() {
 }
 // What the comparisons gave is kept on this device ('photos-meta' / 'faceNear'), so that a start only compares with the
 // people changed since: people [[name, key]], b bases, n faces of each, v per face: first number of its descriptor, its group (likeness, -1: none),
-// how many people near, then [person, a, score] each; groups: c = centres one after the other, v = as for a face, from the number of people.
+// how many people near, then [person, a, score] each; groups: c = centres one after the other, v = as for a face, from the number of people (-1: not compared); full, added, at: see like.
 let nearSaved = '', nearTimer = null, nearRead = false;
-async function nearLoad() {
-  if (nearRead) return; nearRead = true;
+async function nearLoad(again = false) { // again: the groups only, made meanwhile by the night
+  if (nearRead && !again) return; nearRead = true;
   const s = await idbGet('faceNear'); if (!s || !s.b) return;
   learnedPeople();
   const ps = s.people.map(([name, key]) => { const p = facePeople.get(name); return p && p.key === key ? p : null; });
-  for (const p of ps) if (p) p.gen = 0;
+  if (!again) for (const p of ps) if (p) p.gen = 0;
   const by = new Map(); for (const it of state.items) if (it.faceScan && it.faceScan.length) by.set(faceBase(it), it);
   const nearAt = (v, o, c) => { const l = []; for (let k = 0; k < c; k++, o += 3) if (ps[v[o]]) l.push({ p: ps[v[o]], a: v[o + 1], score: v[o + 2] }); return l; };
   let o = 0;
-  const gs = []; for (let i = 0; i * 128 < s.gc.length; i++) { const c = s.gv[o++]; gs.push({ id: i + 1, c: s.gc.slice(i * 128, i * 128 + 128), memo: { near: nearAt(s.gv, o, c), gen: 0 } }); o += c * 3; }
-  if (!like.groups.length) like = { groups: gs, of: new WeakMap(), id: gs.length };
+  const gs = []; for (let i = 0; i * 128 < s.gc.length; i++) { const c = s.gv[o++], n = Math.max(0, c); gs.push({ id: i + 1, c: s.gc.slice(i * 128, i * 128 + 128), memo: again || c < 0 ? {} : { near: nearAt(s.gv, o, n), gen: 0 } }); o += n * 3; }
+  if (!like.groups.length || (s.at || 0) > like.at) { like = { groups: gs, of: new WeakMap(), id: gs.length, full: !!s.full, added: s.added || 0, at: s.at || 0 }; facesVer++; }
   o = 0;
   s.b.forEach((b, i) => {
     const l = (by.get(b) || {}).faceScan, ok = l && l.length === s.n[i];
     for (let j = 0; j < s.n[i]; j++) {
-      const d0 = s.v[o++], g = s.v[o++], c = s.v[o++], f = ok && !l[j].near && l[j].desc[0] === d0 ? l[j] : null;
-      if (f) { f.near = nearAt(s.v, o, c); f.gen = 0; if (like.groups === gs && gs[g]) like.of.set(f, gs[g]); }
+      const d0 = s.v[o++], g = s.v[o++], c = s.v[o++], f = ok && l[j].desc[0] === d0 ? l[j] : null;
+      if (f && !again && !f.near) { f.near = nearAt(s.v, o, c); f.gen = 0; }
+      if (f && like.groups === gs && gs[g]) like.of.set(f, gs[g]);
       o += c * 3;
     }
   });
 }
+// The night (another page of the app) has grouped all the faces since: taken, never written over.
+async function nearFresh() {
+  if (nearRead && (await idbGet('likeAt') || 0) > like.at) await nearLoad(true);
+}
 async function nearSave() {
+  await nearFresh();
   await runSliced(matchAll(), 8, 4); // those named meanwhile too
   clearTimeout(nearTimer); nearTimer = null;
-  const sig = faceLibSig() + '/' + facesVer; if (sig === nearSaved || !facePeople.size) return;
+  const sig = faceLibSig() + '/' + facesVer; if (sig === nearSaved || !(facePeople.size || like.groups.length)) return;
   nearSaved = sig;
   const ps = [...facePeople.values()], at = new Map(ps.map((p, i) => [p, i])), b = [], n = [], v = [], gv = [];
   const put = (v, near) => { const c = (near || []).filter(x => at.has(x.p)); v.push(c.length); for (const x of c) v.push(at.get(x.p), x.a, x.score); };
-  const gs = like.groups.filter(g => g.memo.gen === faceGen), ga = new Map(gs.map((g, i) => [g, i])), gc = new Float32Array(gs.length * 128);
-  gs.forEach((g, i) => { gc.set(g.c, i * 128); put(gv, g.memo.near); });
+  const used = new Set(); for (const it of state.items) for (const f of it.faceScan || []) used.add(like.of.get(f));
+  const gs = like.groups.filter(g => used.has(g)), ga = new Map(gs.map((g, i) => [g, i])), gc = new Float32Array(gs.length * 128);
+  gs.forEach((g, i) => { gc.set(g.c, i * 128); if (g.memo.gen === faceGen) put(gv, g.memo.near); else gv.push(-1); });
   for (const it of state.items) {
     const l = it.faceScan, k = l && l.length ? faceBase(it) : null;
     if (!k || l.some(f => !f.near || f.gen !== faceGen)) continue; // not compared with everybody yet
     b.push(k); n.push(l.length);
     for (const f of l) { v.push(f.desc[0], ga.get(like.of.get(f)) ?? -1); put(v, f.near); }
   }
-  await idbSet('faceNear', { people: ps.map(p => [p.name, p.key]), b, n: Uint16Array.from(n), v: Float64Array.from(v), gc, gv: Float64Array.from(gv) });
+  await idbSet('faceNear', { people: ps.map(p => [p.name, p.key]), b, n: Uint16Array.from(n), v: Float64Array.from(v), gc, gv: Float64Array.from(gv), full: like.full, added: like.added, at: like.at });
+  if (like.at) await idbSet('likeAt', like.at);
 }
 function nearSoon() { if (!nearTimer) nearTimer = setTimeout(async () => { await idle(); nearSave(); }, 15000); }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && nearTimer) nearSave(); });
-// Long work (generator yielding where it can stop) done at once, or by slices of ms with the page free between them.
+// Long work (generator yielding where it can stop) done at once, or by slices of ms with the page free between them (given up after until).
 const runAll = (g) => { let r; do r = g.next(); while (!r.done); return r.value; };
-async function runSliced(g, ms = 24, rest = 0) {
-  for (let r; ;) {
+async function runSliced(g, ms = 24, rest = 0, until = 0) {
+  for (let r; !until || Date.now() < until;) {
     const t = performance.now();
     do { r = g.next(); if (r.done) return r.value; } while (performance.now() - t < ms);
     await (rest ? sleep(rest) : breathe());
@@ -6966,7 +6974,7 @@ function* matchAll(tell) {
 }
 // Reads and compares the faces so that Personnes opens at once: before it is drawn (tell), or ahead on the phone (rest).
 async function facesReady(tell, rest = 0) {
-  await faceLoad(null, tell && ((a, b) => tell('Lecture', a, b)));
+  await faceLoad(null, tell && ((a, b) => tell('Lecture', a, b))); await nearFresh();
   await runSliced(matchAll(tell && ((a, b) => tell('Comparaison', a, b))), rest ? 8 : 24, rest);
   await runSliced(likeWarm(), rest ? 8 : 24, rest);
 }
@@ -6994,21 +7002,30 @@ function unknownFaces(items = state.items) {
 }
 // Groups of faces that look alike: [{ faces, centroid }], largest first (one pass to centroids, then each face to
 // its nearest centroid, since the first pass depends on the order).
-function* likenessWork(faces) {
-  const lim = 0.5 * 0.5, N = faces.length ? faces[0].desc.length : 0;
-  let groups = [];
+const LIKE_NEAR = 0.45 ** 2, LIKE_SURE = 0.38 ** 2, LIKE_SAME = 0.3 ** 2;
+function* likenessWork(faces, tell) {
+  const N = faces.length ? faces[0].desc.length : 0, all = [];
+  const add = (g, s, n) => { g.n += n; for (let j = 0; j < N; j++) { g.s[j] += s[j]; g.c[j] = g.s[j] / g.n; } };
+  let k = 0;
   for (const f of faces) {
-    yield;
-    const best = nearestGroup(groups, f.desc, lim);
-    if (best) { const n = ++best.n; for (let j = 0; j < N; j++) { best.s[j] += f.desc[j]; best.c[j] = best.s[j] / n; } }
-    else groups.push({ n: 1, s: Float64Array.from(f.desc), c: Float32Array.from(f.desc) });
+    yield; if (tell && ++k % 100 === 0) tell(k, faces.length);
+    const best = nearestGroup(all, f.desc, LIKE_NEAR);
+    if (best) add(best, f.desc, 1); else all.push({ n: 1, s: Float64Array.from(f.desc), c: Float32Array.from(f.desc) });
   }
+  // One person cut in two by the order of the faces: joined, only when their centres nearly are the same
+  const groups = [];
+  for (const g of all.filter(x => x.n > 1).sort((a, b) => b.n - a.n)) {
+    yield; const same = nearestGroup(groups, g.c, LIKE_SAME);
+    if (same) add(same, g.s, g.n); else groups.push(g);
+  }
+  const alone = [];
   for (const g of groups) g.faces = [];
-  for (const f of faces) { yield; nearestGroup(groups, f.desc, Infinity).faces.push(f); }
-  return groups.filter(g => g.faces.length).map(({ faces: l }) => {
+  for (const f of faces) { yield; const g = nearestGroup(groups, f.desc, LIKE_NEAR); (g ? g.faces : alone).push(f); }
+  for (const g of groups) if (g.faces.length === 1) alone.push(g.faces[0]);
+  return groups.filter(g => g.faces.length > 1).map(({ faces: l }) => {
     const c = new Float32Array(N); for (let j = 0; j < N; j++) { let x = 0; for (const f of l) x += f.desc[j]; c[j] = x / l.length; }
     return { faces: l, centroid: c };
-  }).sort((a, b) => b.faces.length - a.faces.length);
+  }).sort((a, b) => b.faces.length - a.faces.length).concat(alone.map(f => ({ faces: [f], centroid: Float32Array.from(f.desc) })));
 }
 function nearestGroup(groups, desc, lim) {
   let best = null; desc = f32(desc);
@@ -7017,27 +7034,54 @@ function nearestGroup(groups, desc, lim) {
 }
 const likenessGroups = (faces) => runAll(likenessWork(faces));
 // The groups shown are kept from one drawing to the next: naming faces only takes them away, and a face that comes in
-// joins the nearest group (or starts one). Worked out again when many are new. Clustering costs n × groups: the most recent faces first.
+// joins the nearest group (or starts one). Clustering costs n × groups: only the LIKE_MAX most recent faces, until all of
+// them have been grouped (like.full: end of the night, « Réanalyser »). added: faces come in since; at: when.
 const LIKE_MAX = 3000;
-let like = { groups: [], of: new WeakMap(), id: 0 };
-const likeSrc = (list) => list.length > LIKE_MAX ? [...list].sort((a, b) => byText(b.dk, a.dk)).slice(0, LIKE_MAX) : list;
+let like = { groups: [], of: new WeakMap(), id: 0, full: false, added: 0, at: 0 };
+const likeSrc = (list) => list.length > LIKE_MAX && !like.full ? [...list].sort((a, b) => byText(b.dk, a.dk)).slice(0, LIKE_MAX) : list;
 const scanOf = (f) => f.it.faceScan[f.i];
+function* likeAll(src, full, tell) {
+  const now = { groups: [], of: new WeakMap(), id: like.id, full, added: 0, at: full ? Date.now() : 0 };
+  for (const g of yield* likenessWork(src, tell)) { const x = { id: ++now.id, c: g.centroid, memo: {} }; now.groups.push(x); for (const f of g.faces) now.of.set(scanOf(f), x); }
+  like = now; facesVer++;
+}
 function* likeWork(src) {
   const fresh = src.filter(f => !like.of.has(scanOf(f)));
-  if (fresh.length > src.length * 0.3 && fresh.length > 20) {
-    const now = { groups: [], of: new WeakMap(), id: like.id }; facesVer++;
-    for (const g of yield* likenessWork(src)) { const x = { id: ++now.id, c: g.centroid, memo: {} }; now.groups.push(x); for (const f of g.faces) now.of.set(scanOf(f), x); }
-    like = now;
-  } else for (const f of fresh) {
+  if (!like.full && fresh.length > src.length * 0.3 && fresh.length > 20) yield* likeAll(src, false);
+  else for (const f of fresh) {
     yield;
-    let g = nearestGroup(like.groups, f.desc, 0.25);
+    let g = nearestGroup(like.groups, f.desc, LIKE_NEAR);
     if (!g) like.groups.push(g = { id: ++like.id, c: Float32Array.from(f.desc), memo: {} });
-    like.of.set(scanOf(f), g);
+    like.of.set(scanOf(f), g); like.added++;
   }
   const by = new Map(); for (const f of src) addTo(by, like.of.get(scanOf(f)), f);
-  const match = faceMatcher(), out = [];
-  for (const [g, items] of by) { yield; out.push({ id: g.id, items, suggest: (match(g.c, null, g.memo) || {}).name || '' }); }
-  return out.sort((a, b) => b.items.length - a.items.length || a.id - b.id);
+  const match = faceMatcher(), out = [], alone = [];
+  for (const [g, items] of by) {
+    if (items.length === 1) { alone.push(items[0]); continue; }
+    yield;
+    for (const f of items) f.far = distAt(g.c, 0, f32(f.desc), Infinity) > LIKE_SURE; // the least sure: last in the group
+    out.push({ id: g.id, items, suggest: (match(g.c, null, g.memo) || {}).name || '' });
+  }
+  const bySize = (a, b) => b.items.length - a.items.length || byText(String(a.id).padStart(9), String(b.id).padStart(9));
+  out.sort(bySize);
+  // A face alone goes with the person proposed for it (to check), else among the lone ones
+  const of = new Map(); for (const g of out) if (g.suggest && !of.has(g.suggest)) of.set(g.suggest, g);
+  const solo = [];
+  for (const f of alone) {
+    if (!f.sugg) { solo.push(f); continue; }
+    let g = of.get(f.sugg); if (!g) { of.set(f.sugg, g = { id: 's' + f.sugg, items: [], suggest: f.sugg }); out.push(g); }
+    f.far = true; g.items.push(f);
+  }
+  out.sort(bySize);
+  if (solo.length) out.push({ id: 0, items: solo, suggest: '' });
+  return out;
+}
+// Groups all the faces to identify (minutes on a phone): at night when never done or many have come in, or asked (force).
+async function likeFull({ force = false, until = 0, tell = null } = {}) {
+  const src = unknownFaces().filter(f => !f.off).sort((a, b) => byText(b.dk, a.dk));
+  if (!force && like.full && like.added < Math.max(200, src.length * 0.05)) return;
+  await runSliced(likeAll(src, true, tell), 24, 0, until);
+  await runSliced(likeWarm());
 }
 function* likeWarm() { yield* likeWork(likeSrc(unknownFaces().filter(f => !f.off))); }
 // Kept for the tests: groups of the unknown faces not ignored, with the proposal of each group.
@@ -7140,6 +7184,7 @@ async function faceReview({ until = 0 } = {}) {
   relearnFaces();
   if (!state.items.some(faceNeedsFull)) lsSet('pm.faceRev', faceRev());
   if (NIGHT) return n;
+  await likeFull({ force: true, tell: (a, b) => { const el = facesDlg && $('.stat', facesDlg); if (el) el.textContent = `Regroupement… ${Math.floor(a / b * 100)} %`; } });
   const faces = unknownFaces().filter(f => !f.off), sugg = faces.filter(f => f.sugg);
   const fresh = sugg.filter(f => known.get(`${f.it.id}|${faceIgnKey(f.it, f.rect)}`) !== f.sugg).length;
   if (facesDlg) renderFaces();
@@ -7329,7 +7374,7 @@ function faceGroupsOf(list) {
   switch (mode) {
     case 'like': {
       const src = likeSrc(list);
-      groups = runAll(likeWork(src)).map((g, i) => ({ key: 'g' + g.id, label: g.suggest ? `Ressemble à ${g.suggest}` : `Groupe ${i + 1}`, suggest: g.suggest, items: g.items }));
+      groups = runAll(likeWork(src)).map((g, i) => ({ key: 'g' + g.id, label: !g.id ? 'Visages isolés' : g.suggest ? `Ressemble à ${g.suggest}` : `Groupe ${i + 1}`, suggest: g.suggest, items: g.items, none: !g.id }));
       if (src.length < list.length) { const inSrc = new Set(src); groups.push({ key: 'rest', label: `${plural(list.length - src.length, 'autre visage')} (plus anciens)`, items: list.filter(f => !inSrc.has(f)), none: true }); }
       break;
     }
@@ -7356,9 +7401,9 @@ function faceGroupsOf(list) {
   }
   if (groups && fuiGsortOn()) {
     // Groups without a name (no proposed person, older faces) stay after the others
-    const nameOf = (g) => mode === 'folder' ? g.label : mode === 'sugg' || mode === 'person' ? g.key : g.key === 'rest' ? '' : g.suggest || '';
+    const nameOf = (g) => mode === 'folder' ? g.label : mode === 'sugg' || mode === 'person' ? g.key : g.suggest || '';
     const [field, sign] = GSORT_OF[fui.gsort] || GSORT_OF.count;
-    const last = (g) => g.key === 'rest' || (mode === 'sugg' && !g.key) ? 2 : field === 'name' && !nameOf(g) ? 1 : 0;
+    const last = (g) => g.key === 'rest' ? 3 : g.key === 'g0' || (mode === 'sugg' && !g.key) ? 2 : field === 'name' && !nameOf(g) ? 1 : 0;
     const latest = (g) => g.items.reduce((m, f) => (f.dk || '') > m ? f.dk : m, '');
     const order = field === 'name' ? (a, b) => sign * NAME_ORDER.compare(nameOf(a), nameOf(b))
       : field === 'recent' ? (a, b) => sign * byText(a.last, b.last) : (a, b) => sign * (a.items.length - b.items.length);
@@ -7366,7 +7411,8 @@ function faceGroupsOf(list) {
     groups = groups.map((g, i) => ({ g, i })).sort((a, b) => last(a.g) - last(b.g) || order(a.g, b.g) || a.i - b.i).map(x => x.g);
   }
   if (!groups) return [{ key: 'all', label: '', items: [...list].sort(cmp), all: true }];
-  for (const g of groups) g.items.sort(cmp);
+  const sure = mode === 'like' ? (a, b) => !!a.far - !!b.far || cmp(a, b) : cmp;
+  for (const g of groups) g.items.sort(g.none ? cmp : sure);
   return groups;
 }
 // What the window shows: faces of the chosen kind found by the search, their groups, and the order of the viewer.
@@ -7450,7 +7496,7 @@ function renderFaces() {
         photos ? h('span', { class: 'vid', title: 'Visages' }, plural(x.faces.length, 'visage')) : null),
       h('div', { class: 'cap' },
         h('div', { class: 'nm' }, f ? (named ? f.name : f.sugg ? `${f.sugg} ?` : it.name) : it.name),
-        h('div', { class: 'dt' }, f && (named || f.sugg) ? it.name : (it.meta ? fmtShort(cur(it, 'date')) : ''))));
+        h('div', { class: 'dt' }, f && f.far ? `À vérifier · ${it.name}` : f && (named || f.sugg) ? it.name : (it.meta ? fmtShort(cur(it, 'date')) : ''))));
     if (named && f && !faceCrops.has(c.dataset.ck)) faceCrops.get(c.dataset.ck).then(u => { if (!u) return cropWatch(c, it); const im = $('.thumb img', c); if (im) im.replaceWith(h('img', { src: u, alt: '' })); });
     return c;
   };
@@ -9126,7 +9172,7 @@ async function nightRun() {
       if (faces && !job.stopped && Date.now() < fin - 40000 && !(await facePending()).length) {
         await faceLoad();
         if (state.items.some(faceNeedsFull) || lsGet('pm.faceRev', '') !== faceRev()) n += await faceReview({ until: fin - 20000 });
-        await facesReady(); await nearSave(); // Personnes opens at once in the morning
+        await facesReady(); await likeFull({ until: fin - 20000 }); await nearSave(); // Personnes opens at once in the morning
       }
       if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
       clearTimeout(libTimer); await libStore();
@@ -9149,7 +9195,7 @@ async function takeStored() {
   const first = phone.storedAt == null; phone.storedAt = at;
   if (first || faceRun.on || ck.run) return;
   libData = libMerge(lib(), await idbGet('lib'));
-  faceStP = null; await faceLoad(); if (facesDlg) renderFaces();
+  faceStP = null; await faceLoad(); await nearFresh(); if (facesDlg) renderFaces();
   checkSt = null; await checkLoad(); renderCheck();
 }
 // An analysis the user had started, cut short by closing the app and reopening it, goes on in the page.
@@ -9943,4 +9989,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

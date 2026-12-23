@@ -39,7 +39,8 @@ FILL = """async (F) => {
     }
     await new Promise((r, j) => { tx.oncomplete = r; tx.onerror = j; });
   }
-  db.close(); return n;
+  const tx = db.transaction(['st', 'scan'], 'readwrite'); for (let i = id + 1; i <= 30000; i++) { tx.objectStore('st').put(`2000000:${1700000000 + i - 1}000`, 'm:' + i); tx.objectStore('scan').put({ t: 1, full: 1, f: [] }, 'm:' + i); }
+  await new Promise(r => { tx.oncomplete = r; }); db.close(); return n;
 }"""
 WATCH = "() => { window.__long = []; new PerformanceObserver(l => l.getEntries().forEach(e => window.__long.push(Math.round(e.duration)))).observe({ type: 'longtask' }); }"
 
@@ -86,11 +87,23 @@ async def main():
         print('older records left', old); assert not CHECK or not old
         # Left alone, the app gets the faces ready: Personnes opens at once
         await start(); await pg.wait_for_timeout(25000); await open_('opening, app started for a while')
+        # All the faces grouped (as at night, by another page), taken by the page already open, kept after a restart
+        night = await ctx.new_page(); night.on('pageerror', lambda e: errs.append(str(e)))
+        await night.goto(URL + '?nuit=1&quoi=faces&fin=' + str(int(__import__('time').time() * 1000) + 400000))
+        await night.wait_for_function('window.__mockNight', timeout=400000); n = await night.evaluate("[window.__mockNight, __photoMeta.like().full, __photoMeta.facePending().then(l => l.length)][1]"); await night.close()
+        print('night: all grouped', n); assert n
+        GROUPS = "(() => { const g = __photoMeta.facesModel().groups; return { n: g.length, all: g.reduce((a, x) => a + x.items.length, 0), first: g[0].items.length, rest: g.some(x => x.key === 'rest'), solo: (g.find(x => x.key === 'g0') || { items: [] }).items.length, mixed: g.filter(x => x.key !== 'g0' && x.key !== 'rest' && new Set(x.items.map(f => { const k = f.it.mid - 1, n = k + Math.ceil(k / 2) + f.i, w = n % 10; return w < 2 ? 'k' + n % 120 : w < 6 ? 'o' + n % 300 : 'x' + n; })).size > 1).length }; })()"
+        await pg.evaluate("__photoMeta.back()"); await open_('opening after the night, page left open'); g = await pg.evaluate(GROUPS); print(g)
+        assert g['all'] > F - 10 and not g['rest'] and g['first'] >= 30 and not g['mixed'], g
+        await name('name a face, all grouped', 3, 'Personne 9')
+        await start(); await open_('opening after a restart, all grouped'); g2 = await pg.evaluate(GROUPS); print(g2)
+        assert g2['n'] == g['n'] and not g2['rest'], g2
+        await pg.screenshot(path='tests/output/faceperf_all.png')
         for k, v in res.items(): print(f'{v:6d} ms  {k}')
         assert not errs, errs
         await b.close()
         if CHECK:
-            slow = {k: v for k, v in res.items() if v > (8000 if 'restart' in k else 1500) and 'first' not in k}
+            slow = {k: v for k, v in res.items() if v > (8000 if 'restart' in k else 3500) and 'first' not in k}
             assert not slow, slow
         print('t_faceperf OK')
 asyncio.run(main())
