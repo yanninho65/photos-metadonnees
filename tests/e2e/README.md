@@ -21,6 +21,7 @@ python tests/e2e/t_flow.py http://localhost:8765/Photos-metadonnees.html
 | `t_rules.py` | filter rules (field + condition + value, all / any, saved) and the simple view |
 | `t_savedfilters.py` | a keyword rule, saved filters (save, apply, rename, delete), folder name in folder groups |
 | `t_rename.py` | custom rename pattern with counter starting at 5 |
+| `t_caplines.py` | lines under the photos: number chosen = number drawn, every view and size, phone and computer |
 | `t_batch.py` | batch editing: check-box selection, author + "© année + auteur", keyword, time only, shift, time zone, ExifTool read-back |
 | `t_layout.py` | large photo view on a desktop (arrows, Escape, face drawn on the large photo, batch browsing) and the phone layout (tab bar, tap opens the panel, large view); screenshots in `output/` |
 | `t_swipe.py` | one photo selected: previous / next by dragging (finger, mouse) and arrow keys; open time zone list kept when the panel is redrawn |

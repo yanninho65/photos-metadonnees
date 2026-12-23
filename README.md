@@ -97,7 +97,7 @@ Yann's standing wishes:
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Date, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
   sélectionner/désélectionner (computer), Paramètres. Labels `.lg` / short `.sh` when `#left` is narrow (`@container left`, ≤ 940 px). Search key on a
   touch keyboard blurs any `input[type=search]`.
-- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. Date = `fmtShort()` (`25/12/26 11:30`), time zone = caption `zone`. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
+- **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. Date = `fmtShort()` (`25/12/26 11:30`), time zone = caption `zone`. **Lignes sous les photos** Auto / 1–6 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, Auto = one per value; number = filled while there is text, values beyond left out, spare lines to the longest texts (`--n`).
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
   (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), folders (tree `folderSection()`: touch = with sub-folders `A/B/*`, again = alone `A/B`, again = off; `inFolders()`), around a place 1–100 km), "sans" (missing value chips with counts).
@@ -336,7 +336,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
