@@ -33,7 +33,7 @@ object NightFaces {
     /**
      * Blocking (worker thread): true when the page made progress and has work left. add: counts added to those of the
      * night's earlier sessions. stop: ends at once (phone unplugged or picked up); every batch done is already kept.
-     * what: "faces|checks", or "" for the night settings of the page; night: counted in the settings; paused: the page is
+     * what: "faces|checks|dups", or "" for the night settings of the page; night: counted in the settings; paused: the page is
      * waiting (heat), otherwise 10 minutes without a word from it end the session.
      */
     @SuppressLint("SetJavaScriptEnabled")

@@ -6121,7 +6121,7 @@ const DUP_LEVELS = { same: ['Identiques', 1.01, 'La même image, au fichier prè
   close: ['Proches', 0.85, 'Rafales, photos recadrées ou retouchées'], wide: ['Larges', 0.7, 'Même scène, cadrage différent : à vérifier de près'] };
 const DUP_SAME = 1.01, DUP_MIN = 0.7;
 // by: 'date' | 'folder'; items: photos of the search, pairs: [i, j, likeness], groups: [{ key, label, items, of: Map item → likeness with the first }]
-const dup = { dlg: null, view: null, by: '', from: '', to: '', folders: null, items: [], pairs: null, groups: [], failed: 0, sel: new Set(), anchor: { id: null, pos: null }, folded: new Set(), run: null, list: null, pos: 0 };
+const dup = { dlg: null, view: null, by: '', from: '', to: '', folders: null, items: [], pairs: null, groups: [], failed: 0, sel: new Set(), anchor: { id: null, pos: null }, folded: new Set(), run: null, kept: false, list: null, pos: 0 }; // kept: found while the window was closed
 const dupLevel = () => { const l = lsGet('pm.dup.level', 'near'); return DUP_LEVELS[l] ? l : 'near'; };
 const dupDay = (it) => dateKey(it).slice(0, 10).replace(/:/g, '-');
 const dupPixels = (it) => (it.meta && it.meta.width * it.meta.height) || 0;
@@ -6202,7 +6202,7 @@ async function dupPrints(items, on, told) {
 // Pairs that look alike [i, j, likeness]; null when stopped
 async function dupAlike(items, min, on, told) {
   const len = (it) => (it.meta && it.meta.duration) || 0, vid = items.map(isVideo);
-  const pairs = await alikePairs(items.map(it => it.fp && it.fp.d), { min, pause: async () => { await breathe(); return on(); }, told,
+  const pairs = await alikePairs(items.map(it => it.fp && it.fp.d), { min, pause: async () => { if (job.gate) await job.gate; await breathe(); return on(); }, told,
     same: (i, j) => vid[i] === vid[j] && (!vid[i] || Math.abs(len(items[i]) - len(items[j])) <= Math.max(1, 0.03 * len(items[i]))) });
   return on() ? pairs : null;
 }
@@ -6224,40 +6224,57 @@ async function dupSure(items, pairs, on, told) {
 // Night (after the faces and the file check): all of it but the groups, so that the search has only the comparison left to do.
 // pm.dupReady: '1' once the copies of all the fingerprints have been checked. → { d: photos prepared, left }
 const dupAutoOn = () => lsGet('pm.dupAuto', navigator.webdriver ? '0' : '1') === '1';
-async function dupNight(until) {
-  const items = state.items.filter(it => it.meta); let stop = false, d = 0;
+// asked: the user's search (pm.dup.scope), its page closed meanwhile
+async function dupNight(until, asked = false) {
+  if (asked) dupScopeBack();
+  const items = (asked ? dupScope() : state.items).filter(it => it.meta), whole = items.length === state.items.filter(it => it.meta).length; let stop = false, d = 0, ready = false;
   const on = () => !stop && !job.stopped && Date.now() < until, tell = (n, all) => jobTell('dups', n, all);
   if (!on()) return { d, left: true };
   jobStart('dups', items.length, () => { stop = true; });
   try {
     d = (await dupPrints(items, on, tell)).made;
     if (d) lsSet('pm.dupReady', '0');
-    if (on() && lsGet('pm.dupReady', '0') !== '1') {
-      const pairs = await dupAlike(items, DUP_LOOK, on, () => {});
-      if (pairs && await dupSure(items, pairs, on, tell)) lsSet('pm.dupReady', '1');
+    ready = lsGet('pm.dupReady', '0') === '1';
+    if (on() && !ready) {
+      const pairs = await dupAlike(items, DUP_LOOK, on, (p) => jobTell('dups', Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }));
+      ready = !!(pairs && await dupSure(items, pairs, on, (n, all) => jobTell('dups', n, all, 'run', { step: 'Contrôle des copies' })));
+      if (ready && whole) lsSet('pm.dupReady', '1');
     }
-  } finally { jobTell('dups', d, items.length, 'end'); }
-  return { d, left: Date.now() >= until };
+  } finally { jobTell('dups', d, items.length, 'end', asked && ready ? { note: 'recherche prête, à relancer dans Vue ▸ Doublons' } : {}); }
+  return { d, left: asked ? !ready && !stop && !job.stopped : Date.now() >= until };
 }
-// Search: fingerprints (those missing), pairs, then exact check of the pairs that look identical.
+// What is searched, kept while a search runs: gone on with off screen or at the next opening if the app is closed.
+const dupScopeKeep = () => lsSet('pm.dup.scope', JSON.stringify({ by: dup.by, from: dup.from, to: dup.to, folders: dup.folders || [] }));
+function dupScopeBack() { const q = lsJson('pm.dup.scope', null) || {}; Object.assign(dup, { by: q.by === 'folder' ? 'folder' : 'date', from: q.from || '', to: q.to || '', folders: Array.isArray(q.folders) ? q.folders : [] }); }
+// Search: fingerprints (those missing), pairs, then exact check of the pairs that look identical. In the app, a
+// notification as soon as there is real work (≥ 10 photos to read), and it goes on with its window closed.
 async function dupSearch() {
   if (dup.run) return;
   const items = dupScope().filter(it => it.meta), run = dup.run = { stop: false, text: 'Préparation…', part: 0 }, gen = loadGen;
   const on = () => !run.stop && gen === loadGen;
-  const tell = (text, part) => { run.text = text; run.part = part; const s = $('#duprun'); if (s) { s.textContent = text; $('#dupbar').value = part; } };
-  dup.pairs = null; dup.failed = 0; dup.sel.clear(); dup.folded.clear(); dup.anchor.id = null;
+  const tell = (text, part) => { run.text = text; run.part = part; dupTold(); };
+  let told = false;
+  const work = (n, all, step) => { if (!told && all >= 10 && on()) { told = true; dupScopeKeep(); jobStart('dups', all, () => { run.stop = true; }); } if (told) jobTell('dups', n, all, 'run', { step }); };
+  dup.kept = false; dup.pairs = null; dup.failed = 0; dup.sel.clear(); dup.folded.clear(); dup.anchor.id = null;
   renderDups();
   try {
     if (!dupOff) dupOff = new Set((await idbGet('dupOff')) || []);
-    dup.failed = (await dupPrints(items, on, (n, all) => tell(`Analyse ${n} / ${all}…`, 0.8 * n / all))).failed;
+    dup.failed = (await dupPrints(items, on, (n, all) => { tell(`Analyse ${n} / ${all}…`, 0.8 * n / all); work(n, all); })).failed;
     if (!on()) return;
-    const pairs = await dupAlike(items, DUP_MIN, on, (p) => tell('Comparaison…', 0.8 + 0.1 * p)); if (!pairs) return;
-    const maybe = await dupSure(items, pairs, on, (n, all) => tell(`Contrôle des copies ${n} / ${all}…`, 0.9 + 0.1 * n / all)); if (!maybe) return;
+    const pairs = await dupAlike(items, DUP_MIN, on, (p) => { tell('Comparaison…', 0.8 + 0.1 * p); if (told) work(Math.round(p * items.length), items.length, 'Comparaison'); }); if (!pairs) return;
+    const maybe = await dupSure(items, pairs, on, (n, all) => { tell(`Contrôle des copies ${n} / ${all}…`, 0.9 + 0.1 * n / all); work(n, all, 'Contrôle des copies'); }); if (!maybe) return;
     for (const p of maybe) if (items[p[0]].fp.x && items[p[0]].fp.x === items[p[1]].fp.x) p[2] = DUP_SAME;
     dup.items = items; dup.pairs = pairs;
   } catch (e) { toast('Recherche impossible : ' + e.message, 'error'); }
-  finally { dup.run = null; dupGroups(); renderDups(); }
+  finally {
+    dup.run = null; dupGroups();
+    const found = dup.pairs ? (dup.groups.length ? plural(dup.groups.length, 'groupe') : 'aucun') : '';
+    if (told) { jobTell('dups', items.length, items.length, 'end', found ? { note: found } : {}); localStorage.removeItem('pm.dup.scope'); }
+    if (!dup.dlg && dup.pairs) { dup.kept = true; toast(`Doublons : ${found}`, 'ok', dup.groups.length ? { label: 'Voir', run: openDups } : null); }
+    renderDups();
+  }
 }
+function dupTold() { const s = $('#duprun'); if (s && dup.run) { s.textContent = job.why ? `En pause : ${job.why}` : dup.run.text; $('#dupbar').value = dup.run.part; } }
 // Best photo first: more pixels, motion kept, more data, heavier, older name
 function dupGroups() {
   dup.groups = []; if (!dup.pairs) return;
@@ -6354,9 +6371,10 @@ function openDups() {
   if (state.loading) return toast('Lecture des photos en cours…');
   if (!dup.by) dup.by = lsGet('pm.dup.by', 'date') === 'folder' ? 'folder' : 'date';
   const at = state.phone ? (phone.view === 'albums' ? phone.album : phone.view === 'folders' ? phone.path : null) : null; // where the user is
-  if (!dup.folders || at) dup.folders = at ? [at + '/*'] : [];
-  if (!dup.run) { dup.pairs = null; dup.groups = []; dup.sel.clear(); }
-  dup.dlg = openSheet({ cls: 'tagpick wide', id: 'dupdlg', onClose: () => { dup.dlg = null; dup.list = null; if (dup.run) dup.run.stop = true; dup.items = []; dup.pairs = null; dup.groups = []; } });
+  if (dup.kept && dup.pairs) dupGroups();
+  else if (!dup.run) { if (!dup.folders || at) dup.folders = at ? [at + '/*'] : []; dup.pairs = null; dup.groups = []; dup.sel.clear(); }
+  dup.kept = false;
+  dup.dlg = openSheet({ cls: 'tagpick wide', id: 'dupdlg', onClose: () => { dup.dlg = null; dup.list = null; if (dup.run && hasJobs()) return; if (dup.run) dup.run.stop = true; dup.items = []; dup.pairs = null; dup.groups = []; } });
   renderDups(); dup.dlg.showModal();
 }
 const dupLevelSeg = (redraw) => segBtns(Object.entries(DUP_LEVELS).map(([k, [l, , t]]) => [k, l, t]), dupLevel(), (k) => { lsSet('pm.dup.level', k); redraw(); }, { id: 'duplevel', attr: 'level' });
@@ -6364,7 +6382,7 @@ function renderDups() {
   const d = dup.dlg; if (!d) return;
   if (dup.view) renderDupView();
   if (dup.run) {
-    d.replaceChildren(sheetHead('Doublons'), h('div', { class: 'dupwait' }, h('div', { id: 'duprun' }, dup.run.text), h('progress', { id: 'dupbar', max: 1, value: dup.run.part })),
+    d.replaceChildren(sheetHead('Doublons'), h('div', { class: 'dupwait' }, h('div', { id: 'duprun' }, job.why ? `En pause : ${job.why}` : dup.run.text), h('progress', { id: 'dupbar', max: 1, value: dup.run.part })),
       h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => { dup.run.stop = true; } }, 'Arrêter')));
     return;
   }
@@ -7011,19 +7029,23 @@ window.__photoMetaJob = (cmd, why = '') => {
   if (cmd !== 'pause' && job.gate) { job.open(); job.gate = null; }
   job.why = cmd === 'pause' ? why : '';
   if (job.why && !NIGHT) setStatus(`Analyse en pause : ${job.why}`);
+  dupTold();
 };
-// kind: 'faces' | 'checks' | 'saves' (never paused); stop() ends it (button of the notification). A few photos need no notification.
+// kind: 'faces' | 'checks' | 'dups' | 'saves' (never paused); more: { step: name of the step, note: result told at the end }; stop() ends it (button of the notification). A few photos need no notification.
 function jobStart(kind, total, stop, min = NIGHT ? 1 : 10) {
   job.stopped = false;
   if (!hasJobs() || total < min) return;
   job.stops.set(kind, stop); jobTell(kind, 0, total);
 }
-function jobTell(kind, done, total, state = 'run') {
+function jobTell(kind, done, total, state = 'run', more = {}) {
   if (!job.stops.has(kind)) return;
   if (state === 'end') { job.stops.delete(kind); job.told.delete(kind); }
-  else if (job.stopped || (done && Date.now() - (job.told.get(kind) || 0) < 1000)) return;
-  else job.told.set(kind, Date.now());
-  idx('job', { kind, state, done, total, phone: state === 'end' ? false : !!phone.byMid.size }).catch(() => {});
+  else {
+    const [t, step] = job.told.get(kind) || [0]; // once a second, and each new step
+    if (job.stopped || (done && step === more.step && Date.now() - t < 1000)) return;
+    job.told.set(kind, [Date.now(), more.step]);
+  }
+  idx('job', { kind, state, done, total, ...more, phone: state === 'end' ? false : !!phone.byMid.size }).catch(() => {});
 }
 // Lets the page breathe between two photos (a timer would be slowed down once the app is left).
 const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
@@ -9449,9 +9471,9 @@ async function nightRun() {
   try {
     if (!apk) throw new Error('hors de l\'application');
     await apk.ready;
-    // quoi=faces|checks: analysis started by the user, taken over because the app was closed
+    // quoi=faces|checks|dups: analysis started by the user, taken over because the app was closed
     const asked = (/[?&]quoi=([\w|]+)/.exec(decodeURIComponent(location.search)) || [])[1];
-    const faces = asked ? asked.includes('faces') : faceAutoOn(), checks = asked ? asked.includes('checks') : checkAutoOn(), dups = !asked && dupAutoOn();
+    const faces = asked ? asked.includes('faces') : faceAutoOn(), checks = asked ? asked.includes('checks') : checkAutoOn(), dups = asked ? asked.includes('dups') : dupAutoOn();
     if (!faces && !checks && !dups) why = 'off';
     else if (!apkIndex()) why = 'index';
     else {
@@ -9477,7 +9499,7 @@ async function nightRun() {
       if (!asked && !job.stopped && Date.now() < fin - 60000) try { await loadGpsZones(state.items.filter(it => it.meta)); } catch (e) { console.warn('places', e); }
       if (checks && !job.stopped) c = await checkNight(fin - 40000); // only when every face is done
       let dupLeft = false; // last: the duplicates
-      if (dups && !job.stopped) { const x = await dupNight(fin - 40000); d = x.d; dupLeft = x.left; }
+      if (dups && !job.stopped) { const x = await dupNight(fin - 40000, !!asked); d = x.d; dupLeft = x.left; }
       // Work left: the app opens another session of the same night
       left = job.stopped ? 0 : (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0) + (dupLeft ? 1 : 0);
     }
@@ -9506,6 +9528,7 @@ async function resumeJobs() {
   const kinds = (await idx('jobResume').catch(() => null)) || [];
   if (kinds.includes('faces')) await faceScanRun(await facePending(), { bg: true });
   if (kinds.includes('checks') && !job.stopped) { await checkLoad(); await checkFiles(state.items); }
+  if (kinds.includes('dups') && !job.stopped && !dup.run) { dupScopeBack(); await dupSearch(); }
 }
 
 // ---------------------------------------------------------------------------

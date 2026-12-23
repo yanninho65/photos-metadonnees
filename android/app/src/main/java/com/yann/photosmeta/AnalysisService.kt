@@ -22,7 +22,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Keeps the long analyses (faces, file check) and the saving of photos (SAVES: never paused, cannot go on without the
+ * Keeps the long analyses (faces, file check, duplicates) and the saving of photos (SAVES: never paused, cannot go on without the
  * page, which holds the changes) going once the app is left: a foreground service with a notification
  * that shows how far they are and stops them. The work itself is done by the page, which tells its progress
  * (op 'job'): the app's own WebView (DAY), or one that is never shown (NightFaces) at night (NIGHT) or when the app
@@ -61,7 +61,7 @@ class AnalysisService : Service() {
         return START_STICKY
     }
 
-    /** The page in a WebView never shown; what: "faces|checks", or "" for the night settings. */
+    /** The page in a WebView never shown; what: "faces|checks|dups", or "" for the night settings. */
     private fun offScreen(what: String, night: Boolean) {
         hidden = true; stopped = false
         thread(name = "analysis") {
@@ -104,7 +104,7 @@ class AnalysisService : Service() {
 
     private val keep by lazy { getSharedPreferences("analysis", Context.MODE_PRIVATE) }
     private var keptNow: String? = null
-    /** What to go on with if Android ends the app: NIGHT, "faces|checks", or "" (nothing). */
+    /** What to go on with if Android ends the app: NIGHT, "faces|checks|dups", or "" (nothing). */
     private fun keep(what: String) { if (what != keptNow) { keptNow = what; keep.edit().putString(KEEP, what).apply() } }
 
     // Only the phone's photos can be found again without the app's page
@@ -126,8 +126,9 @@ class AnalysisService : Service() {
 
     private fun note(): Notification {
         val l = synchronized(jobs) { jobs.map { Triple(it.key, it.value[0], it.value[1]) } }
+        val names = synchronized(jobs) { steps.toMap() }
         val nf = NumberFormat.getIntegerInstance(Locale.FRANCE)
-        val counts = l.joinToString(" · ") { "${LABELS[it.first] ?: it.first} ${nf.format(it.second)} / ${nf.format(it.third)}" }.ifEmpty { "Préparation…" }
+        val counts = l.joinToString(" · ") { "${LABELS[it.first] ?: it.first}${names[it.first]?.let { s -> " · $s" } ?: ""} ${nf.format(it.second)} / ${nf.format(it.third)}" }.ifEmpty { "Préparation…" }
         val silent = (SystemClock.elapsedRealtime() - told) / 60_000L
         val text = when {
             l.isEmpty() || pause.isNotEmpty() -> counts
@@ -225,6 +226,7 @@ class AnalysisService : Service() {
         @Volatile private var last = ""
         @Volatile private var lastSave = false
         private val jobs = LinkedHashMap<String, IntArray>() // kind → done, total
+        private val steps = HashMap<String, String>() // kind → name of its step, if any (under jobs)
         private val resume = LinkedHashSet<String>()
         /** Sends a command to the page doing the work (MainActivity, NightFaces). */
         @Volatile var appPage: ((String) -> Unit)? = null
@@ -251,11 +253,14 @@ class AnalysisService : Service() {
             val counts = intArrayOf(j.optInt("done"), j.optInt("total"))
             synchronized(jobs) {
                 told = SystemClock.elapsedRealtime()
-                if (end || !jobs.containsKey(kind)) since = null
+                val step = if (end) "" else j.optString("step")
+                if (end || !jobs.containsKey(kind) || step != (steps[kind] ?: "")) since = null // another speed
+                if (step.isEmpty()) steps.remove(kind) else steps[kind] = step
                 if (end) {
                     jobs.remove(kind)
                     lastSave = kind == SAVES
-                    last = "${LABELS[kind] ?: kind} : ${NumberFormat.getIntegerInstance(Locale.FRANCE).format(counts[0])}" + (if (lastSave && counts[0] < counts[1]) " / ${counts[1]}" else "")
+                    val note = j.optString("note")
+                    last = "${LABELS[kind] ?: kind} : " + if (note.isNotEmpty()) note else "${NumberFormat.getIntegerInstance(Locale.FRANCE).format(counts[0])}" + (if (lastSave && counts[0] < counts[1]) " / ${counts[1]}" else "")
                 } else jobs[kind] = counts
                 if (since == null && counts[0] > 0) since = told to jobs.values.sumOf { it[1] - it[0] }
             }
