@@ -1,6 +1,6 @@
 name: Android background test
 
-# On request only: tests/android/native.py and background.py on an emulator, for changes to the native code.
+# On request only: tests/android/save.py, native.py and background.py on an emulator, for changes to the native code.
 on:
   workflow_dispatch:
     inputs:
@@ -48,5 +48,6 @@ jobs:
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
+            python3 -u tests/android/save.py app.apk
             python3 -u tests/android/native.py app.apk
             if [ "${{ inputs.background }}" != "false" ]; then python3 -u tests/android/background.py app.apk; fi

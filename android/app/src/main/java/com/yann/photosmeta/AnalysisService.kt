@@ -22,7 +22,8 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Keeps the long analyses (faces, file check) going once the app is left: a foreground service with a notification
+ * Keeps the long analyses (faces, file check) and the saving of photos (SAVES: never paused, cannot go on without the
+ * page, which holds the changes) going once the app is left: a foreground service with a notification
  * that shows how far they are and stops them. The work itself is done by the page, which tells its progress
  * (op 'job'): the app's own WebView (DAY), or one that is never shown (NightFaces) at night (NIGHT) or when the app
  * was closed in the middle of an analysis. The app's page is kept awake by PageView. If Android ends the whole app, it
@@ -88,6 +89,7 @@ class AnalysisService : Service() {
             val battery = getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             val was = pause
             pause = when {
+                synchronized(jobs) { jobs.isNotEmpty() && jobs.keys.all { it == SAVES } } -> "" // a save goes to its end
                 heat >= PowerManager.THERMAL_STATUS_SEVERE || (was == HOT && heat > PowerManager.THERMAL_STATUS_LIGHT) -> HOT
                 !charging() && battery in 1..(if (was == LOW) 20 else 15) -> LOW
                 else -> ""
@@ -106,7 +108,7 @@ class AnalysisService : Service() {
     private fun keep(what: String) { if (what != keptNow) { keptNow = what; keep.edit().putString(KEEP, what).apply() } }
 
     // Only the phone's photos can be found again without the app's page
-    private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.joinToString("|") } else "") }
+    private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.filter { it != SAVES }.joinToString("|") } else "") }
 
     private fun charging(): Boolean {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
@@ -116,7 +118,7 @@ class AnalysisService : Service() {
     private fun show() { if (!ended) try { notes.notify(ID, note()) } catch (e: Exception) { Log.w(TAG, "notify", e) } }
 
     private fun builder(channel: String): Notification.Builder {
-        notes.createNotificationChannel(NotificationChannel(channel, "Analyse des photos", NotificationManager.IMPORTANCE_LOW))
+        notes.createNotificationChannel(NotificationChannel(channel, "Analyse et enregistrement", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_stat).setContentIntent(open)
@@ -133,7 +135,14 @@ class AnalysisService : Service() {
             else -> counts + remaining(l.sumOf { it.third - it.second })
         }
         val stop = PendingIntent.getService(this, 1, Intent(this, AnalysisService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val b = builder(CHANNEL).setContentTitle(if (pause.isEmpty()) "Analyse des photos" else "Analyse en pause : $pause").setContentText(text)
+        val saving = l.any { it.first == SAVES }
+        val title = when {
+            pause.isNotEmpty() -> "Analyse en pause : $pause"
+            saving && l.size > 1 -> "Enregistrement et analyse des photos"
+            saving -> "Enregistrement des photos"
+            else -> "Analyse des photos"
+        }
+        val b = builder(CHANNEL).setContentTitle(title).setContentText(text)
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(Notification.CATEGORY_PROGRESS)
             .setProgress(l.sumOf { it.third }, l.sumOf { it.second }, l.isEmpty())
             .addAction(Notification.Action.Builder(null, "Arrêter", stop).build())
@@ -173,10 +182,16 @@ class AnalysisService : Service() {
         appFree?.invoke()
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (tell && last.isNotEmpty()) try {
-            notes.notify(ID + 1, builder(CHANNEL).setContentTitle("Analyse terminée").setContentText(last).setAutoCancel(true).build())
+            notes.notify(ID + 1, builder(CHANNEL).setContentTitle(if (lastSave) "Enregistrement terminé" else "Analyse terminée").setContentText(last).setAutoCancel(true).build())
         } catch (e: Exception) { Log.w(TAG, "notify", e) }
         stopSelf()
     }
+
+    /** The app was closed in the middle of a save: what was not written yet is lost with the page. */
+    private fun tellCut(c: IntArray) = try {
+        notes.notify(ID + 2, builder(CHANNEL).setContentTitle("Enregistrement interrompu")
+            .setContentText("${c[0]} photos enregistrées sur ${c[1]} : l'application a été fermée").setAutoCancel(true).build())
+    } catch (e: Exception) { Log.w(TAG, "notify", e) }
 
     /** Android 15: 6 hours a day at most. */
     override fun onTimeout(startId: Int, fgsType: Int) { stopAll() }
@@ -196,17 +211,19 @@ class AnalysisService : Service() {
         private const val ID = 7
         private const val STOP = "stop"
         private const val NIGHT = "night"
+        private const val SAVES = "saves"
         private const val KEEP = "going"
         private const val MAX_MS = 5 * 3600_000L + 30 * 60_000L
         private const val HOT = "téléphone chaud"
         private const val LOW = "batterie faible"
-        private val LABELS = mapOf("faces" to "Visages", "checks" to "Vérification")
+        private val LABELS = mapOf("faces" to "Visages", "checks" to "Vérification", SAVES to "Photos")
 
         @Volatile private var inst: AnalysisService? = null
         @Volatile private var hidden = false
         @Volatile private var stopped = false
         @Volatile private var phone = false
         @Volatile private var last = ""
+        @Volatile private var lastSave = false
         private val jobs = LinkedHashMap<String, IntArray>() // kind → done, total
         private val resume = LinkedHashSet<String>()
         /** Sends a command to the page doing the work (MainActivity, NightFaces). */
@@ -237,7 +254,8 @@ class AnalysisService : Service() {
                 if (end || !jobs.containsKey(kind)) since = null
                 if (end) {
                     jobs.remove(kind)
-                    last = "${LABELS[kind] ?: kind} : ${NumberFormat.getIntegerInstance(Locale.FRANCE).format(counts[0])}"
+                    lastSave = kind == SAVES
+                    last = "${LABELS[kind] ?: kind} : ${NumberFormat.getIntegerInstance(Locale.FRANCE).format(counts[0])}" + (if (lastSave && counts[0] < counts[1]) " / ${counts[1]}" else "")
                 } else jobs[kind] = counts
                 if (since == null && counts[0] > 0) since = told to jobs.values.sumOf { it[1] - it[0] }
             }
@@ -266,6 +284,8 @@ class AnalysisService : Service() {
             appPage = null; appFree = null
             val s = inst ?: return
             if (hidden) return
+            val cut = synchronized(jobs) { jobs.remove(SAVES) }
+            if (cut != null) s.tellCut(cut)
             val kinds = synchronized(jobs) { val k = jobs.keys.toList(); jobs.clear(); k }
             if (kinds.isEmpty() || !phone) { s.finish(false); return }
             synchronized(resume) { resume.clear(); resume.addAll(kinds) }

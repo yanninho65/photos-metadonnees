@@ -117,14 +117,16 @@ const RENAME_PRESETS = [
   ['[AAAA]-[MM]-[JJ]_[nom]', '2026-12-01_IMG_1234'],
   ['[AAAA]-[MM]-[JJ] Réunion [n]', '2026-12-01 Réunion 1, 2, 3…'],
   ['[AAAA][MM][JJ]_[hh][mm][ss]_[titre]', '20261201_102030_Titre'],
+  ['[AAAA][MM][JJ]_[hh][mm][ss]-[auteur]', '20261201_102030-AB'],
+  ['[AAAA][MM][JJ]_[hh][mm][ss]-[appareil]', '20261201_102030-S26'],
 ];
 const RENAME_TOKENS = [
   ['[AAAA]', 'Année'], ['[AA]', 'An'], ['[MM]', 'Mois'], ['[JJ]', 'Jour'],
   ['[hh]', 'Heure'], ['[mm]', 'Min'], ['[ss]', 'Sec'], ['[n]', 'N°'],
-  ['[nom]', 'Nom'], ['[titre]', 'Titre'],
+  ['[nom]', 'Nom'], ['[titre]', 'Titre'], ['[auteur]', 'Auteur'], ['[appareil]', 'Appareil'],
 ];
-const TOKEN_TIPS = { '[AAAA]': 'Année sur 4 chiffres', '[AA]': 'Année sur 2 chiffres', '[mm]': 'Minutes', '[ss]': 'Secondes', '[n]': 'Compteur', '[nom]': 'Nom d\'origine' };
-const TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS|nom|titre|n)\]/g;
+const TOKEN_TIPS = { '[AAAA]': 'Année sur 4 chiffres', '[AA]': 'Année sur 2 chiffres', '[mm]': 'Minutes', '[ss]': 'Secondes', '[n]': 'Compteur', '[nom]': 'Nom d\'origine', '[auteur]': 'Initiales de l\'auteur', '[appareil]': 'Appareil abrégé' };
+const TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS|nom|titre|auteur|appareil|n)\]/g;
 const DATE_TOKEN_RE = /\[(AAAA|YYYY|AA|YY|MM|JJ|DD|hh|HH|mm|ss|SS)\]/;
 
 // ---------------------------------------------------------------------------
@@ -644,12 +646,51 @@ function sanitizeName(s) { return s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').re
 function baseName(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; }
 function extOf(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; }
 
+// Short names used in file names: [auteur] (initials) and [appareil] (samsung Galaxy S26 → S26). Those chosen by the user
+// are in the library (autotags « abr|author|name », « abr|camera|name » = { v }); an author's may be « [appareil] ».
+const ABBR_RE = /\[(auteur|appareil)\]/;
+const abbrOf = (kind, name) => { const e = lib().autotags[`abr|${kind}|${fold(name)}`]; return e && !e.del ? e.v : null; };
+const initialsOf = (name) => name.split(/[\s\-'’.]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('');
+function cameraGuess(c) {
+  const m = /SM-S9(\d)\d/i.exec(c), a = /SM-([AFMX])(\d\d)\d/i.exec(c);
+  if (m) return 'S' + (22 + Number(m[1])); if (a) return a[1].toUpperCase() + a[2];
+  const s = c.replace(/^(samsung|apple|google|sony|nikon corporation|nikon|canon|fujifilm|olympus|panasonic|huawei|xiaomi|oneplus|oppo|motorola|dji|gopro|leica|ricoh|pentax)\b\s*/i, '').replace(/^(canon|nikon|galaxy)\s+/i, '').replace(/\s+5G$/i, '');
+  return (s || c).replace(/\s+/g, '');
+}
+const cameraShort = (c) => c ? abbrOf('camera', c) ?? cameraGuess(c) : '';
+const authorShort = (it) => (cur(it, 'author') || []).map(a => (abbrOf('author', a) ?? initialsOf(a)).replace('[appareil]', cameraShort(camOf(it)))).filter(Boolean).join('-');
+function putAbbr(kind, name, v, auto) {
+  const k = `abr|${kind}|${fold(name)}`; v = sanitizeName(v);
+  if (v === auto) libDel('autotags', k); else libPut('autotags', k, { v, n: name, s: kind === 'author' ? 'Auteur abrégé' : 'Appareil abrégé', p: `${name} → ${v || '(rien)'}` });
+}
+function openAbbr(done) {
+  const d = openSheet({ id: 'abbrdlg', onClose: () => { if (done) done(); } }); d.setAttribute('autofocus', '');
+  const kept = (kind) => Object.entries(lib().autotags).filter(([k, e]) => !e.del && k.startsWith(`abr|${kind}|`)).map(([, e]) => e.n);
+  const uses = (get) => { const m = new Map(); for (const it of state.items) if (it.meta) for (const v of get(it)) if (v) tally(m, v); return m; };
+  const list = (kind, names, m) => [...new Map([...names, ...m.keys()].map(n => [fold(n), n])).values()].sort((a, b) => (m.get(b) || 0) - (m.get(a) || 0) || byFr(a, b));
+  const draw = () => {
+    const y = d.scrollTop, A = uses(it => cur(it, 'author') || []), C = uses(it => [camOf(it)]);
+    const row = (kind, n, auto) => {
+      const v = abbrOf(kind, n) ?? auto, cam = v === '[appareil]', inp = h('input', { type: 'text', value: cam ? '' : v, disabled: cam || null, placeholder: cam ? 'Appareil' : '', 'aria-label': n });
+      inp.addEventListener('change', () => { putAbbr(kind, n, inp.value, auto); draw(); });
+      return h('div', { class: 'orderrow abbrow', 'data-n': n }, h('span', { class: 'grow' }, n), inp,
+        kind === 'author' ? h('button', { class: cam ? 'io' : 'ghost io', title: 'L\'appareil à la place des initiales', 'aria-label': 'L\'appareil à la place des initiales', 'aria-pressed': String(cam), 'data-k': 'cam', onclick: () => { putAbbr(kind, n, cam ? auto : '[appareil]', auto); draw(); } }, icon('camera')) : null);
+    };
+    const au = list('author', [...libKeys(lib(), 'authors'), ...kept('author')], A), ca = list('camera', kept('camera'), C);
+    d.replaceChildren(...[sheetHead('Abréviations', 'Dans les noms de fichiers'),
+      au.length ? cls(sheetSec('Auteurs', ...au.map(n => row('author', n, initialsOf(n)))), 'orderlist') : null,
+      ca.length ? cls(sheetSec('Appareils', ...ca.map(n => row('camera', n, cameraGuess(n)))), 'orderlist') : null,
+      au.length || ca.length ? null : emptyBox(icon('camera', 'hero'), 'Aucun auteur ni appareil'), closeRow(d)].filter(Boolean));
+    foldableSections(d, 'pm.abbrFold', draw); d.scrollTop = y;
+  };
+  draw(); d.showModal();
+}
 function renderPattern(pattern, item, counter = item.renameN) {
   const needsDate = DATE_TOKEN_RE.test(pattern);
   const p = dtParts(cur(item, 'date'));
   if (needsDate && !p) return null;
   const map = { nom: baseName(item.origName), titre: (cur(item, 'title') || '').slice(0, 60),
-    n: counter == null ? '' : String(counter) };
+    n: counter == null ? '' : String(counter), auteur: ABBR_RE.test(pattern) ? authorShort(item) : '', appareil: ABBR_RE.test(pattern) ? cameraShort(camOf(item)) : '' };
   if (p) Object.assign(map, { AAAA: pad(p[0], 4), YYYY: pad(p[0], 4), AA: pad(p[0] % 100), YY: pad(p[0] % 100),
     MM: pad(p[1]), JJ: pad(p[2]), DD: pad(p[2]), hh: pad(p[3]), HH: pad(p[3]), mm: pad(p[4]), ss: pad(p[5]), SS: pad(p[5]) });
   const out = sanitizeName(pattern.replace(TOKEN_RE, (_, k) => map[k] ?? ''))
@@ -1114,6 +1155,7 @@ async function saveShared(items) {
   let ok = 0; const errors = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
+    if (state.saveStop) break;
     await saveStatus(items, i);
     if (inPlaceOf(it)) {
       try { if (await saveInPlace(it, plan, backup)) ok++; } catch (e) { errors.push(`${it.name} : ${e.message}`); }
@@ -4471,6 +4513,7 @@ function sectionRename(items) {
   const start = h('input', { type: 'number', min: 0, step: 1, value: lastStart, class: 'n' });
   const startRow = h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Le compteur [n] commence à'), start,
     h('span', { class: 'small muted' }, '(+1 par photo, sans zéro devant)'));
+  const abbrRow = h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'abbr', onclick: () => openAbbr(() => { if (input.isConnected) upd(); if (state.items.some(i => i.rename != null)) renderGrid(); }) }, icon('edit'), 'Abréviations'));
   const preview = h('div', { class: 'small mono prev' });
   const insert = (tok) => {
     const st = input.selectionStart ?? input.value.length, en = input.selectionEnd ?? st;
@@ -4481,7 +4524,7 @@ function sectionRename(items) {
     h('button', { class: 'tok', title: `${TOKEN_TIPS[t] || label} ${t}`, 'data-t': t, onclick: () => insert(t) }, label)));
   const upd = () => {
     lastPattern = input.value; lastStart = Math.max(0, parseInt(start.value, 10) || 0);
-    startRow.classList.toggle('hidden', !/\[n\]/.test(input.value));
+    startRow.classList.toggle('hidden', !/\[n\]/.test(input.value)); abbrRow.classList.toggle('hidden', !ABBR_RE.test(input.value));
     const order = renameOrder(items).slice(0, 3);
     const lines = order.map((it, i) => {
       const r = renderPattern(input.value, it, lastStart + i);
@@ -4525,7 +4568,7 @@ function sectionRename(items) {
   return section('Renommer',
     h('div', { class: 'row' }, input), tokens,
     h('div', { class: 'row one' }, myTemplates, presets, h('button', { class: 'ghost', onclick: saveTemplate, title: 'Garder ce modèle (et la valeur de départ du compteur) dans la bibliothèque' }, icon('plus'), 'Modèle')),
-    startRow, preview,
+    startRow, abbrRow, preview,
     h('div', { class: 'small muted' }, 'Votre texte et les éléments à insérer ; l\'extension est conservée.'),
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: items.length > 1 ? 'Renommer la sélection' : 'Renommer cette photo' }, 'Renommer'),
       pending ? h('button', { class: 'ghost', onclick: () => { items.forEach(i => { i.rename = null; i.renameN = null; }); afterEdit(items); } }, 'Ne pas renommer') : null),
@@ -5045,7 +5088,7 @@ async function sizeNote(it) {
   try { const mb = (await fileOf(it)).size / 1048576; return mb >= 20 ? ` (${Math.round(mb)} Mo, vidéo)` : ''; } catch { return ''; }
 }
 const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' : 'photo(s) enregistrée(s)';
-async function saveStatus(items, i) { setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${await sizeNote(items[i])}`); }
+async function saveStatus(items, i) { jobTell('saves', i, items.length); setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${await sizeNote(items[i])}`); }
 // No pending edit left; the preview URL points at the old file contents: drop it.
 function savedItem(it) {
   clearEdits(it); it.fchk = null;
@@ -5061,7 +5104,8 @@ async function endSave(items, ok, errors, okMsg) {
   if (errors.length) {
     toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
     console.warn(errors);
-  } else toast(okMsg, 'ok', ok && undo.last && undo.fresh ? { label: 'Annuler', run: undoLast } : null);
+  } else if (state.saveStop) toast(`${ok} ${savedWord(items)}, ${items.length - saved.length} à enregistrer.`);
+  else toast(okMsg, 'ok', ok && undo.last && undo.fresh ? { label: 'Annuler', run: undoLast } : null);
   undo.fresh = false;
 }
 
@@ -5167,6 +5211,12 @@ async function putInFolder(it, target, data) {
 async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
+  // App: a notification follows the save, which goes on when the app is left; stopped from there, the rest stays to be saved
+  state.saveStop = false;
+  jobStart('saves', items.length, () => { state.saveStop = true; }, 3);
+  try { await saveItems(items); } finally { jobTell('saves', items.filter(it => !isDirty(it)).length, items.length, 'end'); }
+}
+async function saveItems(items) {
   if (osHidesPosition()) {
     const lost = items.filter(it => it.meta && it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
     if (lost.length && !confirm(`${lost.length} photo(s) arrivent sans position : Android la retire des fichiers transmis au navigateur. `
@@ -5176,7 +5226,8 @@ async function saveAll() {
   if (state.phone) {
     // Index photos are read in full (ExifTool) before being written
     state.saving = true; updateSaveButton();
-    try { await hydrate(items); } finally { state.saving = false; }
+    try { await hydrate(items, { told: () => jobTell('saves', 0, items.length) }); } finally { state.saving = false; }
+    if (state.saveStop) { updateSaveButton(); return; }
   }
   if (state.shared || state.phone) return saveShared(items);
   state.saving = true; updateSaveButton();
@@ -5186,6 +5237,7 @@ async function saveAll() {
   let ok = 0; const errors = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
+    if (state.saveStop) break;
     await saveStatus(items, i);
     try {
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
@@ -5539,6 +5591,7 @@ async function openAutoTags() {
     attachSuggest(v); v.more = () => [...new Set(autoMem().seen[f.value].map(x => x.v))].map(x => ({ v: x, text: x }));
     const add = () => { const a = v.value.trim(), b = cleanPath(t.value); if (!a || !b) return (a ? t : v).focus(); addKnownTag(b); putLink(f.value, a, b); drawLinks(); count(); };
     links.replaceChildren(...[h('div', { class: 'flabel' }, 'Un lieu donne un mot-clé'),
+      h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'compare', onclick: () => { d.close(); openLinks(); } }, icon('search'), 'Comparer lieux et mots-clés')),
       l.length ? h('div', { class: 'xlist' }, ...l.map(([k, e]) => h('div', { class: 'xrow' }, h('span', { class: 't' }, `${PLACE_L[k.slice(0, k.indexOf('|'))] || ''} : ${e.p}`),
         h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${e.p}`, onclick: () => { libDel('autotags', 'lien|' + k); drawLinks(); count(); } }, icon('close'))))) : null,
       h('div', { class: 'row one apartadd' }, f, v), h('div', { class: 'row one apartadd' }, t, h('button', { class: 'io', title: 'Ajouter', 'data-k': 'addlink', onclick: add }, icon('plus')))].filter(Boolean));
@@ -6878,10 +6931,10 @@ window.__photoMetaJob = (cmd, why = '') => {
   job.why = cmd === 'pause' ? why : '';
   if (job.why && !NIGHT) setStatus(`Analyse en pause : ${job.why}`);
 };
-// kind: 'faces' | 'checks'; stop() ends it (button of the notification). A few photos need no notification.
-function jobStart(kind, total, stop) {
+// kind: 'faces' | 'checks' | 'saves' (never paused); stop() ends it (button of the notification). A few photos need no notification.
+function jobStart(kind, total, stop, min = NIGHT ? 1 : 10) {
   job.stopped = false;
-  if (!hasJobs() || total < (NIGHT ? 1 : 10)) return;
+  if (!hasJobs() || total < min) return;
   job.stops.set(kind, stop); jobTell(kind, 0, total);
 }
 function jobTell(kind, done, total, state = 'run') {
@@ -8923,13 +8976,14 @@ async function drawPhoneSettings() {
 }
 
 // Full metadata (ExifTool) of index photos, read when they are selected and before they are saved.
-async function hydrate(items, { quiet = false, files = null } = {}) {
+async function hydrate(items, { quiet = false, files = null, told = null } = {}) {
   const todo = items.filter(it => it.meta && it.meta.light && !it.hydrating);
   if (!todo.length) return;
   for (const it of todo) it.hydrating = true;
   try {
     await startEngines();
     for (let i = 0; i < todo.length;) {
+      if (told) { if (state.saveStop) break; told(); }
       const chunk = []; let bytes = 0;
       while (i < todo.length && chunk.length < READ_MAX && bytes < READ_BYTES) {
         const it = todo[i++];
@@ -9984,6 +10038,7 @@ function joinLearned(from, to) {
 //   vu|f|value|…  { w: [city, state, country, countryCode] } every place name met, with what it is in
 //   regle|id      { any, if: [{ f, op, v }], do: [{ f, v }] }
 //   evt|id        { a, b, tag, k } trip or event named (dates), or { a, b, no: 1 } put aside
+//   abr|kind|n    { v, n } short name of an author or a camera in file names (openAbbr())
 //   debut|k     { p } keyword under which trips / events are put
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
@@ -10066,12 +10121,11 @@ function linkTags(it) {
   return out;
 }
 async function askPlaceLinks(items) {
-  const ruled = new Set(autoRules().map(r => r.k)), asked = new Map();
-  for (const it of items) for (const f of PLACE_F) { const v = placeOf(it, f); if (v && !ruled.has(f) && !linkOf(f, v) && !asked.has(linkKey(f, v))) asked.set(linkKey(f, v), [f, v]); }
+  const asked = new Map();
+  for (const it of items) for (const f of PLACE_F) { const v = placeOf(it, f); if (v && !linkOf(f, v) && !asked.has(linkKey(f, v))) asked.set(linkKey(f, v), [f, v]); }
   if (!asked.size || asked.size > 12) return;
-  const all = allKnownTags().filter(t => !under(t, peopleRoot()));
   for (const [f, v] of asked.values()) {
-    const name = fold(v).replace(/\s+/g, ' ').trim(), found = all.filter(t => sameNameKey(t) === name).slice(0, 6); if (!found.length) continue;
+    const r = linkFind(f, v), found = r ? r.tags.slice(0, 6) : []; if (!found.length) continue;
     const pick = await new Promise(res => {
       let a = null;
       const d = actionSheet(`${PLACE_L[f]} « ${v} »`, found.length > 1 ? 'Ajouter automatiquement l\'un de ces mots-clés à partir de maintenant ?' : 'Ajouter automatiquement ce mot-clé à partir de maintenant ?',
@@ -10083,6 +10137,100 @@ async function askPlaceLinks(items) {
     const on = pick ? items.filter(it => fold(placeOf(it, f)) === fold(v)) : [];
     if (on.length) { for (const it of on) tagsMore(it, [pick]); afterEdit(on); }
   }
+}
+
+// --- Known places and known keywords compared with each other (« Lieux et mots-clés », openLinks()).
+// Words of a name, without case, accents or plural
+const nameWords = (t) => fold(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(w => w.length > 3 ? w.replace(/[sx]$/, '') : w);
+const STREET = /^(\d|(rue|avenue|av|bd|boulevard|place|chemin|impasse|allee|route|quai|cours|square|street|st|road|rd|ave|drive|dr|lane|blvd)\b)|\b(street|road|avenue|drive|lane|blvd|st|rd|ave|nw|ne|sw|se)\b/;
+let tagWordsMemo = null;
+// Name of a keyword (words) → keywords; people and the starts of the automatic keywords of another field left out
+function tagWords() {
+  const mem = autoMem(), k = autoSig() + state.knownTags.size; if (tagWordsMemo && tagWordsMemo.mem === mem && tagWordsMemo.k === k) return tagWordsMemo.m;
+  const m = new Map(); for (const t of allKnownTags()) if (!under(t, peopleRoot())) addTo(m, nameWords(leafOf(t)).join(' '), t);
+  tagWordsMemo = { mem, k, m }; return m;
+}
+// Keywords that go with a place value: { how: 'same' | 'near', tags }, or null. A field with an automatic start (Ville →
+// « Ville/… ») keeps only the keywords found elsewhere, and only when there is none under the start.
+function linkFind(f, v) {
+  const rules = autoRules(), own = rules.find(r => r.k === f), W = nameWords(v), m = tagWords();
+  const fit = (l) => (l || []).filter(t => !rules.some(r => r !== own && autoUnder(t, r.p)));
+  const get = (how, l) => { l = fit(l); if (!l.length || (own && l.some(t => autoUnder(t, own.p)))) return null; return { how, tags: l }; };
+  const same = m.get(W.join(' ')); if (same) return get('same', same);
+  if (own || STREET.test(fold(v))) return null;
+  for (let n = Math.min(4, W.length - 1); n > 0; n--) for (let i = 0; i + n <= W.length; i++) {
+    const w = W.slice(i, i + n).join(' '); if (w.length < 4 || /^\d+$/.test(w)) continue;
+    const r = get('near', m.get(w)); if (r) return r;
+  }
+  return null;
+}
+// → { starts: [{ f, p, n, of }], list: [{ f, v, how, tags, items }] }: starts = a field whose values are nearly all under one keyword
+function linkScan() {
+  const mem = autoMem(), rules = autoRules(), ruled = new Set(rules.map(r => r.k)), by = new Map(), total = new Map(), starts = [], list = [];
+  for (const f of PLACE_F) for (const x of mem.seen[f]) { const k = `${f}|${fold(x.v)}`; if (!by.has(k)) by.set(k, { f, v: x.v, items: [], days: new Set(), tags: new Map() }); }
+  const events = new Set(mem.events.map(e => e.tag).filter(Boolean)), debuts = ['trip', 'event'].map(eventStart);
+  const plain = (t) => !events.has(t) && !debuts.some(p => under(t, p)) && !rules.some(r => autoUnder(t, r.p));
+  for (const it of state.items) {
+    const pl = cur(it, 'place'); if (!pl) continue;
+    const tags = keywordsOf(it).filter(plain); for (const t of tags) tally(total, t);
+    for (const f of PLACE_F) { const e = pl[f] && by.get(`${f}|${fold(pl[f])}`); if (!e) continue; e.items.push(it); e.days.add(dateKey(it).slice(0, 10)); for (const t of tags) tally(e.tags, t); }
+  }
+  const parents = new Map(PLACE_F.map(f => [f, new Map()])), found = new Map();
+  for (const [k, e] of by) {
+    const r = linkFind(e.f, e.v); found.set(k, r);
+    if (r && r.how === 'same') for (const p of new Set(r.tags.map(parentOf).filter(Boolean))) tally(parents.get(e.f), p);
+  }
+  for (const f of PLACE_F) {
+    if (ruled.has(f) || lib().autotags['lien|' + f + '|*']?.no) continue;
+    const of = mem.seen[f].length, top = [...parents.get(f)].sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] >= 4 && top[1] >= of * 0.6) starts.push({ f, p: top[0], n: top[1], of: new Set(mem.seen[f].map(x => fold(x.v))).size });
+  }
+  const began = new Set(starts.map(x => x.f));
+  for (const [k, e] of by) {
+    if (mem.links.has(k) || began.has(e.f)) continue;
+    let r = found.get(k);
+    // Precise places only: always together on the photos, on several days, and the keyword is rarely elsewhere
+    if (!r && e.f === 'sublocation' && !ruled.has(e.f) && e.items.length >= 5 && e.days.size >= 3) {
+      const l = [...e.tags].filter(([t, n]) => n >= e.items.length * 0.8 && n >= total.get(t) * 0.5).sort((a, b) => b[1] - a[1]).map(x => x[0]).filter(t => !e.tags.has(t + '/')).slice(0, 4);
+      if (l.length) r = { how: 'often', tags: l };
+    }
+    if (r) list.push({ key: k, f: e.f, v: e.v, items: e.items, ...r, tags: r.tags.slice().sort((a, b) => (e.tags.get(b) || 0) - (e.tags.get(a) || 0) || byFr(a, b)) });
+  }
+  list.sort((a, b) => b.items.length - a.items.length || byFr(a.v, b.v));
+  return { starts, list };
+}
+const LINK_HOW = { same: 'Même nom', near: 'Nom proche', often: 'Souvent ensemble sur les photos' };
+// Photos that lack the keyword of their place
+const linkLate = () => autoMem().links.size ? state.items.filter(it => it.meta && linkTags(it).some(t => !(cur(it, 'tags') || []).some(x => under(x, t)))) : [];
+function openLinks() {
+  if (state.loading) return toast('Lecture des photos en cours…');
+  const d = openSheet({ cls: 'wide', id: 'linksdlg' }), pick = new Map(), more = new Map(); let only = '';
+  d.setAttribute('autofocus', '');
+  const chosen = (e) => pick.get(e.key) || e.tags[0];
+  const take = (l) => { libBatch(() => { for (const e of l) { addKnownTag(chosen(e)); putLink(e.f, e.v, chosen(e)); } }); draw(); };
+  const row = (e) => {
+    const sel = e.tags.length > 1 ? h('select', { class: 'grow', 'aria-label': 'Mot-clé', onchange: (x) => pick.set(e.key, x.target.value) }, e.tags.slice(0, 12).map(t => h('option', { value: t, selected: t === chosen(e) || null }, t))) : h('span', { class: 'grow' }, icon('tag'), ' ', e.tags[0]);
+    return h('div', { class: 'todogrp', 'data-key': e.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, e.v, h('small', {}, PLACE_L[e.f])), useChip(e.items.length, () => { d.close(); showPhotos(e.items, `${PLACE_L[e.f]} « ${e.v} »`); })),
+      h('div', { class: 'row one linkrow' }, sel, h('button', { class: 'io', title: 'Associer', 'aria-label': 'Associer', 'data-k': 'ok', onclick: () => take([e]) }, icon('check')),
+        h('button', { class: 'ghost io', title: 'Ignorer', 'aria-label': 'Ignorer', 'data-k': 'no', onclick: () => { putLink(e.f, e.v, ''); draw(); } }, icon('close'))));
+  };
+  const draw = () => {
+    if (!d.isConnected) return;
+    const y = d.scrollTop, { starts, list } = linkScan(), l = list.filter(e => !only || e.f === only), late = linkLate(), dirty = dirtyCount(), n = (f) => list.filter(e => e.f === f).length;
+    const sec = (how) => { const x = l.filter(e => e.how === how), max = more.get(how) || 30; return !x.length ? null : sheetSec(LINK_HOW[how],
+      x.length > 1 ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(x.length, 'proposition')), h('button', { class: 'ghost small', 'data-all': how, onclick: async () => {
+        if (await askSheet(`Associer ces ${x.length} lieux ?`, x.slice(0, 8).map(e => `${e.v} → ${chosen(e)}`).join(' · ') + (x.length > 8 ? ' …' : ''), { icon: 'check', label: 'Associer' })) take(x); } }, 'Tout associer')) : null,
+      ...x.slice(0, max).map(row), x.length > max ? h('button', { class: 'text', onclick: () => { more.set(how, max + 60); draw(); } }, `Afficher la suite (${x.length - max})`) : null); };
+    d.replaceChildren(...[sheetHead('Lieux et mots-clés', list.length + starts.length ? `${list.length + starts.length} à associer` : 'Tout est associé'),
+      segBtns([['', 'Tous'], ...PLACE_F.map(f => [f, PLACE_L[f], plural(n(f), 'proposition')])], only, (v) => { only = v; draw(); }, { id: 'links-seg' }),
+      late.length ? h('div', { class: 'row' }, h('button', { class: 'grow', 'data-k': 'late', onclick: () => { for (const it of late) tagsMore(it, linkTags(it)); afterEdit(late); draw(); } }, icon('tag'), `Ajouter les mots-clés à ${plural(late.length, 'photo')}`)) : null,
+      ...starts.filter(x => !only || x.f === only).map(x => sheetSec(`${PLACE_L[x.f]} : tous sous « ${x.p} »`, h('p', { class: 'small muted' }, `${x.n} sur ${x.of} y sont déjà. Les autres y seront ajoutés.`),
+        h('div', { class: 'row one' }, h('button', { 'data-k': 'start', onclick: () => { libPut('autotags', x.f, { p: x.p, s: AUTO_FIELDS[x.f].label }); draw(); } }, icon('check'), 'Associer tous'),
+          h('button', { class: 'ghost', 'data-k': 'nostart', onclick: () => { libPut('autotags', `lien|${x.f}|*`, { no: 1, s: `${PLACE_L[x.f]} → mot-clé`, p: 'un par un' }); draw(); } }, 'Un par un')))),
+      ...Object.keys(LINK_HOW).map(sec), saveRow(d, dirty)].filter(Boolean));
+    foldableSections(d, 'pm.linkFold', draw); d.scrollTop = y;
+  };
+  draw(); d.showModal();
 }
 
 // Rules: conditions of the filters → values. A field already filled is never replaced, a keyword is added.
@@ -10450,8 +10598,8 @@ async function openTodo() {
   facesReady().then(() => { todo.faces = true; whenIdleIn(d, draw); }).catch(e => console.warn('faces', e));
   function draw(kept) { // kept: only a photo left out or put back
     if (!d.isConnected) return;
-    if (kept !== true || !last) { const scope = todoScope(); last = { scope, groups: todoKinds().flatMap(k => todoFind(k, scope)) }; }
-    const y = d.scrollTop, { scope, groups } = last, on = todoKinds(), dirty = dirtyCount();
+    if (kept !== true || !last) { const scope = todoScope(); const k = linkScan(); last = { scope, lk: k.list.length + k.starts.length, groups: todoKinds().flatMap(k => todoFind(k, scope)) }; }
+    const y = d.scrollTop, { scope, groups, lk } = last, on = todoKinds(), dirty = dirtyCount();
     const n = new Set(groups.flatMap(g => g.items.filter(it => !todoOut(g, it)).map(it => it.id))).size;
     const ev = eventScan().todo.length, corners = on.includes('habit') ? frequentPlaces() : [];
     const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { d.close(); showPhotos(g.items, g.label); })),
@@ -10465,6 +10613,7 @@ async function openTodo() {
       segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); draw(); }, { id: 'todo-days' }),
       n ? h('div', { class: 'row' }, h('button', { class: 'grow', id: 'btn-todoall', onclick: () => { const m = todoAll(); draw(); toast(`${plural(m, 'photo')} complétée${m > 1 ? 's' : ''}. Reste à enregistrer.`, 'ok'); } }, icon('check'), `Tout accepter (${plural(n, 'photo')})`)) : null,
       h('div', { class: 'sheetacts' }, ev ? h('button', { class: 'sheetbtn', 'data-k': 'events', onclick: () => { d.close(); openEvents(); } }, icon('calendar'), 'Voyages et événements à nommer', h('span', { class: 'note' }, String(ev))) : null,
+        lk ? h('button', { class: 'sheetbtn', 'data-k': 'links', onclick: () => { d.close(); openLinks(); } }, icon('tag'), 'Lieux et mots-clés à associer', h('span', { class: 'note' }, String(lk))) : null,
         h('button', { class: 'sheetbtn', 'data-k': 'rules', onclick: () => { d.close(); openAutoRules(); } }, icon('apply'), 'Règles automatiques', h('span', { class: 'note' }, String(autoMem().rules.length)))),
       corners.length ? sheetSec('Lieux fréquents à nommer', ...corners.slice(0, 4).map(c => cornerCard(c, draw))) : null,
       ...on.map(sec),
@@ -10724,7 +10873,8 @@ function templateForm(kind, name, fields, toData) {
 }
 function libRenames(body) {
   const names = libKeys(lib(), 'renames');
-  body.append(h('p', { class: 'intro' }, 'Modèles enregistrés depuis le panneau « Renommer » (« Enregistrer ce modèle »), à choisir dans « Mes modèles ».'),
+  body.append(h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'abbr', onclick: () => openAbbr() }, icon('edit'), 'Abréviations : auteurs et appareils')),
+    h('p', { class: 'intro' }, 'Modèles enregistrés depuis le panneau « Renommer » (« Enregistrer ce modèle »), à choisir dans « Mes modèles ».'),
     names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
       const e = lib().renames[n];
       if (isEditing('renames', n)) return h('li', {}, templateForm('renames', n,
@@ -10785,7 +10935,7 @@ function knownPlaces(body) {
   };
   const search = h('input', { type: 'search', value: libUi.placeQ || '', placeholder: 'Chercher un lieu', 'data-k': 'placeq' });
   search.addEventListener('input', () => { libUi.placeQ = search.value; const pos = search.selectionStart; renderLibrary(); const x = libDialog.querySelector('[data-k="placeq"]'); if (x) { x.focus(); x.setSelectionRange(pos, pos); } });
-  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'),
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'compare', onclick: openLinks }, icon('search'), 'Comparer avec les mots-clés')),
     segBtns(PLACE_F.map(k => [k, `${PLACE_L[k]} (${mem.seen[k].length})`]), f, (k) => { libUi.placeF = k; libUi.placeN = 0; renderLibrary(); }, { id: 'known-seg' }), h('div', { class: 'row find' }, searchBox(search)),
     hit.length ? h('div', { class: 'card2', id: 'knownplaces' }, h('ul', { class: 'flat' }, hit.slice(0, max).map(x => {
       const l = photos(x), link = linkOf(f, x.v), ed = isEditing('vu', x.key);
@@ -10898,4 +11048,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

@@ -639,6 +639,10 @@ button.ckthumb { flex: none; width: 64px; height: 64px; min-height: 0; padding: 
 .todogrp .row { margin: 6px 0; } .todogrp input { min-width: 0; } .todogrp .row.one > select { flex: 0 0 96px; }
 .strip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
 .strip .ckthumb.out { opacity: .3; outline: 2px solid var(--danger); outline-offset: -2px; }
+.linkrow > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .linkrow > .grow .ic { font-size: 16px; color: var(--accent); vertical-align: -3px; }
+.todogrp .row.one.linkrow > select { flex: 1 1 0; }
+#links-seg button, #known-seg button { padding: 8px 4px; font-size: 13.5px; min-width: 0; }
+.abbrow { gap: 8px; } .abbrow .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .abbrow input { width: 110px; flex: none; } .abbrow .io { flex: none; width: 42px; padding: 0; }
 .libsub { font-size: 17px; margin: 18px 6px 4px; }
 .tagduprow + .tagduprow { margin-top: 10px; }
 .tagdupname { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
