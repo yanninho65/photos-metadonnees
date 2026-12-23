@@ -646,19 +646,16 @@ function sanitizeName(s) { return s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').re
 function baseName(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; }
 function extOf(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; }
 
-// Short names used in file names: [auteur] (initials) and [appareil] (samsung Galaxy S26 → S26). Those chosen by the user
-// are in the library (autotags « abr|author|name », « abr|camera|name » = { v }); an author's may be « [appareil] ».
+// Short names used in file names: [auteur] (initials) and [appareil]. Those chosen by the user (a camera
+// has no other) are in the library (autotags « abr|author|name », « abr|camera|name » = { v }); an author's may be « [appareil] ».
 const ABBR_RE = /\[(auteur|appareil)\]/;
 const abbrOf = (kind, name) => { const e = lib().autotags[`abr|${kind}|${fold(name)}`]; return e && !e.del ? e.v : null; };
 const initialsOf = (name) => name.split(/[\s\-'’.]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('');
-function cameraGuess(c) {
-  const m = /SM-S9(\d)\d/i.exec(c), a = /SM-([AFMX])(\d\d)\d/i.exec(c);
-  if (m) return 'S' + (22 + Number(m[1])); if (a) return a[1].toUpperCase() + a[2];
-  const s = c.replace(/^(samsung|apple|google|sony|nikon corporation|nikon|canon|fujifilm|olympus|panasonic|huawei|xiaomi|oneplus|oppo|motorola|dji|gopro|leica|ricoh|pentax)\b\s*/i, '').replace(/^(canon|nikon|galaxy)\s+/i, '').replace(/\s+5G$/i, '');
-  return (s || c).replace(/\s+/g, '');
-}
-const cameraShort = (c) => c ? abbrOf('camera', c) ?? cameraGuess(c) : '';
+const cameraShort = (c) => (c && abbrOf('camera', c)) || ''; // chosen by the user only, never guessed
 const authorShort = (it) => (cur(it, 'author') || []).map(a => (abbrOf('author', a) ?? initialsOf(a)).replace('[appareil]', cameraShort(camOf(it)))).filter(Boolean).join('-');
+// Cameras of these photos that the pattern needs and that have no short name yet
+const camerasToName = (pattern, items) => !ABBR_RE.test(pattern) ? [] : [...new Set(items.filter(it => camOf(it) && !cameraShort(camOf(it))
+  && (/\[appareil\]/.test(pattern) || (cur(it, 'author') || []).some(a => (abbrOf('author', a) || '').includes('[appareil]')))).map(camOf))];
 function putAbbr(kind, name, v, auto) {
   const k = `abr|${kind}|${fold(name)}`; v = sanitizeName(v);
   if (v === auto) libDel('autotags', k); else libPut('autotags', k, { v, n: name, s: kind === 'author' ? 'Auteur abrégé' : 'Appareil abrégé', p: `${name} → ${v || '(rien)'}` });
@@ -679,7 +676,7 @@ function openAbbr(done) {
     const au = list('author', [...libKeys(lib(), 'authors'), ...kept('author')], A), ca = list('camera', kept('camera'), C);
     d.replaceChildren(...[sheetHead('Abréviations', 'Dans les noms de fichiers'),
       au.length ? cls(sheetSec('Auteurs', ...au.map(n => row('author', n, initialsOf(n)))), 'orderlist') : null,
-      ca.length ? cls(sheetSec('Appareils', ...ca.map(n => row('camera', n, cameraGuess(n)))), 'orderlist') : null,
+      ca.length ? cls(sheetSec('Appareils', ...ca.map(n => row('camera', n, ''))), 'orderlist') : null,
       au.length || ca.length ? null : emptyBox(icon('camera', 'hero'), 'Aucun auteur ni appareil'), closeRow(d)].filter(Boolean));
     foldableSections(d, 'pm.abbrFold', draw); d.scrollTop = y;
   };
@@ -4513,7 +4510,7 @@ function sectionRename(items) {
   const start = h('input', { type: 'number', min: 0, step: 1, value: lastStart, class: 'n' });
   const startRow = h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Le compteur [n] commence à'), start,
     h('span', { class: 'small muted' }, '(+1 par photo, sans zéro devant)'));
-  const abbrRow = h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'abbr', onclick: () => openAbbr(() => { if (input.isConnected) upd(); if (state.items.some(i => i.rename != null)) renderGrid(); }) }, icon('edit'), 'Abréviations'));
+  const abbrNote = h('span', { class: 'small', 'data-k': 'toname' }), abbrRow = h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'abbr', onclick: () => openAbbr(() => { if (input.isConnected) upd(); if (state.items.some(i => i.rename != null)) renderGrid(); }) }, icon('edit'), 'Abréviations'), abbrNote);
   const preview = h('div', { class: 'small mono prev' });
   const insert = (tok) => {
     const st = input.selectionStart ?? input.value.length, en = input.selectionEnd ?? st;
@@ -4525,6 +4522,7 @@ function sectionRename(items) {
   const upd = () => {
     lastPattern = input.value; lastStart = Math.max(0, parseInt(start.value, 10) || 0);
     startRow.classList.toggle('hidden', !/\[n\]/.test(input.value)); abbrRow.classList.toggle('hidden', !ABBR_RE.test(input.value));
+    const un = camerasToName(input.value, items); abbrNote.textContent = un.length ? `${plural(un.length, 'appareil')} sans abréviation` : '';
     const order = renameOrder(items).slice(0, 3);
     const lines = order.map((it, i) => {
       const r = renderPattern(input.value, it, lastStart + i);
