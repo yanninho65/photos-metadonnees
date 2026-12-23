@@ -61,6 +61,12 @@ export function mergeDescriptors(a, b) {
   return out;
 }
 
+// The same learned faces on both sides (nothing to unite)
+function sameFaces(x, y) {
+  const p = x.d || [], q = y.d || [];
+  return p.length === q.length && String(x.x || '') === String(y.x || '') && p.every((d, i) => descKey(d) === descKey(q[i]));
+}
+
 export function libMerge(a, b) {
   a = libNormalize(a); b = libNormalize(b);
   const out = libEmpty();
@@ -71,6 +77,7 @@ export function libMerge(a, b) {
       const x = a[k][key], y = b[k][key];
       if (!x || !y) { out[k][key] = x || y; continue; }
       if (k === 'faces' && !x.del && !y.del) {
+        if (x.t === y.t && sameFaces(x, y)) { out[k][key] = x; continue; }
         const newer = x.t >= y.t ? x : y, older = newer === x ? y : x;
         const gone = (older.x || []).concat(newer.x || []).filter((v, i, l) => l.indexOf(v) === i).slice(-FACE_X_MAX);
         const left = (l) => (l || []).filter(d => gone.indexOf(descKey(d)) < 0);
