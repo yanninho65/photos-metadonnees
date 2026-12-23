@@ -136,7 +136,7 @@ async def main():
             assert not await a.is_visible('#libdlg')
             assert 'Lieux/France/Paris' in await a.inner_text('#pickbar')
             assert await a.evaluate("__photoMeta.state.selected.size") == 2
-            await a.click('#pickbar button')
+            await a.click('#pickbar [data-k=all]')
             assert await a.is_hidden('#pickbar')
             await lib_go(a, 'Mots-clés')
             await a.click('#libdlg .seg button:has-text("Tous")')
@@ -159,7 +159,11 @@ async def main():
             await bp.keyboard.press('Control+a')
             await bp.select_option(f'{sec("Localisation")} select.my-places', 'Tour Eiffel')
             # A place that has a keyword of its name: the answer and the known places go to the backup
-            await bp.click('dialog.sheet[open] .sheetbtn:has-text("Lieux/France/Paris")'); await bp.click('dialog.sheet[open]:has-text("Pays « France »") .sheetbtn:has-text("Ne plus demander")'); await bp.wait_for_timeout(4500)
+            for _ in range(8): # the widest first; new names: no keyword wanted
+                await bp.wait_for_timeout(300)
+                for q in ['dialog.sheet[open] .sheetbtn:has-text("Lieux/France/Paris")', 'dialog.sheet[open]:has-text("Pays « France »") .sheetbtn:has-text("Ne plus demander")', '#newtagdlg [data-k=no]']:
+                    if await bp.locator(q).count(): await bp.click(q); break
+            await bp.wait_for_timeout(4500)
             rows = sheet('Mots-clés automatiques'); assert ['Ville → mot-clé', 'Paris → Lieux/France/Paris'] in rows and ['Ville connue', 'Paris'] in rows and ['Lieu connu', 'Tour Eiffel'] in rows, rows
             edits = await bp.evaluate("__photoMeta.state.items.map(i => [i.edits.place, i.edits.gps])")
             for place, gps in edits:

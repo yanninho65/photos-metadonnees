@@ -51,7 +51,7 @@ async def main():
         await pg.click('.toast .tact'); await pg.wait_for_selector('#dupdlg .plist .card'); assert '2 groupes' in await pg.inner_text('#dupdlg')
         await pg.screenshot(path='tests/output/dupjob_result.png'); await pg.evaluate("document.querySelector('#dupdlg').close()")
         # everything known already: no notification; the next opening asks again
-        k = len(await jobs(pg)); await pg.evaluate(f'{M}.openDups()'); await pg.click(go); await pg.wait_for_function(f'{M}.dup.pairs && {done}'); assert len(await jobs(pg)) == k
+        await pg.wait_for_function(f'!{M}.dup.dlg'); k = len(await jobs(pg)); await pg.evaluate(f'{M}.openDups()'); await pg.click(go); await pg.wait_for_function(f'{M}.dup.pairs && {done}'); assert len(await jobs(pg)) == k
         await ctx.close()
         # app closed in the middle: only the folder searched is prepared off screen, whatever the night settings
         ctx, pg = await phone(); await pg.evaluate("localStorage.setItem('pm.dupAuto', '0')")

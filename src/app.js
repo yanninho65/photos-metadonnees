@@ -1590,6 +1590,7 @@ function filteredItems() {
 function computeFiltered() {
   const f = fold(state.filter.trim());
   let list = sortedScope();
+  if (review()) return list; // a proposal: all its photos
   if (f) { const scope = [...searchIn].join() + '|' + peopleRoot(); list = list.filter(it => searchFolded(it, scope).includes(f)); }
   if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
@@ -1604,8 +1605,7 @@ function sortedScope() {
   const k = state.sort + '|' + JSON.stringify(scopeSig());
   let m = sortedMemos.get(k);
   if (m && m.ver === dataVer && m.items === state.items && m.pick === state.pick) return m.list;
-  let list = state.phone ? phoneScope() : state.items;
-  if (state.pick) list = list.filter(it => state.pick.ids.has(it.id));
+  const list = state.pick ? state.items.filter(it => state.pick.ids.has(it.id)) : state.phone ? phoneScope() : state.items;
   // After a change, the old order is kept when the same photos have the same sort keys (most edits)
   const by = sortField(state.sort);
   const keys = list.map(it => (by === 'date' ? dateKey(it) : by === 'size' ? it.size || 0 : '') + '\u0000' + it.rel + '/' + it.name);
@@ -1644,7 +1644,7 @@ const sortDesc = () => sortIsDesc(state.sort);
 // Photos in display order (grouped: order of first appearance in the groups), each once.
 function visibleItems() {
   const list = filteredItems();
-  if (!facet.group) return list;
+  if (!facet.group || review()) return list;
   const m = viewMemo();
   if (m.visible) return m.visible;
   const seen = new Set(), out = [];
@@ -1762,7 +1762,7 @@ function onSwipe(host, step, has) {
   host.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary) return stop(); // pinch
     moved = false;
-    if (e.button !== 0 || faceUi.draw || e.target.closest('button, input')) return;
+    if (e.button !== 0 || faceUi.draw || host.classList.contains('zoomed') || e.target.closest('button, input')) return; // zoomed: zoomPic() moves it
     const v = e.target.closest('video'); // its own controls
     if (v && (e.pointerType === 'mouse' || e.clientY > v.getBoundingClientRect().bottom - 70)) return;
     id = e.pointerId; x = e.clientX; y = e.clientY;
@@ -1808,7 +1808,7 @@ function renderGrid() {
   listReset(gridList);
   renderPickbar();
   if (albumList()) { drawAlbums(grid, keepY); updateFloatbar(); renderFacetbar(); return; }
-  if (state.phone) phoneGridTop(grid);
+  if (state.phone && !state.pick) phoneGridTop(grid);
   if (!state.items.length) {
     grid.append(state.phone ? phoneEmpty() : emptyBox(icon('photos', 'hero'), state.root ? 'Aucune photo ni vidéo prise en charge dans ce dossier.' : 'Ouvrez un dossier de photos pour commencer.',
       h('div', {}, 'Les fichiers restent sur votre appareil : rien n\'est envoyé sur Internet.'),
@@ -1834,7 +1834,7 @@ function renderGrid() {
     renderFacetbar();
     return;
   }
-  if (!facet.group) { facet.sig.clear(); facet.sigMemo = null; for (const it of list) addCard(it); finish(); return; }
+  if (!facet.group || review()) { facet.sig.clear(); facet.sigMemo = null; for (const it of list) addCard(it); finish(); return; }
   const def = GROUPS[facet.group];
   // Group keys of each photo as drawn (to tell later when a photo changed groups); kept while the list is the same
   const memo = viewMemo();
@@ -2226,11 +2226,11 @@ function selectGroup(items, add) {
   if (add && all) for (const i of items) state.selected.delete(i.id);
   else for (const i of items) state.selected.add(i.id);
   if (items[0]) { state.anchor = items[0].id; state.anchorPos = null; }
-  if (isMobile()) setPicking(state.selected.size > 0);
+  if (isMobile() && !state.pick) setPicking(state.selected.size > 0);
   syncSelection();
 }
 function syncGroupHeads() {
-  const groups = facet.group ? gridGroups(filteredItems()) : [];
+  const groups = facet.group && !review() ? gridGroups(filteredItems()) : [];
   $$('#grid .ghead').forEach((head, i) => { const g = groups[i]; if (g) setGroupHeadSel(head, g.items.every(it => state.selected.has(it.id))); });
 }
 // f: the current filters, or a saved filter ({ missing: [...], any, has, group }).
@@ -2264,7 +2264,7 @@ function renderFacetbar() {
   const bar = $('#facetbar'); if (!bar) return;
   bar.textContent = '';
   // Phone mode: not over a list of albums, nor in a folder with no photo of its own
-  const stale = !albumList() && (facet.group || facetFiltering()) ? facetStale() : 0;
+  const stale = !albumList() && !review() && (facet.group || facetFiltering()) ? facetStale() : 0;
   const albums = albumList(), q = state.filter.trim();
   const filt = (facetFiltering() || stale > 0) && !(state.phone && !albums && !phoneScope().length);
   const on = state.items.length > 0 && (filt || !!q);
@@ -2349,7 +2349,7 @@ function placeAll() {
 }
 // Height of the floating bar in use (it grows with the search): the buttons over it (#actions) follow (--fbar-h).
 function placeActions() {
-  const fb = (facesDlg && $('.fbar', facesDlg)) || $('#fbar');
+  const fb = (facesDlg && $('.fbar', facesDlg)) || $(review() ? '#reviewbar' : '#fbar');
   if (fb && fb.offsetHeight) document.documentElement.style.setProperty('--fbar-h', fb.offsetHeight + 'px');
 }
 const fbarRO = new ResizeObserver(placeActions);
@@ -2973,27 +2973,76 @@ function hasFilterSection(chip) {
 }
 
 // Photos picked from the library ("Voir les photos"): only they are shown until the filter is cleared.
-function showPhotos(items, label) {
+// o.back = { label, run }: the window they come from (arrow, Back key). o.review: the photos of a proposal, ticked or not
+// apart from the selection, so that a photo can be opened and left without losing them: { off(it) → left out,
+// flip(it, on), apply() | null }. The library and Personnes, open under it, are found again without o.back.
+// One photo alone: showOne().
+function showPhotos(items, label, o = {}) {
   if (!items.length) return toast('Aucune photo du dossier ouvert.');
-  state.pick = { label, ids: new Set(items.map(i => i.id)) };
-  state.selected.clear(); for (const it of items) state.selected.add(it.id); state.anchor = items[0].id;
+  const back = o.back || (facesDlg ? facesBack() : libDialog && libDialog.open ? libBack() : null);
+  state.pick = { label, ids: new Set(items.map(i => i.id)), back, kept: null, one: false, review: o.review ? makeReview(items, o.review) : null };
+  setPicking(false);
+  state.selected.clear(); if (!o.review) for (const it of items) state.selected.add(it.id);
+  state.anchor = items[0].id; state.anchorPos = null;
   if (libDialog && libDialog.open) libDialog.close();
   if (facesDlg) facesDlg.close();
-  if (state.view === 'big') setView('grid');
+  if (state.view !== 'grid') setView('grid');
   if (isMobile()) setMobileTab(false);
   renderGrid(); renderPanel();
   $('#grid').scrollTop = 0;
 }
-function clearPick() { state.pick = null; renderGrid(); }
+// Back to a window (id), scrolled where it was: { label, run }
+function backTo(d, label, open) { const y = d.scrollTop, id = '#' + d.id; return { label, run: async () => { await open(); const n = $(id); if (n) n.scrollTop = y; } }; }
+function libBack() { const tab = libTab, b = $('.libbody', libDialog), y = b ? b.scrollTop : 0; return { label: 'Bibliothèque', run: () => { openLibrary(tab); const n = $('.libbody', libDialog); if (n) n.scrollTop = y; } }; }
+function facesBack() {
+  const { mode, who, q, searchOpen, picking } = fui, was = { who, q, searchOpen, picking, sel: new Set(fui.sel), folded: new Set(fui.folded), y: facesList ? facesList.host.scrollTop : 0 };
+  return { label: 'Personnes', run: () => openPeople(mode, was) };
+}
+const review = () => state.pick && state.pick.review;
+const isTicked = (id) => { const r = review(); return r ? r.on.has(id) : state.selected.has(id); };
+function makeReview(items, o) {
+  const on = new Set(items.filter(it => !o.off(it)).map(it => it.id));
+  const set = (id, v) => { if (on.has(id) === v) return; v ? on.add(id) : on.delete(id); const it = state.byId.get(id); if (it) o.flip(it, v); };
+  // ticks: seen as a Set by cardClick(); a Shift range adds to the ticks
+  return { on, set, apply: o.apply, ticks: { has: (id) => on.has(id), add: (id) => set(id, true), delete: (id) => set(id, false), clear() {} },
+    all: () => { const v = on.size < items.length; for (const it of items) set(it.id, v); syncSelection(); } };
+}
+// back: to the window the photos come from; else all the photos
+function leavePick(back) {
+  const p = state.pick; if (!p) return;
+  state.pick = null; if (p.review || back) state.selected.clear();
+  if (state.view !== 'grid') setView('grid');
+  if (isMobile()) setMobileTab(false);
+  renderGrid(); syncSelection();
+  if (back && p.back) return p.back.run();
+}
 function renderPickbar() {
   const bar = $('#pickbar'); if (!bar) return;
   bar.textContent = '';
   if (state.pick && !state.items.length) state.pick = null;
   bar.classList.toggle('hidden', !state.pick);
-  if (!state.pick) return;
-  bar.append(icon('eye'), h('span', { class: 't' }, `${state.pick.label} · ${state.pick.ids.size} photo(s), sélectionnée(s)`),
-    h('button', { class: 'icon', title: 'Afficher toutes les photos', onclick: clearPick }, icon('close')));
+  drawReview();
+  const p = state.pick; if (!p) return;
+  bar.append(p.back ? h('button', { class: 'icon', 'data-k': 'back', title: `Revenir à « ${p.back.label} »`, onclick: () => leavePick(true) }, icon('back')) : icon('eye'),
+    h('span', { class: 't' }, p.review ? p.label : `${p.label} · ${plural(p.ids.size, 'photo')}`),
+    h('button', { class: 'icon', 'data-k': 'all', title: 'Afficher toutes les photos', onclick: () => leavePick(false) }, icon('close')));
 }
+// Bar of a proposal (#reviewbar), in place of the others, over the list and over the photo opened
+function drawReview() {
+  const bar = $('#reviewbar'), r = review(), p = state.pick;
+  document.body.classList.toggle('review', !!r); document.body.classList.toggle('picked', !!p); bar.classList.toggle('hidden', !r);
+  if (!r) { bar.replaceChildren(); return; }
+  const looking = state.view === 'big' || (editOpen() && !isWide()), it = looking && (state.view === 'big' ? viewerItem() : sel()[0]), on = it && r.on.has(it.id), n = r.on.size;
+  bar.replaceChildren(h('div', { class: 'frow' },
+    looking ? h('button', { class: 'ghost', 'data-k': 'list', title: 'Revenir à la liste', onclick: () => { if (state.view === 'big') setView('grid'); setMobileTab(false); } }, icon('back'), 'Liste')
+      : h('button', { class: 'ghost', 'data-k': 'back', title: `Revenir à « ${p.back.label} »`, onclick: () => leavePick(true) }, icon('back'), p.back.label),
+    it ? h('button', { class: 'ghost tick' + (on ? ' on' : ''), 'data-k': 'tick', 'aria-pressed': String(!!on), title: on ? 'Ne pas appliquer à cette photo' : 'Appliquer à cette photo', onclick: () => { r.set(it.id, !on); syncTicks(); } }, icon(on ? 'check' : 'plus'), on ? 'Cochée' : 'Cocher')
+      : h('button', { class: 'ghost', 'data-k': 'all', title: n < p.ids.size ? 'Tout cocher' : 'Tout décocher', onclick: r.all }, icon(n < p.ids.size ? 'selectall' : 'close'), n < p.ids.size ? 'Tout' : 'Aucune'),
+    r.apply ? h('button', { 'data-k': 'ok', title: 'Appliquer aux photos cochées', disabled: !n || null, onclick: r.apply }, icon('check'), `Accepter (${n})`) : h('span', { class: 'note' }, `${n} / ${p.ids.size}`)));
+  placeActions();
+}
+// Ticks changed from the photo opened: the panel stays as it is
+function syncTicks() { for (const c of $$('#grid .card')) { const on = isTicked(Number(c.dataset.id)); c.classList.toggle('sel', on); const k = $('.chk', c); if (k) k.textContent = on ? '✓' : ''; } drawReview(); }
 
 // What is written under the photos (Vue ▸ Infos sous les photos, pm.caps), in this order; an empty value takes no line.
 const CAPTIONS = {
@@ -3041,7 +3090,7 @@ function captionSecs(redraw) {
 // plan: plannedNames(), computed here only when the photo is being renamed (and not given).
 function fillCard(card, it, plan) {
   card.textContent = '';
-  card.classList.toggle('sel', state.selected.has(it.id));
+  card.classList.toggle('sel', isTicked(it.id));
   card.classList.toggle('dirty', isDirty(it));
   // Phone index: Android's thumbnail; if the app cannot give one, the page makes it from the file
   const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', onerror: () => {
@@ -3052,7 +3101,7 @@ function fillCard(card, it, plan) {
   const newName = it.rename != null ? (plan || plannedNames()).get(it.id) : null;
   card.append(
     h('div', { class: 'thumb' }, img,
-      h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, state.selected.has(it.id) ? '✓' : ''),
+      h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, isTicked(it.id) ? '✓' : ''),
       isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
       cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null,
       it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
@@ -3081,7 +3130,9 @@ function refreshCards(items) {
 function onCardClick(e, it, pos) {
   // Cards in display order (same photo possibly twice when grouped); pos = index of the clicked card.
   const list = gridList.order.length ? gridList.order : visibleItems();
-  const kind = cardClick(e, list, it, pos, state.selected, gridAnchor, state.picking);
+  const rv = review(), kind = cardClick(e, list, it, pos, rv ? rv.ticks : state.selected, gridAnchor, state.picking);
+  if (rv && kind !== 'plain') { syncSelection(); return; } // a proposal: the circle ticks, the picture opens the photo
+  if (kind === 'plain' && state.pick && isMobile()) state.pick.kept = new Set(state.selected); // found again when the photo is left
   if (kind === 'plain') { state.selected.clear(); state.selected.add(it.id); }
   syncSelection();
   // On a phone, tapping a photo (not its check box) opens the edit view.
@@ -3090,20 +3141,23 @@ function onCardClick(e, it, pos) {
 
 function toggleSel(id) { if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id); }
 function selectAll() {
-  if (isMobile()) setPicking(true);
+  if (review()) return review().all();
+  if (isMobile() && !state.pick) setPicking(true);
   for (const it of visibleItems()) state.selected.add(it.id);
   syncSelection();
 }
 function syncSelection() {
   if (isMobile() && state.picking && !state.selected.size) setPicking(false);
   $('#grid').classList.toggle('has-sel', state.selected.size > 0);
+  const rv = review();
   $$('#grid .card').forEach(c => {
-    const on = state.selected.has(Number(c.dataset.id));
+    const id = Number(c.dataset.id), on = isTicked(id);
+    c.classList.toggle('look', !!rv && state.selected.has(id));
     c.classList.toggle('sel', on);
     const k = $('.chk', c); if (k) k.textContent = on ? '✓' : '';
   });
   if (facet.group) syncGroupHeads();
-  updateFloatbar();
+  updateFloatbar(); drawReview();
   renderPanel();
   queueFolderMap();
   hydrateSelection();
@@ -3991,43 +4045,81 @@ function sectionTags(items) {
   sec.classList.add('tags');
   return sec;
 }
-// Proposal: keywords of the other photos of the same day or the same place (500 m, or same place name) as the selected
-// ones, most frequent first; a tap adds one to the photos concerned. Never applied alone. → [{ t, n, day, place, items }]
-const TAG_PROPS = 8, TAG_NEAR = 0.5;
+// Proposal: keywords of the other photos taken at the same place or on the same day as the selected ones; a tap adds one to
+// the photos concerned. Never applied alone. Each keyword has the reach of what it names: a country, a region, a city
+// (the value of that field on the photo that carries it, or the keyword linked to it) goes to the photos of that country,
+// region, city; everything else (restaurant, home, « Chat »…) to those of the same precise place: same name, the radius
+// of the known place, else TAG_NEAR. → [{ t, f: PLACE_F | 'day', n, items }], precise first, most frequent first
+const TAG_PROPS = 6, TAG_WIDE = 3, TAG_NEAR = 0.2; // keywords shown per line (country, region, city: fewer); km
+const TAG_SCALES = { sublocation: 'Lieu précis', city: 'Ville', state: 'Région', country: 'Pays', day: 'Même jour' };
 let tagPropMemo = null;
 function proposedTags(items) {
-  const k = dataVer + '|' + state.items.length + '|' + items.map(i => i.id).join();
+  const k = [dataVer, libRev, gpsZoneCache.size, state.items.length, items.map(i => i.id).join()].join('|');
   if (tagPropMemo && tagPropMemo.k === k) return tagPropMemo.list;
-  const own = new Set(items.map(i => i.id)), days = new Map(), names = new Map(), spots = [];
-  const put = (m, key, it) => { if (key) m.has(key) ? m.get(key).push(it) : m.set(key, [it]); };
-  const placeKey = (it) => { const s = placeOf(it, 'sublocation'); return s ? fold(s + '|' + placeOf(it, 'city')) : ''; };
+  const own = new Set(items.map(i => i.id)), days = new Map(), spots = [], at = Object.fromEntries(PLACE_F.map(f => [f, new Map()])), habits = new Map(), where = new Map(), sigs = new Map();
+  // Names of the place of a photo, those of its position when the fields are empty; one object per place
+  const placeSig = (it) => {
+    const pl = cur(it, 'place') || {}, z = pl.city && pl.state && pl.country ? null : gpsZoneOf(it), key = [pl.sublocation, pl.city, pl.state, pl.country, z ? gpsKey(cur(it, 'gps')) : ''].join('\n');
+    let s = sigs.get(key);
+    if (!s) {
+      const n = (z && namesOf(z)) || {}, v = { sublocation: pl.sublocation, country: pl.country || n.country, city: pl.city || n.city, state: pl.state || (!pl.city || !n.city || fold(pl.city) === fold(n.city) ? n.state : '') };
+      const land = fold(v.country || ''), id = { country: land, state: v.state ? fold(v.state) + '|' + land : '', city: v.city ? fold(v.city) + '|' + land : '', sublocation: v.sublocation ? fold(v.sublocation) + '|' + fold(v.city || '') : '' };
+      sigs.set(key, s = { v, id, of: new Map() });
+    }
+    return s;
+  };
+  // What a keyword names on a photo of that place: a field, or '' (not a place)
+  const names = (s, t) => {
+    let f = s.of.get(t);
+    if (f === undefined) {
+      const w = nameWords(leafOf(t)).join(' ');
+      f = ['country', 'state', 'city', 'sublocation'].find(x => s.v[x] && ((linkOf(x, s.v[x]) || {}).tag === t || nameWords(s.v[x]).join(' ') === w)) || ''; s.of.set(t, f);
+    }
+    return f;
+  };
   for (const it of items) {
-    put(days, (cur(it, 'date') || '').slice(0, 10), it); put(names, placeKey(it), it);
-    const g = cur(it, 'gps'); if (g && spots.length < 60) spots.push([g, it]);
+    const d = (cur(it, 'date') || '').slice(0, 10), s = placeSig(it), g = cur(it, 'gps'), p = g && habitOf(g);
+    where.set(it, s); if (d) addTo(days, d, it); if (p) addTo(habits, p, it);
+    for (const f of PLACE_F) if (s.id[f]) addTo(at[f], s.id[f], it);
+    if (g && spots.length < 60) spots.push([g, it]);
   }
-  const by = new Map();
+  const by = new Map(), none = [];
   for (const ref of state.items) {
     if (own.has(ref.id) || !ref.meta || !(cur(ref, 'tags') || []).length) continue;
-    const day = days.get((cur(ref, 'date') || '').slice(0, 10)) || [], g = spots.length ? cur(ref, 'gps') : null;
-    const place = new Set(names.size ? names.get(placeKey(ref)) || [] : []);
-    if (g) for (const [s, it] of spots) if (Math.abs(s.lat - g.lat) < 0.01 && kmBetween(s, g) <= TAG_NEAR) place.add(it);
-    if (!day.length && !place.size) continue;
+    const day = days.get((cur(ref, 'date') || '').slice(0, 10)) || none, g = spots.length ? cur(ref, 'gps') : null, s = placeSig(ref);
+    const near = new Set(at.sublocation.get(s.id.sublocation) || none), p = g && habits.size && habitOf(g);
+    if (p) for (const it of habits.get(p) || none) near.add(it);
+    if (g) for (const [q, it] of spots) if (Math.abs(q.lat - g.lat) < 0.01 && kmBetween(q, g) <= TAG_NEAR) near.add(it);
+    if (!day.length && !near.size && !(s.id.country && at.country.has(s.id.country))) continue;
     for (const t of keywordsOf(ref)) {
-      let e = by.get(t); if (!e) by.set(t, e = { t, day: 0, place: 0, items: new Set() });
-      if (day.length) e.day++; if (place.size) e.place++;
-      for (const it of day) e.items.add(it); for (const it of place) e.items.add(it);
+      const f = names(s, t), wide = f && f !== 'sublocation';
+      const l = wide ? at[f].get(s.id[f]) || none : near;
+      // The day does not carry the name of a place to photos known to be elsewhere
+      const that = f ? day.filter(it => !where.get(it).id[f] || where.get(it).id[f] === s.id[f]) : day;
+      const n = l.length ?? l.size; if (!n && !that.length) continue;
+      let e = by.get(t); if (!e) by.set(t, e = { t, f: '', n: 0, items: new Set() });
+      e.n++; if (n && (!e.f || !wide)) e.f = wide ? f : 'sublocation';
+      for (const it of l) e.items.add(it); for (const it of that) e.items.add(it);
     }
   }
-  const list = [...by.values()].map(e => ({ ...e, n: e.day + e.place, items: [...e.items].filter(it => !(cur(it, 'tags') || []).includes(e.t)) }))
-    .filter(e => e.items.length).sort((a, b) => b.n - a.n || NAME_ORDER.compare(a.t, b.t)).slice(0, TAG_PROPS);
+  const all = [...by.values()].map(e => ({ ...e, f: e.f || 'day', items: [...e.items].filter(it => !(cur(it, 'tags') || []).includes(e.t)) }))
+    .filter(e => e.items.length).sort((a, b) => b.n - a.n || NAME_ORDER.compare(a.t, b.t));
+  const list = Object.keys(TAG_SCALES).flatMap(f => all.filter(e => e.f === f).slice(0, ['city', 'state', 'country'].includes(f) ? TAG_WIDE : TAG_PROPS));
   tagPropMemo = { k, list };
   return list;
 }
+const TAG_WHY = { sublocation: 'au même endroit', city: 'dans la même ville', state: 'dans la même région', country: 'dans le même pays', day: 'le même jour' };
 function tagProposals(items) {
-  const list = proposedTags(items.filter(it => it.meta)); if (!list.length) return null;
-  return h('div', { class: 'tagprops' }, h('div', { class: 'small muted' }, 'Proposés : même jour ou même lieu'),
-    h('div', { class: 'fchips' }, ...list.map(e => h('button', { class: 'fchip', 'data-k': e.t, title: `${e.t} — ${[e.day && plural(e.day, 'photo') + ' du même jour', e.place && plural(e.place, 'photo') + ' du même lieu'].filter(Boolean).join(', ')}`,
-      onclick: () => addTags(e.items, [e.t]) }, icon('plus'), h('span', {}, leafOf(e.t)), items.length > 1 ? h('span', { class: 'cnt' }, String(e.items.length)) : null))));
+  const box = h('div', { class: 'tagprops' }), draw = () => box.replaceChildren(...tagPropRows(items)), known = gpsZoneCache.size; draw();
+  // Names of the positions (city, region, country), read once
+  const need = items.filter(it => cur(it, 'gps') && !gpsZoneOf(it)); if (need.length) loadGpsZones(need).then(() => { if (box.isConnected && gpsZoneCache.size !== known) draw(); }).catch(e => console.warn('zones', e));
+  return box;
+}
+function tagPropRows(items) {
+  const list = proposedTags(items.filter(it => it.meta)); if (!list.length) return [];
+  return [ h('div', { class: 'small muted' }, 'Proposés'),
+    ...Object.entries(TAG_SCALES).map(([f, label]) => { const l = list.filter(e => e.f === f); return !l.length ? null : h('div', { class: 'tagscale', 'data-f': f }, h('span', { class: 'small muted' }, label), h('div', { class: 'fchips' }, ...l.map(e => h('button', { class: 'fchip', 'data-k': e.t, title: `${e.t} — ${plural(e.n, 'photo')} ${TAG_WHY[f]}`,
+      onclick: () => addTags(e.items, [e.t]) }, icon('plus'), h('span', {}, leafOf(e.t)), items.length > 1 ? h('span', { class: 'cnt' }, String(e.items.length)) : null)))); })].filter(Boolean);
 }
 function addTags(items, tags) {
   for (const it of items) {
@@ -4191,7 +4283,7 @@ function sectionPlace(items) {
   lat.addEventListener('change', moveTemp); lon.addEventListener('change', moveTemp);
 
   const apply = () => {
-    let changed = false;
+    let changed = false, fresh = null;
     if (lat.dataset.d) {
       const gg = readGps();
       if (!gg) return toast('Coordonnées invalides (latitude −90 à 90, longitude −180 à 180).', 'error');
@@ -4210,11 +4302,11 @@ function sectionPlace(items) {
         for (const k of dirtyKeys) pl[k] = fields[k].value.trim();
         setEdit(it, 'place', pl);
       }
-      changed = true; learnPlaces(items, true);
+      changed = true; fresh = newPlaces(items); learnPlaces(items, true);
     }
     if (!changed) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
     afterEdit(items);
-    if (dirtyKeys.length) askPlaceLinks(items);
+    if (dirtyKeys.length) askPlaceLinks(items, fresh);
   };
   const clearGps = () => { for (const it of items) setEdit(it, 'gps', null); afterEdit(items); };
   const reverse = async () => {
@@ -5381,7 +5473,7 @@ function renderPending() {
   const done = (affected) => { afterEdit(affected); renderPending(); };
   const undoBtn = (title, run) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); run(); } }, icon('undo'));
   const nameBtn = (it) => h('button', { class: 'text pname', title: 'Afficher cette photo', onclick: () => {
-    d.close(); showOne(it);
+    const back = backTo(d, 'Modifications', openPending); d.close(); showOne(it, back);
   } }, itemLabel(it));
   const change = (it, ch) => ch.tag
     ? h('span', { class: 'pchg' }, h('span', { class: ch.add ? 'padd' : 'prem' }, ch.add ? `+ ${ch.tag}` : `− ${ch.tag}`))
@@ -5925,7 +6017,7 @@ function renderCheck() {
   const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
   const ignore = (g, l) => { for (const e of l) { const k = ckKey(e.it); (ckOff[k] || (ckOff[k] = {}))[g.k] = ckSig(e); } idbSet('checkOff', ckOff); renderCheck(); };
   const row = (g, e) => {
-    const im = h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { d.close(); showOne(e.it); } });
+    const im = h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); } });
     ckThumb(im, e.it);
     return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(e.it)), e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
       e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
@@ -5944,7 +6036,7 @@ function renderCheck() {
     return [sec && !(sec === 'Personnes' && isVideo(e.it)) ? b('edit', 'edit', 'Modifier', () => openRowEdit(e.it, sec)) : null,
       g.tech && g.k !== 'cut' ? b('raw', 'raw', 'Détail', () => openRaw(e.it)) : null,
       g.k === 'cut' ? b('copy', 'copy', 'Copier le nom', () => navigator.clipboard.writeText(e.it.name).then(() => toast('Nom copié.', 'ok'), () => toast('Copie refusée par le navigateur.', 'error'))) : null,
-      b('show', 'eye', 'Voir la photo', () => { d.close(); showOne(e.it); })].filter(Boolean);
+      b('show', 'eye', 'Voir la photo', () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); })].filter(Boolean);
   };
   const info = (k) => CK_INFO[k] ? h('div', { class: 'ckinfo' }, ...['Erreur', 'Impact', 'Correction'].map((t, i) => h('p', {}, h('b', {}, t + ' : '), CK_INFO[k][i]))) : null;
   const section = (g) => {
@@ -5955,7 +6047,7 @@ function renderCheck() {
         ...([...kinds].map(([k, label]) => { const l = g.list.filter(e => e.to.some(t => t.k === k));
           return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { for (const e of l) e.to.find(t => t.k === k).run(); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
         h('button', { class: 'text small', onclick: () => ignore(g, g.list) }, 'Tout ignorer'),
-        h('button', { class: 'text small', onclick: () => { d.close(); showPhotos([...new Set(g.list.map(e => e.it))], g.label); } }, 'Voir')),
+        h('button', { class: 'text small', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showPhotos([...new Set(g.list.map(e => e.it))], g.label, { back }); } }, 'Voir')),
       h('ul', { class: 'flat' }, ...g.list.slice(0, max).map(e => row(g, e))),
       g.list.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set(g.k, max + 100); renderCheck(); } }, `Afficher la suite (${g.list.length - max})`) : null);
   };
@@ -5972,7 +6064,9 @@ function renderCheck() {
   foldableSections(d, 'pm.checkFold', renderCheck);
   d.scrollTop = y;
 }
-function showOne(it) {
+// back: the window it comes from ({ label, run }), found again when the photo is left
+function showOne(it, back = null) {
+  if (back) { showPhotos([it], it.name, { back }); state.pick.one = true; }
   state.selected.clear(); state.selected.add(it.id); state.anchor = it.id; syncSelection();
   if (isMobile()) setMobileTab(true);
 }
@@ -6535,12 +6629,18 @@ function appBack() {
   if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (editOpen()) { setMobileTab(false); return true; }
+  if (state.pick && state.pick.back) { leavePick(true); return true; }
   if (state.picking) { endPicking(); return true; }
   if (foldSearch()) return true;
   if (state.filter) { setSearchOpen(false); return true; }
   return phoneBack();
 }
 function setMobileTab(edit) {
+  const p = state.pick;
+  if (!edit && p && editOpen()) {
+    if (p.one) { p.one = false; document.body.classList.remove('m-edit'); leavePick(true); return; }
+    if (p.kept) { state.selected.clear(); for (const id of p.kept) state.selected.add(id); p.kept = null; document.body.classList.remove('m-edit'); syncSelection(); }
+  }
   document.body.classList.toggle('m-edit', !!edit);
   if (edit && panelStale) renderPanel();
   updateTabs();
@@ -6556,7 +6656,7 @@ function updateTabs() {
   document.body.classList.toggle('hassel', n > 0);
   document.body.classList.toggle('files', fileItems().length > 0);
   $('#act-move').classList.toggle('hidden', !apkIndex());
-  placeActions(); placeToTop();
+  placeActions(); placeToTop(); drawReview();
   const b = $('#tab-edit');
   b.title = edit ? back : 'Modifier les photos sélectionnées';
   b.replaceChildren(icon(edit ? isWide() ? 'chevron' : 'back' : 'edit'), !edit && n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
@@ -6576,7 +6676,7 @@ function setView(v) {
   document.body.classList.toggle('mapv', v === 'map');
   updateFloatbar();
   if (v === 'map' || wasMap) renderFolderMap();
-  renderViewer(); renderPanel();
+  renderViewer(); renderPanel(); drawReview();
   if (v === 'grid') {
     const card = state.anchor != null && cardOf(state.anchor);
     if (card) card.scrollIntoView({ block: 'nearest' });
@@ -6596,9 +6696,10 @@ function queueViewer() {
   queueMicrotask(() => { viewerQueued = false; renderViewer(); });
 }
 
+const viewerZoom = { id: null, z: null }; // of the photo shown; a redraw keeps it
 function renderViewer() {
   const v = $('#viewer');
-  if (state.view !== 'big') { v.textContent = ''; return; }
+  if (state.view !== 'big') { v.textContent = ''; viewerZoom.id = null; return; }
   const it = viewerItem();
   // With several photos selected, the arrows browse the selection; otherwise the whole (filtered) folder.
   const multi = state.selected.size > 1;
@@ -6622,10 +6723,13 @@ function renderViewer() {
     img = oldImg && oldImg.getAttribute('src') === src ? oldImg : it.bigSrc ? mediaEl(it, src) : h('img', { src, alt: '' });
     img.onload = fitViewer; img.onloadedmetadata = fitViewer;
   }
-  stage.append(h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)), ...[faceBtnOf(it)].filter(Boolean),
+  const zin = h('div', { class: 'zin' }, h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)));
+  stage.append(zin, ...[faceBtnOf(it)].filter(Boolean),
     h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
     h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
   onSwipe(stage, viewerStep, (d) => !!list[idx + d]);
+  if (viewerZoom.id !== it.id) Object.assign(viewerZoom, { id: it.id, z: { k: 1, x: 0, y: 0 } });
+  if (!isVideo(it)) zoomPic(stage, zin, viewerZoom.z);
   fitViewer();
   if (!it.bigSrc) {
     bigPreviewUrl(it).then(u => { it.bigSrc = u; if (state.view === 'big' && viewerItem() === it) renderViewer(); }).catch(() => {});
@@ -7550,11 +7654,12 @@ function typingMode(d, sel) {
   d.addEventListener('mousedown', (e) => { if (d.classList.contains('typing') && e.target.closest('button')) e.preventDefault(); });
 }
 function openUnknownFaces() { return openPeople('todo'); }
-async function openPeople(mode) {
+async function openPeople(mode, was = null) { // was: facesBack()
   if (!state.items.length) return toast(state.phone ? 'Aucune photo dans l\'index.' : 'Ouvrez d\'abord un dossier.');
   mode = mode || (lsGet('pm.uf.mode', 'todo') === 'named' ? 'named' : 'todo');
   if (facesDlg && facesDlg.open) { if (mode !== fui.mode) setFacesMode(mode); return; }
   fui.mode = mode; fuiLoad(); fui.v = null; facesMemo = null;
+  if (was) { const { y, ...x } = was; Object.assign(fui, x); }
   const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', backdrop: false, onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } closeFaceViewer(); document.body.classList.remove('ufpick'); updateTabs(); } });
   d.append(facesHead('Lecture…'));
   typingMode(d, '.ufbar input');
@@ -7563,7 +7668,7 @@ async function openPeople(mode) {
   const stat = $('.stat', d); let told = 0;
   const tell = (what, a, b) => { if (Date.now() - told > 200) { told = Date.now(); stat.textContent = `${what}… ${Math.floor(a / b * 100)} %`; } };
   if (mode === 'named') await faceLoad(null, (a, b) => tell('Lecture', a, b)); else await facesReady(tell);
-  if (facesDlg === d) renderFaces();
+  if (facesDlg === d) renderFaces(was ? was.y : 0);
 }
 function setFacesMode(mode) {
   fui.mode = mode; lsSet('pm.uf.mode', mode); fuiLoad(); closeFaceViewer();
@@ -7771,7 +7876,7 @@ function photoCards(faces) {
 }
 // The window: the same list engine, floating bar, sheets and group headers as the photo grid.
 function endFacesPicking() { fui.picking = false; fui.sel.clear(); renderFaces(); }
-function renderFaces() {
+function renderFaces(at = 0) { // at: where to scroll when it opens
   const d = facesDlg; if (!d) return;
   const m = facesModel();
   if (faceViewDlg) renderFaceViewer(m);
@@ -7779,7 +7884,7 @@ function renderFaces() {
   const named = !!m.named, photos = fui.by === 'photo';
   const byId = new Map(list.map(f => [f.id, f]));
   for (const id of [...fui.sel]) if (!byId.has(id)) fui.sel.delete(id);
-  const keepY = facesList ? facesList.host.scrollTop : 0;
+  const keepY = facesList ? facesList.host.scrollTop || at : at;
   const setPref = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); facesList.host.scrollTop = 0; };
   // Items of the list: faces, or photos standing for their faces; selected when all their faces are
   const groups = m.groups.map(g => photos ? { ...g, faces: g.items, items: photoCards(g.items) } : { ...g, faces: g.items });
@@ -7975,8 +8080,6 @@ function openFacesView() {
 function viewFacePhotos(faces) {
   const items = [...new Set(faces.map(f => f.it))];
   closeFaceViewer();
-  if (facesDlg) facesDlg.close();
-  if (state.phone && phone.view !== 'gallery') phoneGo({ view: 'gallery', album: null });
   showPhotos(items, fui.mode === 'named' ? 'Personnes identifiées' : 'Visages à identifier');
 }
 
@@ -8011,7 +8114,7 @@ function zoomPic(wrap, inner, z, told = null) {
   const pts = new Map(); let moved = false;
   wrap.addEventListener('wheel', (e) => { e.preventDefault(); around(z.k * Math.exp(-e.deltaY / 400), at(e)); }, { passive: false });
   wrap.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) around(z.k > 1 ? 1 : 3, at(e)); });
-  wrap.addEventListener('pointerdown', (e) => { if (!pts.size) moved = false; pts.set(e.pointerId, at(e)); });
+  wrap.addEventListener('pointerdown', (e) => { if (faceUi.draw) return; if (!pts.size) moved = false; pts.set(e.pointerId, at(e)); });
   wrap.addEventListener('pointermove', (e) => {
     const p = pts.get(e.pointerId); if (!p) return;
     const q = at(e);
@@ -8194,12 +8297,13 @@ function renderFolderMap() {
   box.textContent = '';
   if (state.view !== 'map') return;
   fmapFitted = false; fmapMode = '';
+  const { q, results } = mapSearch();
   box.append(h('div', { class: 'mvbar' },
     h('button', { class: 'ghost', onclick: () => setView('grid') }, icon('grid'), 'Vignettes'),
     h('span', { class: 'mvinfo grow' }),
     h('button', { class: 'ghost', 'data-k': 'fit', onclick: () => { fmapFitted = false; refreshFolderMap(); }, title: 'Cadrer toutes les photos' }, icon('expand'), h('span', {}, 'Tout afficher')),
     h('button', { class: 'ghost', 'data-k': 'zone', onclick: () => setMapMode(fmapMode === 'zone' ? '' : 'zone'), title: 'Tracer un rectangle sur la carte pour sélectionner les photos qui s\'y trouvent (Ctrl : ajouter à la sélection)' }, icon('zone'), h('span', {}, 'Sélectionner une zone')),
-    h('button', { class: 'ghost', 'data-k': 'place', onclick: () => setMapMode(fmapMode === 'place' ? '' : 'place'), title: 'Toucher la carte à l\'endroit où placer les photos sélectionnées' }, icon('place'), h('span', {}, 'Placer la sélection'))),
+    h('button', { class: 'ghost', 'data-k': 'place', onclick: () => setMapMode(fmapMode === 'place' ? '' : 'place'), title: 'Toucher la carte à l\'endroit où placer les photos sélectionnées' }, icon('place'), h('span', {}, 'Placer la sélection')), searchBox(q)), results,
     h('div', { class: 'mvhint hidden' }),
     h('div', { id: 'fmap' }),
     h('div', { class: 'mvstrip' }));
@@ -8254,6 +8358,33 @@ function renderFolderMap() {
   fmapRO = new ResizeObserver(() => { if (fmap && el.clientWidth) { fmap.invalidateSize({ pan: false }); if (!fmapFitted) refreshFolderMap(); } });
   fmapRO.observe(el);
   refreshFolderMap();
+}
+// Search of the folder map: own places, addresses and places (online), cities (offline); the map goes there, with a pin
+// that can receive the selection.
+function mapSearch() {
+  const q = h('input', { type: 'search', placeholder: 'Chercher un lieu', 'aria-label': 'Chercher un lieu', enterkeyhint: 'search' }), results = h('div', { class: 'results mvresults hidden' });
+  let token = 0, pin = null;
+  const show = (...kids) => { results.replaceChildren(...kids); results.classList.toggle('hidden', !kids.length); };
+  const unpin = () => { if (pin) pin.remove(); pin = null; };
+  const go = (p) => {
+    show(); q.blur(); if (!fmap) return;
+    unpin(); fmapFitted = true; fmap.setView([p.lat, p.lon], p.zoom || 13, { animate: false });
+    const pop = () => { const n = state.selected.size; return h('div', { class: 'mvpop' }, h('b', {}, p.label), n ? h('button', { 'data-k': 'here', onclick: () => { placeItems(sel(), p.lat, p.lon); unpin(); } }, icon('place'), `Placer la sélection ici (${n})`) : null); };
+    pin = L.circleMarker([p.lat, p.lon], { radius: 11, color: '#b91c1c', weight: 4, fillColor: '#fff', fillOpacity: 0.9 }).addTo(fmap).bindPopup(pop, { autoPan: false }).openPopup();
+  };
+  const search = async () => {
+    const t = ++token, query = q.value.trim(); if (!query) { show(); return; }
+    show(h('div', { class: 'small' }, 'Recherche…'));
+    if (!et) await startEngines().catch(() => {}); // cities, without Internet
+    const { online, offline, error } = await searchPlaces(query); if (t !== token) return;
+    const f = fold(query), mine = libKeys(lib(), 'places').filter(k => fold(k).includes(f) && lib().places[k].gps).map(k => ({ ...lib().places[k].gps, label: k, sub: 'Mes lieux', zoom: 16 }));
+    const l = [...mine, ...online.map(r => ({ lat: r.lat, lon: r.lon, label: r.title, sub: r.sub, zoom: r.zoom })), ...offline.map(r => ({ lat: r.lat, lon: r.lon, label: r.city, sub: [r.region, r.country].filter(Boolean).join(', ') }))].slice(0, 10);
+    show(...l.map(p => h('button', { class: 'res', onclick: () => go(p) }, h('b', {}, p.label), p.sub ? ` — ${p.sub}` : '')), ...(l.length ? [] : [h('div', { class: 'small' }, 'Aucun résultat.')]),
+      ...(error ? [h('div', { class: 'small muted' }, 'Sans accès à Internet : seules les villes sont proposées.')] : []));
+  };
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+  q.addEventListener('input', () => { if (!q.value.trim()) { token++; show(); unpin(); } });
+  return { q, results };
 }
 function placeItems(items, lat, lon) {
   for (const it of items) setEdit(it, 'gps', { lat: round6(lat), lon: round6(lon), alt: null });
@@ -8757,7 +8888,7 @@ function phoneSetView(v) {
   if (v !== 'albums') { phone.album = null; lsSet('pm.phone.album', 'null'); }
 }
 function phoneGo(change) {
-  Object.assign(phone, change);
+  Object.assign(phone, change); state.pick = null;
   lsSet('pm.phone.view', phone.view); lsSet('pm.phone.album', JSON.stringify(phone.album)); lsSet('pm.phone.path', phone.path);
   state.selected.clear();
   const grid = $('#grid');
@@ -8865,7 +8996,7 @@ function periodText(a, b) {
 }
 // Albums: one per folder holding photos that pass the filters, with the latest of them as cover; grouped by day, month or
 // year of that photo, sorted, drawn by the list engine of the photos. Settings: pm.alb.group / sort / caps.
-const albumList = () => !!(state.phone && phone.view === 'albums' && phone.album == null);
+const albumList = () => !!(state.phone && !state.pick && phone.view === 'albums' && phone.album == null);
 const ALB_GROUPS = { day: 'Jour', month: 'Mois', year: 'Année' };
 const ALB_CAPS = { n: 'Nombre', dates: 'Dates', size: 'Taille', folder: 'Dossier' };
 const alb = { group: ALB_GROUPS[lsGet('pm.alb.group', '')] ? lsGet('pm.alb.group', '') : '', sort: SORTS.includes(lsGet('pm.alb.sort', '')) ? lsGet('pm.alb.sort', '') : 'recent',
@@ -9358,13 +9489,14 @@ async function boot() {
   $('#btn-pick').classList.add('d-only');
   onLongPress($('#grid'), (c) => {
     const it = state.byId.get(Number(c.dataset.id)); if (!it) return;
-    if (!state.picking) { state.selected.clear(); setPicking(true); }
+    if (review()) { review().set(it.id, !isTicked(it.id)); syncSelection(); return; }
+    if (!state.picking && !state.pick) { state.selected.clear(); setPicking(true); }
     toggleSel(it.id); state.anchor = it.id; state.anchorPos = Number(c.dataset.pos); syncSelection();
   });
   onPinch($('#grid'));
   placeAll();
   fbarRO.observe($('#fbar'));
-  gridList = makeList($('#grid'), { fast: $('#fastscroll'), bar: () => $('#fbar'), label: fsLabel, on: () => state.view === 'grid' });
+  gridList = makeList($('#grid'), { fast: $('#fastscroll'), bar: () => $(review() ? '#reviewbar' : '#fbar'), label: fsLabel, on: () => state.view === 'grid' });
   fillIcons(); applyTheme(); applyThumbs(); applyFaceBoxes();
   searchIn = new Set(lsJson('pm.searchIn', []).filter(k => SEARCH_IN[k]));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
@@ -9422,6 +9554,7 @@ async function boot() {
     else if (e.key === 'Escape' && !typing) {
       if (state.view === 'map' && fmapMode) setMapMode('');
       else if (state.view === 'big' || state.view === 'map') setView('grid');
+      else if (state.pick && state.pick.back) { e.preventDefault(); setTimeout(() => leavePick(true), 0); } // else this Escape closes the window just opened
       else endPicking();
     }
     else if (!typing && state.items.length && onShortcut(e)) e.preventDefault();
@@ -10220,12 +10353,64 @@ function linkTags(it) {
   for (const f of PLACE_F) { const l = pl[f] && linkOf(f, pl[f]); if (l && l.tag && !out.includes(l.tag)) out.push(l.tag); }
   return out;
 }
-async function askPlaceLinks(items) {
+// Names of the places of these photos never met before: Set of linkKey()
+function newPlaces(items) {
+  const seen = autoMem().seen, known = Object.fromEntries(PLACE_F.map(f => [f, new Set(seen[f].map(x => fold(x.v)))])), out = new Set();
+  for (const it of items) for (const f of PLACE_F) { const v = placeOf(it, f); if (v && !known[f].has(fold(v))) out.add(linkKey(f, v)); }
+  return out;
+}
+// Where the keyword of a new place would go: with those of the same field when they are kept together (Villes/…), else under
+// the keyword of the wider place (Lieux/France/…)
+function placeParent(f, it) {
+  const mem = autoMem(), m = tagWords(), wider = PLACE_F.slice(PLACE_F.indexOf(f) + 1);
+  const tagOf = (x, v) => (linkOf(x, v) || {}).tag || (m.get(nameWords(v).join(' ')) || [])[0] || '';
+  const by = new Map(); for (const { v } of mem.seen[f]) { const p = parentOf(tagOf(f, v)); if (p) tally(by, p); }
+  const top = (byCount(by)[0] || [''])[0], names = new Set(wider.flatMap(x => mem.seen[x].map(y => nameWords(y.v).join(' '))));
+  if (top && !names.has(nameWords(leafOf(top)).join(' '))) return top;
+  for (const x of wider) { const v = placeOf(it, x), t = v && tagOf(x, v); if (t) return t; }
+  return top;
+}
+// Name of the keyword of a place: « Musée du Louvre, 99 Rue de Rivoli » → « Musée du Louvre »; '' for an address alone
+const placeLeaf = (v) => { const n = v.split(',')[0].trim().replace(/\//g, '-'); return STREET.test(fold(n)) ? '' : n; };
+// New keyword « v »: where in the tree? → its path, null when not wanted
+function askNewTag(title, v, at) {
+  return new Promise(res => {
+    const paths = allKnownTags().filter(t => !under(t, peopleRoot())), open = new Set(), leaf = placeLeaf(v); let root = null, to = at, q = '', out = null;
+    const grow = () => { root = pathTree(paths); }; if (to && !paths.includes(to)) paths.push(to); grow(); if (to) addLevels(open, to);
+    const d = openSheet({ calm: true, cls: 'tagpick', id: 'newtagdlg', onClose: () => res(out) });
+    const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un parent', 'aria-label': 'Chercher ou créer un parent' });
+    const box = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' }), full = () => to ? `${to}/${leaf}` : leaf;
+    const fold1 = treeFoldBtn(() => treeBranches(root), open, () => draw());
+    const pick = (p) => { to = p; if (p) addLevels(open, p); draw(); };
+    const radio = (p, label) => h('label', { class: 'lbl', title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
+    const draw = () => {
+      fold1.refresh(); const y = box.scrollTop, matches = treeMatcher(q), t = cleanPath(q);
+      box.replaceChildren(...[t && !paths.some(p => fold(p) === fold(t)) ? h('button', { class: 'ghost pickcreate', 'data-k': 'parent', onclick: () => { paths.push(t); grow(); q = search.value = ''; pick(t); } }, icon('plus'), `Créer le parent « ${t} »`) : null,
+        q ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
+        treeList(root, { matches, isOpen: (n) => !!q.trim() || open.has(n.path), onToggle: (n) => { open.has(n.path) ? open.delete(n.path) : open.add(n.path); draw(); }, row: (n) => [radio(n.path, leafOf(n.path))] })].filter(Boolean));
+      box.scrollTop = y; sum.textContent = full();
+    };
+    search.addEventListener('input', () => { q = search.value; box.scrollTop = 0; draw(); });
+    d.append(sheetHead(title, 'Nouveau nom : en faire un mot-clé ? Choisissez où le ranger.'), pickTools(search, fold1), box,
+      h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, 'Non'), h('button', { 'data-k': 'ok', onclick: () => { out = full(); d.close(); } }, icon('check'), 'Créer')));
+    draw(); d.showModal();
+    const el = $('input:checked', box); if (el) el.scrollIntoView({ block: 'center' });
+  });
+}
+// fresh: names met for the first time. No keyword for one of them, and no automatic start: asked whether to make one.
+// The widest first, so that a city can go under the country just made.
+async function askPlaceLinks(items, fresh = newPlaces(items)) {
   const asked = new Map();
-  for (const it of items) for (const f of PLACE_F) { const v = placeOf(it, f); if (v && !linkOf(f, v) && !asked.has(linkKey(f, v))) asked.set(linkKey(f, v), [f, v]); }
+  for (const f of [...PLACE_F].reverse()) for (const it of items) { const v = placeOf(it, f); if (v && !linkOf(f, v) && !asked.has(linkKey(f, v))) asked.set(linkKey(f, v), [f, v]); }
   if (!asked.size || asked.size > 12) return;
   for (const [f, v] of asked.values()) {
-    const r = linkFind(f, v), found = r ? r.tags.slice(0, 6) : []; if (!found.length) continue;
+    const r = linkFind(f, v), found = r ? r.tags.slice(0, 6) : [];
+    if (!found.length) {
+      if (!fresh.has(linkKey(f, v)) || !placeLeaf(v) || autoRules().some(x => x.k === f)) continue;
+      const on = items.filter(it => fold(placeOf(it, f)) === fold(v)), t = on.length ? await askNewTag(`${PLACE_L[f]} « ${v} »`, v, placeParent(f, on[0])) : null;
+      if (t) { addKnownTag(t); putLink(f, v, t); for (const it of on) tagsMore(it, [t]); afterEdit(on); }
+      continue;
+    }
     const pick = await new Promise(res => {
       let a = null;
       const d = actionSheet(`${PLACE_L[f]} « ${v} »`, found.length > 1 ? 'Ajouter automatiquement l\'un de ces mots-clés à partir de maintenant ?' : 'Ajouter automatiquement ce mot-clé à partir de maintenant ?',
@@ -10311,7 +10496,7 @@ function openLinks() {
   const take = (l) => { libBatch(() => { for (const e of l) { addKnownTag(chosen(e)); putLink(e.f, e.v, chosen(e)); } }); draw(); };
   const row = (e) => {
     const sel = e.tags.length > 1 ? h('select', { class: 'grow', 'aria-label': 'Mot-clé', onchange: (x) => pick.set(e.key, x.target.value) }, e.tags.slice(0, 12).map(t => h('option', { value: t, selected: t === chosen(e) || null }, t))) : h('span', { class: 'grow' }, icon('tag'), ' ', e.tags[0]);
-    return h('div', { class: 'todogrp', 'data-key': e.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, e.v, h('small', {}, PLACE_L[e.f])), useChip(e.items.length, () => { d.close(); showPhotos(e.items, `${PLACE_L[e.f]} « ${e.v} »`); })),
+    return h('div', { class: 'todogrp', 'data-key': e.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, e.v, h('small', {}, PLACE_L[e.f])), useChip(e.items.length, () => { const back = backTo(d, 'Lieux et mots-clés', openLinks); d.close(); showPhotos(e.items, `${PLACE_L[e.f]} « ${e.v} »`, { back }); })),
       h('div', { class: 'row one linkrow' }, sel, h('button', { class: 'io', title: 'Associer', 'aria-label': 'Associer', 'data-k': 'ok', onclick: () => take([e]) }, icon('check')),
         ignoreBtn(() => { putLink(e.f, e.v, ''); draw(); })));
   };
@@ -10523,11 +10708,11 @@ function photoStrip(items, off, redraw) {
   const step = Math.max(1, items.length / STRIP), l = items.length <= STRIP ? items : Array.from({ length: STRIP }, (_, i) => items[Math.floor(i * step)]);
   return h('div', { class: 'strip' }, ...l.map(it => { const b = h('button', { class: 'ckthumb' + (off && off(it) ? ' out' : ''), 'data-id': it.id, title: off ? `${it.name} : retirer ou remettre` : it.name, 'aria-pressed': off ? String(!off(it)) : null, onclick: () => redraw(it) }); ckThumb(b, it); return b; }));
 }
-async function openEvents() {
+async function openEvents(was = null) { // was: { out, typed, more, all, y } when coming back from the photos
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
-  const d = openSheet({ calm: true, cls: 'wide', id: 'eventsdlg' }), out = new Set(), typed = new Map(); let more = 15, all = false, title = lsGet('pm.eventTitle', '0') === '1';
-  const see = (e) => { d.close(); showPhotos(e.items, dayRange(e.a, e.b)); };
+  const d = openSheet({ calm: true, cls: 'wide', id: 'eventsdlg' }), { out, typed } = was || { out: new Set(), typed: new Map() }; let more = was ? was.more : 15, all = !!(was && was.all), title = lsGet('pm.eventTitle', '0') === '1';
+  const see = (e) => { const kept = { out, typed, more, all, y: d.scrollTop }; d.close(); showPhotos(e.items, dayRange(e.a, e.b), { back: { label: 'Voyages', run: () => openEvents(kept) }, review: { off: (it) => out.has(it.id), flip: (it, on) => { on ? out.delete(it.id) : out.add(it.id); }, apply: null } }); };
   const store = (e, o) => { const day = (t) => msToDt(t); libPut('autotags', e.known ? e.known.id : `evt|${day(e.a)}`, { a: day(e.a), b: day(e.b), k: e.k, ...o, s: e.k === 'trip' ? 'Voyage' : 'Événement', p: `${dayRange(e.a, e.b)} : ${o.tag || 'mis de côté'}` }); };
   const name = (e, tag) => {
     const items = e.items.filter(it => !out.has(it.id)), p = parentOf(tag); if (!items.length) return;
@@ -10566,7 +10751,7 @@ async function openEvents() {
   d.append(sheetHead('Voyages et événements'), emptyBox(icon('calendar', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
   await sleep(30);
   try { await loadGpsZones(eventScan().list.flatMap(e => e.items)); } catch (e) { console.warn('zones', e); }
-  draw();
+  draw(); if (was) d.scrollTop = was.y;
 }
 // Last row of a window whose changes wait to be saved
 const saveRow = (d, dirty, ...more) => h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'), ...more,
@@ -10620,7 +10805,7 @@ const TODO = {
     return [...m].map(([n, l]) => ({ key: n, label: n, items: [...new Set(l.map(f => f.it))], all: (its) => { const s = new Set(its); nameFaces(l.filter(f => s.has(f.it)), n); } }));
   } },
 };
-const todo = { dlg: null, faces: false, out: new Set(), off: null, more: new Map() }; // out: photos left out (tap), off: put aside (kv todoOff)
+const todo = { dlg: null, faces: false, out: new Set(), off: null, more: new Map(), y: 0 }; // out: photos left out (tap), off: put aside (kv todoOff)
 const TODO_DAYS = [['7', '7 jours'], ['30', '30 jours'], ['365', '1 an'], ['all', 'Tout']];
 const todoDays = () => { const v = lsGet('pm.todoDays', state.phone ? '30' : 'all'); return TODO_DAYS.some(x => x[0] === v) ? v : '30'; };
 let todoMemo = { key: '', items: null, found: new Map() };
@@ -10680,13 +10865,26 @@ function cornerCard(c, redraw) {
     redraw();
   };
   for (const el of [name, tag]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
-  return h('div', { class: 'todogrp corner' }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, [names.city, names.country].filter(Boolean).join(', ') || `${c.lat}, ${c.lon}`, h('small', {}, plural(c.days, 'jour'))), useChip(c.items.length, () => { if (todo.dlg) todo.dlg.close(); showPhotos(c.items, 'Lieu fréquent'); })),
-    photoStrip(c.items, null, (it) => { if (todo.dlg) todo.dlg.close(); showOne(it); }),
+  return h('div', { class: 'todogrp corner' }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, [names.city, names.country].filter(Boolean).join(', ') || `${c.lat}, ${c.lon}`, h('small', {}, plural(c.days, 'jour'))), useChip(c.items.length, () => { const back = todoBack(); if (todo.dlg) todo.dlg.close(); showPhotos(c.items, 'Lieu fréquent', { back }); })),
+    photoStrip(c.items, null, (it) => { const back = todoBack(); if (todo.dlg) todo.dlg.close(); showOne(it, back); }),
     h('div', { class: 'row one' }, name, rad), h('div', { class: 'row one' }, tag, h('button', { class: 'io', title: 'Enregistrer ce lieu', 'data-k': 'ok', onclick: ok }, icon('check')),
       ignoreBtn(() => { libPut('autotags', `coin|${c.lat},${c.lon}`, { lat: c.lat, lon: c.lon, no: 1, s: 'Lieu fréquent ignoré', p: `${c.lat}, ${c.lon}` }); redraw(); })));
 }
+// Back to « À traiter », where it was
+function todoBack() { const y = todo.dlg ? todo.dlg.scrollTop : 0; return { label: 'À traiter', run: () => openTodo(y) }; }
+// The photos of a proposal, to look at and tick, then accepted from there
+function todoSee(g, back) {
+  const key = (it) => `${g.k}|${g.key}|${it.id}`;
+  showPhotos(g.items, `${TODO[g.k].label} : ${g.label}`, { back, review: { off: (it) => todoOut(g, it), flip: (it, on) => { on ? todo.out.delete(key(it)) : todo.out.add(key(it)); },
+    apply: () => {
+      // Found again: a photo may have been completed by hand meanwhile
+      const ids = state.pick.ids, now = todoFind(g.k, todoScope()).find(x => x.key === g.key); let l = [];
+      if (now) { now.items = now.items.filter(it => ids.has(it.id)); libBatch(() => { l = todoDo(now); }); if (!now.all) afterEdit(l); }
+      leavePick(true); toast(l.length ? `${plural(l.length, 'photo')} complétée${l.length > 1 ? 's' : ''}. Reste à enregistrer.` : 'Rien à compléter sur ces photos.', l.length ? 'ok' : '');
+    } } });
+}
 const todoOffReady = async () => { if (!todo.off) todo.off = (await idbGet('todoOff')) || {}; };
-async function openTodo() {
+async function openTodo(y0 = 0) {
   if (todo.dlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
@@ -10695,7 +10893,7 @@ async function openTodo() {
   let last = null;
   await todoOffReady(); await sleep(30);
   const zones = async () => { try { await loadGpsZones(todoScope()); } catch (e) { console.warn('zones', e); } };
-  await zones(); draw();
+  await zones(); draw(); if (y0) d.scrollTop = y0;
   facesReady().then(() => { todo.faces = true; whenIdleIn(d, draw); }).catch(e => console.warn('faces', e));
   function draw(kept) { // kept: only a photo left out or put back
     if (!d.isConnected) return;
@@ -10703,7 +10901,7 @@ async function openTodo() {
     const y = d.scrollTop, { scope, groups, lk } = last, on = todoKinds(), dirty = dirtyCount();
     const n = new Set(groups.flatMap(g => g.items.filter(it => !todoOut(g, it)).map(it => it.id))).size;
     const ev = eventScan().todo.length, corners = on.includes('habit') ? frequentPlaces() : [];
-    const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { d.close(); showPhotos(g.items, g.label); })),
+    const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { const back = todoBack(); d.close(); todoSee(g, back); })),
       photoStrip(g.items, (it) => todoOut(g, it), (it) => { flipIn(todo.out, `${g.k}|${g.key}|${it.id}`); draw(true); }),
       h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ok', disabled: !m || null, onclick: () => { let l = []; libBatch(() => { l = todoDo(g); }); if (!g.all) afterEdit(l); draw(); } }, icon('check'), `Accepter (${m})`),
         h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { for (const it of g.items) { const k = ckKey(it); (todo.off[k] || (todo.off[k] = {}))[g.k] = g.key; } idbSet('todoOff', todo.off); draw(); } }, 'Ignorer'))); };
@@ -10735,7 +10933,7 @@ async function todoTell(force) {
   for (const k of todoKinds()) if (k !== 'face') { await idle(); for (const g of todoFind(k, l)) for (const it of g.items) its.add(it); } // one at a time: the page stays free
   if (!its.size || $('dialog[open]')) return;
   lsSet('pm.todoTold', day);
-  toast(`${plural(its.size, 'photo')} à compléter`, '', { label: 'Voir', run: openTodo });
+  toast(`${plural(its.size, 'photo')} à compléter`, '', { label: 'Voir', run: () => openTodo() });
 }
 
 // --- Keywords to tidy up (« Analyser »): keywords no photo carries (phone only: there every photo is known, so a count of
@@ -10801,7 +10999,7 @@ async function openTagAudit() {
   if (state.phone) await refreshFolders(true);
   if (!d.isConnected) return;
   const say = (p) => `« ${p} »`, pairText = ([a, b]) => a === b ? `À l'intérieur de ${say(a)}` : `${say(a)} et ${say(b)}`;
-  const see = (path) => { d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`); };
+  const see = (path) => { const back = backTo(d, 'Analyse', openTagAudit); d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`, { back }); };
   const tree = () => pathTree(tagAudit().unused);
   for (const p of treeBranches(tree())) open.add(p);
 
@@ -11149,4 +11347,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, viewFacePhotos, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
