@@ -54,8 +54,8 @@ Yann's standing wishes:
 | Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)`, `fsGoTo(L, el)` (per list) |
 | The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
-| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ back arrow alone), in the app `.act` round buttons left of it (`#act-share`, `#act-move`, `#act-trash`, `#act-more`; `body.files`; phone with pending edits: menu alone), and on a phone `#btn-all` left of those; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
-| Select / deselect all | `FB.all`, look `drawAll(b, all, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
+| Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ back arrow alone), in the app `.act` round buttons left of it (`#act-share`, `#act-move`, `#act-rename`, `#act-trash`; `body.files`), on a phone `#btn-all` left of those, and `#totop` first of the line when scrolled (`placeToTop()`); they shrink to fit; phone with pending edits: own line over `#savegroup`; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
+| Select all; cancels the selection as soon as something is selected | `FB.all`, look `drawAll(b, any, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
 | Search box over the bar: × clears; folds with results kept on Enter, touch on the list, Back (then Back clears) | `searchFolds(input, host, fold)`, `foldSearch()`, `setSearchOpen()`; Personnes `fui.searchOpen` |
 | Filter summary bar (only when searched « q », filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
 | Height of every window | `--sheet-max` (whole screen but a strip), last row (`.frow` / `.cancel`) sticky: never hide the bottom while there is room above |
@@ -64,7 +64,7 @@ Yann's standing wishes:
 | Chips of a long list of values (cameras, brands, Personne) | `moreChips(opts, sel, onPick, {id, all, title, one})`: `CHIPS_MAX` (6) most frequent + chosen, « Plus (n)… » → `pickValues()` (`#valuesdlg`, search, check boxes) |
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword trees | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
-| Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBoxBtn()` (hide/show all, `pm.faceBoxes`) |
+| Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBtnOf(it)` / `faceBoxBtn()` (hide/show all, `pm.faceBoxes`; child of the fixed frame `.pimg` / `.stage`, never of `.fwrap`, so it does not move) |
 | Maps (panel `map`, folder `fmap`) | `addTiles`, `fitPoints(m, pts, zoom)`, `gpsPoints(items)`, `centerBtn(m, getItems, done)` (recentre on the photo(s) shown / selected; hidden without position) |
 | Confirm one action | `askSheet(title, sub, action)` → bool; `confirmHere(title, items, action)` before trash and saving over originals (asks only with all-files access: Android no longer does) |
 | Previous / next photo by dragging the picture (finger, mouse) | `onSwipe(host, step, has)` (moves `.fwrap`; panel preview, large view); `photoStep(d)` = step in the view shown (selection of one photo) |
@@ -91,7 +91,7 @@ Yann's standing wishes:
   liste (`<html data-layout>`, `pm.layout`; list = thumbnail left, title/name/date right) and size S/M/L
   (`data-thumbs`, `pm.thumbs`, also the list thumbnail width). Fast scroll handle on the right (`#fastscroll`): by row
   (card or group header, `L.rows`, `data-row`) when ≥ 40 rows (`fsByRows()`), else by scroll ratio (albums, few folded groups); bubble = group · month /
-  first letter / size, or album name; shown from 2 screens, 1.25 when grouped (folded groups included). Back-to-top arrow (`#totop`, centred over the bar and what floats there, hidden while dragging the handle) for any list scrolled down (grid, sheets,
+  first letter / size, or album name; shown from 2 screens, 1.25 when grouped (folded groups included). Back-to-top arrow (`#totop`, centred over the bar and what floats there, or first of the photo buttons, hidden while dragging the handle) for any list scrolled down (grid, sheets,
   panel; put inside the open dialog).
 - **Bar** (`#fbar`, hidden in large view; `.bare` = nothing open): Photos (`showGrid()`: back, or top of the list), Rechercher (field chips `#fscopes`: Tout or
   several of Nom, Titre et légende, Mots-clés, Personnes, Auteur, Lieu, Date, Dossier; `pm.searchIn`), Filtrer (count), Regrouper, Vue, Tout
@@ -100,7 +100,7 @@ Yann's standing wishes:
 - **Captions** under the photos: `CAPTIONS`, `captions()`, chosen in Vue ▸ Infos sous les photos (`pm.caps`); empty values take no line. Date = `fmtShort()` (`25/12/26 11:30`), time zone = caption `zone`. **Lignes sous les photos** Auto / 1–5 (`#caplines-seg`, `pm.capLines`, `limitLines()`): most lines in all, values beyond left out, spare lines to the longest texts (`--n`).
 - **File size** `it.size` (bytes; `statOf`, read, phone row), `fmtSize()`; type `typeOf()` (Photo, Photo animée, Vidéo), format `formatOf()`.
 - **Filters**: rules (field + condition + value, all/any, counts, values proposed), "Afficher seulement" with value
-  (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), folders (`folderOpts()`), around a place 1–100 km), "sans" (missing value chips with counts).
+  (rating, type, period, day / month / year each optional (« Le 15 janvier »), keywords/people, brands, cameras (of the chosen brands), folders (tree `folderSection()`: touch = with sub-folders `A/B/*`, again = alone `A/B`, again = off; `inFolders()`), around a place 1–100 km), "sans" (missing value chips with counts).
   Saved filters (**Mes filtres**, library + backup). An edit refreshes the filtered/grouped grid at once
   (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
@@ -121,6 +121,8 @@ Yann's standing wishes:
   labels "Paris (France) — UTC+1 en hiver, UTC+2 en été"; live "Résultat" line.
 - **Keywords**: hierarchical (`A/B/C`), add/remove on selection, autocomplete, picker tree (L key, mixed state, staged
   until **Appliquer**, create from search); **Proposés** (`proposedTags()`, `tagProposals()`): keywords of photos of the same day / place (500 m or same place name), added on tap to the photos concerned only.
+- **Automatic keywords** (Paramètres, `openAutoTags()`, `#autotagdlg`): start of the keyword per field (`AUTO_FIELDS`: place fields, author, year, brand, camera), library `autotags[field] = { p, s }`. `setEdit()` / `undoChange()` go through `withAutoTags()`: old value's keyword
+  removed, new one added (the file's own deeper keyword when there is one). A value counts at any level under the start (`autoHas()`); `findAutoTags()` = Vérifier kinds `auto-<field>` (empty field = no error; fix the keyword or the field). The start follows a rename in the library.
 - **Location**: map, paste coords, online address search (Nominatim → Photon) + offline cities, reverse geocoding,
   place names, GPS proposal from neighbouring photos (gap 10 min–24 h).
 - **People**: draw/detect faces, name → `Personnes/<Name>` keyword, suggestions, learn from folder, **Cadres** ↺ 90° / 180° / ↻ 90° (`rotateFaces(items, k)`,
@@ -157,7 +159,7 @@ Yann's standing wishes:
   night (`nightRun()`, see Android). Faces put aside: library `nofaces`, key `name#x,y` (match ±0.02), `no: 1` = « Pas un visage », else ignored person; `f.off` = '' / `ign` / `not`, `ignoreFaces(faces, off)`; naming one brings it back; « Détecter les visages » skips `not`.
   On a photo: chip « 2 ignorés » (`asideFaces()`, `asideChip()`, shown `faceUi.off`) shows their frames (`.face.off`) in the viewer (`v.extra` = current one) and in the panel (`asideBox()`, `faceUi.drawOff`); `not` = an error, never mentioned on a photo, only in its list (Filtrer); buttons `faceBtn.ign/not/back`.
 - **Motion photos** (Samsung JPEG/HEIC, Pixel): badge, **Supprimer le mouvement** (video already gone but flags left: flags and Samsung leftovers cleared).
-- **Files of the phone** (app; `fileItems()` = photo shown large, else selection): `shareItems()`, « Ouvrir avec », `trashItems()` (phone's trash = MediaStore `IS_TRASHED`, file hidden in its folder as `.trashed-…`; next photo shown), `renameFile()` (at once; several → section Renommer via `showSection()`), `openMove()`/`moveItems()` (`#movedlg`, folder tree, create), all in `openFileMenu()`;
+- **Files of the phone** (app; `fileItems()` = photo shown large, else selection): `shareItems()`, « Ouvrir avec » (icon in the panel's tools, one photo), `trashItems()` (phone's trash = MediaStore `IS_TRASHED`, file hidden in its folder as `.trashed-…`; next photo shown), `renameFile()` (at once; several → `openRowEdit(items, 'Renommer')`, that section alone), `openMove()`/`moveItems()` (`#movedlg`, folder tree, create);
   `renameFolder()` in `folderMenu()` (Dossiers rows, album title; not `canRenameFolder()` system folders; refused with pending edits inside). Move and folder rename need « Accès à tous les fichiers » (`allFilesAccess()`, asked once).
 - **Phone's trash** (Vue ▸ Corbeille, app, `openTrash()`, `#trashdlg`): MediaStore trash only (`apk.trashed()` / `apk.untrash()`), see and restore.
 - **Undo of the last save** (`undo`, `undoLast()`; toast button, Paramètres `#btn-undo`, Ctrl+Z): original files kept in IndexedDB (`undo:<n>`, list `undo`), ≤ 1.5 GB, 2 days, until the next save; a file whose SHA-256 is not what was written is left alone; not for copies saved elsewhere. In the save paths: `undoSave()` before the write, `undoKeep()` after.
@@ -182,7 +184,7 @@ Yann's standing wishes:
 - **Library** (Paramètres): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
   **Sélectionner** / ⋮ Sélectionner plusieurs → check boxes (`libUi.pick`, parent covers its sub-keywords), bar `.libpick`
   Déplacer under one parent / Supprimer, drag of a checked row moves all; an existing target is merged),
-  faces, authors, rename/place templates, filters, saved keyword changes, ignored faces; online backup to a Google Sheet
+  faces, authors, rename/place templates, filters, saved keyword changes, ignored faces, automatic keywords; online backup to a Google Sheet
   (`sync.old` = labels of collections the deployed script lacks → « Copier le script » notice).
 
 ## Metadata written
@@ -269,7 +271,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Personnes window | `faceTx()` (DB v2: `st`, `scan`, `crop`), `faceBase()`, `faceStampOf()`, `faceStamps()`, `faceStore()`, `faceUpToDate()`, `faceKeepScans()`, `faceLoad()` (phone: prunes vanished), `facePending()`, `scanOne()` (drops `bigUrl`), `faceRun`, `faceScanRun()`, `faceAutoSoon()`, `ignoredIndex()`, `faceMatcher()` (cached `f.sg`/`f.sgv`), `scanFaceOf()`, `faceReview()`, `unknownFaces()`, `likenessGroups()`, `nameFaces()`, `ignoreFaces()`, `rejectFaces()`, `fui`, `fuiLoad()`, `openPeople()`, `setFacesMode()`, `namedFaces()`, `renameFaces()`, `unnameFaces()`, crops (`faceCrops`, `loadCrops()`, `cropKey()`, `cropBox()`, `cropImg()`, `cropWatch()`, `cropNext()`), `facesModel()` (`named`, search `fui.q`), `faceGroupsOf()`, `photoCards()`, `renderFaces()` (list on `facesList`, and the viewer if open), `openFacesFilter/Groups/View()` (`facesSheet()`), `openFaceViewer()`, `closeFaceViewer()`, `stepFaceViewer()`, `renderFaceViewer(m)` | `it.faceScan`, `it.faceScanned`, `it.faceStamp`, `it.stat` (folder) |
 | Library | `lib()`, `libPut(kind,key,data,revive)`, `libDel()` (only writers), `syncNow()`, `scheduleSync()`, `setupSync()`, `openLibrary()`, `renderLibrary()`, `refreshLibrary()`, `closeLibrary()`, `LIB_SECTIONS`, `addKnownTag()`, `allKnownTags()`, `tagUsage()`, `rewriteTags()`, `moveTags()`/`relocateTag()`/`relocateTags()`, `pickedTags()`, `askSaveTagRule()` (one rule or an array), `ruleFor()`, `ruleTarget()`, `proposeTagRules()` (`#rulesdlg`), `applyTagRules()`, `applyPlaceTemplate()` | non-modal dialog above bottom bar (`--bar-real`, `#libscrim`) |
 | Raw | `rawOf()` (`rawCache`), `openRaw()`, `rawStep()`, `renderRaw()`, `renderRawBody()` (`#rawdlg`, `pm.rawTab`) | |
-| Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
+| Simple | `openSimple()`, `simpleRows()`, `SIMPLE_ROWS`, `SIMPLE_EDIT`, `simpleEditOf()`, `renderSimple()` (`#simpledlg`); edit window `editUi`, `openRowEdit(it or items, title)`, `renderRowEdit()` (`#editdlg`), `editHost()`, `dropMap()` | while `#editdlg` is open `renderPanel()` refreshes it instead (panel rebuilt on close); map markers follow `mapItems` |
 | Copy/paste | `clip`, `CLIP_FIELDS`, `copyMeta()`, `pasteMeta()` (`#pastedlg`, `pm.pasteFields`) | |
 | Map | `lazyMap()` (panel map built when its box has a size), `initMap()`, `refreshMapMarkers()`, `MAP_ZOOM` (16), `mapRO`, `mapTouched`, `addTiles()`; folder map `renderFolderMap()`, `setMapMode()`, `placeItems()`, `fmap` | |
 | Search | `searchPlaces()`, `geocodeOnline()`, `placeResult()` | only on Enter (Nominatim 1 req/s) |
@@ -293,7 +295,7 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
   edit view opens. Mixed values, text fields: name kept over the field, `fileValues()` + `fillField()` → « n valeurs », and on touch the values of the files with their count (`attachSuggest(el, vals)`; `run` = custom pick, e.g. a whole position); other fields `common()` → "valeurs différentes". Written only if picked or typed (altitude alone: each photo keeps its position).
 - `item.bigUrl` (promise) / `item.bigSrc`, reset after save.
 - Prefs in `localStorage` via `lsGet`/`lsSet`, prefix `pm.`; library `pm.lib`; backup `pm.syncUrl`, `pm.syncKey`, `pm.syncAt`.
-- Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
+- Library collections `tags`, `faces`, `authors`, `renames`, `places`, `filters`, `nofaces`, `autotags`: key → `{ t, …data }` or `{ t, del: 1 }`; newest `t` wins, face descriptors united. Saved keyword change = `tags[old] = { t, del: 1, rule: { to, kids } }`.
 - Backup: page POSTs `{ key, action: 'sync', lib }` as `text/plain`; script merges under lock, JSON in 40,000-char cells of hidden "Données" sheet.
 - ExifTool JSON groups: `IFD0:…`, `ExifIFD:…` on read; `EXIF:…` is enough on write.
 
@@ -330,7 +332,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe; do python3 tests/e2e/$t.py; done
+for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
