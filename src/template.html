@@ -435,7 +435,6 @@ body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 [data-sync="ok"] > .ic::after { background: var(--ok); }
 [data-sync="busy"] > .ic::after { background: #f59e0b; }
 [data-sync="err"] > .ic::after { background: var(--danger); }
-.m-only { display: none !important; }
 
 /* Sheets (Plus, action menus) and the library window */
 dialog { border: none; padding: 0; color: var(--ink); background: light-dark(var(--bg), #0f0f11); }
@@ -891,7 +890,6 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   #mapview { margin: 0 0 8px; border-radius: 0; }
   .mvbar button span:not(.ic) { display: none; }
   .mvbar [data-k=place] span:not(.ic) { display: inline; }
-  .m-only { display: inherit !important; }
   .d-only { display: none !important; }
   #actions { left: 10px; right: 10px; bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)); }
   body.m-edit #actions, body.big #actions, body.over:not(.ufopen) #actions { bottom: calc(12px + env(safe-area-inset-bottom)); }

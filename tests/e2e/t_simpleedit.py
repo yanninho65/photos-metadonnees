@@ -42,7 +42,7 @@ async def main():
         await inp.fill('Coucher de soleil'); await inp.dispatch_event('change')
         await pg.wait_for_function("document.querySelector('#simpledlg .rawrow.dirty[data-row=\"Titre\"]')")
         assert 'Coucher de soleil' in await pg.inner_text('#simpledlg .rawrow[data-row="Titre"]')
-        await pg.click('#editdlg button.cancel')
+        await pg.click('#editdlg > .frow button')
         await pg.wait_for_function("!document.querySelector('#editdlg')")
         t = await pg.evaluate("__photoMeta.state.items.slice(0, 2).map(i => i.edits.title || null)")
         assert t == ['Coucher de soleil', None], t
@@ -78,7 +78,7 @@ async def main():
             await pg.mouse.move(g['x'] + 20, g['y'] + 20); await pg.mouse.down(); await pg.mouse.move(g['x'] + 20, g['y'] - 60, steps=4); await pg.mouse.move(g['x'] + 20, f['y'] + 5, steps=8); await pg.mouse.up()
         await drag_first('Mots-clés')
         assert await pg.locator('#orderdlg .orderrow').first.get_attribute('data-t') == 'Mots-clés'
-        await pg.click('#orderdlg button.cancel')
+        await pg.click('#orderdlg > .frow button')
         await pg.evaluate("__photoMeta.openSimple()")
         await pg.wait_for_selector('#simpledlg[open]')
         assert await pg.locator('#simpledlg .rawrow').first.get_attribute('data-row') == 'Mots-clés'
@@ -93,7 +93,7 @@ async def main():
         titles = await pg.evaluate("[...document.querySelectorAll('#panel section[data-title]')].map(s => s.dataset.title)")
         assert titles[-1] == 'Renommer' and titles[0] == 'Personnes', titles
         assert await pg.evaluate("localStorage.getItem('pm.order.panel')") == '[]'
-        await pg.click('#orderdlg button.cancel')
+        await pg.click('#orderdlg > .frow button')
         assert not errs, errs
         print('OK simple-view edit + order')
         await b.close()

@@ -203,9 +203,6 @@ function topBoxes(b) {
   return boxes;
 }
 
-// HEIC: true if the file holds a motion-photo video box.
-export function heicHasMotion(b) { return topBoxes(b).some(x => x.type === 'mpvd'); }
-
 // HEIC: removes the MotionPhoto_Data entry of a Samsung 'sefd' box that ends the file (the 'mpvd'
 // video box itself is deleted by ExifTool). Returns the bytes unchanged when there is nothing to do.
 export function stripMotionHeicSef(b) {

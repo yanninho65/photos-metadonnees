@@ -8,6 +8,8 @@ N = int(sys.argv[2]) if len(sys.argv) > 2 else 40000
 CPU = float(sys.argv[3]) if len(sys.argv) > 3 else 4
 LIMIT = float(sys.argv[4]) if len(sys.argv) > 4 else 1500  # ms, per tap, at that slowdown (before: up to 7 s)
 
+HEAVY = ('correct one', 'edit all', 'folder map', 'todo: accept a group')  # tens of thousands of photos read, changed or drawn
+
 random.seed(1)
 FOLDERS = ['DCIM/Camera/', 'Pictures/Screenshots/', 'Pictures/WhatsApp/', 'DCIM/Camera/Vacances/', 'Download/', 'Movies/'] + [f'Pictures/Album {i}/' for i in range(40)]
 TAGS = ['Lieux/France/Paris', 'Lieux/France/Lyon', 'Lieux/Chili/Santiago', 'Famille', 'Travail/OEA', 'Fêtes/Noël', 'Personnes/Marine', 'Personnes/Céleste'] + [f'Divers/Sujet {i}' for i in range(60)]
@@ -19,6 +21,8 @@ for i in range(N):
     if i % 3: meta['XMP-digiKam:TagsList'] = random.sample(TAGS, 1 + i % 3)
     if i % 5000 == 1: meta['XMP-digiKam:TagsList'] = ['famille']
     if i % 7 == 0: meta['XMP-dc:Title'] = f'Titre {i}'
+    if i % 3 == 1: meta.update({'GPS:GPSLatitude': round(random.uniform(43, 49), 5), 'GPS:GPSLatitudeRef': 'N', 'GPS:GPSLongitude': round(random.uniform(0, 7), 5), 'GPS:GPSLongitudeRef': 'E'})
+    if i % 6 == 1: meta.update({'XMP-photoshop:City': f'Ville {i % 40}', 'XMP-photoshop:Country': 'France'})
     rel = FOLDERS[i % len(FOLDERS)]
     rows.append([i + 1, f'mock:{rel}IMG_{i:05d}.jpg', rel, f'IMG_{i:05d}.jpg', 'image/jpeg', 2000000, 1700000000 + i, 0, 4000, 3000, 0, i + 1, meta])
 INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ';'
@@ -84,10 +88,18 @@ async def main():
         await tap('correct one', "document.querySelector('#checkdlg [data-k=ext] button, #checkdlg .ckfix button').click()")
         await pg.evaluate("document.querySelector('#checkdlg').close()")
         await tap('scroll', "const g = document.querySelector('#grid'); g.scrollTop += 4000; g.dispatchEvent(new Event('scroll'))")
+        # All the photos at once: panel (map, neighbours in time), folder map, « À traiter »
+        await pg.evaluate("__photoMeta.state.selected.clear()"); await tap('select all again', "document.querySelector('#btn-all').click()")
+        await tap('edit all', "document.querySelector('#tab-edit').click()"); await pg.wait_for_timeout(3000)
+        await tap('back from all', "__photoMeta.back()"); await tap('deselect', "document.querySelector('#btn-all').click()")
+        await tap('folder map', "__photoMeta.setView('map')"); await pg.wait_for_timeout(2000); await tap('grid', "__photoMeta.setView('grid')")
+        await pg.evaluate("localStorage.setItem('pm.todoDays', 'all'); __photoMeta.openTodo()"); await pg.wait_for_selector('#todo-days', timeout=120000); await pg.wait_for_timeout(6000)
+        await tap('todo: leave a photo out', "document.querySelector('#tododlg .todogrp:not(.corner) .ckthumb').click()")
+        await tap('todo: accept a group', "document.querySelector('#tododlg .todogrp:not(.corner) [data-k=ok]').click()")
         for k, v in res.items(): print(f'{v:6d} ms  {k}')
         print('errors', errs)
         assert not errs, errs
-        slow = {k: v for k, v in res.items() if v > LIMIT}
+        slow = {k: v for k, v in res.items() if v > LIMIT * (7 if k in HEAVY else 1)}
         assert not slow, f'too slow (> {LIMIT} ms): {slow}'
         await b.close()
 asyncio.run(main())

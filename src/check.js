@@ -101,7 +101,6 @@ export async function checkFiles(run, files) {
 }
 const sizeOf = (x) => x.src.data.size ?? x.src.data.byteLength;
 function fail(x, e) { delete x.r; x.error = String(e && e.message || e); }
-export const checkFile = async (run, file, ext) => (await checkFiles(run, [{ key: 0, file, ext }]))[0].r;
 // A repair tried in memory on every file that may need it: left = warnings it does not cure, lost = readable tags it would lose.
 async function tryRepair(run, k, list) {
   if (!list.length) return;
