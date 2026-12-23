@@ -117,8 +117,6 @@ const RENAME_PRESETS = [
   ['[AAAA]-[MM]-[JJ]_[nom]', '2026-12-01_IMG_1234'],
   ['[AAAA]-[MM]-[JJ] Réunion [n]', '2026-12-01 Réunion 1, 2, 3…'],
   ['[AAAA][MM][JJ]_[hh][mm][ss]_[titre]', '20261201_102030_Titre'],
-  ['[AAAA][MM][JJ]_[hh][mm][ss]-[auteur]', '20261201_102030-AB'],
-  ['[AAAA][MM][JJ]_[hh][mm][ss]-[appareil]', '20261201_102030-S26'],
 ];
 const RENAME_TOKENS = [
   ['[AAAA]', 'Année'], ['[AA]', 'An'], ['[MM]', 'Mois'], ['[JJ]', 'Jour'],
@@ -646,13 +644,13 @@ function sanitizeName(s) { return s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').re
 function baseName(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; }
 function extOf(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; }
 
-// Short names used in file names: [auteur] (initials) and [appareil]. Those chosen by the user (a camera
+// Short names used in file names (no separator is ever added: it is in the user's pattern): [auteur] (initials) and [appareil]. Those chosen by the user (a camera
 // has no other) are in the library (autotags « abr|author|name », « abr|camera|name » = { v }); an author's may be « [appareil] ».
 const ABBR_RE = /\[(auteur|appareil)\]/;
 const abbrOf = (kind, name) => { const e = lib().autotags[`abr|${kind}|${fold(name)}`]; return e && !e.del ? e.v : null; };
 const initialsOf = (name) => name.split(/[\s\-'’.]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('');
 const cameraShort = (c) => (c && abbrOf('camera', c)) || ''; // chosen by the user only, never guessed
-const authorShort = (it) => (cur(it, 'author') || []).map(a => (abbrOf('author', a) ?? initialsOf(a)).replace('[appareil]', cameraShort(camOf(it)))).filter(Boolean).join('-');
+const authorShort = (it) => (cur(it, 'author') || []).map(a => (abbrOf('author', a) ?? initialsOf(a)).replace('[appareil]', cameraShort(camOf(it)))).join('');
 // Cameras of these photos that the pattern needs and that have no short name yet
 const camerasToName = (pattern, items) => !ABBR_RE.test(pattern) ? [] : [...new Set(items.filter(it => camOf(it) && !cameraShort(camOf(it))
   && (/\[appareil\]/.test(pattern) || (cur(it, 'author') || []).some(a => (abbrOf('author', a) || '').includes('[appareil]')))).map(camOf))];

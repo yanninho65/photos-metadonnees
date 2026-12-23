@@ -3,8 +3,8 @@ the camera in place of an author's initials, no dash left without a value. Usage
 import asyncio, json, sys
 from playwright.async_api import async_playwright
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
-P = [('samsung', 'Galaxy S26', 'Yann Blanché'), ('samsung', 'SM-S926B', 'Yann Blanché'), ('Apple', 'iPhone 15 Pro', 'Marine Le-Goff'), ('NIKON CORPORATION', 'NIKON D90', ''), ('Canon', 'Canon EOS 80D', 'Marine Le-Goff')]
-rows = [[i + 1, f'mock:DCIM/P{i}.jpg', 'DCIM/', f'P{i}.jpg', 'image/jpeg', 5631, 1766000000 + i, 0, 64, 48, 0, i + 1, {'IFD0:Make': a, 'IFD0:Model': m, 'ExifIFD:DateTimeOriginal': f'2026:12:0{i + 1} 10:00:00', **({'XMP-dc:Creator': [w]} if w else {})}] for i, (a, m, w) in enumerate(P)]
+P = [('samsung', 'Galaxy S26', 'Yann Blanché'), ('samsung', 'SM-S926B', 'Yann Blanché'), ('Apple', 'iPhone 15 Pro', 'Marine Le-Goff'), ('NIKON CORPORATION', 'NIKON D90', ''), ('Canon', 'Canon EOS 80D', 'Marine Le-Goff; Yann Blanché')]
+rows = [[i + 1, f'mock:DCIM/P{i}.jpg', 'DCIM/', f'P{i}.jpg', 'image/jpeg', 5631, 1766000000 + i, 0, 64, 48, 0, i + 1, {'IFD0:Make': a, 'IFD0:Model': m, 'ExifIFD:DateTimeOriginal': f'2026:12:0{i + 1} 10:00:00', **({'XMP-dc:Creator': w.split('; ')} if w else {})}] for i, (a, m, w) in enumerate(P)]
 INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ';'
 async def main():
     async with async_playwright() as p:
@@ -18,7 +18,8 @@ async def main():
         await pg.fill(inp, '[JJ]-'); await pg.locator(inp).scroll_into_view_if_needed(); assert await pg.is_hidden(S + ' [data-k=abbr]')
         await pg.click(S + ' .tok[data-t="[auteur]"]'); assert await pg.input_value(inp) == '[JJ]-[auteur]'
         names = lambda pat: pg.evaluate("""async p => { const m = __photoMeta; for (const i of m.state.items) i.rename = p; const n = m.plannedNames(), r = [...m.state.items].sort((a, b) => a.mid - b.mid).map(i => n.get(i.id).split('.')[0]); for (const i of m.state.items) i.rename = null; return r; }""", pat)
-        assert await names('[JJ]-[auteur]') == ['01-YB', '02-YB', '03-MLG', '04', '05-MLG'], await names('[JJ]-[auteur]')
+        assert await names('[JJ]-[auteur]') == ['01-YB', '02-YB', '03-MLG', '04', '05-MLGYB'], await names('[JJ]-[auteur]')
+        assert (await names('[JJ][auteur]'))[0] == '01YB'
         assert await names('[JJ]-[appareil]') == ['01', '02', '03', '04', '05'], await names('[JJ]-[appareil]')
         await pg.fill(inp, '[JJ]-[appareil]'); assert await pg.inner_text(S + ' [data-k=toname]') == '5 appareils sans abréviation'
         await pg.fill(inp, '[JJ]-[auteur]'); assert await pg.inner_text(S + ' [data-k=toname]') == ''
@@ -29,7 +30,7 @@ async def main():
         await pg.fill(r('Apple iPhone 15 Pro') + ' input', 'iP15'); await pg.press(r('Apple iPhone 15 Pro') + ' input', 'Tab'); await pg.fill(r('Marine Le-Goff') + ' input', 'ML'); await pg.press(r('Marine Le-Goff') + ' input', 'Tab')
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()"); await pg.screenshot(path='tests/output/abbr.png')
         await pg.click(D + ' .frow button'); assert '01-S26' in await pg.inner_text(S + ' .prev'), await pg.inner_text(S + ' .prev')
-        assert await pg.inner_text(S + ' [data-k=toname]') == '1 appareil sans abréviation'
+        assert await pg.inner_text(S + ' [data-k=toname]') == '2 appareils sans abréviation'
         await pg.locator(S + ' .prev').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/abbr_panel.png')
         assert await names('[JJ]-[auteur]') == ['01-S26', '02', '03-ML', '04', '05-ML'] and await names('[JJ] [appareil]') == ['01 S26', '02', '03 iP15', '04', '05']
         k = await pg.evaluate("Object.entries(__photoMeta.lib().autotags).filter(([k, e]) => k.startsWith('abr|') && !e.del).map(([k, e]) => e.p).sort()"); assert k == ['Apple iPhone 15 Pro → iP15', 'Marine Le-Goff → ML', 'Yann Blanché → [appareil]', 'samsung Galaxy S26 → S26'], k
