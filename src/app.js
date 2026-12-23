@@ -3119,7 +3119,7 @@ function fillField(el, name, vals) {
 
 let previewToken = 0, panelStale = false;
 // Phone, photos shown (not the edit view): the panel is hidden, it is drawn when the edit view opens.
-const panelHidden = () => isMobile() && !document.body.classList.contains('m-edit');
+const panelHidden = () => isMobile() && !editOpen();
 // A drop-down list open on the screen closes when the page redraws it: what redraws the panel by itself (photo read
 // again, time zone of the GPS position…) waits until it is closed.
 const HAS_OPEN = CSS.supports('selector(select:open)');
@@ -3172,10 +3172,10 @@ function renderPanel() {
     if (it.size) info.push(fmtSize(it.size));
     if (it.meta && it.meta.width) info.push(`${it.meta.width} × ${it.meta.height}`);
     if (it.meta && it.meta.duration) info.push(fmtDuration(it.meta.duration));
-    const bigOn = state.view === 'big' && !isMobile();
+    const beside = !isMobile() || isWide(), bigOn = state.view === 'big' && beside;
     pv.append(h('div', { class: 'pactions' }, h('div', { class: 'pinfo' }, info.join(' · ')),
       h('button', { class: 'ghost', title: isVideo(it) ? 'Afficher la vidéo en grand à gauche, à la place des vignettes' : 'Afficher la photo en grand à gauche, à la place des vignettes',
-        onclick: () => { if (isMobile()) { setView('big'); setMobileTab(false); } else setView(bigOn ? 'grid' : 'big'); } },
+        onclick: () => { if (beside) setView(bigOn ? 'grid' : 'big'); else { setView('big'); setMobileTab(false); } } },
         bigOn ? 'Vignettes' : 'Agrandir')));
     if (!it.bigSrc) loadBigPreview(it, pv);
   } else {
@@ -3193,10 +3193,10 @@ function renderPanel() {
   panel.dataset.sel = items.map(i => i.id).join(',');
 
   if (items.some(isDirty)) {
-    panel.append(h('div', { class: 'row end' },
-      h('button', { class: 'ghost', onclick: () => { items.forEach(clearEdits); afterEdit(items); } },
-        multi ? 'Annuler les modifications de la sélection' : 'Annuler les modifications de cette photo'),
-      h('button', { class: 'ghost', onclick: openPending, title: 'Liste de toutes les modifications en attente, pour en annuler certaines' }, 'Voir le détail')));
+    panel.append(h('div', { class: 'row one end' },
+      h('button', { class: 'ghost', title: multi ? 'Annuler les modifications de la sélection' : 'Annuler les modifications de cette photo',
+        onclick: () => { items.forEach(clearEdits); afterEdit(items); } }, 'Annuler les modifications'),
+      h('button', { class: 'ghost', onclick: openPending, title: 'Liste de toutes les modifications en attente, pour en annuler certaines' }, 'Détail')));
   }
   panel.scrollTop = sameSel ? keepScroll : 0;
 }
@@ -6420,11 +6420,20 @@ function renderDupView() {
 // ---------------------------------------------------------------------------
 // Large view and phone layout
 // ---------------------------------------------------------------------------
-const mobileMq = window.matchMedia('(max-width: 800px)');
-mobileMq.addEventListener('change', () => { if (panelStale && !panelHidden()) renderPanel(); });
+// Touch screen or narrow window (same limits in the CSS); isWide(): tablet or unfolded phone among them, the panel
+// opens beside the photos instead of taking their place.
+const mobileMq = window.matchMedia('(max-width: 800px), (pointer: coarse)'), wideMq = window.matchMedia('(min-width: 600px)');
 function isMobile() { return mobileMq.matches; }
+function isWide() { return isMobile() && wideMq.matches; }
+const editOpen = () => document.body.classList.contains('m-edit');
+// Phone folded / unfolded, tablet turned, window resized over a limit
+function onScreenChange() {
+  applyThumbs(); placeAll(); renderPanel(); updateTabs(); queueViewer();
+  if (map) setTimeout(() => map && map.invalidateSize(), 0);
+  requestAnimationFrame(showCard);
+}
 
-// Phone: one view at a time, "Photos" (grid or large view) or "Modifier" (the panel).
+// Phone: "Photos" (grid or large view) or "Modifier" (the panel): one at a time, or side by side (isWide()).
 // Android app back button: closes what is open (dialog, large view, edit tab); false when there is nothing to close.
 function appBack() {
   const dlg = $$('dialog[open]').pop();
@@ -6432,7 +6441,7 @@ function appBack() {
   if (dlg && dlg === facesDlg && fui.searchOpen) { fui.searchOpen = false; renderFaces(); return true; }
   if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
-  if (document.body.classList.contains('m-edit')) { setMobileTab(false); return true; }
+  if (editOpen()) { setMobileTab(false); return true; }
   if (state.picking) { endPicking(); return true; }
   if (foldSearch()) return true;
   if (state.filter) { setSearchOpen(false); return true; }
@@ -6443,10 +6452,11 @@ function setMobileTab(edit) {
   if (edit && panelStale) renderPanel();
   updateTabs();
   if (edit && map) setTimeout(() => map && map.invalidateSize(), 0);
-  if (!edit) { queueViewer(); if (gridBehind) showCard(); }
+  if (!edit) queueViewer();
+  if (isWide() || (!edit && gridBehind)) showCard(); // side by side: the cards have moved
 }
 function updateTabs() {
-  const n = state.selected.size, edit = document.body.classList.contains('m-edit');
+  const n = state.selected.size, edit = editOpen(), back = isWide() ? 'Fermer le volet' : 'Revenir aux photos';
   // Library or Personnes open over the photos: no « Modifier » button
   document.body.classList.toggle('over', !!((libDialog && libDialog.open) || facesDlg));
   document.body.classList.toggle('ufopen', !!facesDlg);
@@ -6455,9 +6465,9 @@ function updateTabs() {
   $('#act-move').classList.toggle('hidden', !apkIndex());
   placeActions(); placeToTop();
   const b = $('#tab-edit');
-  b.title = edit ? 'Revenir aux photos' : 'Modifier les photos sélectionnées';
-  b.replaceChildren(icon(edit ? 'back' : 'edit'), !edit && n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
-  b.setAttribute('aria-label', edit ? 'Revenir aux photos' : n ? `Modifier (${n})` : 'Modifier');
+  b.title = edit ? back : 'Modifier les photos sélectionnées';
+  b.replaceChildren(icon(edit ? isWide() ? 'chevron' : 'back' : 'edit'), !edit && n ? h('span', { class: 'n' }, n.toLocaleString('fr-FR')) : '');
+  b.setAttribute('aria-label', edit ? back : n ? `Modifier (${n})` : 'Modifier');
 }
 
 function setView(v) {
@@ -6559,7 +6569,7 @@ function viewerStep(d) {
 
 // Thumbnail size 's' / 'm' / 'l' (pm.thumbs) → <html data-thumbs>; layout 'grid' / 'list' (pm.layout) → <html data-layout>.
 // The CSS sets the grid columns / list rows. Both chosen in the Vue sheet of the floating bar.
-// Mosaïque: pictures alone, edge to edge; on a phone 2 to 6 columns (pm.cols, <html data-cols>), else the thumbnail size.
+// Mosaïque: pictures alone, edge to edge; on a phone 2 to 6 columns (pm.cols, <html data-cols>), twice as many when isWide(), else the thumbnail size.
 const COLS = [2, 3, 4, 5, 6];
 const mosaicCols = () => { const n = Number(lsGet('pm.cols', '4')); return COLS.includes(n) ? n : 4; };
 // Pinch on a list (touch): columns of the mosaic, or size of the thumbnails; the photo under the fingers stays there.
@@ -6636,7 +6646,7 @@ function viewSheetBody(d, o = {}) {
     sheetSec('Affichage', seg('layout-seg', 'pm.layout', 'layout', [['grid', 'Grille'], ['mosaic', 'Mosaïque', 'Photos seules, bord à bord'], ['list', 'Liste'],
       ...(o.big ? [['big', 'Grande photo', 'La photo sélectionnée en grand à la place des vignettes (Entrée, double-clic sur une vignette)']] : [])])),
     cls(sheetSec('Taille des vignettes', seg('thumbs-seg', 'pm.thumbs', 'thumbs', [['s', 'Petites'], ['m', 'Moyennes'], ['l', 'Grandes']])), 'sizesec'),
-    cls(sheetSec('Colonnes', seg('cols-seg', 'pm.cols', 'cols', COLS.map(n => [String(n), String(n)]))), 'colsec'), ...(o.caps || []).map(x => cls(x, 'capsec')), ...(o.tail || []),
+    cls(sheetSec('Colonnes', seg('cols-seg', 'pm.cols', 'cols', COLS.map(n => [String(n), String(isWide() ? n * 2 : n)]))), 'colsec'), ...(o.caps || []).map(x => cls(x, 'capsec')), ...(o.tail || []),
     closeRow(d)].filter(Boolean);
 }
 function openViewSheet() {
@@ -8552,7 +8562,7 @@ function gridStep(d) {
   state.selected.clear(); state.selected.add(list[i].id); state.anchor = list[i].id; state.anchorPos = null;
   syncSelection();
   // Phone, edit view: the grid is hidden, it goes to the photo when it comes back (setMobileTab)
-  if (isMobile() && document.body.classList.contains('m-edit')) gridBehind = true; else showCard();
+  if (isMobile() && !isWide() && editOpen()) gridBehind = true; else showCard();
 }
 let gridBehind = false;
 function showCard() {
@@ -9020,7 +9030,7 @@ async function phoneAfterSave(items) {
 // --- Files of the phone (Android app): share, open with another app, trash, rename, move, rename a folder.
 // Photos concerned: the one shown large, else the selection.
 function fileItems() {
-  const list = state.view === 'big' && !document.body.classList.contains('m-edit') ? [viewerItem()].filter(Boolean) : sel();
+  const list = state.view === 'big' && (isWide() || !editOpen()) ? [viewerItem()].filter(Boolean) : sel();
   return list.filter(inPlaceOf);
 }
 const mediaOf = (items) => items.map(it => it.src.media);
@@ -9050,7 +9060,7 @@ async function trashItems(items, sure = false) { // sure: already confirmed here
 }
 // Photos whose files are gone: out of the lists
 function dropItems(items) {
-  const looking = state.view === 'big' || document.body.classList.contains('m-edit');
+  const looking = state.view === 'big' || editOpen();
   const list = visibleItems(), gone = new Set(items.map(it => it.id)), at = list.findIndex(it => gone.has(it.id));
   const next = list.slice(at + 1).find(it => !gone.has(it.id)) || list.slice(0, Math.max(at, 0)).reverse().find(it => !gone.has(it.id));
   phoneRemove(items.filter(it => it.mid != null).map(it => it.mid));
@@ -9304,9 +9314,9 @@ async function boot() {
   $('#act-move').onclick = () => openMove(fileItems());
   $('#act-trash').onclick = () => trashItems(fileItems());
   $('#act-rename').onclick = () => { const l = fileItems(); if (l.length === 1) renameFile(l[0]); else openRowEdit(l, 'Renommer'); };
-  $('#tab-edit').onclick = () => setMobileTab(!document.body.classList.contains('m-edit'));
+  $('#tab-edit').onclick = () => setMobileTab(!editOpen());
   new ResizeObserver(fitViewer).observe($('#viewer'));
-  mobileMq.addEventListener('change', () => { placeAll(); renderPanel(); queueViewer(); });
+  for (const q of [mobileMq, wideMq]) q.addEventListener('change', onScreenChange);
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
   $('#filter').onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSearchOpen(false); } };

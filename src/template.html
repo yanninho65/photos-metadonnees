@@ -165,6 +165,7 @@ body.big #fbar { display: none; }
   .fb .lg { display: none; }
   .fb .sh { display: inline; }
 }
+@container left (max-width: 310px) { .fbtns .fb > span:not(.ic, .fcount) { display: none; } .fbtns .fb { min-height: 44px; } }
 .fbar.bare :is([data-k=search], [data-k=filter], [data-k=group], [data-k=pick], [data-k=all]), .fbar.albums :is([data-k=pick], [data-k=all]) { display: none; }
 /* Over the bar: Enregistrer… (when something changed) and, on a phone, the blue Modifier / Photos button */
 #actions { position: fixed; right: 16px; bottom: 14px; z-index: 50; display: flex; align-items: center; justify-content: flex-end; gap: 6px; pointer-events: none; }
@@ -427,7 +428,7 @@ body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 .faces.draw { touch-action: none; }
 .pactions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .pactions .pinfo { word-break: normal; overflow-wrap: anywhere; }
-@media (min-width: 801px) { body.big #panel .preview .pimg { display: none; } }
+@media (min-width: 600px) { body.big #panel .preview .pimg { display: none; } }
 
 [data-sync]:not([data-sync=""]) > .ic { position: relative; }
 [data-sync]:not([data-sync=""]) > .ic::after { content: ''; position: absolute; top: -3px; right: -4px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); }
@@ -833,12 +834,10 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 .xrow { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .xrow .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .gridend { grid-column: 1 / -1; height: 1px; }
-@media (max-width: 800px) {
+/* Touch screens and narrow windows (isMobile()) */
+@media (max-width: 800px), (pointer: coarse) {
   .vbar .rawlbl { display: none; }
   :root { --sheet-max: calc(100dvh - 12px); }
-  dialog.sheet.raw { height: var(--sheet-max); }
-  .rawtools input[type=search] { flex: 1 1 100%; }
-  .rawtools .rawnum { margin-right: auto; }
   body { height: 100dvh; }
   .appbar { padding: 8px 14px 6px; gap: 6px; }
   /* Two short lines in the height of the buttons: title and reading state, then folder and counts on the whole width */
@@ -856,24 +855,18 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   /* Naming (keyboard open): only the pictures and the field */
   #facesdlg.typing :is(.appbar, .facetbar, .fbar), .faceview.typing :is(.ufzoom, .ufinfo) { display: none; }
   .faceview.typing .ufpic { max-width: 56vw; }
-  .ufzoom { width: 104px; }
-  dialog.sheet.wide { width: 100vw; }
-  .ufact .row:has(.ufyes) { flex-wrap: nowrap; }
-  .ufact .row:has(.ufyes) button { flex: 1 1 0; min-width: 0; padding: 6px 10px; font-size: 14.5px; white-space: normal; line-height: 1.2; }
   body.mapv #mapview { margin-bottom: 138px; }
   body.mapv:not(.hassel):not(.m-edit) #tab-edit { display: none; }
   #pickbar, .facetbar { margin: 0 16px 10px; }
   .facetbar .refresh span { display: none; }
-  .plist { padding: 2px 12px 140px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  [data-thumbs="s"] .plist { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  [data-thumbs="l"] .plist { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  html[data-layout="mosaic"] .plist { --cols: 4; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 2px; padding-left: 0; padding-right: 0; }
-  html[data-layout="mosaic"][data-cols="2"] .plist { --cols: 2; }
-  html[data-layout="mosaic"][data-cols="3"] .plist { --cols: 3; }
+  html[data-layout="mosaic"] .plist { --c: 4; padding-left: 0; padding-right: 0; }
+  html[data-layout="mosaic"][data-cols="2"] .plist { --c: 2; }
+  html[data-layout="mosaic"][data-cols="3"] .plist { --c: 3; }
+  html[data-layout="mosaic"][data-cols="5"] .plist { --c: 5; }
+  html[data-layout="mosaic"][data-cols="6"] .plist { --c: 6; }
   html[data-layout="mosaic"]:is([data-cols="4"], [data-cols="5"], [data-cols="6"]) .album .ac { display: none; }
   html[data-layout="mosaic"]:is([data-cols="5"], [data-cols="6"]) .album :is(.cap, .an) { font-size: 11px; padding-left: 4px; padding-right: 2px; }
-  html[data-layout="mosaic"][data-cols="5"] .plist { --cols: 5; }
-  html[data-layout="mosaic"][data-cols="6"] .plist { --cols: 6; }
+  .plist { padding: 2px 12px 140px; gap: 8px; }
   [data-layout="mosaic"] .chk { width: 24px; height: 24px; line-height: 20px; font-size: 13px; left: 5px; top: 5px; }
   [data-layout="mosaic"] .vid { font-size: 10px; padding: 1px 5px; right: 4px; bottom: 4px; }
   [data-layout="mosaic"] .sizesec { display: none; }
@@ -891,10 +884,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .chk { width: 30px; height: 30px; line-height: 26px; font-size: 16px; }
   [data-layout="list"] .chk { width: 24px; height: 24px; line-height: 20px; font-size: 13px; }
   [data-layout="list"] .cap { padding: 4px 10px 4px 6px; }
-  #panel { width: 100%; padding: 4px 12px 110px; }
   body:not(.m-edit) #panel { display: none; }
-  body.m-edit #left { display: none; }
-  body.m-edit header#appbar { display: none; }
   input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], select, textarea, .fl input, .fl textarea { font-size: 16px; }
   .preview .pimg img, .preview .pimg video { max-height: 55vh; }
   #viewer { margin: 0 0 8px; border-radius: 0; }
@@ -905,7 +895,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .d-only { display: none !important; }
   #actions { left: 10px; right: 10px; bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)); }
   body.m-edit #actions, body.big #actions, body.over:not(.ufopen) #actions { bottom: calc(12px + env(safe-area-inset-bottom)); }
-  #savegroup { margin-right: auto; gap: 2px; padding: 4px; min-width: 0; }
+  #savegroup { gap: 2px; padding: 4px; min-width: 0; }
   #savegroup button { padding: 9px 10px; white-space: nowrap; }
   #savegroup #btn-save { min-width: 0; }
   #btn-save span { overflow: hidden; text-overflow: ellipsis; }
@@ -926,17 +916,63 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   #facesdlg .plist.has-sel { padding-bottom: 266px; }
   #toasts { bottom: calc(var(--bar-h) + 84px); }
   body.dirty.files #toasts { bottom: calc(var(--bar-h) + 138px); }
-  #libdlg { inset: 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
-  #libscrim { display: none; }
   body.dirty #libdlg .libbody { padding-bottom: 100px; }
-  .libhead h2 { font-size: 30px; }
-  .libbody { padding: 6px 12px 30px; }
-  .libpick { margin: 10px -12px 0; padding-left: 12px; padding-right: 12px; }
-  .libtiles { grid-template-columns: 1fr 1fr; gap: 10px; }
   .libbody .row.find .searchbox { flex: 1 1 0; }
   .libbody .row.find button { flex: none; }
   .libbody .row.find > button.ghost { width: 38px; min-height: 38px; padding: 0; }
   .libbody .row.find > button.ghost .w { display: none; }
+  /* Fold button beside other things: the icon alone, everything on one line */
+  #panel .secttools, .picktools, .libbody .row.find { flex-wrap: nowrap; }
+  #panel .secttools button { padding: 6px 7px; }
+  :is(.secttools, .picktools, .find) .gfold { flex: none; width: 38px; min-height: 38px; padding: 0 !important; }
+  :is(.secttools, .picktools, .find) .gfold span:not(.ic) { display: none; }
+  .navbtn { width: 44px; height: 44px; }
+}
+/* Tablet, unfolded phone, phone held sideways: the photos on the whole width, the edit panel opens beside them
+   (setMobileTab(), isWide()); on a half and half screen the limit falls on the fold */
+@media (min-width: 600px) and (max-width: 800px), (min-width: 600px) and (pointer: coarse) {
+  :root { --panel-w: clamp(340px, 50%, 450px); }
+  #panel { width: var(--panel-w); padding: 4px 12px 84px 4px; }
+  body.dirty.files #panel { padding-bottom: 144px; }
+  .plist { --tmin: 140px; }
+  #grid { scroll-padding: 52px 0 84px; } /* the photo touched stays between the group title and the bar */
+  body.m-edit #grid { --tmin: 112px; }
+  [data-thumbs="s"] .plist, [data-thumbs="s"] body.m-edit #grid { --tmin: 90px; }
+  [data-thumbs="l"] .plist, [data-thumbs="l"] body.m-edit #grid { --tmin: 230px; }
+  html[data-layout="list"] .plist { grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
+  /* Same size of picture as on the phone's own screen: twice the columns, once with the panel */
+  html[data-layout="mosaic"] .plist { grid-template-columns: repeat(calc(var(--c) * 2), minmax(0, 1fr)); }
+  html[data-layout="mosaic"] body.m-edit #grid { grid-template-columns: repeat(var(--c), minmax(0, 1fr)); }
+  #panel section, #panel > .preview { padding: 14px; }
+  body.m-edit:not(.over) #actions { left: auto; width: calc(var(--panel-w) - 20px); }
+  body.m-edit:not(.over, .big, .noitems) #btn-all { display: inline-flex; }
+}
+@media (min-width: 900px) and (pointer: coarse) {
+  html[data-layout="mosaic"] body.m-edit #grid { grid-template-columns: repeat(calc(var(--c) + 2), minmax(0, 1fr)); }
+}
+/* Phone: one view at a time, windows on the whole width */
+@media (max-width: 599.98px) {
+  dialog.sheet.raw { height: var(--sheet-max); }
+  .rawtools input[type=search] { flex: 1 1 100%; }
+  .rawtools .rawnum { margin-right: auto; }
+  .ufzoom { width: 104px; }
+  dialog.sheet.wide { width: 100vw; }
+  .ufact .row:has(.ufyes) { flex-wrap: nowrap; }
+  .ufact .row:has(.ufyes) button { flex: 1 1 0; min-width: 0; padding: 6px 10px; font-size: 14.5px; white-space: normal; line-height: 1.2; }
+  .plist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-thumbs="s"] .plist { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  [data-thumbs="l"] .plist { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  html[data-layout="mosaic"] .plist { grid-template-columns: repeat(var(--c), minmax(0, 1fr)); }
+  #panel { width: 100%; padding: 4px 12px 110px; }
+  body.m-edit #left { display: none; }
+  body.m-edit header#appbar { display: none; }
+  #savegroup { margin-right: auto; }
+  #libdlg { inset: 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
+  #libscrim { display: none; }
+  .libhead h2 { font-size: 30px; }
+  .libbody { padding: 6px 12px 30px; }
+  .libpick { margin: 10px -12px 0; padding-left: 12px; padding-right: 12px; }
+  .libtiles { grid-template-columns: 1fr 1fr; gap: 10px; }
   .libtile { min-height: 128px; padding: 16px; }
   dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 28px 28px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   dialog.sheet.tagpick, dialog.sheet.dupview { width: 100vw; height: var(--sheet-max); }
@@ -946,12 +982,6 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .duppair:not(.wide) .dupname { flex-direction: column; align-items: stretch; gap: 4px; }
   .duptable th { width: 84px; } #duplevel button { font-size: 13px; }
   .dupfoot button { padding-left: 12px; padding-right: 12px; }
-  /* Fold button beside other things: the icon alone, everything on one line */
-  #panel .secttools, .picktools, .libbody .row.find { flex-wrap: nowrap; }
-  #panel .secttools button { padding: 6px 7px; }
-  :is(.secttools, .picktools, .find) .gfold { flex: none; width: 38px; min-height: 38px; padding: 0 !important; }
-  :is(.secttools, .picktools, .find) .gfold span:not(.ic) { display: none; }
-  .navbtn { width: 44px; height: 44px; }
 }
 </style>
 </head>

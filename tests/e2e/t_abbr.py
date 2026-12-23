@@ -29,7 +29,7 @@ async def main():
         await pg.click(r('Yann Blanché') + ' [data-k=cam]'); await pg.fill(r('samsung Galaxy S26') + ' input', 'S26'); await pg.press(r('samsung Galaxy S26') + ' input', 'Tab')
         await pg.fill(r('Apple iPhone 15 Pro') + ' input', 'iP15'); await pg.press(r('Apple iPhone 15 Pro') + ' input', 'Tab'); await pg.fill(r('Marine Le-Goff') + ' input', 'ML'); await pg.press(r('Marine Le-Goff') + ' input', 'Tab')
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()"); await pg.screenshot(path='tests/output/abbr.png')
-        await pg.click(D + ' .frow button'); assert '01-S26' in await pg.inner_text(S + ' .prev'), await pg.inner_text(S + ' .prev')
+        await pg.click(D + ' .frow button'); await pg.wait_for_timeout(400); assert '01-S26' in await pg.inner_text(S + ' .prev'), await pg.inner_text(S + ' .prev')
         assert await pg.inner_text(S + ' [data-k=toname]') == '2 appareils sans abréviation'
         await pg.locator(S + ' .prev').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/abbr_panel.png')
         assert await names('[JJ]-[auteur]') == ['01-S26', '02', '03-ML', '04', '05-ML'] and await names('[JJ] [appareil]') == ['01 S26', '02', '03 iP15', '04', '05']
