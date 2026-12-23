@@ -33,6 +33,7 @@ Yann's standing wishes:
 - What the phone does faster by itself goes to the app's native side (see « Done by the phone itself »), with the page's own code as fallback and the same function in browsers.
 - Weekly optimization pass (scheduled task, Saturday evening): duplicates, dead code, harmonized dialogs, Android speed, **no loss of
   function** (check with `t_same.py` + e2e). Weekly ExifTool update check (Saturday 19:30).
+- **To do in the next optimization pass** (asked by Yann; remove this line once done): the browser's own input windows (`prompt()`: new name of a file or folder, name of a place / rename template, copy fallback) → a shared sheet in the app's look, like `askSheet()`; adapt the tests that answer `prompt` dialogs (`t_files.py`…).
 - Library backup via Google Apps Script, same method as his Pokédex and finance app.
 - Workflows delete runs/artifacts/caches older than 48 h.
 
