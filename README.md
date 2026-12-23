@@ -63,6 +63,8 @@ Yann's standing wishes:
 | One line on phone | fold button as icon beside search or tools (`.secttools`, `.picktools`, `.find`), `.foldbar` on the title's line |
 | Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
 | Chips of a long list of values (cameras, brands, Personne) | `moreChips(opts, sel, onPick, {id, all, title, one})`: `CHIPS_MAX` (6) most frequent + chosen, « Plus (n)… » → `pickValues()` (`#valuesdlg`, search, check boxes) |
+| Put rows in order (never arrows: Yann's rule) | `dragOrder(host, done(rows))`: handle `.grip` at the end of each `.orderrow[data-t]` (finger, mouse, arrow keys; window scrolls near its edges) |
+| Many library changes in a row | `libBatch(run)` (window drawn once) |
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword and folder trees (names always in full: they wrap, small indent, never an ellipsis; same for folder rows and albums) | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBtnOf(it)` / `faceBoxBtn()` (hide/show all, `pm.faceBoxes`; child of the fixed frame `.pimg` / `.stage`, never of `.fwrap`, so it does not move) |
@@ -189,6 +191,8 @@ Yann's standing wishes:
 - **Library** (Paramètres): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
   **Sélectionner** / ⋮ Sélectionner plusieurs → check boxes (`libUi.pick`, parent covers its sub-keywords), bar `.libpick`
   Déplacer under one parent / Supprimer, drag of a checked row moves all; an existing target is merged),
+  **Analyser les mots-clés** (phone index only, `state.phone`; `openTagAudit()`, `#tagauditdlg`, data `tagAudit()`): Sans photo (0 photo in the index, pending removals still counted; starts of automatic keywords and `Personnes` left out; check boxes → Supprimer),
+  Même nom (`sameNameKey()`: last level without case / accents; per keyword « Déplacer l'autre ici » = `moveTags()`, faces and learned faces follow between two persons, or Supprimer), Ne pas comparer (`pm.tagApart` = pairs of branches, on this device; from a card or typed; follows renames in `rewriteTags()`);
   faces, authors, rename/place templates, filters, saved keyword changes, ignored faces, automatic keywords; online backup to a Google Sheet
   (`sync.old` = labels of collections the deployed script lacks → « Copier le script » notice).
 
@@ -353,7 +357,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_select t_apk t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_select t_apk t_tagaudit t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
