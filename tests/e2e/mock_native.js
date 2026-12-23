@@ -88,8 +88,8 @@
             for (const u of j.uris) { const r = I.rows.find(r => r[1] === u); r[2] = j.rel + '/'; r[11] = ++I.seq; }
             res = { moved: j.uris, errors: [] }; break;
           }
-          case 'renameDir': {
-            const I = window.__mockIndex, a = j.rel + '/', to = j.rel.split('/').slice(0, -1).concat(j.name).join('/');
+          case 'renameDir': case 'moveDir': {
+            const I = window.__mockIndex, a = j.rel + '/', to = j.op === 'moveDir' ? (j.to ? j.to + '/' : '') + j.rel.split('/').pop() : j.rel.split('/').slice(0, -1).concat(j.name).join('/');
             for (const r of I.rows) if (r[2].startsWith(a)) { r[2] = to + '/' + r[2].slice(a.length); r[11] = ++I.seq; }
             res = to; break;
           }

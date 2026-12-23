@@ -91,8 +91,25 @@ async def main():
         await pg.click('#movedlg .frow button:has-text("Déplacer")')
         await pg.wait_for_function(f"{P}.state.items.every(i => i.rel === 'DCIM/Camera')")
         await pg.evaluate(f"void {P}.openMove({P}.state.items.slice(0, 1))"); await pg.wait_for_selector('#movedlg')
-        await pg.fill('#movedlg input[type=search]', 'Photos/2020/Été'); await pg.click('#movedlg .pickcreate')
+        await pg.fill('#movedlg input[type=search]', 'Photos/2020/Été'); await pg.click('#movedlg .pickcreate:has-text("y déplacer")')
         await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/2020/Été')"); assert await pg.evaluate('__mockAsked') == 1
+        # new folder inside the chosen location, then the photo goes there
+        await pg.evaluate(f"void {P}.openMove({P}.state.items.filter(i => i.rel === 'Photos/2020/Été'))"); await pg.wait_for_selector('#movedlg')
+        await pg.click('#movedlg label[title="DCIM"]'); assert 'DCIM' in await pg.inner_text('#movedlg [data-k="new"]')
+        await pg.click('#movedlg [data-k="new"]'); await pg.fill('#movedlg .picknew input', 'Tri'); await pg.screenshot(path='tests/output/files_newdir.png'); await pg.click('#movedlg .picknew button')
+        assert await pg.is_checked('#movedlg label[title="DCIM/Tri"] input'); await pg.screenshot(path='tests/output/files_newdir2.png')
+        await pg.click('#movedlg .frow button:has-text("Déplacer")'); await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'DCIM/Tri')")
+        await pg.evaluate(f"void {P}.openMove({P}.state.items.filter(i => i.rel === 'DCIM/Tri'))"); await pg.wait_for_selector('#movedlg')
+        await pg.fill('#movedlg input[type=search]', 'Photos/2020/Été'); await pg.click('#movedlg .pickcreate:has-text("y déplacer")'); await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/2020/Été')")
+        # a folder into a new folder, and back; never into itself
+        await pg.evaluate(f"{P}.phoneGo({{ view: 'folders', path: 'Photos' }})"); await pg.wait_for_selector('.frow2'); await pg.click('.frow2 button.icon'); await item('Déplacer le dossier'); await pg.wait_for_selector('#movedlg')
+        assert await pg.is_disabled('#movedlg label[title="Photos/2020"] input') and await pg.is_disabled('#movedlg label[title="Photos"] input')
+        await pg.click('#movedlg label[title="DCIM"]'); await pg.click('#movedlg [data-k="new"]'); await pg.fill('#movedlg .picknew input', 'Vieux'); await pg.click('#movedlg .frow button:has-text("Déplacer")')
+        await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'DCIM/Vieux/2020/Été')")
+        await pg.evaluate(f"void {P}.openMoveFolder('DCIM/Vieux/2020')"); await pg.wait_for_selector('#movedlg'); await pg.click('#movedlg label[title="Stockage interne"]'); await pg.click('#movedlg .frow button:has-text("Déplacer")')
+        await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === '2020/Été')")
+        await pg.evaluate(f"void {P}.openMoveFolder('2020')"); await pg.wait_for_selector('#movedlg'); await pg.click('#movedlg [data-k="new"]'); await pg.fill('#movedlg .picknew input', 'Photos'); await pg.click('#movedlg .frow button:has-text("Déplacer")')
+        await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/2020/Été')")
         # rename a folder from the folder browser; system folders have no such entry
         await pg.evaluate(f"{P}.phoneGo({{ view: 'folders', path: 'Photos' }})"); await pg.wait_for_selector('.frow2')
         answers.append('Vacances'); await pg.click('.frow2 button.icon'); await item('Renommer le dossier')

@@ -121,6 +121,7 @@
   apk.allFiles = () => call('allFiles');                       // « Accès à tous les fichiers », needed by the next two
   apk.askAllFiles = () => call('askAllFiles');                 // settings screen; its state when the user comes back
   apk.moveMedia = (uris, rel) => call('moveMedia', { uris, rel });   // → { moved: [uri], errors: [text] }
+  apk.moveDir = (rel, to) => call('moveDir', { rel, to });           // into the folder « to » → new path
   apk.renameDir = (rel, name) => call('renameDir', { rel, name });   // → new path
   apk.backupMedia = (uri, dir) => call('backupMedia', { uri, dir });
   // Phone index: requests (idxStatus, idxRows, idxFolders, idxExclude…), handle of an indexed file, events.

@@ -318,6 +318,7 @@ class MainActivity : Activity() {
             "allFiles" -> allFiles()
             "moveMedia" -> moveMedia(uriList(j), j.getString("rel"))
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
+            "moveDir" -> moveDir(j.getString("rel"), j.getString("to"))
             "backupMedia" -> backupMedia(uri!!, j.optString("dir", "_originaux"))
             // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
             "askPerm" -> { main.post { askPermissions() }; true }
@@ -644,14 +645,28 @@ class MainActivity : Activity() {
         needAllFiles()
         val rel = cleanRel(from)
         if (name.isBlank() || name.contains('/') || name.startsWith(".")) throw FsError("Nom non autorisé : $name", "NotAllowedError")
-        val to = cleanRel((rel.substringBeforeLast('/', "") + "/" + name).trim('/'))
+        return relocateDir(rel, cleanRel((rel.substringBeforeLast('/', "") + "/" + name).trim('/')))
+    }
+
+    /** Moves a folder, with all it holds, into another one (made if needed). Result: the new path. */
+    private fun moveDir(from: String, into: String): String {
+        needAllFiles()
+        val rel = cleanRel(from)
+        val parent = if (into.isBlank()) "" else cleanRel(into)
+        if ((parent + "/").startsWith("$rel/", ignoreCase = true)) throw FsError("Un dossier ne peut pas aller dans lui-même", "NotAllowedError")
+        return relocateDir(rel, (parent + "/" + rel.substringAfterLast('/')).trim('/'))
+    }
+
+    private fun relocateDir(rel: String, to: String): String {
         @Suppress("DEPRECATION")
         val root = Environment.getExternalStorageDirectory()
         val src = File(root, rel)
         val dst = File(root, to)
         if (!src.isDirectory) throw FsError("Dossier introuvable : $rel", "NotFoundError")
-        if (dst.exists() && !to.equals(rel, ignoreCase = true)) throw FsError("Un dossier « $name » existe déjà", "InvalidModificationError")
-        if (!src.renameTo(dst)) throw FsError("Android a refusé de renommer « ${src.name} »", "NotAllowedError")
+        if (dst.exists() && !to.equals(rel, ignoreCase = true)) throw FsError("Un dossier « ${dst.name} » existe déjà", "InvalidModificationError")
+        val up = dst.parentFile
+        if (up != null && !up.isDirectory && !up.mkdirs()) throw FsError("Impossible de créer ${to.substringBeforeLast('/')}", "NotAllowedError")
+        if (!src.renameTo(dst)) throw FsError("Android a refusé pour « ${src.name} »", "NotAllowedError")
         MediaScannerConnection.scanFile(this, arrayOf(src.path, dst.path), null, null)
         index.folderRenamed(rel, to)
         index.requestSync()

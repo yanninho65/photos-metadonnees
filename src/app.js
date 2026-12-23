@@ -6,6 +6,7 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { REPAIRS } from './check.js';
+import { FP_SIDE, fingerprint, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
 // ---------------------------------------------------------------------------
@@ -841,7 +842,8 @@ const addLevels = (set, path, own) => { for (const p of levels(path, own)) set.a
 // act: { label, run } = a button in the message (shown longer)
 function toast(msg, kind = '', act = null) {
   const t = h('div', { class: 'toast ' + kind }, h('span', {}, msg), act ? h('button', { class: 'tact', onclick: () => { t.remove(); act.run(); } }, act.label) : null);
-  $('#toasts').append(t);
+  const box = $('#toasts'); box.append(t);
+  if (box.showPopover) { try { box.hidePopover(); } catch { /* not shown */ } box.showPopover(); } // over the open window
   const ms = kind === 'error' ? 9000 : act ? 8000 : 4000;
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 600);
@@ -3002,6 +3004,7 @@ function fillCard(card, it, plan) {
 function updateCard(it) {
   for (const card of $$(`#grid .card[data-id="${it.id}"]`)) fillCard(card, it);
   if (checkDlg) for (const el of $$(`.ckthumb[data-id="${it.id}"]`, checkDlg)) ckThumb(el, it);
+  if (dup.dlg && it.thumbState >= 2) for (const el of $$(`.card[data-id="${it.id}"] .ph`, dup.dlg)) it.thumbUrl ? el.replaceWith(dupImg(it)) : el.replaceChildren('Aperçu indisponible');
 }
 // One pass over the cards (a selection of the whole folder would otherwise search the page once per photo).
 function refreshCards(items) {
@@ -4990,7 +4993,7 @@ async function endSave(items, ok, errors, okMsg) {
 }
 
 // Undo of the last save: the files as they were are kept on this device (IndexedDB 'photos-meta', 'undo:<n>'; list in
-// 'undo' = { t, list: [{ k (null: only renamed), was, name, media | path, sum (SHA-256 of what was written) }] }) until the next
+// 'undo' = { t, list: [{ k (null: only renamed), was, name, media | path, sum (SHA-256 of what was written) } | { k, was, name, path, rel, gone: 1 (file deleted) }] }) until the next
 // save or UNDO_DAYS. A file changed since by something else is left alone.
 const UNDO_MAX = 1.5e9, UNDO_DAYS = 2;
 const undo = { run: null, last: null, fresh: false };
@@ -5022,24 +5025,27 @@ async function undoEnd() {
   undo.last = u.list.length ? { t: Date.now(), list: u.list } : null; undo.fresh = !!undo.last;
   if (undo.last) await idbSet('undo', undo.last);
 }
-const undoText = () => `${plural(undo.last.list.length, 'fichier')} · ${fmtStamp(undo.last.t)}`;
-async function undoLast() {
+const undoGone = () => undo.last.list.some(e => e.gone);
+const undoText = () => `${plural(undo.last.list.length, 'fichier')}${undoGone() ? ` supprimé${undo.last.list.length > 1 ? 's' : ''}` : ''} · ${fmtStamp(undo.last.t)}`;
+async function undoLast() { // → true when done
   if (state.saving) return;
   if (!undo.last) return toast('Aucun enregistrement à annuler.');
   const byKey = new Map(state.items.map(it => [inPlaceOf(it) ? it.src.media : undoPath(it), it]));
-  const jobs = undo.last.list.map(e => ({ e, it: byKey.get(e.media || e.path) })), here = jobs.filter(j => j.it), items = here.map(j => j.it);
+  const open = (e) => e.gone && state.root && !state.shared && !state.phone && String(e.path).startsWith(state.root.name + '/'); // deleted from this folder
+  const jobs = undo.last.list.map(e => ({ e, it: e.gone ? null : byKey.get(e.media || e.path) })), here = jobs.filter(j => j.it || open(j.e)), items = here.map(j => j.it).filter(Boolean);
   if (!here.length) return toast('Ouvrez d\'abord le dossier de ces photos.');
   if (items.some(isDirty)) return toast('Ces photos ont de nouvelles modifications : enregistrez-les ou annulez-les d\'abord.', 'error');
-  if (!await askSheet('Annuler le dernier enregistrement ?', undoText(), { label: 'Remettre les fichiers d\'avant', icon: 'undo' })) return;
+  if (!await askSheet(undoGone() ? 'Annuler la dernière suppression ?' : 'Annuler le dernier enregistrement ?', undoText(), { label: undoGone() ? 'Remettre les fichiers' : 'Remettre les fichiers d\'avant', icon: 'undo' })) return;
   const apk = window.PhotosMetaApk, media = here.filter(j => j.e.media).map(j => j.e.media);
   try { if (media.length && !await apk.writeAccess(media)) return toast('Android n\'a pas autorisé la modification des photos.', 'error'); }
   catch (e) { return toast('Autorisation impossible : ' + e.message, 'error'); }
   faceKeepScans(items);
   state.saving = true; updateSaveButton();
-  const left = jobs.filter(j => !j.it).map(j => j.e), errors = []; let ok = 0;
+  const left = jobs.filter(j => !here.includes(j)).map(j => j.e), errors = []; let ok = 0;
   for (const [i, { e, it }] of here.entries()) {
-    setStatus(`Annulation ${i + 1} / ${here.length} : ${it.name}`);
+    setStatus(`Annulation ${i + 1} / ${here.length} : ${e.name}`);
     try {
+      if (e.gone) { items.push(await fileBack(e)); ok++; continue; }
       let old = null;
       if (e.k) {
         old = await idbGet(e.k); if (!old) throw new Error('copie d\'avant introuvable');
@@ -5052,13 +5058,23 @@ async function undoLast() {
         writtenHere(it, name, old);
       } else await putInFolder(it, e.was, old);
       savedItem(it); ok++;
-    } catch (x) { errors.push(`${it.name} : ${x.message}`); left.push(e); }
+    } catch (x) { errors.push(`${e.name} : ${x.message}`); left.push(e); }
   }
+  const files = undoGone();
   undo.last = left.length ? { ...undo.last, list: left } : null; undo.fresh = false;
   if (undo.last) await idbSet('undo', undo.last); else await undoClear();
   if (state.phone) await phoneAfterSave(items);
-  await endSave(items, ok, errors, `Enregistrement annulé : ${plural(ok, 'fichier')} remis comme avant.`);
+  await endSave(items, ok, errors, files ? `Suppression annulée : ${plural(ok, 'fichier')} remis en place.` : `Enregistrement annulé : ${plural(ok, 'fichier')} remis comme avant.`);
   showCount();
+  return true;
+}
+// A deleted file put back in its folder, and among the photos
+async function fileBack(e) {
+  const data = await idbGet(e.k); if (!data) throw new Error('copie d\'avant introuvable');
+  let dir = state.root; for (const p of e.rel.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(p, { create: true });
+  const name = await uniqueIn(dir, e.was), fh = await dir.getFileHandle(name, { create: true });
+  await writeFile(fh, data);
+  return addItem({ name, ext: extOf(name).toLowerCase(), fileHandle: fh, dirHandle: dir, rel: e.rel, dirKey: e.rel || '.' });
 }
 // Writes a file of the open folder (data null: contents unchanged) and gives it its name (target).
 async function putInFolder(it, target, data) {
@@ -5786,13 +5802,16 @@ let checkSt = null;
 const checkDb = deviceDb('photos-meta-check', 1, 'chk');
 const checkStore = async (mode) => (await checkDb(mode)).objectStore('chk');
 const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + ':' + s; };
-// Known results put on the open photos whose file has not changed; entries of photos gone from the phone (or, for folders,
-// older than 180 days) dropped.
+// Entries (faceBase() → { t }) to drop from a store: photos gone from the phone or, for folders, older than 180 days
+function storeGone(st) {
+  const full = state.phone && !phone.pulling && phone.byMid.size, old = Date.now() - 180 * 864e5;
+  return [...st].filter(([k, v]) => k.startsWith('m:') ? full && !phone.byMid.has(Number(k.slice(2))) : v.t < old).map(x => x[0]);
+}
+// Known results put on the open photos whose file has not changed.
 async function checkLoad() {
   try {
     if (!checkSt) checkSt = await idbAll(await checkStore('readonly'));
-    const full = state.phone && !phone.pulling && phone.byMid.size, old = Date.now() - 180 * 864e5;
-    const gone = [...checkSt].filter(([k, v]) => k.startsWith('m:') ? full && !phone.byMid.has(Number(k.slice(2))) : v.t < old).map(x => x[0]);
+    const gone = storeGone(checkSt);
     if (gone.length) { const s = await checkStore('readwrite'); for (const k of gone) { checkSt.delete(k); s.delete(k); } }
   } catch (e) { console.warn('check store', e); checkSt = checkSt || new Map(); }
   for (const it of state.items) {
@@ -5869,6 +5888,317 @@ async function checkFiles(from = checkScope()) {
   } catch (e) { toast('Contrôle impossible : ' + e.message, 'error'); }
   ck.run = null; renderCheck();
   if (run.failed) toast(`${plural(run.failed, 'fichier')} illisible${run.failed > 1 ? 's' : ''} pendant le contrôle.`, 'error');
+}
+
+// ---------------------------------------------------------------------------
+// Doublons: identical or alike photos of a period or of folders, compared side by side (src/dups.js)
+// ---------------------------------------------------------------------------
+// Levels: lowest likeness; identical = same picture data (metadata aside). A change of level only groups the pairs again.
+const DUP_LEVELS = { same: ['Identiques', 1.01, 'La même image, au fichier près (seules les métadonnées peuvent différer)'], near: ['Très proches', 0.94, 'Copies réduites ou recompressées (WhatsApp…), rafales presque fixes'],
+  close: ['Proches', 0.85, 'Rafales, photos recadrées ou retouchées'], wide: ['Larges', 0.7, 'Même scène, cadrage différent : à vérifier de près'] };
+const DUP_SAME = 1.01, DUP_MIN = 0.7;
+// by: 'date' | 'folder'; items: photos of the search, pairs: [i, j, likeness], groups: [{ key, label, items, of: Map item → likeness with the first }]
+const dup = { dlg: null, view: null, by: '', from: '', to: '', folders: null, items: [], pairs: null, groups: [], failed: 0, sel: new Set(), anchor: { id: null, pos: null }, folded: new Set(), run: null, list: null, pos: 0 };
+const dupLevel = () => { const l = lsGet('pm.dup.level', 'near'); return DUP_LEVELS[l] ? l : 'near'; };
+const dupDay = (it) => dateKey(it).slice(0, 10).replace(/:/g, '-');
+const dupPixels = (it) => (it.meta && it.meta.width * it.meta.height) || 0;
+const dupDims = (it) => dupPixels(it) ? (dispOrient(it) >= 5 ? [it.meta.height, it.meta.width] : [it.meta.width, it.meta.height]).join(' × ') : '';
+function dupScope() {
+  if (dup.by === 'folder') return dup.folders.length ? state.items.filter(it => inFolders(dup.folders, it.rel || '')) : state.items;
+  return !dup.from && !dup.to ? state.items : state.items.filter(it => { const d = dupDay(it); return d && (!dup.from || d >= dup.from) && (!dup.to || d <= dup.to); });
+}
+
+// Fingerprints kept on this device (IndexedDB 'photos-meta-dups', key faceBase()): { s: stamp, t, d: fingerprint, x: dupExact() }
+const DUP_V = '1';
+let dupSt = null, dupOff = null; // dupOff: pairs put aside, 'a|b' (IndexedDB kv)
+const dupDb = deviceDb('photos-meta-dups', 1, 'fp');
+const dupStore = async (mode) => (await dupDb(mode)).objectStore('fp');
+const dupKey = (a, b) => [ckKey(a), ckKey(b)].sort().join('|');
+const dupStamp = (it) => { const s = faceStampOf(it); return s && DUP_V + ':' + s; };
+async function dupKeep(list) {
+  const put = list.map(it => [faceBase(it), dupStamp(it), it]).filter(([b, s]) => b && s).map(([b, s, it]) => [b, { s, t: Date.now(), d: it.fp.d, x: it.fp.x }]);
+  if (!put.length) return;
+  for (const [b, v] of put) dupSt.set(b, v);
+  try { const st = await dupStore('readwrite'); for (const [b, v] of put) st.put(v, b); } catch { /* cache only */ }
+}
+let dupCanvas = null;
+async function dupPrint(it) {
+  let blob = null;
+  if (it.thumbUrl) blob = await fetch(it.thumbUrl).then(r => r.ok ? r.blob() : null, () => null);
+  if (!blob) { it.thumbUrl = null; it.thumbState = 1; await makeThumb(it); updateCard(it); if (it.thumbUrl) blob = await (await fetch(it.thumbUrl)).blob(); }
+  if (!blob) throw new Error('aperçu indisponible');
+  const bmp = await createImageBitmap(blob);
+  if (!dupCanvas) dupCanvas = Object.assign(document.createElement('canvas'), { width: FP_SIDE, height: FP_SIDE }).getContext('2d', { willReadFrequently: true });
+  // Black bands of an embedded thumbnail left out: middle part with the proportions of the photo
+  let w = bmp.width, hh = bmp.height;
+  const m = it.meta, o = dispOrient(it), r = m && m.width && m.height && !isVideo(it) ? (o >= 5 ? m.height / m.width : m.width / m.height) : 0;
+  if (r && Math.abs(Math.log(w / hh / r)) > 0.03 && (w > hh) === (r > 1)) { if (w / hh > r) w = hh * r; else hh = w / r; }
+  dupCanvas.imageSmoothingQuality = 'high';
+  dupCanvas.fillStyle = '#fff'; dupCanvas.fillRect(0, 0, FP_SIDE, FP_SIDE);
+  dupCanvas.drawImage(bmp, (bmp.width - w) / 2, (bmp.height - hh) / 2, w, hh, 0, 0, FP_SIDE, FP_SIDE); bmp.close();
+  return fingerprint(dupCanvas.getImageData(0, 0, FP_SIDE, FP_SIDE).data);
+}
+// SHA-256 of the picture itself: JPEG data, video data (its size, start and end), else the decoded picture
+async function dupExact(it) {
+  const file = await fileOf(it);
+  if (isVideo(it)) {
+    const r = await mdatRange(file.size, async (p, n) => new Uint8Array(await file.slice(p, p + n).arrayBuffer())); if (!r) return null;
+    const M = 1048576, [a, b] = r;
+    return `v${b - a}:` + await sha(new Blob([file.slice(a, Math.min(b, a + M)), file.slice(Math.max(a, b - M), b)]));
+  }
+  if (['jpg', 'jpeg'].includes(it.ext)) {
+    const u8 = new Uint8Array(await file.arrayBuffer()), r = jpegPicture(u8);
+    if (r) return 'j' + await sha(u8.subarray(...r));
+  }
+  if (HEIF_EXTS.includes(it.ext)) return 'h' + await sha(await pictureOf(it));
+  if (!BROWSER_IMG.includes(it.ext)) return 'f' + await sha(file);
+  const bmp = await createImageBitmap(file), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d'); g.drawImage(bmp, 0, 0); bmp.close();
+  return `p${c.width}x${c.height}:` + await sha(g.getImageData(0, 0, c.width, c.height).data);
+}
+// Search: fingerprints (those missing), pairs, then exact check of the pairs that look identical.
+async function dupSearch() {
+  if (dup.run) return;
+  const items = dupScope().filter(it => it.meta), run = dup.run = { stop: false, text: 'Préparation…', part: 0 }, gen = loadGen;
+  const on = () => !run.stop && gen === loadGen;
+  const tell = (text, part) => { run.text = text; run.part = part; const s = $('#duprun'); if (s) { s.textContent = text; $('#dupbar').value = part; } };
+  dup.pairs = null; dup.failed = 0; dup.sel.clear(); dup.folded.clear(); dup.anchor.id = null;
+  renderDups();
+  try {
+    if (!dupSt) {
+      try { dupSt = await idbAll(await dupStore('readonly')); const gone = storeGone(dupSt); if (gone.length) { const s = await dupStore('readwrite'); for (const k of gone) { dupSt.delete(k); s.delete(k); } } }
+      catch (e) { console.warn('dup store', e); dupSt = dupSt || new Map(); }
+    }
+    if (!dupOff) dupOff = new Set((await idbGet('dupOff')) || []);
+    const known = (it) => { const v = dupSt.get(faceBase(it)); it.fp = v && v.s === dupStamp(it) ? { d: v.d, x: v.x } : it.fp && it.fp.s === dupStamp(it) ? it.fp : null; return !!it.fp; };
+    const todo = items.filter(it => !known(it)); let at = 0, done = 0, put = [];
+    if (todo.length) await startEngines();
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (at < todo.length && on()) {
+        const it = todo[at++];
+        try { it.fp = { s: dupStamp(it), d: await dupPrint(it) }; put.push(it); } catch (e) { dup.failed++; console.warn('dup', it.name, e); }
+        tell(`Analyse ${++done} / ${todo.length}…`, 0.8 * done / todo.length);
+        if (put.length >= 200) { const l = put; put = []; await dupKeep(l); }
+      }
+    }));
+    await dupKeep(put);
+    if (!on()) return;
+    const len = (it) => (it.meta && it.meta.duration) || 0, vid = items.map(isVideo);
+    const pairs = await alikePairs(items.map(it => it.fp && it.fp.d), { min: DUP_MIN, pause: async () => { await breathe(); return on(); }, told: (p) => tell('Comparaison…', 0.8 + 0.1 * p),
+      same: (i, j) => vid[i] === vid[j] && (!vid[i] || Math.abs(len(items[i]) - len(items[j])) <= Math.max(1, 0.03 * len(items[i]))) });
+    if (!pairs || !on()) return;
+    // The same picture? asked only of the pairs that look it and have the same size
+    const maybe = pairs.filter(([i, j, s]) => s >= 0.985 && (!dupPixels(items[i]) || !dupPixels(items[j]) || dupPixels(items[i]) === dupPixels(items[j])));
+    const ask = [...new Set(maybe.flatMap(p => [items[p[0]], items[p[1]]]))].filter(it => it.fp.x === undefined); let n = 0; put = [];
+    for (const it of ask) {
+      if (!on()) return;
+      try { it.fp.x = await dupExact(it); put.push(it); } catch (e) { it.fp.x = null; console.warn('dup exact', it.name, e); }
+      tell(`Contrôle des copies ${++n} / ${ask.length}…`, 0.9 + 0.1 * n / ask.length);
+    }
+    await dupKeep(put);
+    for (const p of maybe) if (items[p[0]].fp.x && items[p[0]].fp.x === items[p[1]].fp.x) p[2] = DUP_SAME;
+    dup.items = items; dup.pairs = pairs;
+  } catch (e) { toast('Recherche impossible : ' + e.message, 'error'); }
+  finally { dup.run = null; dupGroups(); renderDups(); }
+}
+// Best photo first: more pixels, motion kept, more data, heavier, older name
+function dupGroups() {
+  dup.groups = []; if (!dup.pairs) return;
+  const L = dup.items, min = DUP_LEVELS[dupLevel()][1], here = L.map(it => state.byId.get(it.id) === it);
+  const near = dup.pairs.filter(([i, j, s]) => s >= min && here[i] && here[j] && !dupOff.has(dupKey(L[i], L[j])));
+  const data = new Map(), of = (i) => { if (!data.has(i)) data.set(i, [dupPixels(L[i]), L[i].meta.motion ? 1 : 0, Object.keys(dupData(L[i])).length + (cur(L[i], 'tags') || []).length, L[i].size || 0]); return data.get(i); };
+  const order = [...new Set(near.flatMap(p => [p[0], p[1]]))].sort((a, b) => { const x = of(a), y = of(b); for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return y[k] - x[k]; return L[a].name.length - L[b].name.length || NAME_ORDER.compare(L[a].name, L[b].name); });
+  dup.groups = groupPairs(near, order, () => true).map(([a, ...rest]) => ({ key: String(L[a].id), items: [L[a], ...rest.map(([j]) => L[j])], of: new Map(rest.map(([j, s]) => [L[j], s])) }))
+    .sort((a, b) => PLAIN_ORDER.compare(dateKey(b.items[0]), dateKey(a.items[0])));
+  for (const g of dup.groups) g.label = `${fmtShort(dateKey(g.items[0]))} · ${relName(g.items[0].rel || '')}`;
+  const ids = new Set(dup.groups.flatMap(g => g.items.map(it => it.id))); for (const id of dup.sel) if (!ids.has(id)) dup.sel.delete(id);
+}
+const dupPct = (s) => s >= DUP_SAME ? 'Identique' : `${Math.min(99, Math.round(s * 100))} %`;
+const dupPairs = () => dup.groups.flatMap(g => g.items.slice(1).map(it => ({ g, a: g.items[0], b: it, s: g.of.get(it) })));
+
+// What a photo has, and what it has that the other lacks: { field: value } (keywords: only the missing ones)
+const DUP_FIELDS = ['title', 'desc', 'rating', 'author', 'rights', 'gps', 'place'];
+const dupData = (it) => Object.fromEntries(DUP_FIELDS.map(f => [f, cur(it, f)]).filter(([f, v]) => clipHas(f, v)));
+function dupMissing(keep, it) {
+  const has = dupData(keep), out = Object.fromEntries(Object.entries(dupData(it)).filter(([f]) => !(f in has)));
+  const mine = cur(keep, 'tags') || [], tags = (cur(it, 'tags') || []).filter(t => !mine.some(m => under(m, t)));
+  if (tags.length) out.tags = tags;
+  return out;
+}
+function dupTake(keep, it) {
+  for (const [f, v] of Object.entries(dupMissing(keep, it))) setEdit(keep, f, f === 'tags' ? [...(cur(keep, 'tags') || []), ...v] : JSON.parse(JSON.stringify(v)));
+}
+const dupLacks = (keep, it) => Object.entries(dupMissing(keep, it)).map(([f, v]) => f === 'tags' ? v.map(leafOf).join(', ') : FIELD_LABELS[f].toLowerCase()).join(' · ');
+
+// Deletes photos of the groups: the phone's trash, or the files of the open folder (undo kept). Asks first; data the
+// photo kept in the group lacks can be taken over (pending edits).
+async function dupDelete(items) {
+  if (!items.length || state.saving) return false;
+  const gone = new Set(items), lost = []; let whole = 0;
+  for (const g of dup.groups) {
+    const keep = g.items.find(it => !gone.has(it)); if (!keep) { whole++; continue; }
+    for (const it of g.items) if (gone.has(it) && Object.keys(dupMissing(keep, it)).length) lost.push([keep, it]);
+  }
+  let take = false, sure = false;
+  if (lost.length || whole) {
+    const act = await new Promise(res => {
+      const go = (v) => ({ run: () => res(v) }), del = items.every(inPlaceOf) ? 'Mettre à la corbeille' : 'Supprimer';
+      const text = [whole ? `${whole > 1 ? `Dans ${whole} groupes, aucune photo ne sera gardée` : 'Aucune photo de ce groupe ne sera gardée'}.` : '',
+        lost.length === 1 ? `${lost[0][1].name} a des données absentes de la photo gardée : ${dupLacks(...lost[0])}.` : lost.length ? `${lost.length} photos ont des données absentes de la photo gardée.` : ''].filter(Boolean).join(' ');
+      const d = actionSheet(`Supprimer ${filesLabel(items)} ?`, text, [lost.length ? { icon: 'copy', label: 'Reprendre ces données et supprimer', ...go('take') } : null,
+        { icon: 'trash', label: lost.length ? 'Supprimer sans les reprendre' : del, danger: true, ...go('del') }]);
+      d.addEventListener('close', () => setTimeout(() => res(null), 50));
+    });
+    if (!act) return false;
+    take = act === 'take'; sure = true;
+  }
+  if (!(items.every(inPlaceOf) ? await trashItems(items, sure) : await deleteFiles(items, sure))) return false;
+  if (take) { for (const [k, it] of lost) dupTake(k, it); afterEdit([...new Set(lost.map(l => l[0]))]); toast('Données reprises : elles restent à enregistrer.'); }
+  dupGroups(); renderDups();
+  return true;
+}
+// Files of the open folder: deleted for good, copies kept for « Annuler » as long as they fit
+async function deleteFiles(items, sure = false) {
+  const size = items.reduce((n, it) => n + (it.size || 0), 0), back = size < UNDO_MAX;
+  if ((!sure || !back) && !await askSheet(back ? 'Supprimer ?' : 'Supprimer définitivement ?', `${filesLabel(items)} · ${back ? 'annulation possible pendant 2 jours' : 'trop volumineux pour pouvoir annuler'}`, { label: 'Supprimer', icon: 'trash', danger: true })) return false;
+  state.saving = true; updateSaveButton(); undoBegin();
+  const done = [], errors = [];
+  for (const [i, it] of items.entries()) {
+    setStatus(`Suppression ${i + 1} / ${items.length}…`);
+    try {
+      const e = back ? await undoSave(it, await snapshotOf(it)) : null;
+      if (back && !e) throw new Error('pas assez de place pour garder une copie, fichier laissé');
+      await it.dirHandle.removeEntry(it.name);
+      if (e) undo.run.list.push({ ...e, name: it.name, gone: 1, rel: it.rel || '', path: undoPath(it) });
+      done.push(it);
+    } catch (x) { errors.push(`${it.name} : ${x.message}`); }
+  }
+  await undoEnd(); undo.fresh = false; state.saving = false;
+  dropItems(done); setStatus(countText());
+  if (errors.length) toast(`${plural(done.length, 'fichier')} supprimé${done.length > 1 ? 's' : ''}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
+  else toast(`${plural(done.length, 'fichier')} supprimé${done.length > 1 ? 's' : ''}`, 'ok');
+  return done.length > 0;
+}
+
+function openDups() {
+  if (dup.dlg) return;
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
+  if (state.loading) return toast('Lecture des photos en cours…');
+  if (!dup.by) dup.by = lsGet('pm.dup.by', 'date') === 'folder' ? 'folder' : 'date';
+  const at = state.phone ? (phone.view === 'albums' ? phone.album : phone.view === 'folders' ? phone.path : null) : null; // where the user is
+  if (!dup.folders || at) dup.folders = at ? [at + '/*'] : [];
+  if (!dup.run) { dup.pairs = null; dup.groups = []; dup.sel.clear(); }
+  dup.dlg = openSheet({ cls: 'tagpick wide', id: 'dupdlg', onClose: () => { dup.dlg = null; dup.list = null; if (dup.run) dup.run.stop = true; dup.items = []; dup.pairs = null; dup.groups = []; } });
+  renderDups(); dup.dlg.showModal();
+}
+const dupLevelSeg = (redraw) => segBtns(Object.entries(DUP_LEVELS).map(([k, [l, , t]]) => [k, l, t]), dupLevel(), (k) => { lsSet('pm.dup.level', k); redraw(); }, { id: 'duplevel', attr: 'level' });
+function renderDups() {
+  const d = dup.dlg; if (!d) return;
+  if (dup.view) renderDupView();
+  if (dup.run) {
+    d.replaceChildren(sheetHead('Doublons'), h('div', { class: 'dupwait' }, h('div', { id: 'duprun' }, dup.run.text), h('progress', { id: 'dupbar', max: 1, value: dup.run.part })),
+      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => { dup.run.stop = true; } }, 'Arrêter')));
+    return;
+  }
+  dup.pairs ? renderDupList(d) : renderDupAsk(d);
+}
+function renderDupAsk(d) {
+  const old = $('.dupask', d), y = old ? old.scrollTop : 0, n = dupScope().length, set = (o) => { Object.assign(dup, o); renderDups(); };
+  const day = (k, label) => h('label', { class: 'fl' }, label, h('input', { type: 'date', value: dup[k], 'data-k': k, onchange: (e) => set({ [k]: e.target.value }) }));
+  const now = dtParts(localDt(Date.now())), iso = (y, m, dd) => new Date(Date.UTC(y, m - 1, dd)).toISOString().slice(0, 10);
+  const presets = [['Toutes les dates', '', ''], ['Ce mois-ci', iso(now[0], now[1], 1), ''], ['3 derniers mois', iso(now[0], now[1] - 3, now[2]), ''], ['Cette année', iso(now[0], 1, 1), ''], ['L\'an dernier', iso(now[0] - 1, 1, 1), iso(now[0] - 1, 12, 31)]];
+  const body = h('div', { class: 'dupask' },
+    sheetSec('Chercher', segBtns([['date', 'Par date'], ['folder', 'Par dossier']], dup.by, (k) => { lsSet('pm.dup.by', k); set({ by: k }); }, { id: 'dupby', attr: 'by' }),
+      dup.by === 'date' ? h('div', {}, h('div', { class: 'fchips' }, ...presets.map(([l, a, b]) => fchip(dup.from === a && dup.to === b, l, () => set({ from: a, to: b })))), h('div', { class: 'grid2' }, day('from', 'Du'), day('to', 'Au')))
+        : folderSection(filterStats().folders, dup.folders, (l) => set({ folders: l }))),
+    sheetSec('Ressemblance', dupLevelSeg(renderDups), h('p', { class: 'intro' }, DUP_LEVELS[dupLevel()][2])));
+  d.replaceChildren(sheetHead('Doublons'), body, h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
+    h('button', { id: 'btn-dupgo', disabled: n < 2 || null, onclick: dupSearch }, icon('search'), `Chercher (${plural(n, 'photo')})`)));
+  body.scrollTop = y;
+}
+function renderDupList(d) {
+  const old = dup.list, y = old ? old.host.scrollTop : 0, G = dup.groups, copies = G.flatMap(g => g.items.slice(1)), chosen = G.flatMap(g => g.items).filter(it => dup.sel.has(it.id));
+  const host = h('div', { class: 'plist' }), L = dup.list = makeList(host), redraw = () => renderDups();
+  const flip = (l) => { const on = l.every(it => dup.sel.has(it.id)); for (const it of l) on ? dup.sel.delete(it.id) : dup.sel.add(it.id); redraw(); };
+  const first = new Set(G.map(g => g.items[0])), score = new Map(G.flatMap(g => [...g.of]));
+  const card = (it, pos) => {
+    const c = h('div', { class: 'card' + (dup.sel.has(it.id) ? ' sel' : ''), 'data-id': it.id, 'data-pos': pos, tabindex: 0, title: itemLabel(it),
+      onclick: (e) => { if (cardClick(e, L.order, it, pos, dup.sel, dup.anchor) === 'plain') openDupView(it); else redraw(); } },
+      h('div', { class: 'thumb' }, dupImg(it), h('span', { class: 'chk', title: 'Cocher pour supprimer' }, dup.sel.has(it.id) ? '✓' : ''),
+        h('span', { class: 'vid' + (first.has(it) ? ' keep' : '') }, first.has(it) ? 'Meilleure' : dupPct(score.get(it)))),
+      h('div', { class: 'cap' }, h('div', { class: 'nm' }, it.name), h('div', { class: 'dt' }, [dupDims(it), fmtSize(it.size)].filter(Boolean).join(' · ')), h('div', { class: 'tg' }, it.rel || relName(''))));
+    if (!it.thumbUrl) io.observe(c);
+    return c;
+  };
+  const keys = G.map(g => g.key), size = copies.reduce((n, it) => n + (it.size || 0), 0), allOn = copies.length > 0 && copies.every(it => dup.sel.has(it.id));
+  const off = dup.pairs.filter(([i, j]) => dupOff.has(dupKey(dup.items[i], dup.items[j])));
+  const undoable = undo.last && undo.last.list.some(e => e.gone);
+  d.replaceChildren(...[sheetHead('Doublons', G.length ? `${plural(G.length, 'groupe')} · ${plural(copies.length, 'copie')} · ${fmtSize(size)}` : `Aucun sur ${plural(dup.items.length, 'photo')}`),
+    h('div', { class: 'foldbar' }, foldAllBtn(keys, dup.folded, redraw)), h('div', { class: 'duplevel' }, dupLevelSeg(() => { dupGroups(); redraw(); })), host,
+    h('div', { class: 'frow dupfoot' }, h('button', { class: 'ghost', title: 'Autre recherche', 'data-k': 'back', onclick: () => { dup.pairs = null; dup.groups = []; dup.sel.clear(); redraw(); } }, icon('back')),
+      undoable ? h('button', { class: 'ghost', title: 'Annuler la dernière suppression', 'data-k': 'undo', onclick: async () => { if (await undoLast()) dupSearch(); } }, icon('undo')) : null,
+      h('span', { class: 'grow' }), copies.length ? h('button', { class: 'ghost', 'data-k': 'all', title: 'Cocher toutes les photos sauf la meilleure de chaque groupe', onclick: () => { if (allOn) dup.sel.clear(); else for (const it of copies) dup.sel.add(it.id); redraw(); } }, allOn ? 'Décocher' : 'Cocher les copies') : null,
+      copies.length ? h('button', { class: 'danger', 'data-k': 'del', disabled: !chosen.length || null, onclick: () => dupDelete(chosen) }, icon('trash'), `Supprimer${chosen.length ? ` (${chosen.length})` : ''}`) : null)].filter(Boolean));
+  onPinch(host); listReset(L);
+  if (!G.length) host.append(emptyBox(icon('photos', 'hero'), 'Aucun doublon à ce niveau de ressemblance'));
+  listGroups(L, G, { folded: dup.folded, fkey: (g) => g.key, isSel: (it) => first.has(it) || dup.sel.has(it.id), selTitle: 'Cocher les copies de ce groupe', onSelect: (g) => flip(g.items.slice(1)), redraw, card });
+  if (dup.failed) listRow(L, () => h('p', { class: 'intro duprow' }, `${plural(dup.failed, 'fichier')} sans aperçu, non comparé${dup.failed > 1 ? 's' : ''}.`));
+  if (off.length) listRow(L, () => h('div', { class: 'duprow' }, h('button', { class: 'text small', 'data-k': 'unhide', onclick: () => { for (const [i, j] of off) dupOff.delete(dupKey(dup.items[i], dup.items[j])); idbSet('dupOff', [...dupOff]); dupGroups(); redraw(); } }, `Réafficher les ignorés (${off.length})`)));
+  listFinish(L, y); host.scrollTop = y;
+}
+const dupImg = (it) => it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', loading: 'lazy' }) : h('div', { class: 'ph' }, '…');
+
+// Two photos side by side (the best of the group and one that looks like it), zoomed together
+function openDupView(it) {
+  const P = dupPairs(); if (!P.length) return;
+  dup.pos = Math.max(0, P.findIndex(p => p.b === it || p.a === it));
+  if (!dup.view) {
+    const d = dup.view = openSheet({ cls: 'dupview', id: 'dupviewdlg', onClose: () => { dup.view = null; dupDrop([]); if (dup.dlg) renderDups(); } });
+    d.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); dupStep(e.key === 'ArrowLeft' ? -1 : 1); } });
+    d.shown = []; renderDupView(); d.showModal();
+  } else renderDupView();
+}
+function dupStep(k) { const n = dupPairs().length; dup.pos = Math.max(0, Math.min(n - 1, dup.pos + k)); renderDupView(); }
+let dupBig = []; // full pictures loaded for the comparison
+function dupDrop(keep) { for (const it of dupBig) if (!keep.includes(it) && !state.selected.has(it.id)) dropBig(it); dupBig = keep; }
+function renderDupView() {
+  const d = dup.view, P = dupPairs(); if (!d) return;
+  if (!P.length) { d.close(); return; }
+  dup.pos = Math.min(dup.pos, P.length - 1);
+  const { g, a, b, s } = P[dup.pos], two = [a, b];
+  dupDrop(two);
+  const zooms = [], z = [0, 1].map(() => ({ k: 1, x: 0, y: 0 })); let busy = false;
+  const wide = two.every(it => { const w = dupDims(it).split(' × ').map(Number); return !(w[0] < w[1]); });
+  const pane = (it, i) => {
+    const [w, hh] = dupDims(it).split(' × ').map(Number), video = isVideo(it), wrap = h('div', { class: 'ufpic' }), inner = h('div', { class: 'zin' }, dupImg(it));
+    const fit = (W, H) => { wrap.style.aspectRatio = `${W} / ${H}`; wrap.style.width = `min(100%, calc(var(--ph) * ${(W / H).toFixed(4)}))`; };
+    if (w && hh) fit(w, hh);
+    wrap.append(inner);
+    if (!video) zooms[i] = zoomPic(wrap, inner, z[i], (v) => { const o = zooms[1 - i]; if (busy || !o) return; busy = true; o(v.k, v.x, v.y); busy = false; });
+    if (video || BROWSER_IMG.includes(it.ext) || HEIF_EXTS.includes(it.ext)) bigPreviewUrl(it).then(u => {
+      if (!wrap.isConnected) return;
+      const m = mediaEl(it, u); if (!video) m.onload = () => { if (!w) fit(m.naturalWidth, m.naturalHeight); };
+      inner.replaceChildren(m);
+    }).catch(() => {});
+    return h('div', { class: 'duppane', 'data-id': it.id }, h('div', { class: 'dupname' }, h('span', { class: 'nm', title: itemLabel(it) }, it.name),
+      h('button', { class: 'danger small', title: `Supprimer ${it.name}`, onclick: () => dupDelete([it]) }, icon('trash'), 'Supprimer')), wrap);
+  };
+  // What differs (dimensions, size and date always); the larger in bold
+  const list = (l) => l.join(', '), rows = [['Dimensions', dupDims, dupPixels], ['Taille', it => fmtSize(it.size), it => it.size || 0], ['Date', it => fmtDate(dateKey(it), cur(it, 'offset'))],
+    ['Dossier', it => it.rel || relName('')], ['Type', it => `${typeOf(it)} · ${formatOf(it)}`], ['Appareil', camOf], ['Mots-clés', it => list(keywordsOf(it).map(leafOf))], ['Personnes', it => list(peopleOf(it))],
+    ...DUP_FIELDS.map(f => [FIELD_LABELS[f], it => clipHas(f, cur(it, f)) ? clipText(f, cur(it, f)) : ''])]
+    .map(([l, get, n]) => [l, get(a) || '—', get(b) || '—', n && get(a) !== get(b) ? Math.sign(n(a) - n(b)) : 0]).filter(([, x, y], i) => i < 3 || x !== y);
+  const ignore = (l) => { for (let i = 0; i < l.length; i++) for (let j = 0; j < i; j++) dupOff.add(dupKey(l[i], l[j])); idbSet('dupOff', [...dupOff]); dupGroups(); renderDups(); };
+  const take = [[a, b], [b, a]].filter(([k, o]) => Object.keys(dupMissing(k, o)).length);
+  d.replaceChildren(sheetHead(s >= DUP_SAME ? 'Images identiques' : `Ressemblance ${dupPct(s)}`, `${dup.pos + 1} / ${P.length}`),
+    h('div', { class: 'dupbody' }, h('div', { class: 'duppair' + (wide ? ' wide' : '') }, pane(a, 0), pane(b, 1)),
+      h('table', { class: 'duptable' }, h('tbody', {}, ...rows.map(([l, x, y, n]) => h('tr', {}, h('th', {}, l), h('td', { class: n > 0 ? 'best' : '' }, x), h('td', { class: n < 0 ? 'best' : '' }, y))))),
+      take.length ? h('div', { class: 'ckfix' }, ...take.map(([k, o]) => h('button', { class: 'ghost small', 'data-k': k === a ? 'take-b' : 'take-a', onclick: () => { dupTake(k, o); afterEdit([k]); toast('Données reprises : elles restent à enregistrer.', 'ok'); renderDupView(); } },
+        h('span', {}, `Copier vers ${k.name}`), h('small', {}, dupLacks(k, o))))) : null),
+    h('div', { class: 'frow dupfoot' }, h('button', { class: 'ghost', title: 'Précédent (←)', disabled: !dup.pos || null, 'data-k': 'prev', onclick: () => dupStep(-1) }, icon('back')),
+      h('button', { class: 'ghost', title: 'Suivant (→)', disabled: dup.pos >= P.length - 1 || null, 'data-k': 'next', onclick: () => dupStep(1) }, icon('chevron')), h('span', { class: 'grow' }),
+      g.items.length > 2 ? h('button', { class: 'ghost', 'data-k': 'offall', title: 'Ne plus proposer les photos de ce groupe comme doublons', onclick: () => ignore(g.items) }, `Ignorer les ${g.items.length}`) : null,
+      h('button', { class: 'ghost', 'data-k': 'off', title: 'Ne plus proposer ces deux photos comme doublons', onclick: () => ignore(two) }, 'Ignorer'), h('button', { title: 'Fermer', onclick: () => d.close() }, isMobile() ? icon('close') : 'Fermer')));
 }
 
 // ---------------------------------------------------------------------------
@@ -6052,7 +6382,7 @@ function placeSecs(d) {
   const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
   const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['check', 'Vérifier'], ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
@@ -6061,6 +6391,7 @@ function placeSecs(d) {
 function goPlace(k) {
   if (k === 'check') { openCheck(); return; }
   if (k === 'trash') { openTrash(); return; }
+  if (k === 'dups') { openDups(); return; }
   if (k === 'people') { closeLibrary(); openPeople(); return; }
   if (facesDlg) facesDlg.close();
   closeLibrary();
@@ -7085,12 +7416,13 @@ function openFaceViewer(mode, key) {
   renderFaceViewer(facesModel());
 }
 // Zoom of a picture in its frame: z = { k (1 = whole, up to 8), x, y (offset, in frames) }; inner moves in wrap.
-// Returns set(k, x, y). A drag or a pinch never counts as a tap on what is under it.
-function zoomPic(wrap, inner, z) {
+// Returns set(k, x, y); told(z) after every move. A drag or a pinch never counts as a tap on what is under it.
+function zoomPic(wrap, inner, z, told = null) {
   const set = (k, x, y) => {
     z.k = Math.min(8, Math.max(1, k)); z.x = Math.min(0, Math.max(1 - z.k, x)); z.y = Math.min(0, Math.max(1 - z.k, y));
     inner.style.transform = z.k > 1 ? `translate(${z.x * 100}%, ${z.y * 100}%) scale(${z.k})` : '';
     inner.style.setProperty('--z', z.k); wrap.classList.toggle('zoomed', z.k > 1);
+    if (told) told(z);
   };
   const at = (e) => { const b = wrap.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
   const around = (k, [cx, cy]) => { k = Math.min(8, Math.max(1, k)); set(k, cx - (cx - z.x) * k / z.k, cy - (cy - z.y) * k / z.k); };
@@ -8104,6 +8436,7 @@ function renderCheckedBar() {
 function folderMenu(rel, ex) {
   actionSheet(folderLabel(rel), rel, [
     canRenameFolder(rel) ? { label: 'Renommer le dossier', icon: 'rename', run: () => renameFolder(rel) } : null,
+    canRenameFolder(rel) && window.PhotosMetaApk.moveDir ? { label: 'Déplacer le dossier', icon: 'move', run: () => openMoveFolder(rel) } : null,
     ex ? { label: 'Inclure dans l\'index', icon: 'plus', run: () => setExcluded(phone.excluded.find(e => rel === e || rel.startsWith(e + '/')) || rel, false) }
       : { label: 'Exclure de l\'index', icon: 'close', run: () => setExcluded(rel, true) },
   ]);
@@ -8210,15 +8543,22 @@ function shareItems(items) {
 // Before changing or trashing originals: with « Accès à tous les fichiers » Android no longer asks, so the page does.
 const confirmHere = async (title, items, action) => !await window.PhotosMetaApk.allFiles() || askSheet(title, filesLabel(items), action);
 // To the phone's trash, once confirmed (Android or confirmHere()); a photo looked at alone gives way to the next one.
-async function trashItems(items) {
+async function trashItems(items, sure = false) { // sure: already confirmed here. → true when done
   if (!items.length) return;
   if (items.length > 2000) return toast('2 000 photos au plus à la fois.', 'error');
   let ok = false;
   try {
-    if (!await confirmHere('Mettre à la corbeille ?', items, { label: 'Mettre à la corbeille', icon: 'trash', danger: true })) return;
+    if (!sure && !await confirmHere('Mettre à la corbeille ?', items, { label: 'Mettre à la corbeille', icon: 'trash', danger: true })) return;
     ok = await window.PhotosMetaApk.trash(mediaOf(items));
   } catch (e) { toast(e.message, 'error'); return; }
   if (!ok) return;
+  dropItems(items);
+  if (apkIndex()) idx('idxSync').catch(() => {});
+  toast(`${plural(items.length, items.some(isVideo) ? 'fichier' : 'photo')} dans la corbeille du téléphone`, 'ok');
+  return true;
+}
+// Photos whose files are gone: out of the lists
+function dropItems(items) {
   const looking = state.view === 'big' || document.body.classList.contains('m-edit');
   const list = visibleItems(), gone = new Set(items.map(it => it.id)), at = list.findIndex(it => gone.has(it.id));
   const next = list.slice(at + 1).find(it => !gone.has(it.id)) || list.slice(0, Math.max(at, 0)).reverse().find(it => !gone.has(it.id));
@@ -8231,8 +8571,6 @@ async function trashItems(items) {
   }
   const grid = $('#grid'), y = grid.scrollTop;
   renderGrid(); grid.scrollTop = y; syncSelection(); queueViewer(); updateSaveButton(); showCount();
-  if (apkIndex()) idx('idxSync').catch(() => {});
-  toast(`${plural(items.length, items.some(isVideo) ? 'fichier' : 'photo')} dans la corbeille du téléphone`, 'ok');
 }
 // Android's own trash (MediaStore: photos trashed here or by any app that uses it; emptied by Android): see and restore.
 async function openTrash() {
@@ -8299,47 +8637,81 @@ function showSection(title) {
   return sec;
 }
 const cleanFolder = (s) => s.split('/').map(p => sanitizeName(p.trim()).replace(/^\.+/, '')).filter(Boolean).join('/');
-// Folder to move the photos to: tree of the phone's folders, or a new one typed in the search (inside the chosen folder).
+// Choice of a folder of the phone: tree, search, new folder inside the chosen one (made by the move itself).
+// o: { title, sub, from: folders opened first, off(path): not allowed, root: the storage itself allowed, go(path) }
 let moveOpen = null;
-async function openMove(items) {
+async function pickFolder(o) {
   if (!await allFilesAccess().catch(e => { toast(e.message, 'error'); return false; })) return;
   await refreshFolders(true);
-  const here = new Set(items.map(it => it.rel)), counts = phone.folders || new Map();
-  const paths = [...counts.keys()].filter(p => p && !/^Android(\/|$)/i.test(p));
-  const root = pathTree(paths), openTo = (p) => addLevels(moveOpen, p, false);
+  const counts = phone.folders || new Map(), system = (p) => /^Android(\/|$)/i.test(p), low = (p) => p.toLowerCase();
+  const paths = [...counts.keys()].filter(p => p && !system(p)), fresh = new Set(); // fresh: named here, not made yet
+  let root = pathTree(paths); const openTo = (p) => addLevels(moveOpen, p, false);
   if (!moveOpen) moveOpen = new Set();
-  for (const r of here) if (r) openTo(r);
-  let q = '', to = '';
+  for (const r of o.from) if (r) openTo(r);
+  let q = '', to = null, naming = false; // to: null = none, '' = the storage itself
   const d = openSheet({ cls: 'tagpick', id: 'movedlg' });
   const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un dossier', 'aria-label': 'Chercher ou créer un dossier' });
-  const treeBox = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' });
-  const same = (p) => here.size === 1 && here.has(p);
-  const okBtn = h('button', { onclick: () => { d.close(); moveItems(items, to); } }, 'Déplacer');
+  const treeBox = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' }), line = h('div', { class: 'picknew' });
+  const name = h('input', { type: 'text', placeholder: 'Nom du dossier', 'aria-label': 'Nom du dossier' });
+  const go = (p) => { d.close(); o.go(p); };
+  const okBtn = h('button', { onclick: () => { if (naming && name.value.trim() && !create()) return; if (to != null) go(to); } }, 'Déplacer');
   const foldAll = treeFoldBtn(() => treeBranches(root), moveOpen, () => render());
-  const pick = (p) => { to = p; openTo(p); render(); };
+  const pick = (p) => { to = p; if (p) openTo(p); render(); };
+  const create = () => { // the folder joins the tree, chosen
+    const t = cleanFolder(name.value); if (!t) return false;
+    let full = to ? `${to}/${t}` : t;
+    if (system(full)) { toast('Dossier réservé à Android.', 'error'); return false; }
+    const known = paths.find(p => low(p) === low(full)); // already there
+    if (known) full = known; else { paths.push(full); fresh.add(full); root = pathTree(paths); }
+    if (o.off(full)) { toast('Ce dossier ne convient pas.', 'error'); return false; }
+    naming = false; name.value = ''; pick(full);
+    const el = $('input:checked', treeBox); if (el) el.scrollIntoView({ block: 'nearest' });
+    return true;
+  };
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } else if (e.key === 'Escape') { e.preventDefault(); naming = false; render(); } });
+  name.addEventListener('input', () => { okBtn.disabled = !to && !name.value.trim(); });
+  const where = () => to ? `dans « ${leafOf(to)} »` : 'à la racine';
+  const renderNew = () => {
+    const had = line.contains(name);
+    if (naming) { if (!had) line.replaceChildren(name, h('button', { onclick: create }, 'Créer')); name.title = `Nouveau dossier ${where()}`; if (!had) name.focus(); }
+    else line.replaceChildren(h('button', { class: 'ghost pickcreate', 'data-k': 'new', onclick: () => { naming = true; renderNew(); } }, icon('plus'), h('span', {}, `Nouveau dossier ${where()}`)));
+  };
+  const radio = (p, label) => h('label', { class: 'lbl' + (o.off(p) ? ' off' : ''), title: p || label },
+    h('input', { type: 'radio', name: 'moveto', checked: to === p || null, disabled: o.off(p) || null, onchange: () => pick(p) }),
+    h('span', { class: 'nm' }, label), counts.get(p) ? h('span', { class: 'cnt' }, String(counts.get(p))) : fresh.has(p) ? h('span', { class: 'cnt' }, 'nouveau') : null);
   const render = () => {
-    foldAll.refresh();
+    foldAll.refresh(); renderNew();
     const top = treeBox.scrollTop, matches = treeMatcher(q), t = cleanFolder(q);
     treeBox.textContent = '';
     if (t) {
-      const full = to && !to.toLowerCase().endsWith(t.toLowerCase()) ? `${to}/${t}` : t;
-      if (!paths.some(p => p.toLowerCase() === full.toLowerCase()) && !/^Android(\/|$)/i.test(full))
-        treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => { d.close(); moveItems(items, full); } }, icon('plus'), `Créer « ${full} » et y déplacer`));
-    }
+      const full = to && !low(to).endsWith(low(t)) ? `${to}/${t}` : t;
+      if (!paths.some(p => low(p) === low(full)) && !system(full) && !o.off(full))
+        treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => go(full) }, icon('plus'), `Créer « ${full} » et y déplacer`));
+    } else if (!o.off('')) treeBox.append(h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', folderLabel(''))))));
     if ([...root.values()].some(matches)) treeBox.append(treeList(root, { matches, isOpen: (n) => !!q.trim() || moveOpen.has(n.path),
-      onToggle: (n) => { flipIn(moveOpen, n.path); render(); },
-      row: (n) => [h('label', { class: 'lbl' + (same(n.path) ? ' off' : ''), title: n.path },
-        h('input', { type: 'radio', name: 'moveto', checked: to === n.path || null, disabled: same(n.path) || null, onchange: () => pick(n.path) }),
-        h('span', { class: 'nm' }, leafOf(n.path)), counts.get(n.path) ? h('span', { class: 'cnt' }, String(counts.get(n.path))) : null)] }));
+      onToggle: (n) => { flipIn(moveOpen, n.path); render(); }, row: (n) => [radio(n.path, leafOf(n.path))] }));
     else if (!t) treeBox.append(h('p', { class: 'intro' }, 'Aucun dossier.'));
     treeBox.scrollTop = top;
-    sum.textContent = to; okBtn.disabled = !to;
+    sum.textContent = to || (to === '' ? folderLabel('') : ''); okBtn.disabled = to == null && !(naming && name.value.trim());
   };
   search.addEventListener('input', () => { q = search.value; treeBox.scrollTop = 0; render(); });
-  d.append(sheetHead('Déplacer vers', filesLabel(items)),
-    pickTools(search, foldAll), treeBox,
+  d.append(sheetHead(o.title, o.sub), pickTools(search, foldAll), line, treeBox,
     h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn));
   render(); d.showModal();
+}
+function openMove(items) {
+  const here = new Set(items.map(it => it.rel));
+  return pickFolder({ title: 'Déplacer vers', sub: filesLabel(items), from: here, off: (p) => !p || (here.size === 1 && here.has(p)), go: (to) => moveItems(items, to) });
+}
+// A whole folder, with its sub-folders, into another one
+function openMoveFolder(rel) {
+  const up = rel.split('/').slice(0, -1).join('/');
+  return pickFolder({ title: `Déplacer « ${folderLabel(rel)} » vers`, sub: rel, from: [rel], off: (p) => p === up || under(p, rel), go: async (to) => {
+    if (dirtyIn(rel)) return;
+    let now;
+    try { now = await window.PhotosMetaApk.moveDir(rel, to); } catch (e) { toast('Déplacement impossible : ' + e.message, 'error'); return; }
+    await folderIsNow(rel, now); toast(`Dossier déplacé dans « ${folderLabel(to)} »`, 'ok');
+  } });
 }
 async function moveItems(items, to) {
   setStatus('Déplacement…');
@@ -8357,19 +8729,26 @@ async function moveItems(items, to) {
 // Folders Android and the camera expect under their own name are left alone.
 const canRenameFolder = (rel) => !!rel && !/^(Android(\/.*)?|DCIM|DCIM\/Camera|Pictures|Movies|Music|Download|Documents|Alarms|Audiobooks|Notifications|Podcasts|Recordings|Ringtones)$/i.test(rel);
 async function renameFolder(rel) {
-  const inside = (p) => p === rel || p.startsWith(rel + '/');
-  if (state.items.some(it => inside(it.rel) && isDirty(it))) return toast('Enregistrez d\'abord les modifications des photos de ce dossier.', 'error');
+  if (dirtyIn(rel)) return;
   try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
   const name = cleanFolder((prompt('Nouveau nom du dossier :', folderLabel(rel)) || '').replace(/\//g, ' '));
   if (!name || name === folderLabel(rel)) return;
   let to;
   try { to = await window.PhotosMetaApk.renameDir(rel, name); } catch (e) { toast('Renommage impossible : ' + e.message, 'error'); return; }
-  const re = (p) => p != null && inside(p) ? to + p.slice(rel.length) : p;
+  await folderIsNow(rel, to); toast(`Dossier renommé : ${name}`, 'ok');
+}
+function dirtyIn(rel) {
+  const on = state.items.some(it => under(it.rel, rel) && isDirty(it));
+  if (on) toast('Enregistrez d\'abord les modifications des photos de ce dossier.', 'error');
+  return on;
+}
+// A folder has another path: what points at it follows
+async function folderIsNow(rel, to) {
+  const re = (p) => p != null && under(p, rel) ? to + p.slice(rel.length) : p;
   phone.checked = new Set([...phone.checked].map(re)); lsSet('pm.phone.checked', JSON.stringify([...phone.checked]));
   await phonePull(); await refreshFolders(true);
   if (facet.has.folder) setFacet({ has: { folder: facet.has.folder.map(re) } });
   phoneGo({ path: re(phone.path), album: re(phone.album) });
-  toast(`Dossier renommé : ${name}`, 'ok');
 }
 // Phone's Back key in phone mode: up one folder, out of an album or of the checked folders.
 function phoneBack() {
@@ -9339,4 +9718,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, undoChange, pendingOf, openAutoTags, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

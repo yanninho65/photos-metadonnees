@@ -7,7 +7,7 @@
   "scripts": {
     "prebuild": "node scripts/fetch-exiftool.mjs",
     "build": "node build.mjs",
-    "test": "node tests/library.test.mjs && node tests/exiftool.test.mjs && node tests/motion.test.mjs && node tests/check.test.mjs"
+    "test": "node tests/library.test.mjs && node tests/exiftool.test.mjs && node tests/motion.test.mjs && node tests/check.test.mjs && node tests/dups.test.mjs"
   },
   "config": {
     "exiftool": "13.68"
