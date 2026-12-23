@@ -44,9 +44,9 @@ Yann's standing wishes:
 | Selection mode (a click anywhere on a card adds / removes) | `cardClick(…, picking)`, `.plist.picking`, `onLongPress(host, run)` (touch; no circles before it), button `FB.pick` (computer only, `.d-only`); grid `setPicking()` / `endPicking()` (`state.picking`), Personnes `fui.picking` / `endFacesPicking()`; ends with the last item removed (phone), Back / Escape |
 | Pinch on a list | `onPinch(host)`: columns of the mosaic (`pm.cols`), else thumbnail size |
 | Buttons of a section on **one line** (Yann's rule: short labels, full text in `title`) | `.row.one` (`.io` / `.pickbtn` = icon alone, `.shift`); chips compact on phone |
-| Lists by key, counts, toggles | `addTo(map, k, v)`, `tally(map, k)`, `flipIn(set, v)`, `flipped(list, v)`; keyword / folder paths `levels(path, own)`, `addLevels(set, path, own)`; French order `byFr` |
+| Lists by key, counts, toggles | `addTo(map, k, v)`, `tally(map, k)`, `byCount(map)` (highest first), `flipIn(set, v)`, `flipped(list, v)`; keyword / folder paths `levels(path, own)`, `addLevels(set, path, own)`; French order `byFr`, plain `PLAIN_ORDER` (never `localeCompare`: slow) |
 | Stored on the device | `deviceDb(name, version, ...stores)` (every IndexedDB), `idbAll(store)` → Map, `idbReq()`; settings `lsJson(key, default)` |
-| Search field, picker line, empty list, last row « Fermer », caption chips | `searchBox(input)`, `pickTools(search, foldBtn)`, `emptyBox(icon, text, …)`, `closeRow(d)`, `capChips()` |
+| Search field, picker line, empty list, last row « Fermer », caption chips | `searchBox(input)`, `pickTools(search, foldBtn)`, `emptyBox(icon, text, …)`, `closeRow(d)`, `capChips()`; keywords offered in a field `tagList(id)`; round « Ignorer » `ignoreBtn(run)` |
 | Counts of the place in the header; date and time in a sentence | `showCount()` / `placeCount()`; `fmtStamp(ms)` |
 | Message with a button | `toast(msg, kind, { label, run })` (shown over an open window, but its button is inert there) |
 | Write a file in the open folder / state after a write on the phone | `putInFolder(it, target, data)` / `writtenHere(it, name, data)` (save and undo) |
@@ -61,7 +61,8 @@ Yann's standing wishes:
 | Filter summary bar (only when searched « q », filtered or stale) | `facetBarKids({text, onOpen, extra, onClear})` in a `.facetbar` |
 | Height of every window | `--sheet-max` (whole screen but a strip), last row (`.frow` / `.cancel`) sticky: never hide the bottom while there is room above |
 | One line on phone | fold button as icon beside search or tools (`.secttools`, `.picktools`, `.find`), `.foldbar` on the title's line |
-| Sheets | `openSheet`, `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
+| Several at a time | `eachOf(list, n, run)`; clean-up of a store `dropGone(map, open)` |
+| Sheets | `openSheet` (`calm: true` = no field focused, no keyboard), `sheetHead`, `sheetSec`, `fchip(on, label, onclick, {n, title, k})`, `segBtns(opts, cur, onPick, {id, attr})` (every `.seg`), `groupSheetBody` (Regrouper: group chips, Trier par Nom/Date/Taille + sens, Ordre des groupes, Annuler le regroupement), `viewSheetBody` (Vue: `placeSecs()` = places (with Personnes) + Sous-dossiers, in Personnes only: À identifier / Identifiées; extra sections, Grille/Liste, size, captions) |
 | Chips of a long list of values (cameras, brands, Personne) | `moreChips(opts, sel, onPick, {id, all, title, one})`: `CHIPS_MAX` (6) most frequent + chosen, « Plus (n)… » → `pickValues()` (`#valuesdlg`, search, check boxes) |
 | Put rows in order (never arrows: Yann's rule) | `dragOrder(host, done(rows))`: handle `.grip` at the end of each `.orderrow[data-t]` (finger, mouse, arrow keys; window scrolls near its edges) |
 | Last row of a window whose changes wait to be saved | `saveRow(d, dirty, …more)` |
@@ -70,7 +71,7 @@ Yann's standing wishes:
 | Sort values | `name`/`namez`, `date`/`recent`, `size`/`sizez` everywhere (`sortOf(field, desc)`, `sortField`, `sortIsName`, `sortIsDesc`) |
 | Keyword and folder trees (names always in full: they wrap, small indent, never an ellipsis; same for folder rows and albums) | `pathTree`, `treeList(m, {matches, isOpen, onToggle, row, node})`, `treeMatcher`, `treeBranches`, `treeFoldBtn` |
 | Face frames on a picture | `.faces` layer + `.face` (`.unnamed`, `.sel`), `faceBtnOf(it)` / `faceBoxBtn()` (hide/show all, `pm.faceBoxes`; child of the fixed frame `.pimg` / `.stage`, never of `.fwrap`, so it does not move) |
-| Maps (panel `map`, folder `fmap`) | `addTiles`, `fitPoints(m, pts, zoom)`, `gpsPoints(items)`, `centerBtn(m, getItems, done)` (recentre on the photo(s) shown / selected; hidden without position) |
+| Maps (panel `map`, folder `fmap`) | `addTiles`, `pinLayer(m, tip, o)` (points: `.draw(photos, style)`, a canvas above `PINS_SVG`; zoom first, then draw), `fitPoints(m, pts, zoom)`, `gpsPoints(items)`, `centerBtn(m, getItems, done)` (recentre on the photo(s) shown / selected; hidden without position) |
 | Confirm one action | `askSheet(title, sub, action)` → bool; `confirmHere(title, items, action)` before trash and saving over originals (asks only with all-files access: Android no longer does) |
 | Previous / next photo by dragging the picture (finger, mouse) | `onSwipe(host, step, has)` (moves `.fwrap`; panel preview, large view); `photoStep(d)` = step in the view shown (selection of one photo) |
 | Redraw while a drop-down list is open | `whenListClosed(run)` (`select:open`; `renderPanel()` waits by itself): any redraw not asked by the user goes through it |
@@ -129,7 +130,7 @@ Yann's standing wishes:
   until **Appliquer**, create from search); **Proposés** (`proposedTags()`, `tagProposals()`): keywords of photos of the same day / place (500 m or same place name), added on tap to the photos concerned only.
 - **Automatic keywords** (Paramètres, `openAutoTags()`, `#autotagdlg`): start of the keyword per field (`AUTO_FIELDS`: place fields, author, year, brand, camera), library `autotags[field] = { p, s }`. `setEdit()` / `undoChange()` go through `withAutoTags()`: old value's keyword
   removed, new one added (the file's own deeper keyword when there is one). A deeper keyword is right (`autoHas()`: value at any level under the start) but the value's own keyword must be there too (`autoIs()`, `autoPath()`); `findAutoTags()` = Vérifier kinds `auto-<field>` (empty field = no error; fix the keyword or the field). The start follows a rename in the library.
-- **À traiter** (Vue ▸ À traiter, `openTodo()`, `#tododlg`; period `pm.todoDays`, 30 days on the phone, all in a folder): `TODO[kind] = { label, find(items) → [{ key, label, items, run(it) | all(items) }] }`, in the order they build on each other: `date` (file name), `habit`, `near` (neighbour < 30 min), `place`, `zone`, `rule`, `link`, `event`, `face` (sure ones). New proposal = one entry.
+- **À traiter** (Vue ▸ À traiter, `openTodo()`, `#tododlg`; period `pm.todoDays`, 30 days on the phone, all in a folder): `TODO[kind] = { label, find(items) → [{ key, label, items, run(it) | all(items) }] }`, in the order they build on each other: `date` (file name), `habit`, `near` (neighbour < 30 min), `place`, `zone`, `rule`, `link`, `event`, `face` (sure ones). New proposal = one entry. What each kind finds is kept (`todoMemo`; also `linkScan()`, `eventScan()`, `frequentPlaces()`) until `dataVer`, the library or the faces move: `find` must depend on nothing else.
   Only empty fields are filled, as pending edits. Accepter / Ignorer per group (kv `todoOff`, per device), tap = photo left out, « Tout accepter » `todoAll()` (3 passes); kinds not wanted `autotags.boite`. Also frequent places to name (`frequentPlaces()`) and links to the trips and the rules. `todoTell()`: message once a day when the app opens. `takenHere()` leaves out received / captured pictures.
 - **Names of a position** (`namesOf(gpsZoneOf(it))`): nearest city offline (`geoZones` in the worker: `{ zone, city, region, cc, country, km }`, district → large city around), kept in kv `geoCells` (filled at night), then the spelling most used on the user's own photos near that city (`placeSpelling()`), else French names (`FR_NAMES`, `Intl.DisplayNames`).
 - **Usual places**: place template with `r` (m) and `tag` (`habitOf(g)`).
@@ -183,7 +184,7 @@ Yann's standing wishes:
   metadata (I; tabs per group, search, `-n`), **Simple** (V; click a row → edit window with that row's section,
   for that photo only).
 - **Vérifier** (Vue ▸ Vérifier, `openCheck()`, `#checkdlg`; photos of the current place): `CHECKS` = problem kinds `{ k, label, find(items) → [{ it, from, to: [{ k, label, text, hint, run }], raw?, texts? }] }`.
-  `find` looks at each photo on its own: `problemsOf()` keeps the answers and asks again only for photos changed (`it.v`, `it.fchk`, zones loaded); a check comparing photos needs `whole: true`, one completing its entries with the list `end(entries, list)`.
+  `find` looks at each photo on its own: `problemsOf()` keeps the answers and asks again only for photos changed (`it.v`, `it.fchk`, zones loaded); a check comparing photos needs `whole: true`, one completing its entries with the list `end(entries, list)`; `whole` answers are kept until a photo or the library changes.
   New check = one entry + its explanation in `CK_INFO` (Erreur / Impact / Correction, detailed at Yann's request) + its shortcut in `CK_SEC` (panel section). Every problem has a correction or a shortcut.
   From the values read: wrong extension, old-encoding accents (`readable()` decodes ExifTool's `base64:` texts → `meta.lat`), broken accents (`findBrokenTexts()` then `mendAccents()`: mojibake decoded, « � » / « ? » guessed from `ckVocabulary()`, typed by hand),
   GPS 0,0, contradictory copies per field (`conflictsOf()` → `meta.alt`), suspicious date, zone ≠ GPS, impossible position, keyword variants, named face without keyword.
@@ -241,13 +242,13 @@ confirms when `IS_ANDROID` and not the app).
 | File | Role |
 |---|---|
 | `src/template.html` | skeleton + all CSS (colours: `light-dark()` vars `--surface`, `--surface2`, `--accent`, `--tonal`) |
-| `src/app.js` | whole UI and logic (~9,000 lines; map below) |
+| `src/app.js` | whole UI and logic (~11,000 lines; map below) |
 | `src/readtags.js` | `READ_TAGS` (tag not listed = never reaches `parseMeta`); also the cache key and the Kotlin reader's spec |
 | `src/worker-et.js` | ExifTool worker: read batches, write, `readRaw`, `geoSearch`, `geoReverse`, `geoZones` |
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
 | `src/motion.js` | `jpegScan()` (picture data of a JPEG, same rules as `JpegScan.kt`), `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video / orphan block; null = nothing to cut; refuses `QDIOBS`), `stripMotionHeicSef` |
-| `src/check.js` | file checks: `isCut()`, `warningsOf()`, `REPAIRS` (one block rewritten, the rest kept, motion video included), `lostTags()`, `checkFile()` |
+| `src/check.js` | file checks: `isCut()`, `warningsOf()`, `REPAIRS` (one block rewritten, the rest kept, motion video included), `lostTags()`, `checkFiles()` |
 | `src/dups.js` | `fingerprint()`, `likeness()`, `alikePairs()`, `groupPairs()`, `jpegPicture()`, `mdatRange()` |
 | `src/library.js` | library model + `libMerge()` (shared with Apps Script) |
 | `src/raw.js` | `RAW_ARGS`, `rawRows()`, `rawTabs()` |
@@ -275,17 +276,17 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | State | `state`, `FIELDS`, `cur()`, `setEdit()`, `isDirty()`, `sel()` | see Data model |
 | Parse | `parseMeta(o)`, `parseFaces(o)` | JSON `-G1 -n -struct`; `meta.video`, `duration`, `utcOnly`; tag lists as `PM_*` consts |
 | Write | `buildArgs(item)`, `structEsc()` | one `-Group:Tag=value` per line; video branch |
-| Dates/zones | `dtParts`, `partsToMs`, `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` (per UTC day in `zoneDays` when no DST change that day), `zoneOffsetIntl()` | dates `YYYY:MM:DD hh:mm:ss`, offsets `±hh:mm`, ms = wall clock as UTC |
+| Dates/zones | `dtParts`, `partsToMs`, `dtMs` (text → ms or null), `msToDt`, `zoneOffsetForLocal`, `zoneOffsetAtInstant` (per UTC day in `zoneDays` when no DST change that day), `zoneOffsetIntl()` | dates `YYYY:MM:DD hh:mm:ss`, offsets `±hh:mm`, ms = wall clock as UTC |
 | Rename | `renderPattern`, `plannedNames` | collision-safe |
-| DOM | `h()` (`list` → `attachSuggest()`), `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
+| DOM | `h()` (`list` → `attachSuggest()`), `$`, `$$`, `toast()`, `openSheet({cls,id,onClose,backdrop,calm})`, `sheetHead()`, `actionSheet()`, `pad()`, `plural()` | every bottom sheet via `openSheet` |
 | Open | `openFolder`, `loadFolder`, `resetItems()` (bumps `loadGen`), `addItem()`, `readAllMeta`, `onRecursiveChange()` | batches ≤ 24 files / 64 MB |
 | Grid | `gridList` (`makeList(#grid)`, see Harmonization), `cardOf(id)`, `gridAnchor`, `makeThumb`, `videoFrame`, `viewMemo()`, `filteredItems()`/`computeFiltered()` (on `sortedScope()`: scope sorted by `sortList()`, kept for the last 6 places (`sortedMemos`), order reused while same photos + same sort keys; `scopeSig()`; `NAME_ORDER`, `PLAIN_ORDER`, `dateKey()` = date or `it.fileDate`), `visibleItems()`, `renderGrid` (`listGroups` on `gridList`), `fillCard`, `refreshCards()`, `onCardClick`, `syncSelection`, `showPhotos()`, `renderPickbar()` | a photo may have several cards → `$$('.card[data-id=…]')`; cards not drawn yet are not in the DOM; `gridList.order`, `data-pos`, `state.anchorPos`; `state.pick`; grid card queries scoped to `#grid` |
 | Filters/groups | `SEARCH_IN`, `searchText()`, `renderSearchIn()`, `facet` (`missing`, `any`, `has`, `rules`, `group`, `keep`, `sig`, `folded`), `MISSING`, `GROUPS`, `RULE_FIELDS`, `RULE_KINDS`, `RULE_NOVALUE`, `ruleTest()` (`fold()`), `matchesRules()`, `rulesSection()`, `facetMatch()`, `setFacet()`, `facetStale()`, `refreshFacet()`, `renderFacetbar()`, `foldAllButton()`, `openFilters()` (numbers: `filterStats()`, one pass, kept until `dataVer` moves), `foldableSections()`, `setupToTop()`, `openGroups()` (`groupSheetBody`), `updateFloatbar()`, `fbLabel()`, fast scroll `fsUpdate(L)`/`fsDragTo(L)`/`setupFastScroll(L)`, `setSearchOpen()`, `toggleSelectAll()`, `selectGroup()`, `keywordsOf()` (no `Personnes/`), `peopleOf()`, `rootName()` | new filter/group/rule field = one entry in `MISSING`/`GROUPS`/`RULE_FIELDS`. Saved filters: `facetSnapshot()`, `facetSummary()`, `saveFilter()`, `applySavedFilter()`, `savedFilterOf()`, `libFilters()`; `sync.old` = script without `filters`. Keyword branches: `tagGroupKeys()`, `tagBranches()`, `groupRootsSig()` (in `viewMemo` and `groupKeysOf` keys), `groupTagSection()`, `noneLabel()` (`none` may be a function) |
-| Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `isWide()` (same limits in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`/`.m-only`; `#moredlg` |
+| Views/phone | `setView('grid'\|'big')`, `renderViewer()`, `fitViewer()`, `viewerStep()`, `isMobile()`, `isWide()` (same limits in CSS), `setMobileTab()`, `updateTabs()` | `body.big`, `body.m-edit`, `body.dirty`, `body.mapv`; `.d-only`; `#moredlg` |
 | Look | `ICONS`, `icon()`, `fillIcons()`, `applyTheme()` (`pm.theme`), `applyThumbs()` (`pm.thumbs`, `pm.layout`), `openViewSheet()` (`#viewdlg`, `viewSheetBody`) | |
 | Zone section | `zoneInfo()`, `zoneLabel()`, `zoneOptions()` (built once, copied), `zoneSelect(z)` (only the chosen zone until pointerdown/focus/keydown or idle, then full list; GPS optgroup kept), `loadGpsZones()`, `gpsZoneOf()`, `zoneResult()`, `sectionZone()` | `.tzsugg` button text must not contain "Appliquer le fuseau" (tests) |
 | Date helpers | `dateFromName()`, `dateSourceBlock()`, `camOf()`, `cameraSyncBlock()` | |
-| GPS neighbours | `gpsNeighbors()`, `gpsNeighborBlock()` (`.gpssugg`, `pm.gpsGap`) | |
+| GPS neighbours | `nearInTime()` (sorted once per `dataVer`), `gpsNeighbors()` (also « À traiter » `near`), `gpsNeighborBlock()` (`.gpssugg`, `pm.gpsGap`) | |
 | Speed | `dataVer`, `touch(it)`, `viewMemos`, `searchFolded()` (`it.sf`), `groupKeysOf()` (`it.gk` = [context id, keys, sig, v]; loops over photos wrap in `withGroupCtx()`), `monthLabel()`, `facetStale()` (`staleMemo`, `facet.sigMemo/sigV`), `panelStale`/`panelHidden()`, `peopleRootV` | see Data model |
 | Pending | `pendingOf()`, `undoChange()`, `openPending()`, `renderPending()` (`#pendlg`) | |
 | Panel | `renderPanel()`, `buildSection(title, items)`, `common()`, `afterEdit()`, `section()`, `setSectionOpen()`, `SECTION_FIELDS`, `sectionTools()`, `sectionDate/Zone/Text/Author/Tags/Place/Rename/People/PeopleMulti/Motion`, `ratingRow()`, `openTagPicker()`, `mediaEl()`, `countText()`; order `ORDER_DEFAULTS`, `userOrder(kind)`, `setUserOrder()`, `openOrder()` (`#orderdlg`, `pm.order.panel`/`pm.order.simple`) | sections get the whole selection and must accept `it.meta === null`; `h3.shead` title is a direct text node (tests use `h3:text-is()`); new section = entry in `SECTION_FIELDS` + case in `buildSection()`; inside sections use `editHost()` (not `#panel`) for DOM lookups |
@@ -372,7 +373,7 @@ for t in t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
-python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,000 photos, CPU ×4 (args: count, slowdown, limit ms)
+python3 tests/e2e/t_perf.py http://localhost:8765/apk.html     # tap times, 40,000 photos (all selected too), CPU ×4 (args: count, slowdown, limit ms)
 python3 tests/e2e/t_faceperf.py http://localhost:8765/apk.html # Personnes with 26,000 faces, CPU ×2 (args: faces, slowdown; --measure = no limits)
 ```
 
