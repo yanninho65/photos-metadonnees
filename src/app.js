@@ -9910,7 +9910,7 @@ function libTags(body) {
   body.append(
     h('p', { class: 'intro' }, 'Touchez ▸ pour déplier, le nombre de photos pour les voir, ⋮ pour renommer, déplacer, grouper ou supprimer. Sur ordinateur, vous pouvez aussi glisser un mot-clé sur un autre.'),
     libAddRow('Nouveau mot-clé', (v) => { const t = cleanPath(v); addKnownTag(t); addLevels(libUi.open, t, false); }),
-    state.phone ? h('div', { class: 'row' }, h('button', { class: 'ghost', id: 'btn-tagaudit', onclick: openTagAudit }, icon('search'), 'Analyser les mots-clés')) : '',
+    h('div', { class: 'row' }, h('button', { class: 'ghost', id: 'btn-tagaudit', onclick: openTagAudit }, icon('search'), 'Analyser les mots-clés')),
     seg,
     h('div', { class: 'row find' }, searchBox(search),
       treeFoldBtn(() => treeBranches(root), libUi.open, renderLibrary),
@@ -9934,13 +9934,18 @@ function joinLearned(from, to) {
   libPut('faces', to, { d: mergeDescriptors(ex && !ex.del ? ex.d : [], e.d), ...(ex && !ex.del && ex.x ? { x: ex.x } : {}) });
 }
 
-// --- Keywords to tidy up (« Analyser », phone only: there every photo is known, so a count of 0 means something):
-// keywords no photo carries, keywords of the same name in several places (merge or delete), and the branches never
-// compared with each other (pm.tagApart: [[path, path]], sub-keywords included; twice the same = not compared inside it).
-const tagApart = () => { const l = lsJson('pm.tagApart', []); return Array.isArray(l) ? l.filter(x => Array.isArray(x) && x[0] && x[1]) : []; };
+// --- Keywords to tidy up (« Analyser »): keywords no photo carries (phone only: there every photo is known, so a count of
+// 0 means something), keywords of the same name in several places (merge or delete), and the branches never compared with
+// each other ([[path, path]], sub-keywords included; twice the same = not compared inside it). These are kept in the
+// library, collection autotags, key « apart|a|b » (a collection the deployed script already knows): { a, b, s, p: text }.
+const APART = 'apart|';
+const tagApart = () => libKeys(lib(), 'autotags').filter(k => k.startsWith(APART)).map(k => lib().autotags[k]).filter(e => e.a && e.b).map(e => [e.a, e.b]);
 function setTagApart(list) {
-  const seen = new Set();
-  lsSet('pm.tagApart', JSON.stringify(list.filter(([a, b]) => { const k = [fold(a), fold(b)].sort(byFr).join('|'); return !seen.has(k) && seen.add(k); })));
+  const want = new Map(list.map(([a, b]) => [APART + [fold(a), fold(b)].sort(byFr).join('|'), [a, b]]));
+  libBatch(() => {
+    for (const k of libKeys(lib(), 'autotags')) if (k.startsWith(APART) && !want.has(k)) libDel('autotags', k);
+    for (const [k, [a, b]] of want) libPut('autotags', k, { a, b, s: 'Ne pas comparer', p: a === b ? a : `${a} ; ${b}` });
+  });
 }
 const tagIn = (t, p) => fold(t) === fold(p) || autoUnder(t, p);
 const sameNameKey = (t) => fold(leafOf(t)).replace(/\s+/g, ' ').trim();
@@ -9984,11 +9989,14 @@ function apartOf(a, b) {
   return [A.slice(0, i + 1).join('/'), B.slice(0, i + 1).join('/')];
 }
 async function openTagAudit() {
-  if (!state.phone) return;
+  const old = lsJson('pm.tagApart', null); // kept on the device before
+  if (Array.isArray(old)) { setTagApart([...tagApart(), ...old]); localStorage.removeItem('pm.tagApart'); }
+  const where = state.phone ? '' : ' du dossier ouvert';
   const d = openSheet({ cls: 'wide', id: 'tagauditdlg' }), picked = new Set(), open = new Set(); let more = 30, wait = 0;
   d.setAttribute('autofocus', '');
   d.addEventListener('close', () => clearTimeout(wait));
-  await refreshFolders(true); if (!d.isConnected) return;
+  if (state.phone) await refreshFolders(true);
+  if (!d.isConnected) return;
   const say = (p) => `« ${p} »`, pairText = ([a, b]) => a === b ? `À l'intérieur de ${say(a)}` : `${say(a)} et ${say(b)}`;
   const see = (path) => { d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`); };
   const tree = () => pathTree(tagAudit().unused);
@@ -9996,7 +10004,7 @@ async function openTagAudit() {
 
   const merge = async (to, from) => {
     const n = new Set(from.flatMap(p => [...(tagAudit().usage.get(p) || [])])).size;
-    if (!await askSheet(`Fusionner dans ${say(to)} ?`, `${from.map(say).join(', ')} → ${say(to)} · ${n ? plural(n, 'photo') + ' à enregistrer ensuite' : 'aucune photo à changer'}`, { icon: 'move', label: 'Fusionner' })) return;
+    if (!await askSheet(`Fusionner dans ${say(to)} ?`, `${from.map(say).join(', ')} → ${say(to)} · ${n ? plural(n, 'photo') + where + ' à enregistrer ensuite' : `aucune photo${where} à changer`}`, { icon: 'move', label: 'Fusionner' })) return;
     // Two names of a person: the faces follow
     const root = peopleRoot(), touched = new Set();
     if (parentOf(to) === root) for (const p of from) if (parentOf(p) === root) {
@@ -10010,10 +10018,10 @@ async function openTagAudit() {
     const usage = tagAudit().usage, n = new Set(paths.flatMap(p => [...(usage.get(p) || [])])).size, kids = allKnownTags().filter(t => paths.some(p => t !== p && under(t, p))).length;
     const names = paths.slice(0, 12).map(say).join(', ') + (paths.length > 12 ? ` et ${paths.length - 12} autres` : '');
     if (!await askSheet(paths.length > 1 ? `Supprimer ${paths.length} mots-clés ?` : `Supprimer ${say(paths[0])} ?`,
-      [paths.length > 1 ? names : '', kids ? `avec ${plural(kids, 'sous-mot')}-clé${kids > 1 ? 's' : ''}` : '', n ? `retiré de ${plural(n, 'photo')}, à enregistrer ensuite` : 'aucune photo à changer'].filter(Boolean).join(' · '),
+      [paths.length > 1 ? names : '', kids ? `avec ${plural(kids, 'sous-mot')}-clé${kids > 1 ? 's' : ''}` : '', n ? `retiré de ${plural(n, 'photo')}${where}, à enregistrer ensuite` : `aucune photo${where} à changer`].filter(Boolean).join(' · '),
       { icon: 'trash', label: 'Supprimer', danger: true })) return;
     const set = new Set(paths);
-    rewriteTags(t => levels(t).some(p => set.has(p)) ? null : t, '', ask && n ? paths.map(p => ({ path: p, to: null, kids: null })) : null, true);
+    rewriteTags(t => levels(t).some(p => set.has(p)) ? null : t, '', ask && (n || !state.phone) ? paths.map(p => ({ path: p, to: null, kids: null })) : null, true);
     picked.clear(); draw();
   };
   const separate = (g) => {
@@ -10044,11 +10052,11 @@ async function openTagAudit() {
           : h('span', { class: 'lbl group' }, leafOf(n.path))] }) : null);
   };
   const dupSec = ({ dups, usage }) => sheetSec('Même nom',
-    dups.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(dups.length, 'doublon'))) : h('p', { class: 'small muted' }, 'Aucun'),
+    dups.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(dups.length, 'doublon') + (where && state.items.length ? ` · photos${where}` : ''))) : h('p', { class: 'small muted' }, 'Aucun'),
     ...dups.slice(0, more).map(g => h('div', { class: 'tagdup', 'data-n': leafOf(g[0]) }, ...g.map(p => {
       const n = (usage.get(p) || new Set()).size, others = g.filter(q => q !== p), auto = autoRules().some(r => autoUnder(p, r.p));
       return h('div', { class: 'tagduprow', 'data-p': p }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, p, auto ? h('small', {}, 'mot-clé automatique') : null),
-        useChip(n, () => see(p)) || h('span', { class: 'cnt' }, '0 photo')),
+        useChip(n, () => see(p)) || (state.items.length ? h('span', { class: 'cnt' }, '0 photo') : null)),
       h('div', { class: 'row one' },
         // Never into one of its own sub-keywords
         h('button', { class: 'ghost', 'data-k': 'merge', disabled: others.some(q => under(p, q)) || null, title: `Déplacer ${others.map(say).join(', ')} vers ${say(p)}`, onclick: () => merge(p, others) }, icon('move'), others.length > 1 ? 'Déplacer les autres ici' : 'Déplacer l\'autre ici'),
@@ -10068,18 +10076,18 @@ async function openTagAudit() {
     if (!d.isConnected) return;
     clearTimeout(wait);
     // Counts mean nothing before every photo of the index has been read
-    const st = phone.status || {}, busy = phone.pulling || st.running;
-    if (busy || !state.items.length) {
+    const st = phone.status || {}, busy = state.phone ? phone.pulling || st.running : state.loading;
+    if (busy || (state.phone && !state.items.length)) {
       if (busy) wait = setTimeout(draw, 700);
       d.replaceChildren(sheetHead('Analyser les mots-clés'), emptyBox(icon('tag', 'hero'), busy ? 'Lecture des photos en cours…' : 'Aucune photo dans l\'index'), closeRow(d)); return;
     }
     const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount();
     for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
     const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
-    d.replaceChildren(...[sheetHead('Analyser les mots-clés'), unusedSec(m), dupSec(m), apartSec(),
+    d.replaceChildren(...[sheetHead('Analyser les mots-clés'), state.phone ? unusedSec(m) : null, dupSec(m), apartSec(),
       h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
         picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null,
-        dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)]);
+        dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)].filter(Boolean));
     foldableSections(d, 'pm.tagAuditFold', draw);
     d.scrollTop = y;
   };

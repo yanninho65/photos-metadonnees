@@ -1,4 +1,4 @@
-"""« Analyser les mots-clés » (phone only): keywords without photo (deleted together), same name in several places (merge, delete),
+"""« Analyser les mots-clés »: keywords without photo (phone only, deleted together), same name in several places (merge, delete),
 branches never compared (from a card, by hand, kept after a rename); order of the sections by dragging with a finger.
 Usage: python3 tests/e2e/t_tagaudit.py http://localhost:8765/apk.html"""
 import asyncio, json, os, sys
@@ -68,7 +68,7 @@ async def main():
         await pg.evaluate("(() => { window.confirm = () => true; })()")
         await pg.click('#libdlg .node:has(.lbl:text-is("Auteur")) .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")')
         await pg.fill('#libdlg .inline input', 'Photographe'); await pg.click('#libdlg .inline button:has-text("OK")'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
-        assert 'Photographe' in await pg.evaluate("localStorage.getItem('pm.tagApart')")
+        assert 'Photographe' in str(await pg.evaluate("Object.values(__photoMeta.lib().autotags).filter(e => !e.del && e.a).map(e => e.p)"))
         await pg.click('#btn-tagaudit'); await pg.wait_for_selector(D + '[open]')
         await pg.click(D + ' .xrow:has-text("Photographe") button'); assert 'Photographe/Yann' in str((await pg.evaluate(A))['dups'])
         await pg.click(D + ' .frow button:has-text("Fermer")'); await pg.evaluate("document.querySelector('#libdlg').close()")
@@ -85,8 +85,23 @@ async def main():
         assert json.loads(await pg.evaluate("localStorage.getItem('pm.order.panel')")) == n
         await pg.focus(f'#orderdlg .orderrow[data-t="{o[1]}"] .grip'); await pg.keyboard.press('ArrowUp'); assert (await order())[3] == o[1]
         assert not errs, errs
-        # Not on a computer
-        w = await b.new_page(); await w.goto(URL.replace('apk.html', 'Photos-metadonnees.html')); await w.wait_for_function('window.__photoMeta'); await w.evaluate("__photoMeta.openLibrary('tags')")
-        assert await w.locator('#btn-tagaudit').count() == 0
+        # On a computer: same name and exclusions, never « Sans photo »; without a folder, then with one; the first exclusions (device) are taken in
+        w = await b.new_page(viewport={'width': 1300, 'height': 900}); w.on('pageerror', lambda e: errs.append(str(e))); w.on('dialog', lambda d: errs.append('dialog ' + d.message))
+        await w.goto(URL.replace('apk.html', 'Photos-metadonnees.html')); await w.wait_for_function('window.__photoMeta')
+        await w.evaluate("""() => { localStorage.setItem('pm.tagApart', '[["Personnes","Auteur"]]'); const L = __photoMeta.lib(), t = Date.now(); for (const k of ['Personnes/Yann', 'Auteur/Yann', 'Lieux/Paris', 'Ville/Paris', 'X/Mer', 'Y/mer', 'Vide']) L.tags[k] = { t }; __photoMeta.openLibrary('tags'); }""")
+        await w.click('#btn-tagaudit'); await w.wait_for_selector(D + '[open]'); txt = await w.inner_text(D); assert 'Sans photo' not in txt and '0 photo' not in txt and '« Personnes » et « Auteur »' in txt, txt
+        assert await w.evaluate(A + '.dups') == [['X/Mer', 'Y/mer'], ['Lieux/Paris', 'Ville/Paris']] and await w.evaluate("localStorage.getItem('pm.tagApart')") is None
+        assert 'Auteur' not in str(await w.evaluate("__photoMeta.findProblems([]).groups.map(g => g.k)"))
+        await w.click(f'{D} .tagduprow[data-p="Y/mer"] [data-k="del"]'); await w.click('dialog.sheet[open] .sheetbtn.danger'); await w.click('dialog.sheet[open] .sheetbtn:has-text("Enregistrer ce changement")')
+        await w.click(D + ' .frow button:has-text("Fermer")'); assert await w.evaluate("__photoMeta.lib().tags['Y/mer'].rule.to") is None
+        await w.evaluate("""async () => { const root = await navigator.storage.getDirectory(), dir = await root.getDirectoryHandle('audit', { create: true });
+          const f = await (await dir.getFileHandle('a.jpg', { create: true })).createWritable(); await f.write(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer()); await f.close(); await __photoMeta.loadFolder(dir); }""")
+        await w.wait_for_function("!__photoMeta.state.loading && __photoMeta.state.items.length === 1 && __photoMeta.state.items[0].meta", timeout=90000)
+        await w.evaluate("(() => { const it = __photoMeta.state.items[0]; __photoMeta.setEdit(it, 'tags', ['Lieux/Paris']); __photoMeta.afterEdit([it]); __photoMeta.openLibrary('tags'); })()")
+        await w.click('#btn-tagaudit'); await w.wait_for_selector(D + '[open]'); await w.wait_for_timeout(300); await w.screenshot(path='tests/output/tagaudit_pc.png')
+        await w.click(f'{D} .tagduprow[data-p="Ville/Paris"] [data-k="merge"]'); assert 'du dossier ouvert' in await w.inner_text('dialog.sheet[open] >> nth=-1')
+        await w.click('dialog.sheet[open] .sheetbtn:has-text("Fusionner")'); await w.click('dialog.sheet[open] .sheetbtn:has-text("Enregistrer ce changement")')
+        assert await w.evaluate("__photoMeta.cur(__photoMeta.state.items[0], 'tags')") == ['Ville/Paris']
+        assert not errs, errs
         await b.close(); print('t_tagaudit OK')
 asyncio.run(main())

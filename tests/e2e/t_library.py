@@ -142,7 +142,13 @@ async def main():
 
             # ---- Device B, set up with the configuration link
             link = URL + '#sync=' + urllib.parse.quote(SCRIPT, safe='') + '&cle=' + KEY
+            # Branches never compared (« Analyser les mots-clés »), typed on device A: in the backup, found on device B
+            await a.evaluate("__photoMeta.openTagAudit()"); await a.fill('#tagauditdlg [data-k="a"]', 'Personnes'); await a.fill('#tagauditdlg [data-k="b"]', 'Auteur')
+            await a.dispatch_event('#tagauditdlg [data-k="add"]', 'click'); await a.click('#tagauditdlg .frow button:has-text("Fermer")')
+            await a.wait_for_timeout(4500)
+            assert ['Ne pas comparer', 'Personnes ; Auteur'] in sheet('Mots-clés automatiques'), sheet('Mots-clés automatiques')
             ctxB, bp = await device(b, logs, link)
+            await bp.wait_for_function("Object.values(__photoMeta.lib().autotags).some(e => e.a === 'Personnes' && e.b === 'Auteur')", timeout=20000)
             await synced(bp)
             assert '#' not in bp.url, 'the configuration link must be removed from the address'
             lib = await bp.evaluate("__photoMeta.lib()")
