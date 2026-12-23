@@ -2952,9 +2952,9 @@ function captions() {
   if (!capMemo) { const v = lsJson('pm.caps', null), on = new Set(Array.isArray(v) ? v : CAPTIONS_DEFAULT); capMemo = Object.keys(CAPTIONS).filter(k => on.has(k)); }
   return capMemo;
 }
-// Most lines of text under a photo (pm.capLines: 1-5; 0 = auto, one line per value, two for the name). Values beyond are
+// Most lines of text under a photo (pm.capLines: 1-6; 0 = auto, one line per value, two for the name). Values beyond are
 // left out; spare lines go to the longest texts. rows: [element, text]
-const CAP_LINES = 5;
+const CAP_LINES = 6;
 const capLines = () => { const n = Number(lsGet('pm.capLines', '0')); return n >= 1 && n <= CAP_LINES ? Math.floor(n) : 0; };
 function limitLines(rows, max) {
   rows = rows.slice(0, max);
