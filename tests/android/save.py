@@ -37,6 +37,10 @@ page(f"(() => {{ const l = {mine}; for (const it of l) __photoMeta.setEdit(it, '
 seen = []
 for i in range(120):
     page("(() => { const b = [...document.querySelectorAll('dialog[open] .sheetbtn')].find(b => b.textContent.trim().startsWith('Enregistrer')); if (b) b.click(); })()") if i < 40 else None
+    # Android's own question
+    x = sh('exec-out', 'uiautomator', 'dump', '/dev/tty'); m = re.search(r'text="(?:Allow|Autoriser)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+    if i % 10 == 9: print('screen', [w for w in re.findall(r' text="([^"]+)"', x)][:12], flush=True)
+    if m: l, t0, r, b0 = map(int, m.groups()); print('allow', flush=True); sh('shell', 'input', 'tap', str((l + r) // 2), str((t0 + b0) // 2))
     t = note()
     if t and (not seen or seen[-1] != t): seen.append(t); print(t, flush=True)
     if re.search(r'Enregistrement des photos : Photos [1-9]', t): break
