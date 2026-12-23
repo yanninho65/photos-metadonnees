@@ -97,7 +97,14 @@ async function geoZones(points) {
       const d = dx * dx + dy * dy;
       if (d < bd) { bd = d; best = r; }
     }
-    return best && best.timeZone ? { zone: best.timeZone, city: best.city, country: best.country } : null;
+    if (!best || !best.timeZone) return null;
+    // A district listed as a city (Intendente in Lisbon): the large city around it, in the same region
+    for (const r of db) {
+      if (r.population < 100000 || r.population < best.population * 20 || r.countryCode !== best.countryCode || r.region !== best.region) continue;
+      const max = (r.population > 1e6 ? 5 : r.population > 3e5 ? 4 : 3) / 111.2, dy = r.lat - lat, dx = (r.lon - lon) * c;
+      if (dx * dx + dy * dy < max * max) { bd = dx * dx + dy * dy; best = r; }
+    }
+    return { zone: best.timeZone, city: best.city, region: best.region, country: best.country, cc: best.countryCode, km: Math.round(Math.sqrt(bd) * 1112) / 10 };
   });
 }
 

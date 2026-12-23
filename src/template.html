@@ -634,7 +634,12 @@ button.ckthumb { flex: none; width: 64px; height: 64px; min-height: 0; padding: 
 .ckinfo p { margin: 0 0 4px; } .ckinfo p:last-child { margin: 0; }
 .ckfix button.text.small { flex-direction: row; align-items: center; gap: 4px; padding: 4px 8px 4px 0; min-height: 32px; }
 .ckfix button.text.small .ic { font-size: 16px; }
-.tagdup { padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.tagdup, .todogrp { padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.flabel + .todogrp { border-top: 0; }
+.todogrp .row { margin: 6px 0; } .todogrp input { min-width: 0; } .todogrp .row.one > select { flex: 0 0 96px; }
+.strip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+.strip .ckthumb.out { opacity: .3; outline: 2px solid var(--danger); outline-offset: -2px; }
+.libsub { font-size: 17px; margin: 18px 6px 4px; }
 .tagduprow + .tagduprow { margin-top: 10px; }
 .tagdupname { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .tagdupname .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 15px; }
@@ -985,6 +990,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   <div class="sheetacts">
     <button id="btn-lib" class="sheetbtn" data-act="lib"><i data-ic="library"></i>Bibliothèque</button>
     <button class="sheetbtn" data-act="autotags"><i data-ic="tag"></i>Mots-clés automatiques</button>
+    <button class="sheetbtn" data-act="autorules"><i data-ic="apply"></i>Règles automatiques</button>
     <button class="sheetbtn" data-act="dupfields"><i data-ic="copy"></i>Doublons : champs comparés</button>
   </div>
   <div class="sheetsec fsec">

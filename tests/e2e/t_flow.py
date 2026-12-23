@@ -55,6 +55,8 @@ async def main():
         await pg.click('#panel .results .res >> nth=0')
         await pg.fill('#panel .grid2 input >> nth=0', 'Siège de l\'OEA')
         await pg.click('#panel button[title="Appliquer la localisation"]')
+        await pg.wait_for_timeout(200)
+        while await pg.locator('dialog.sheet[open] .sheetbtn:has-text("Pas maintenant")').count(): await pg.click('dialog.sheet[open] .sheetbtn:has-text("Pas maintenant")'); await pg.wait_for_timeout(200)
         # rename
         await pg.click('#panel button[title="Renommer la sélection"]')
         await pg.wait_for_timeout(500)

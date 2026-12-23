@@ -104,6 +104,7 @@ async def main():
             a.once('dialog', lambda d: asyncio.ensure_future(d.accept('Tour Eiffel')))
             await a.click(f'{sec("Localisation")} button:has-text("Modèle")')
             await a.wait_for_function("__photoMeta.lib().places['Tour Eiffel']")
+            await a.click('dialog.sheet[open] .sheetbtn:has-text("150 m")'); await a.wait_for_function("__photoMeta.lib().places['Tour Eiffel'].r === 150")
             # Rename template
             await a.fill(f'{sec("Renommer")} input.mono', '[AAAA]-[MM]-[JJ] Voyage [n]')
             await a.fill(f'{sec("Renommer")} input[type=number]', '5')
@@ -156,6 +157,9 @@ async def main():
             await open_folder(bp, 'libB')
             await bp.keyboard.press('Control+a')
             await bp.select_option(f'{sec("Localisation")} select.my-places', 'Tour Eiffel')
+            # A place that has a keyword of its name: the answer and the known places go to the backup
+            await bp.click('dialog.sheet[open] .sheetbtn:has-text("Lieux/France/Paris")'); await bp.click('dialog.sheet[open]:has-text("Pays « France »") .sheetbtn:has-text("Ne plus demander")'); await bp.wait_for_timeout(4500)
+            rows = sheet('Mots-clés automatiques'); assert ['Ville → mot-clé', 'Paris → Lieux/France/Paris'] in rows and ['Ville connue', 'Paris'] in rows and ['Lieu connu', 'Tour Eiffel'] in rows, rows
             edits = await bp.evaluate("__photoMeta.state.items.map(i => [i.edits.place, i.edits.gps])")
             for place, gps in edits:
                 assert place == {'sublocation': 'Tour Eiffel', 'city': 'Paris', 'state': '', 'country': 'France', 'countryCode': 'FR'}, place
@@ -223,7 +227,7 @@ async def main():
             await a.fill('#libdlg .inline input', 'Y. Blanché'); await a.press('#libdlg .inline input', 'Enter')
             assert await a.evaluate("__photoMeta.state.items.every(i => i.edits.author[0] === 'Y. Blanché')")
             # Place template: edit the city, rename the template
-            await lib_go(a, 'Modèles de lieux')
+            await lib_go(a, 'Lieux')
             await sheet_do(a, '#libdlg ul.flat li:has-text("Tour Eiffel")', 'Modifier')
             await a.fill('#libdlg .tform label:has-text("Nom") input', 'Eiffel')
             await a.fill('#libdlg .tform label:has-text("Ville") input', 'Paris 7e')

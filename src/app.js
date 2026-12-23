@@ -750,18 +750,19 @@ function attachSuggest(inp, vals = null) {
       hits = all ? [...vals] : vals.slice(0, SUGG_MAX); hits.more = vals.length - hits.length;
       at = -1; draw(); return;
     }
-    if ((!dl && !vals) || !q) return hide();
+    if ((!dl && !vals && !inp.more) || !q) return hide();
     const found = [], seen = new Set();
     const add = (v, x) => {
       const f = fold(v), i = f.indexOf(q);
-      if (!v || i < 0 || seen.has(v)) return;
-      seen.add(v); found.push([i === 0 ? 0 : /[\s/\-'’(.,]/.test(f[i - 1]) ? 1 : 2, x]);
+      if (!v || i < 0 || seen.has(x.text)) return;
+      seen.add(x.text); found.push([i === 0 ? 0 : /[\s/\-'’(.,]/.test(f[i - 1]) ? 1 : 2, x]);
     };
     if (!part().head) for (const x of vals || []) if (!x.run) add(x.v, x);
+    for (const x of inp.more ? inp.more() : []) add(x.v, x); // o.more(): [{ v, text, run }]
     if (dl) for (const o of dl.options) add(o.value, { v: o.value, text: o.value.split('/').join(' › ') });
     found.sort((a, b) => a[0] - b[0] || a[1].text.localeCompare(b[1].text, 'fr'));
     hits = found.slice(0, SUGG_MAX).map(x => x[1]);
-    if (!hits.length || (hits.length === 1 && fold(hits[0].v) === q)) return hide();
+    if (!hits.length || (hits.length === 1 && fold(hits[0].v) === q && !hits[0].run)) return hide();
     at = -1; draw();
   };
   inp.setAttribute('autocomplete', 'off');
@@ -1222,7 +1223,7 @@ async function pruneMetaCache() {
 function takeMeta(it, raw) {
   it.meta = parseMeta(raw); it.meta.realExt = realExtOf(it, raw); touch(it);
   it.meta.tags.forEach(t => { if (!ruleFor(t)) addKnownTag(t, false); });
-  it.meta.author.forEach(a => addKnownAuthor(a, false));
+  it.meta.author.forEach(a => addKnownAuthor(a, false)); learnPlaces([it]);
   updateCard(it);
 }
 
@@ -2631,38 +2632,39 @@ function saveFilter(name) {
   libPut('filters', name, { f: facetSnapshot(), s: facetSummary() });
   toast(`Filtre « ${name} » enregistré.`, 'ok');
 }
+// One condition: field, condition, value, number of photos (Filtres, automatic rules). upd(changes), drop()
+function ruleRow(r, { id, loaded, upd, drop }) {
+  const F = RULE_FIELDS[r.f], ops = RULE_KINDS[F.kind];
+  const field = h('select', { 'aria-label': 'Champ', onchange: (e) => {
+    const nf = e.target.value, nk = RULE_FIELDS[nf].kind;
+    upd({ f: nf, op: RULE_KINDS[nk].some(o => o[0] === r.op) ? r.op : RULE_KINDS[nk][0][0], v: nk === F.kind ? r.v : '' });
+  } }, Object.entries(RULE_FIELDS).map(([k, x]) => h('option', { value: k, selected: k === r.f || null }, x.label)));
+  const op = h('select', { 'aria-label': 'Condition', onchange: (e) => upd({ op: e.target.value }) },
+    ops.map(([k, l]) => h('option', { value: k, selected: k === r.op || null }, l)));
+  let val = null;
+  if (!RULE_NOVALUE.has(r.op)) {
+    if (F.kind === 'enum') val = h('select', { 'aria-label': 'Valeur', onchange: (e) => upd({ v: e.target.value }) },
+      h('option', { value: '' }, '…'), F.values.map(x => h('option', { value: x, selected: x === r.v || null }, x)));
+    else if (F.kind === 'num') val = h('select', { 'aria-label': 'Valeur', onchange: (e) => upd({ v: e.target.value }) },
+      h('option', { value: '' }, '…'), [1, 2, 3, 4, 5].map(n => h('option', { value: String(n), selected: String(n) === String(r.v) || null }, '★'.repeat(n))));
+    else {
+      const dl = id;
+      const inp = h('input', { type: F.kind === 'date' ? 'date' : F.kind === 'mo' ? 'number' : 'text', min: F.kind === 'mo' ? 0 : null, step: F.kind === 'mo' ? 'any' : null, value: r.v || '', placeholder: 'Valeur', class: 'grow', list: F.kind === 'date' || F.kind === 'mo' ? null : dl, 'aria-label': 'Valeur' });
+      inp.addEventListener('change', () => upd({ v: inp.value }));
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); upd({ v: inp.value }); } });
+      val = F.kind === 'date' || F.kind === 'mo' ? inp : h('span', { class: 'grow rval' }, inp, h('datalist', { id: dl }, ruleSuggestions(r.f).slice(0, 400).map(x => h('option', { value: x }))));
+    }
+  }
+  const n = ruleActive(r) ? loaded.filter(it => ruleTest(it, r)).length : null;
+  return h('div', { class: 'rule' }, field, op, val, n != null ? h('span', { class: 'cnt', title: 'Photos du dossier qui remplissent cette règle' }, String(n)) : null,
+    h('button', { class: 'icon', title: 'Retirer la règle', onclick: drop }, icon('close')));
+}
 // Rules editor of the Filtres sheet: one row per rule (field, condition, value), applied at each change.
 function rulesSection() {
   const R = facet.rules;
   const put = (list, any = R.any) => { setFacet({ rules: { any, list } }); renderFilters(); };
   const loaded = state.items.filter(it => it.meta);
-  const row = (r, i) => {
-    const F = RULE_FIELDS[r.f], ops = RULE_KINDS[F.kind];
-    const upd = (ch) => put(R.list.map((x, j) => j === i ? { ...x, ...ch } : x));
-    const field = h('select', { 'aria-label': 'Champ', onchange: (e) => {
-      const nf = e.target.value, nk = RULE_FIELDS[nf].kind;
-      upd({ f: nf, op: RULE_KINDS[nk].some(o => o[0] === r.op) ? r.op : RULE_KINDS[nk][0][0], v: nk === F.kind ? r.v : '' });
-    } }, Object.entries(RULE_FIELDS).map(([k, x]) => h('option', { value: k, selected: k === r.f || null }, x.label)));
-    const op = h('select', { 'aria-label': 'Condition', onchange: (e) => upd({ op: e.target.value }) },
-      ops.map(([k, l]) => h('option', { value: k, selected: k === r.op || null }, l)));
-    let val = null;
-    if (!RULE_NOVALUE.has(r.op)) {
-      if (F.kind === 'enum') val = h('select', { 'aria-label': 'Valeur', onchange: (e) => upd({ v: e.target.value }) },
-        h('option', { value: '' }, '…'), F.values.map(x => h('option', { value: x, selected: x === r.v || null }, x)));
-      else if (F.kind === 'num') val = h('select', { 'aria-label': 'Valeur', onchange: (e) => upd({ v: e.target.value }) },
-        h('option', { value: '' }, '…'), [1, 2, 3, 4, 5].map(n => h('option', { value: String(n), selected: String(n) === String(r.v) || null }, '★'.repeat(n))));
-      else {
-        const dl = 'dl-rule-' + i;
-        const inp = h('input', { type: F.kind === 'date' ? 'date' : F.kind === 'mo' ? 'number' : 'text', min: F.kind === 'mo' ? 0 : null, step: F.kind === 'mo' ? 'any' : null, value: r.v || '', placeholder: 'Valeur', class: 'grow', list: F.kind === 'date' || F.kind === 'mo' ? null : dl, 'aria-label': 'Valeur' });
-        inp.addEventListener('change', () => upd({ v: inp.value }));
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); upd({ v: inp.value }); } });
-        val = F.kind === 'date' || F.kind === 'mo' ? inp : h('span', { class: 'grow rval' }, inp, h('datalist', { id: dl }, ruleSuggestions(r.f).slice(0, 400).map(x => h('option', { value: x }))));
-      }
-    }
-    const n = ruleActive(r) ? loaded.filter(it => ruleTest(it, r)).length : null;
-    return h('div', { class: 'rule' }, field, op, val, n != null ? h('span', { class: 'cnt', title: 'Photos du dossier qui remplissent cette règle' }, String(n)) : null,
-      h('button', { class: 'icon', title: 'Retirer la règle', onclick: () => put(R.list.filter((x, j) => j !== i)) }, icon('close')));
-  };
+  const row = (r, i) => ruleRow(r, { id: 'dl-rule-' + i, loaded, upd: (ch) => put(R.list.map((x, j) => j === i ? { ...x, ...ch } : x)), drop: () => put(R.list.filter((x, j) => j !== i)) });
   return h('div', { class: 'sheetsec fsec', id: 'facet-rules' },
     h('div', { class: 'flabel' }, 'Règles'),
     ...R.list.map(row),
@@ -3373,6 +3375,7 @@ function updateSectionTools() {
 function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'valeurs différentes'); }
 
 function afterEdit(items) {
+  learnPlaces(items.filter(it => it.edits.place));
   for (const it of items) touch(it);
   const edited = new Set(items);
   refreshCards(state.items.filter(i => i.rename != null || edited.has(i)));
@@ -3696,12 +3699,17 @@ function setZone(select, z) {
 const gpsZoneCache = new Map();
 const gpsKey = (g) => `${g.lat.toFixed(2)},${g.lon.toFixed(2)}`;
 function gpsZoneOf(it) { const g = cur(it, 'gps'); return g ? gpsZoneCache.get(gpsKey(g)) : undefined; }
+// (kv geoCells: the offline search of tens of thousands of positions is done once, at night on the phone)
+let geoP = null;
+const geoLoad = () => geoP || (geoP = idbGet('geoCells').then(o => { for (const [k, v] of Object.entries(o || {})) if (!gpsZoneCache.has(k)) gpsZoneCache.set(k, v); }));
 async function loadGpsZones(items) {
+  await geoLoad();
   const need = [...new Set(items.map(it => cur(it, 'gps')).filter(Boolean).map(gpsKey))].filter(k => !gpsZoneCache.has(k));
   if (!need.length) return;
   await startEngines();
   const res = await et.call({ type: 'geoZones', points: need.map(k => k.split(',').map(Number)) });
   need.forEach((k, i) => gpsZoneCache.set(k, (res && res[i]) || null));
+  idbSet('geoCells', Object.fromEntries(gpsZoneCache));
 }
 
 // What applying zone `z` would give a photo: { date, offset } (null without a date or source zone).
@@ -4115,6 +4123,7 @@ function sectionPlace(items) {
   for (const el of [lat, lon]) el.addEventListener('input', gpsDirty);
   alt.addEventListener('input', () => { alt.dataset.d = '1'; });
   for (const el of Object.values(fields)) el.addEventListener('input', () => { el.dataset.d = '1'; });
+  suggestPlaces(fields, (k) => items.every(it => !(cur(it, 'place') || {})[k]), (k) => { fields[k].dataset.d = '1'; });
   lat.addEventListener('paste', (e) => {
     const t = (e.clipboardData || window.clipboardData).getData('text');
     const m = /(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)/.exec(t);
@@ -4149,10 +4158,11 @@ function sectionPlace(items) {
         for (const k of dirtyKeys) pl[k] = fields[k].value.trim();
         setEdit(it, 'place', pl);
       }
-      changed = true;
+      changed = true; learnPlaces(items, true);
     }
     if (!changed) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
     afterEdit(items);
+    if (dirtyKeys.length) askPlaceLinks(items);
   };
   const clearGps = () => { for (const it of items) setEdit(it, 'gps', null); afterEdit(items); };
   const reverse = async () => {
@@ -4214,7 +4224,7 @@ function sectionPlace(items) {
   myPlaces.onchange = () => {
     const name = myPlaces.value; myPlaces.value = '';
     const e = lib().places[name]; if (!e || e.del) return;
-    applyPlaceTemplate(items, e);
+    applyPlaceTemplate(items, e); askPlaceLinks(items);
     toast(`« ${name} » appliqué à ${items.length} photo(s)${e.gps ? ' (avec les coordonnées GPS)' : ''}.`, 'ok');
   };
   const savePlace = () => {
@@ -4226,8 +4236,10 @@ function sectionPlace(items) {
     if (!name) return;
     const e = lib().places[name];
     if (e && !e.del && !confirm(`Remplacer le modèle « ${name} » ?`)) return;
-    const data = { ...pl }; if (gg) data.gps = gg;
+    const data = { ...pl, ...(e && !e.del && e.r ? { r: e.r } : {}), ...(e && !e.del && e.tag ? { tag: e.tag } : {}) }; if (gg) data.gps = gg;
     libPut('places', name, data);
+    if (gg) actionSheet('Reconnaître ce lieu automatiquement ?', 'Les photos prises dans ce rayon seront proposées dans « À traiter ».',
+      RADII.map(r => ({ icon: 'target', label: r >= 1000 ? `${r / 1000} km` : `${r} m`, run: () => libPut('places', name, { ...data, r }) })), { cancel: 'Non' });
     toast(`Lieu « ${name} » enregistré : il suffira de le choisir dans « Mes lieux ».`, 'ok');
     renderPanel();
   };
@@ -5450,7 +5462,7 @@ function autoRules() {
   for (const k of Object.keys(AUTO_FIELDS)) if (c[k] && !c[k].del && c[k].p) out.push({ k, p: c[k].p, F: AUTO_FIELDS[k] });
   return out;
 }
-const autoSig = () => autoRules().map(r => r.k + '=' + r.p).join('|');
+const autoSig = () => autoRules().map(r => r.k + '=' + r.p).concat([...autoMem().links.values()].map(l => l.tag || '')).join('|');
 // « / » and « | » separate the levels of a keyword: not kept inside a value
 const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
 const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(v));
@@ -5471,9 +5483,11 @@ function putTags(it, next) {
 // change() modifies a field: the keyword of a value taken away goes, the one of a new value comes (as it was in the file, else start/value).
 function withAutoTags(it, field, change) {
   const rules = it.meta && (field === 'place' || field === 'author' || field === 'date') ? autoRules() : [], mine = rules.filter(r => r.F.f === field);
+  const linked = it.meta && field === 'place' ? linkTags(it) : [];
   const before = mine.map(r => autoVals(it, r));
   change();
-  if (!mine.length) return;
+  const links = it.meta && field === 'place' ? linkTags(it) : [];
+  if (!mine.length && !linked.length && !links.length) return;
   const old = cur(it, 'tags') || []; let tags = old;
   mine.forEach((r, i) => {
     const now = autoVals(it, r), has = (l, v) => l.some(x => fold(x) === fold(v));
@@ -5488,20 +5502,22 @@ function withAutoTags(it, field, change) {
       const t = autoPath(own, r, v); addKnownTag(t); tags = [...tags, t];
     }
   });
+  if (linked.some(t => !links.includes(t))) tags = tags.filter(t => !linked.includes(t) || links.includes(t));
+  for (const t of links) if (!linked.includes(t) && !tags.some(x => under(x, t)) && (field in it.edits || (it.meta.tags || []).includes(t))) { addKnownTag(t); tags = [...tags, t]; }
   if (tags !== old && !same(tags, old)) putTags(it, tags);
 }
 // Photos whose keywords do not say what the field says (an empty field says nothing)
 function findAutoTags(k, list) {
   const rules = autoRules(), r = rules.find(x => x.k === k); if (!r) return [];
-  const mates = rules.filter(x => fold(x.p) === fold(r.p)), out = [];
+  const mates = rules.filter(x => fold(x.p) === fold(r.p)), out = [], linked = new Set([...autoMem().links.values()].map(l => l.tag));
   for (const it of list) {
     const vals = autoVals(it, r); if (!vals.length) continue;
     const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
     // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
-    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !said.flat().some(v => autoHas(t, r, v))) : [];
+    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !said.flat().some(v => autoHas(t, r, v))) : [];
     if (!miss.length && !bad.length) continue;
     const add = miss.map(v => autoPath(own, r, v)), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
-    out.push({ it, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
+    out.push({ it, add, bad, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
       { k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } },
       ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${seg[0]}`, hint: 'garder le mot-clé', run: () => r.F.put(it, seg[0]) }] : [])] });
   }
@@ -5517,6 +5533,17 @@ async function openAutoTags() {
     foot.classList.toggle('hidden', !l.length || !rules.length); btn.disabled = !n;
     txt.textContent = n ? 'Voir les photos à corriger' : 'Toutes les photos sont conformes'; note.textContent = n ? plural(n, 'photo') : '';
   };
+  const links = h('div', { class: 'sheetsec fsec', 'data-k': 'links' }), drawLinks = () => {
+    const l = [...autoMem().links].sort((a, b) => byFr(a[1].p, b[1].p));
+    const f = h('select', { 'aria-label': 'Champ' }, PLACE_F.map(k => h('option', { value: k }, PLACE_L[k]))), v = h('input', { type: 'text', class: 'grow', placeholder: 'Valeur', 'aria-label': 'Valeur' }), t = h('input', { type: 'text', class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-autotags' });
+    attachSuggest(v); v.more = () => [...new Set(autoMem().seen[f.value].map(x => x.v))].map(x => ({ v: x, text: x }));
+    const add = () => { const a = v.value.trim(), b = cleanPath(t.value); if (!a || !b) return (a ? t : v).focus(); addKnownTag(b); putLink(f.value, a, b); drawLinks(); count(); };
+    links.replaceChildren(...[h('div', { class: 'flabel' }, 'Un lieu donne un mot-clé'),
+      l.length ? h('div', { class: 'xlist' }, ...l.map(([k, e]) => h('div', { class: 'xrow' }, h('span', { class: 't' }, `${PLACE_L[k.slice(0, k.indexOf('|'))] || ''} : ${e.p}`),
+        h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${e.p}`, onclick: () => { libDel('autotags', 'lien|' + k); drawLinks(); count(); } }, icon('close'))))) : null,
+      h('div', { class: 'row one apartadd' }, f, v), h('div', { class: 'row one apartadd' }, t, h('button', { class: 'io', title: 'Ajouter', 'data-k': 'addlink', onclick: add }, icon('plus')))].filter(Boolean));
+  };
+  drawLinks();
   d.append(sheetHead('Mots-clés automatiques', 'Début du mot-clé pour chaque champ (« / » : niveaux)'),
     h('div', { class: 'sheetsec orderlist' }, h('datalist', { id: 'dl-autotags' }, allKnownTags().map(t => h('option', { value: t }))), ...Object.entries(AUTO_FIELDS).map(([k, F]) => {
       const e = lib().autotags[k], inp = h('input', { type: 'text', class: 'grow', list: 'dl-autotags', 'data-k': k, 'aria-label': F.label, value: e && !e.del ? e.p : '' });
@@ -5526,7 +5553,7 @@ async function openAutoTags() {
         count();
       });
       return h('label', { class: 'orderrow autorow' }, h('span', { class: 'autolbl' }, F.label), inp, h('span', { class: 'muted' }, '/ …'));
-    })), foot, closeRow(d));
+    })), links, foot, closeRow(d));
   count(); d.showModal();
 }
 
@@ -5851,8 +5878,7 @@ function renderCheck() {
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
     off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { for (const it of scope) delete ckOff[ckKey(it)]; idbSet('checkOff', ckOff); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
-    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
-      dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)].filter(Boolean));
+    saveRow(d, dirty)].filter(Boolean));
   foldableSections(d, 'pm.checkFold', renderCheck);
   d.scrollTop = y;
 }
@@ -6523,7 +6549,7 @@ function placeSecs(d) {
   const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
   const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['todo', 'À traiter'], ['events', 'Voyages'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
@@ -6531,6 +6557,8 @@ function placeSecs(d) {
 }
 function goPlace(k) {
   if (k === 'check') { openCheck(); return; }
+  if (k === 'todo') { openTodo(); return; }
+  if (k === 'events') { openEvents(); return; }
   if (k === 'trash') { openTrash(); return; }
   if (k === 'dups') { openDups(); return; }
   if (k === 'people') { closeLibrary(); openPeople(); return; }
@@ -8632,6 +8660,7 @@ function phoneUpdated(fresh) {
   for (const it of fresh) { it.meta.tags.forEach(t => tags.add(t)); it.meta.author.forEach(a => authors.add(a)); }
   for (const t of tags) if (!ruleFor(t)) addKnownTag(t, false);
   for (const a of authors) addKnownAuthor(a, false);
+  learnPlaces(fresh);
   const grid = $('#grid'), y = grid.scrollTop;
   renderGrid(); grid.scrollTop = y;
   if (fresh.some(it => state.selected.has(it.id))) renderPanel();
@@ -9205,7 +9234,7 @@ async function boot() {
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
       ({ lib: () => openLibrary(), csv: exportCsv, keys: openShortcuts, undo: undoLast,
-        autotags: () => openAutoTags(), dupfields: openDupFields, 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
+        autotags: () => openAutoTags(), autorules: openAutoRules, dupfields: openDupFields, 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
   });
@@ -9277,7 +9306,7 @@ async function boot() {
   if (apk && apk.ready) {
     apk.onIndex = onIndexEvent;
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') takeStored(); });
-    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) facesWarm(); });
+    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); todoTell(); facesWarm(); } });
   }
   // Start the engines early so the first folder opens faster (phone: after the photos of the index).
   const engines = () => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'));
@@ -9324,6 +9353,8 @@ async function nightRun() {
       }
       if (libRev !== rev && syncUrl()) await syncNow({ quiet: true });
       clearTimeout(libTimer); await libStore();
+      // Nearest city of every position, for « À traiter »
+      if (!asked && !job.stopped && Date.now() < fin - 60000) try { await loadGpsZones(state.items.filter(it => it.meta)); } catch (e) { console.warn('places', e); }
       if (checks && !job.stopped) c = await checkNight(fin - 40000); // last: only when every face is done
       // Work left: the app opens another session of the same night
       left = job.stopped ? 0 : (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0);
@@ -9504,7 +9535,7 @@ function setupSync() {
 let libDialog = null, libTab = 'home';
 const LIB_SECTIONS = [
   ['tags', 'Mots-clés', 'tag', 'c1'], ['faces', 'Personnes', 'person', 'c2'], ['authors', 'Auteurs', 'author', 'c3'],
-  ['renames', 'Modèles de renommage', 'rename', 'c4'], ['places', 'Modèles de lieux', 'place', 'c5'], ['filters', 'Filtres', 'filter', 'c7'],
+  ['renames', 'Modèles de renommage', 'rename', 'c4'], ['places', 'Lieux', 'place', 'c5'], ['filters', 'Filtres', 'filter', 'c7'],
   ['sync', 'Sauvegarde en ligne', 'cloud', 'c6'],
 ];
 function openLibrary(tab) {
@@ -9570,7 +9601,7 @@ function libHome(body) {
     faces: `${n('faces')} personne(s) reconnue(s)`,
     authors: `${n('authors')} auteur(s)`,
     renames: `${n('renames')} modèle(s)`,
-    places: `${n('places')} lieu(x)`,
+    places: `${n('places')} modèle(s) · ${PLACE_F.reduce((s, f) => s + autoMem().seen[f].length, 0)} connu(s)`,
     filters: `${n('filters')} filtre(s)`,
     sync: !syncUrl() ? 'Non configurée' : sync.error ? 'Erreur : ' + sync.error : syncPending() ? 'Modifications en attente' : 'À jour',
   };
@@ -9659,6 +9690,18 @@ function rewriteTags(change, what, rule, sure) {
     if (n !== t) { state.knownTags.delete(t); if (n) addLevels(state.knownTags, n); }
   }
   for (const r of autoRules()) { const n = f(r.p); if (n && n !== r.p) libPut('autotags', r.k, { p: n, s: r.F.label }); }
+  libBatch(() => { // what gives a keyword gives the new one
+    const put = (kind, k, ch) => { const { t, ...e } = lib()[kind][k]; libPut(kind, k, { ...e, ...ch }); };
+    for (const [k, e] of Object.entries(lib().autotags)) {
+      if (e.del) continue;
+      if (e.tag && f(e.tag) !== e.tag) { const n = f(e.tag); n ? put('autotags', k, { tag: n, p: e.p.replace(e.tag, n) }) : libDel('autotags', k); }
+      if (k.startsWith('debut|') && f(e.p) && f(e.p) !== e.p) put('autotags', k, { p: f(e.p) });
+      if (k.startsWith('regle|') && (e.do || []).some(a => a.f === 'tags' && f(a.v) !== a.v)) {
+        const l = e.do.map(a => a.f === 'tags' ? { ...a, v: f(a.v) } : a).filter(a => a.v); l.length ? putRule({ id: k, any: e.any, if: e.if, do: l }) : libDel('autotags', k);
+      }
+    }
+    for (const [k, e] of Object.entries(lib().places)) if (!e.del && e.tag && f(e.tag) !== e.tag) put('places', k, { tag: f(e.tag) || '' });
+  });
   const apart = tagApart();
   if (apart.length) setTagApart(apart.map(([a, b]) => [f(a), f(b), a === b]).filter(([a, b, one]) => a && b && (one || a !== b)).map(([a, b]) => [a, b]));
   for (const p of [...libUi.open]) { const n = f(p); if (n && n !== p) libUi.open.add(n); }
@@ -9934,6 +9977,516 @@ function joinLearned(from, to) {
   libPut('faces', to, { d: mergeDescriptors(ex && !ex.del ? ex.d : [], e.d), ...(ex && !ex.del && ex.x ? { x: ex.x } : {}) });
 }
 
+// --- What the library remembers besides the lists: kept in the collection autotags under prefixed keys (a collection the
+// deployed script already knows, so it is backed up without touching the script). s and p = the two columns of the sheet.
+//   apart|…       branches never compared (tagApart())
+//   lien|f|value  { tag } place value → keyword, or { no: 1 } = never asked again
+//   vu|f|value|…  { w: [city, state, country, countryCode] } every place name met, with what it is in
+//   regle|id      { any, if: [{ f, op, v }], do: [{ f, v }] }
+//   evt|id        { a, b, tag, k } trip or event named (dates), or { a, b, no: 1 } put aside
+//   debut|k     { p } keyword under which trips / events are put
+//   coin|id       { lat, lon, no: 1 } frequent place not to be named
+//   boite         { off: [kinds] } kinds of proposals not wanted
+const PLACE_F = ['sublocation', 'city', 'state', 'country'];
+const PLACE_L = { sublocation: 'Lieu', city: 'Ville', state: 'Région', country: 'Pays' };
+let autoMemo = null;
+function autoMem() {
+  const L = lib();
+  if (autoMemo && autoMemo.L === L && autoMemo.rev === libRev) return autoMemo;
+  const m = { L, rev: libRev, links: new Map(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [] };
+  for (const [k, e] of Object.entries(L.autotags)) {
+    if (e.del) continue;
+    const i = k.indexOf('|'), kind = i < 0 ? k : k.slice(0, i), rest = k.slice(i + 1);
+    if (kind === 'lien') m.links.set(rest, e);
+    else if (kind === 'vu') { const f = rest.slice(0, rest.indexOf('|')); if (m.seen[f]) m.seen[f].push({ key: k, v: e.p, w: e.w || [] }); }
+    else if (kind === 'regle') m.rules.push({ id: k, any: !!e.any, if: e.if || [], do: e.do || [] });
+    else if (kind === 'evt') m.events.push({ id: k, a: dtMs(e.a), b: dtMs(e.b), tag: e.tag || '', no: !!e.no });
+    else if (kind === 'coin') m.corners.push(e);
+    else if (k === 'boite') m.off = e.off || [];
+  }
+  for (const [name, e] of Object.entries(L.places)) if (!e.del && e.r > 0 && e.gps) m.habits.push({ name, ...e });
+  return autoMemo = m;
+}
+const dtMs = (dt) => { const p = dtParts(dt); return p ? partsToMs(p) : null; };
+const EMPTY_PLACE = { sublocation: '', city: '', state: '', country: '', countryCode: '' };
+// Fills the empty names of a photo's place → something changed
+function fillPlaceOf(it, o) {
+  const was = { ...EMPTY_PLACE, ...(cur(it, 'place') || {}) }, pl = { ...was };
+  for (const k of Object.keys(EMPTY_PLACE)) if (!pl[k] && o[k]) pl[k] = o[k];
+  if (same(was, pl)) return false;
+  setEdit(it, 'place', pl); return true;
+}
+function tagsMore(it, tags) {
+  const has = cur(it, 'tags') || [], add = [...new Set(tags)].filter(t => t && !has.includes(t)); if (!add.length) return;
+  putTags(it, [...has, ...add]); add.forEach(t => addKnownTag(t));
+}
+
+// History of the place names. explicit = typed by the user (brings back a name taken off the list).
+const placeRaw = new Set();
+const seenKey = (f, pl) => ['vu', f, fold(pl[f]), ...(f === 'country' ? [] : f === 'city' || f === 'state' ? [fold(pl.country)] : [fold(pl.city), fold(pl.country)])].join('|');
+function learnPlaces(items, explicit = false) {
+  const todo = [];
+  for (const it of items) {
+    const pl = cur(it, 'place'); if (!pl) continue;
+    const raw = PLACE_F.map(f => pl[f] || '').join('\n') + '\n' + (pl.countryCode || '');
+    if (placeRaw.has(raw) && !explicit) continue;
+    placeRaw.add(raw); todo.push({ ...EMPTY_PLACE, ...pl });
+  }
+  if (!todo.length) return;
+  libBatch(() => {
+    for (const pl of todo) for (const f of PLACE_F) {
+      if (!pl[f]) continue;
+      const k = seenKey(f, pl), e = lib().autotags[k], w = [f === 'sublocation' ? pl.city : '', f === 'sublocation' || f === 'city' ? pl.state : '', f === 'country' ? '' : pl.country, pl.countryCode];
+      if (e && !explicit && (e.del || w.every((x, i) => !x || (e.w || [])[i]))) continue;
+      const old = e && !e.del ? e : null;
+      libPut('autotags', k, { s: PLACE_L[f] + ' connu' + (f === 'city' || f === 'state' ? 'e' : ''), p: old && !explicit ? old.p : pl[f], w: w.map((x, i) => (explicit && x) || (old && (old.w || [])[i]) || x) });
+    }
+  });
+}
+// Suggestions of a place field: known names, with what they are in; the empty fields around are filled with it
+function suggestPlaces(fields, can, picked) {
+  for (const f of PLACE_F) {
+    const el = fields[f]; if (!el) continue;
+    if (!el.setSuggest) attachSuggest(el);
+    el.more = () => autoMem().seen[f].map(({ v, w }) => ({ v, text: [v, ...w.slice(0, 3)].filter((x, i, l) => x && l.indexOf(x) === i).join(' › '), run: () => {
+      el.value = v; picked(f);
+      ['city', 'state', 'country', 'countryCode'].forEach((k, i) => { if (k !== f && w[i] && !fields[k].value.trim() && can(k)) { fields[k].value = w[i]; picked(k); } });
+    } }));
+  }
+}
+
+// Place value → keyword. The keyword follows the field (withAutoTags); asked once per value, when a keyword has that name.
+const linkKey = (f, v) => `lien|${f}|${fold(v)}`;
+const linkOf = (f, v) => autoMem().links.get(`${f}|${fold(v)}`);
+function putLink(f, v, tag) { libPut('autotags', linkKey(f, v), tag ? { tag, s: `${PLACE_L[f]} → mot-clé`, p: `${v} → ${tag}` } : { no: 1, s: `${PLACE_L[f]} → mot-clé`, p: `${v} → ne pas proposer` }); }
+function linkTags(it) {
+  const out = []; if (!autoMem().links.size) return out;
+  const pl = cur(it, 'place') || {};
+  for (const f of PLACE_F) { const l = pl[f] && linkOf(f, pl[f]); if (l && l.tag && !out.includes(l.tag)) out.push(l.tag); }
+  return out;
+}
+async function askPlaceLinks(items) {
+  const ruled = new Set(autoRules().map(r => r.k)), asked = new Map();
+  for (const it of items) for (const f of PLACE_F) { const v = placeOf(it, f); if (v && !ruled.has(f) && !linkOf(f, v) && !asked.has(linkKey(f, v))) asked.set(linkKey(f, v), [f, v]); }
+  if (!asked.size || asked.size > 12) return;
+  const all = allKnownTags().filter(t => !under(t, peopleRoot()));
+  for (const [f, v] of asked.values()) {
+    const name = fold(v).replace(/\s+/g, ' ').trim(), found = all.filter(t => sameNameKey(t) === name).slice(0, 6); if (!found.length) continue;
+    const pick = await new Promise(res => {
+      let a = null;
+      const d = actionSheet(`${PLACE_L[f]} « ${v} »`, found.length > 1 ? 'Ajouter automatiquement l\'un de ces mots-clés à partir de maintenant ?' : 'Ajouter automatiquement ce mot-clé à partir de maintenant ?',
+        [...found.map(t => ({ icon: 'tag', label: t, run: () => res(a = t) })), { icon: 'close', label: 'Ne plus demander', run: () => res(a = 0) }], { cancel: 'Pas maintenant' });
+      d.addEventListener('close', () => setTimeout(() => { if (a === null) res(null); }, 60));
+    });
+    if (pick === null) continue;
+    putLink(f, v, pick || '');
+    const on = pick ? items.filter(it => fold(placeOf(it, f)) === fold(v)) : [];
+    if (on.length) { for (const it of on) tagsMore(it, [pick]); afterEdit(on); }
+  }
+}
+
+// Rules: conditions of the filters → values. A field already filled is never replaced, a keyword is added.
+const RULE_DO = { tags: 'Mot-clé', author: 'Auteur', rights: 'Copyright', title: 'Titre', ...PLACE_L };
+const doText = (a) => `${RULE_DO[a.f] || a.f} « ${a.v} »`;
+const ruleSays = (r) => `${r.if.filter(ruleActive).map(filterRuleText).join(r.any ? ' ou ' : ' et ') || '…'} → ${r.do.map(doText).join(', ') || '…'}`;
+function ruleHits(r, it) { const l = r.if.filter(ruleActive); return !!l.length && !!it.meta && (r.any ? l.some(c => ruleTest(it, c)) : l.every(c => ruleTest(it, c))); }
+// Value a rule gives this photo ('' = nothing to do). [AAAA] = year of the photo.
+function doValue(it, a) {
+  if (!a.v || !RULE_DO[a.f]) return '';
+  if (a.f === 'tags') return (cur(it, 'tags') || []).some(t => under(t, a.v)) ? '' : a.v;
+  if (a.f === 'author' ? (cur(it, 'author') || []).length : PLACE_L[a.f] ? placeOf(it, a.f) : cur(it, a.f)) return '';
+  if (!a.v.includes('[AAAA]')) return a.v;
+  const p = dtParts(cur(it, 'date')); return p ? a.v.replaceAll('[AAAA]', String(p[0])) : '';
+}
+function doRule(it, r) {
+  for (const a of r.do) {
+    const v = doValue(it, a); if (!v) continue;
+    if (a.f === 'tags') tagsMore(it, [v]);
+    else if (a.f === 'author') { const l = splitAuthors(v); setEdit(it, 'author', l); l.forEach(x => addKnownAuthor(x)); }
+    else if (PLACE_L[a.f]) fillPlaceOf(it, { [a.f]: v });
+    else setEdit(it, a.f, v);
+  }
+}
+const putRule = (r) => libPut('autotags', r.id, { any: r.any ? 1 : 0, if: r.if, do: r.do, s: 'Règle', p: ruleSays(r) });
+// A camera whose photos nearly all have the same author, but not all of them
+function guessRules() {
+  const by = new Map(), out = [];
+  for (const it of state.items) {
+    const c = it.meta && camOf(it); if (!c) continue;
+    let e = by.get(c); if (!e) by.set(c, e = { n: 0, who: new Map(), own: new Map() });
+    e.n++; const a = (cur(it, 'author') || []).join('; '), r = cur(it, 'rights') || '';
+    if (a) tally(e.who, a); if (/^©\s*\d{4}\s+\S/.test(r)) tally(e.own, r.replace(/^(©\s*)\d{4}/, '$1[AAAA]'));
+  }
+  for (const [c, e] of by) {
+    const sum = [...e.who.values()].reduce((s, x) => s + x, 0), top = [...e.who].sort((a, b) => b[1] - a[1])[0];
+    if (!top || sum < 10 || sum === e.n || top[1] < sum * 0.95 || autoMem().rules.some(r => r.do.some(a => a.f === 'author') && r.if.some(x => x.f === 'camera' && fold(x.v) === fold(c)))) continue;
+    const own = [...e.own].sort((a, b) => b[1] - a[1])[0];
+    out.push({ any: false, if: [{ f: 'camera', op: 'is', v: c }], do: [{ f: 'author', v: top[0] }, ...(own && own[1] > sum * 0.8 ? [{ f: 'rights', v: own[0] }] : [])] });
+  }
+  return out;
+}
+function openAutoRules() {
+  const d = openSheet({ cls: 'wide', id: 'autorulesdlg' }); d.setAttribute('autofocus', '');
+  const loaded = state.items.filter(it => it.meta), n = (r) => loaded.filter(it => ruleHits(r, it)).length;
+  let ed = null; // the rule being edited
+  const edit = (r) => { ed = JSON.parse(JSON.stringify(r)); draw(); }, fresh = () => ({ id: 'regle|' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), any: false });
+  const list = () => {
+    const rules = autoMem().rules, guess = guessRules();
+    const line = (r, ...more) => h('li', {}, h('span', { class: 'grow' }, ruleSays(r), loaded.length ? h('div', { class: 'small muted' }, plural(n(r), 'photo')) : null), ...more);
+    return [sheetHead('Règles automatiques'),
+      rules.length ? h('div', { class: 'sheetsec' }, h('ul', { class: 'flat' }, rules.map(r => line(r, moreBtn('Actions', () => actionSheet('Règle', ruleSays(r), [
+        { icon: 'edit', label: 'Modifier', run: () => edit(r) },
+        { icon: 'trash', label: 'Supprimer', danger: true, run: () => { libDel('autotags', r.id); draw(); } }])))))) : emptyBox(icon('apply', 'hero'), 'Aucune règle'),
+      guess.length ? sheetSec('Proposées', h('ul', { class: 'flat' }, guess.map(g => line(g, h('button', { class: 'ghost', 'data-k': 'guess', onclick: () => { putRule({ ...fresh(), ...g }); draw(); } }, icon('plus'), 'Ajouter'))))) : null,
+      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
+        h('button', { 'data-k': 'new', onclick: () => edit({ ...fresh(), if: [{ f: 'camera', op: 'is', v: '' }], do: [{ f: 'author', v: '' }] }) }, icon('plus'), 'Nouvelle règle'))];
+  };
+  const form = () => {
+    const known = (f) => f === 'tags' ? allKnownTags() : f === 'author' ? libKeys(lib(), 'authors') : PLACE_L[f] ? [...new Set(autoMem().seen[f].map(x => x.v))].sort(byFr) : [];
+    const doRow = (a, i) => {
+      const inp = h('input', { type: 'text', class: 'grow', value: a.v, 'aria-label': 'Valeur', placeholder: 'Valeur', list: 'dl-do-' + i });
+      inp.addEventListener('input', () => { a.v = inp.value; }); inp.addEventListener('change', () => { a.v = a.f === 'tags' ? cleanPath(inp.value) : inp.value.trim(); });
+      return h('div', { class: 'rule' }, h('select', { 'aria-label': 'Champ', onchange: (e) => { a.f = e.target.value; a.v = a.f === 'rights' ? `© [AAAA] ${lsGet('pm.lastAuthor', '')}`.trim() : ''; draw(); } },
+        Object.entries(RULE_DO).map(([k, l]) => h('option', { value: k, selected: k === a.f || null }, l))),
+      h('span', { class: 'grow rval' }, inp, h('datalist', { id: 'dl-do-' + i }, known(a.f).slice(0, 2000).map(x => h('option', { value: x })))),
+      h('button', { class: 'icon', title: 'Retirer', onclick: () => { ed.do.splice(i, 1); draw(); } }, icon('close')));
+    };
+    const save = () => {
+      ed.if = ed.if.filter(ruleActive); ed.do = ed.do.map(a => ({ f: a.f, v: a.f === 'tags' ? cleanPath(a.v) : a.v.trim() })).filter(a => a.v);
+      if (!ed.if.length || !ed.do.length) { toast('Il faut au moins une condition et une valeur.', 'error'); if (!ed.if.length) ed.if = [{ f: 'camera', op: 'is', v: '' }]; if (!ed.do.length) ed.do = [{ f: 'author', v: '' }]; draw(); return; }
+      ed.do.filter(a => a.f === 'tags').forEach(a => addKnownTag(a.v)); putRule(ed); ed = null; draw();
+    };
+    return [sheetHead('Règle automatique'),
+      sheetSec('Quand', ...ed.if.map((r, i) => ruleRow(r, { id: 'dl-if-' + i, loaded, upd: (ch) => { Object.assign(r, ch); draw(); }, drop: () => { ed.if.splice(i, 1); draw(); } })),
+        ed.if.length > 1 ? segBtns([['all', 'Toutes les conditions'], ['any', 'Au moins une']], ed.any ? 'any' : 'all', (v) => { ed.any = v === 'any'; draw(); }) : null,
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { ed.if.push({ f: 'folder', op: 'has', v: '' }); draw(); } }, icon('plus'), 'Condition'))),
+      sheetSec('Remplir, si c\'est vide', ...ed.do.map(doRow),
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { ed.do.push({ f: 'tags', v: '' }); draw(); } }, icon('plus'), 'Valeur')),
+        ed.do.some(a => a.f === 'rights' || a.f === 'title') ? h('p', { class: 'small muted' }, '[AAAA] : année de la photo') : null),
+      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => { ed = null; draw(); } }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer'))];
+  };
+  const draw = () => { const y = d.scrollTop; d.replaceChildren(...(ed ? form() : list()).filter(Boolean)); d.scrollTop = y; };
+  draw(); d.showModal();
+}
+
+// Names of a position, written as in the user's own photos: nearest city of the offline database, then the city, region
+// and country names most used on the photos near that city (country in French when there is none).
+let spellMemo = null;
+function placeSpelling() {
+  if (spellMemo && spellMemo.v === dataVer && spellMemo.n === gpsZoneCache.size) return spellMemo;
+  const city = new Map(), land = new Map(), put = (m, k, v) => { let c = m.get(k); if (!c) m.set(k, c = new Map()); tally(c, v); };
+  for (const it of state.items) {
+    const pl = cur(it, 'place'), z = pl && gpsZoneOf(it); if (!z || !z.cc) continue;
+    if (pl.city && pl.country) put(city, z.city + '|' + z.cc, JSON.stringify([pl.city, pl.state || '', pl.country, pl.countryCode || z.cc]));
+    if (pl.country) put(land, z.cc, pl.country);
+  }
+  const top = (m) => new Map([...m].map(([k, c]) => [k, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
+  return spellMemo = { v: dataVer, n: gpsZoneCache.size, city: top(city), land: top(land) };
+}
+// French names of well-known cities and regions (the offline database has the English or local ones)
+const FR_NAMES = new Map('PT Lisbon=Lisbonne|GB London=Londres|GB Edinburgh=Édimbourg|GB Dover=Douvres|GB Canterbury=Cantorbéry|GB England=Angleterre|GB Scotland=Écosse|GB Wales=Pays de Galles|GB Northern Ireland=Irlande du Nord|ES Barcelona=Barcelone|ES Seville=Séville|ES Sevilla=Séville|ES Córdoba=Cordoue|ES Granada=Grenade|ES Zaragoza=Saragosse|ES Valencia=Valence|ES Andalusia=Andalousie|ES Catalonia=Catalogne|ES Balearic Islands=Îles Baléares|ES Canary Islands=Îles Canaries|IT Venice=Venise|IT Genoa=Gênes|IT Bologna=Bologne|IT Verona=Vérone|IT Padova=Padoue|IT Siena=Sienne|IT Pisa=Pise|IT Palermo=Palerme|IT Tuscany=Toscane|IT Sicily=Sicile|IT Sardinia=Sardaigne|IT Lombardy=Lombardie|IT Lazio=Latium|DE Hamburg=Hambourg|DE Köln=Cologne|DE Frankfurt am Main=Francfort-sur-le-Main|DE Nürnberg=Nuremberg|DE Dresden=Dresde|DE Aachen=Aix-la-Chapelle|DE Freiburg=Fribourg-en-Brisgau|DE Bavaria=Bavière|AT Vienna=Vienne|AT Salzburg=Salzbourg|CH Geneva=Genève|CH Basel=Bâle|CH Bern=Berne|CH Zürich=Zurich|CH Luzern=Lucerne|BE Brussels=Bruxelles|BE Antwerpen=Anvers|BE Gent=Gand|BE Brugge=Bruges|NL The Hague=La Haye|DK Copenhagen=Copenhague|GR Athens=Athènes|GR Thessaloníki=Thessalonique|PL Warsaw=Varsovie|PL Kraków=Cracovie|RO Bucharest=Bucarest|RU Moscow=Moscou|RU Saint Petersburg=Saint-Pétersbourg|MT Valletta=La Valette|EG Cairo=Le Caire|EG Alexandria=Alexandrie|DZ Algiers=Alger|MA Marrakesh=Marrakech|MA Tangier=Tanger|LB Beirut=Beyrouth|IL Jerusalem=Jérusalem|CN Beijing=Pékin|KR Seoul=Séoul|SG Singapore=Singapour|VN Hanoi=Hanoï|VN Ho Chi Minh City=Hô Chi Minh-Ville|CU Havana=La Havane|MX Mexico City=Mexico|CA Montreal=Montréal|CA Quebec=Québec|US New Orleans=La Nouvelle-Orléans|US Philadelphia=Philadelphie|US California=Californie|US Florida=Floride|US Virginia=Virginie|US West Virginia=Virginie-Occidentale|US Pennsylvania=Pennsylvanie|US Louisiana=Louisiane|US Georgia=Géorgie|US North Carolina=Caroline du Nord|US South Carolina=Caroline du Sud|US New Mexico=Nouveau-Mexique|US Hawaii=Hawaï'.split('|').map(x => x.split('=')));
+const frName = (cc, x) => FR_NAMES.get(cc + ' ' + x) || x || '';
+const landNames = new Intl.DisplayNames('fr', { type: 'region' });
+function namesOf(z) {
+  if (!z || !z.cc) return null;
+  const sp = placeSpelling(), own = sp.city.get(z.city + '|' + z.cc);
+  if (own) { const [city, state, country, countryCode] = JSON.parse(own); return { city, state, country, countryCode }; }
+  let country = sp.land.get(z.cc); if (!country) try { country = landNames.of(z.cc); } catch { country = z.country; }
+  return z.km > 25 ? { country, countryCode: z.cc } : { city: frName(z.cc, z.city), state: frName(z.cc, z.region), country, countryCode: z.cc };
+}
+function habitOf(g) {
+  let best = null, at = Infinity;
+  for (const p of autoMem().habits) { if (Math.abs(p.gps.lat - g.lat) > 0.1) continue; const m = kmBetween(p.gps, g) * 1000; if (m <= p.r && m < at) { best = p; at = m; } }
+  return best;
+}
+// Received or captured pictures: neither the phone's position nor a trip
+const RECEIVED = /screenshot|screen_record|capture|whatsapp|-wa\d{3,}|telegram|messenger|signal-|snapchat|download/i;
+const takenHere = (it) => !!it.meta && !RECEIVED.test((it.rel || '') + '/' + it.name) && (!!camOf(it) || isVideo(it) || !!cur(it, 'gps'));
+
+// --- Trips and events: photos far from the place lived in at that time (most days with photos within ± 3 months), without
+// a break; else many photos in a row. Those already carrying a keyword of their own are left out.
+const TRIP_KM = 60, TRIP_GAP = 3 * 864e5, TRIP_MIN = 10, EVT_GAP = 3 * 36e5, EVT_MIN = 20;
+let eventMemo = null;
+function eventScan() {
+  const mem = autoMem();
+  if (eventMemo && eventMemo.v === dataVer && eventMemo.mem === mem) return eventMemo;
+  const list = state.items.filter(takenHere).map(it => ({ it, t: dtMs(cur(it, 'date')), g: cur(it, 'gps') })).filter(x => x.t != null).sort((a, b) => a.t - b.t);
+  const month = (t) => { const d = new Date(t); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+  const cells = new Map(); // half a degree → { days per month, mean position }
+  for (const x of list) if (x.g) {
+    const k = Math.round(x.g.lat * 2) + ',' + Math.round(x.g.lon * 2); let c = cells.get(k); if (!c) cells.set(k, c = { m: new Map(), n: 0, lat: 0, lon: 0 });
+    const mo = month(x.t); if (!c.m.has(mo)) c.m.set(mo, new Set()); c.m.get(mo).add(Math.floor(x.t / 864e5)); c.n++; c.lat += x.g.lat; c.lon += x.g.lon;
+  }
+  const homes = new Map();
+  const homeOf = (t) => {
+    const mo = month(t);
+    if (!homes.has(mo)) {
+      let best = null, at = 0;
+      for (const c of cells.values()) { let s = 0; for (let i = -3; i <= 3; i++) s += (c.m.get(mo + i) || { size: 0 }).size; if (s > at) { at = s; best = c; } }
+      homes.set(mo, best && { lat: best.lat / best.n, lon: best.lon / best.n });
+    }
+    return homes.get(mo);
+  };
+  const found = [], add = (k, l) => found.push({ k, a: l[0].t, b: l[l.length - 1].t, items: l.map(x => x.it) });
+  const inTrip = new Set();
+  let from = -1, last = -1;
+  const close = () => { if (from >= 0) { const l = list.slice(from, last + 1); if (l.length >= TRIP_MIN) { add('trip', l); for (const x of l) inTrip.add(x); } } from = -1; };
+  list.forEach((x, i) => {
+    if (from >= 0 && x.t - list[last].t > TRIP_GAP) close();
+    if (!x.g) return;
+    const far = kmBetween(homeOf(x.t), x.g) > TRIP_KM;
+    if (far) { if (from < 0) from = i; last = i; } else close();
+  });
+  close();
+  let run = [];
+  const end = () => { if (run.length >= EVT_MIN) add('event', run); run = []; };
+  for (const x of list) { if (inTrip.has(x)) { end(); continue; } if (run.length && x.t - run[run.length - 1].t > EVT_GAP) end(); run.push(x); }
+  end();
+  // Named already: a stored one over most of it, or a keyword of its own
+  const total = new Map(), auto = autoRules(), fixed = new Set([...mem.links.values()].map(l => l.tag).concat(mem.rules.flatMap(r => r.do.filter(a => a.f === 'tags').map(a => a.v)), mem.habits.map(p => p.tag)));
+  for (const it of state.items) for (const t of cur(it, 'tags') || []) tally(total, t);
+  for (const e of found) {
+    const over = (x) => (Math.min(x.b, e.b) - Math.max(x.a, e.a) + 6e4) / (Math.min(x.b - x.a, e.b - e.a) + 6e4);
+    e.known = mem.events.find(x => x.a != null && x.b != null && over(x) >= 0.5) || null;
+    if (e.known) continue;
+    const c = new Map(); for (const it of e.items) for (const t of keywordsOf(it)) tally(c, t);
+    for (const [t, n] of c) if (n >= e.items.length * 0.6 && total.get(t) <= n / 0.7 && !fixed.has(t) && !auto.some(r => autoUnder(t, r.p))) { e.own = t; break; }
+  }
+  found.sort((a, b) => b.a - a.a);
+  return eventMemo = { v: dataVer, mem, list: found, todo: found.filter(e => !e.known && !e.own) };
+}
+const dayRange = (a, b) => new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).formatRange(new Date(a), new Date(b));
+// Most photographed cities of some photos, and the country
+function whereOf(items) {
+  const c = new Map(), l = new Map();
+  for (const it of items) { const n = placeOf(it, 'city') ? { city: placeOf(it, 'city'), country: placeOf(it, 'country') } : namesOf(gpsZoneOf(it)); if (!n) continue; if (n.city) tally(c, n.city); if (n.country) tally(l, n.country); }
+  const top = (m) => [...m].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  return { cities: top(c), country: top(l)[0] || '' };
+}
+const eventStart = (k) => {
+  const own = lib().autotags['debut|' + k]; if (own && !own.del) return own.p;
+  const names = k === 'trip' ? ['voyages', 'voyage', 'vacances'] : ['evenements', 'evenement'];
+  return allKnownTags().find(t => names.includes(sameNameKey(t))) || (k === 'trip' ? 'Voyages' : 'Événements');
+};
+// A strip of photos; off: those left out (a tap); all of them in the grid with the count
+const STRIP = 12;
+function photoStrip(items, off, redraw) {
+  const step = Math.max(1, items.length / STRIP), l = items.length <= STRIP ? items : Array.from({ length: STRIP }, (_, i) => items[Math.floor(i * step)]);
+  return h('div', { class: 'strip' }, ...l.map(it => { const b = h('button', { class: 'ckthumb' + (off && off(it) ? ' out' : ''), 'data-id': it.id, title: off ? `${it.name} : retirer ou remettre` : it.name, 'aria-pressed': off ? String(!off(it)) : null, onclick: () => redraw(it) }); ckThumb(b, it); return b; }));
+}
+async function openEvents() {
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
+  if (state.loading) return toast('Lecture des photos en cours…');
+  const d = openSheet({ cls: 'wide', id: 'eventsdlg' }), out = new Set(), typed = new Map(); let more = 15, all = false, title = lsGet('pm.eventTitle', '0') === '1';
+  d.setAttribute('autofocus', '');
+  const see = (e) => { d.close(); showPhotos(e.items, dayRange(e.a, e.b)); };
+  const store = (e, o) => { const day = (t) => msToDt(t); libPut('autotags', e.known ? e.known.id : `evt|${day(e.a)}`, { a: day(e.a), b: day(e.b), k: e.k, ...o, s: e.k === 'trip' ? 'Voyage' : 'Événement', p: `${dayRange(e.a, e.b)} : ${o.tag || 'mis de côté'}` }); };
+  const name = (e, tag) => {
+    const items = e.items.filter(it => !out.has(it.id)), p = parentOf(tag); if (!items.length) return;
+    if (p) libPut('autotags', 'debut|' + e.k, { s: e.k === 'trip' ? 'Voyages : début du mot-clé' : 'Événements : début du mot-clé', p });
+    store(e, { tag });
+    for (const it of items) { tagsMore(it, [tag]); if (title && !cur(it, 'title')) setEdit(it, 'title', leafOf(tag)); }
+    afterEdit(items); draw();
+    toast(`« ${leafOf(tag)} » ajouté à ${plural(items.length, 'photo')}.`, 'ok');
+  };
+  const card = (e) => {
+    const w = whereOf(e.items), id = e.k + e.a, year = new Date(e.a).getUTCFullYear(), n = e.items.filter(it => !out.has(it.id)).length;
+    const def = typed.get(id) ?? `${eventStart(e.k)}/${e.k === 'trip' && (w.cities[0] || w.country) ? `${w.cities[0] || w.country} ${year}` : ''}`;
+    const inp = h('input', { type: 'text', class: 'grow', value: (e.known ? e.known.tag : e.own) || def, list: 'dl-events', 'aria-label': 'Mot-clé' }), ok = h('button', { class: 'io', title: 'Ajouter ce mot-clé aux photos', 'data-k': 'ok' }, icon('check'));
+    const look = () => { ok.disabled = !cleanPath(inp.value) || /\/\s*$/.test(inp.value); };
+    inp.addEventListener('input', () => { typed.set(id, inp.value); look(); }); look();
+    ok.onclick = () => name(e, cleanPath(inp.value));
+    inp.addEventListener('keydown', (x) => { if (x.key === 'Enter') { x.preventDefault(); if (!ok.disabled) ok.click(); } });
+    return h('div', { class: 'todogrp', 'data-k': e.k, 'data-a': msToDt(e.a) }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, [w.cities.slice(0, 2).join(', '), w.country].filter(Boolean).join(', ') || 'Lieu inconnu', h('small', {}, dayRange(e.a, e.b))), useChip(n, () => see(e))),
+      photoStrip(e.items, (it) => out.has(it.id), (it) => { flipIn(out, it.id); draw(); }),
+      h('div', { class: 'row one' }, inp, ok, h('button', { class: 'ghost io', title: 'Ignorer', 'aria-label': 'Ignorer', 'data-k': 'no', onclick: () => { store(e, { no: 1 }); draw(); } }, icon('close'))));
+  };
+  const draw = () => {
+    if (!d.isConnected) return;
+    const y = d.scrollTop, s = eventScan(), l = all ? s.list : s.todo, dirty = dirtyCount();
+    let left = more;
+    const sec = (k, label) => { const x = l.filter(e => e.k === k), show = x.slice(0, Math.max(0, left)); left -= show.length; return show.length ? sheetSec(label, ...show.map(card)) : null; };
+    d.replaceChildren(...[sheetHead('Voyages et événements', !all && l.length ? `${l.length} à nommer` : null),
+      h('datalist', { id: 'dl-events' }, allKnownTags().map(t => h('option', { value: t }))),
+      l.length ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Remplir aussi le titre, s\'il est vide'), h('input', { type: 'checkbox', id: 'evt-title', checked: title || null, onchange: (e) => { title = e.target.checked; lsSet('pm.eventTitle', title ? '1' : '0'); } }))) : emptyBox(icon('calendar', 'hero'), 'Aucun voyage à nommer'),
+      sec('trip', 'Voyages'), sec('event', 'Événements'),
+      l.length > more ? h('button', { class: 'text', onclick: () => { more += 30; draw(); } }, `Afficher la suite (${l.length - more})`) : null,
+      s.list.length > s.todo.length ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'all', onclick: () => { all = !all; draw(); } }, all ? 'Masquer ceux déjà nommés ou ignorés' : `Afficher aussi ceux déjà nommés ou ignorés (${s.list.length - s.todo.length})`)) : null,
+      saveRow(d, dirty)].filter(Boolean));
+    foldableSections(d, 'pm.eventFold', draw); d.scrollTop = y;
+  };
+  d.append(sheetHead('Voyages et événements'), emptyBox(icon('calendar', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
+  await sleep(30);
+  try { await loadGpsZones(eventScan().list.flatMap(e => e.items)); } catch (e) { console.warn('zones', e); }
+  draw();
+}
+// Last row of a window whose changes wait to be saved
+const saveRow = (d, dirty, ...more) => h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'), ...more,
+  dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null);
+
+// --- « À traiter »: everything the page can fill by itself, in groups (one value, its photos); nothing changes before a tap.
+// TODO[kind] = { label, find(items) → [{ key, label, items, run(it) }] }, in the order they build on each other.
+const byGroup = (m, key, label, it, run) => { let g = m.get(key); if (!g) m.set(key, g = { key, label, items: [], runs: new Map() }); g.items.push(it); g.runs.set(it, run); };
+const groupsBy = (fn) => (items) => { const m = new Map(), put = (key, label, it, run) => byGroup(m, key, label, it, run); fn(items, put); return [...m.values()].map(g => ({ ...g, run: (it) => g.runs.get(it)(it) })); };
+const TODO = {
+  date: { label: 'Date d\'après le nom du fichier', find: groupsBy((items, put) => { for (const it of items) { if (cur(it, 'date')) continue; const r = dateFromName(it.name); if (r) put(r.dayOnly ? 'day' : 'full', r.dayOnly ? 'Jour seulement (12:00)' : 'Date et heure', it, () => { setEdit(it, 'date', r.date); if (r.offset) setEdit(it, 'offset', r.offset); }); } }) },
+  habit: { label: 'Lieux habituels', find: groupsBy((items, put) => {
+    if (!autoMem().habits.length) return;
+    for (const it of items) {
+      const g = cur(it, 'gps'), p = g && habitOf(g); if (!p) continue;
+      const pl = cur(it, 'place') || {}, other = pl.sublocation && p.sublocation && fold(pl.sublocation) !== fold(p.sublocation);
+      const tag = p.tag && !other && !(cur(it, 'tags') || []).some(t => under(t, p.tag)) ? p.tag : '', names = !other && Object.keys(EMPTY_PLACE).some(k => p[k] && !pl[k]);
+      if (tag || names) put(p.name, p.name, it, () => { fillPlaceOf(it, p); if (tag) tagsMore(it, [tag]); });
+    } }) },
+  near: { label: 'Position des photos voisines (moins de 30 min)', find: groupsBy((items, put) => {
+    const need = items.filter(it => it.meta && !cur(it, 'gps') && !it.meta.gpsBlank && takenHere(it) && timeOf(it)); if (!need.length) return;
+    const refs = state.items.filter(it => it.meta && cur(it, 'gps')).map(it => ({ it, t: timeOf(it) })).filter(r => r.t).sort((a, b) => a.t.local - b.t.local);
+    for (const it of need) {
+      const t = timeOf(it); let lo = 0, hi = refs.length, best = null; while (lo < hi) { const m = (lo + hi) >> 1; refs[m].t.local < t.local ? lo = m + 1 : hi = m; }
+      for (const r of [refs[lo - 1], refs[lo]]) if (r) { const g = timeGap(t, r.t); if (!best || g < best.g) best = { r: r.it, g }; }
+      if (!best || best.g > 18e5) continue;
+      const g = cur(best.r, 'gps'), pl = cur(best.r, 'place') || {}, n = namesOf(gpsZoneOf(best.r)) || {}, label = [pl.sublocation, pl.city || n.city, pl.country || n.country].filter(Boolean).join(', ') || gpsKey(g);
+      put(label, label, it, () => { setEdit(it, 'gps', { lat: g.lat, lon: g.lon, alt: g.alt ?? null }); fillPlaceOf(it, pl); });
+    } }) },
+  place: { label: 'Noms de lieu d\'après la position', find: groupsBy((items, put) => { for (const it of items) {
+    const n = namesOf(gpsZoneOf(it)); if (!n) continue;
+    const pl = cur(it, 'place') || {}; if (pl.country && n.country && fold(pl.country) !== fold(n.country)) continue;
+    if (pl.city && n.city && fold(pl.city) !== fold(n.city) && pl.country) continue;
+    if ((n.city && !pl.city) || (n.country && !pl.country)) { const l = [n.city, n.state, n.country].filter(Boolean).join(', '); put(l, l, it, () => fillPlaceOf(it, pl.city && fold(pl.city) !== fold(n.city) ? { country: n.country, countryCode: n.countryCode } : n)); }
+  } }) },
+  zone: { label: 'Fuseau horaire d\'après la position', find: groupsBy((items, put) => { for (const it of items) {
+    if (cur(it, 'offset') || !it.meta || (it.meta.utcOnly && !('date' in it.edits))) continue;
+    const z = gpsZoneOf(it), t = z && z.zone && dtMs(cur(it, 'date')); if (t == null || !z) continue;
+    put(z.zone, zoneLabel(z.zone), it, () => setEdit(it, 'offset', minToOffset(zoneOffsetForLocal(z.zone, t))));
+  } }) },
+  rule: { label: 'Règles', find: groupsBy((items, put) => { for (const r of autoMem().rules) { const l = ruleSays(r); for (const it of items) if (ruleHits(r, it) && r.do.some(a => doValue(it, a))) put(r.id, l, it, () => doRule(it, r)); } }) },
+  link: { label: 'Mots-clés automatiques', find: groupsBy((items, put) => {
+    if (autoMem().links.size) for (const it of items) for (const t of linkTags(it)) if (!(cur(it, 'tags') || []).some(x => under(x, t))) put(t, t, it, () => tagsMore(it, [t]));
+    for (const r of autoRules()) for (const e of findAutoTags(r.k, items)) if (!e.bad.length) for (const t of e.add) put(t, t, e.it, () => tagsMore(e.it, [t]));
+  }) },
+  event: { label: 'Voyages et événements déjà nommés', find: groupsBy((items, put) => {
+    const ev = autoMem().events.filter(e => e.tag && e.a != null); if (!ev.length) return;
+    const wider = new Map(); for (const e of eventScan().list) if (e.known && e.known.tag) for (const it of e.items) wider.set(it, e.known);
+    for (const it of items) { if (!takenHere(it)) continue; const t = dtMs(cur(it, 'date')); if (t == null) continue;
+      const e = ev.find(x => t >= x.a && t <= x.b) || wider.get(it); if (e && !(cur(it, 'tags') || []).some(x => under(x, e.tag))) put(e.tag, e.tag, it, () => tagsMore(it, [e.tag])); }
+  }) },
+  face: { label: 'Visages reconnus', find: (items) => {
+    if (!todo.faces) return [];
+    const m = new Map(); for (const f of unknownFaces(items)) if (!f.off && f.sure) addTo(m, f.sugg, f);
+    return [...m].map(([n, l]) => ({ key: n, label: n, items: [...new Set(l.map(f => f.it))], all: (its) => { const s = new Set(its); nameFaces(l.filter(f => s.has(f.it)), n); } }));
+  } },
+};
+const todo = { dlg: null, faces: false, out: new Set(), off: null, more: new Map() }; // out: photos left out (tap), off: put aside (kv todoOff)
+const TODO_DAYS = [['7', '7 jours'], ['30', '30 jours'], ['365', '1 an'], ['all', 'Tout']];
+const todoDays = () => { const v = lsGet('pm.todoDays', state.phone ? '30' : 'all'); return TODO_DAYS.some(x => x[0] === v) ? v : '30'; };
+function todoScope() {
+  const n = todoDays(), l = state.items.filter(it => it.meta); if (n === 'all') return l;
+  const from = localDt(Date.now() - Number(n) * 864e5); return l.filter(it => dateKey(it) >= from);
+}
+function todoFind(k, items) {
+  const off = todo.off || {};
+  return TODO[k].find(items).map(g => ({ ...g, k, items: g.items.filter(it => (off[ckKey(it)] || {})[k] !== g.key) })).filter(g => g.items.length).sort((a, b) => b.items.length - a.items.length);
+}
+const todoKinds = () => Object.keys(TODO).filter(k => !autoMem().off.includes(k));
+const todoOut = (g, it) => todo.out.has(`${g.k}|${g.key}|${it.id}`);
+function todoDo(g) { const l = g.items.filter(it => !todoOut(g, it)); if (g.all) g.all(l); else for (const it of l) g.run(it); return l; }
+// Everything accepted: each kind after what it builds on (a position gives a city, a city gives a keyword)
+function todoAll() {
+  const done = new Set();
+  libBatch(() => { for (let pass = 0; pass < 3; pass++) { let n = 0; for (const k of todoKinds()) { const its = []; for (const g of todoFind(k, todoScope())) its.push(...todoDo(g)); n += its.length; for (const it of its) done.add(it); } if (!n) break; } });
+  afterEdit([...done]); return done.size;
+}
+// Places with photos on many days that have no name yet: { lat, lon, days, items, name }
+let cornerMemo = null;
+function frequentPlaces() {
+  const mem = autoMem(); if (cornerMemo && cornerMemo.v === dataVer && cornerMemo.mem === mem) return cornerMemo.list;
+  const S = 500, cells = new Map(), out = [];
+  for (const it of state.items) { const g = cur(it, 'gps'); if (!g || !takenHere(it) || habitOf(g)) continue; const k = Math.round(g.lat * S) + ',' + Math.round(g.lon * S); let c = cells.get(k); if (!c) cells.set(k, c = { items: [], days: new Set() }); c.items.push(it); c.days.add(dateKey(it).slice(0, 10)); }
+  const used = new Set();
+  for (const [k, c] of [...cells].sort((a, b) => b[1].days.size - a[1].days.size)) {
+    if (c.days.size < 4) break; if (used.has(k)) continue;
+    const [x, y] = k.split(',').map(Number), items = [], days = new Set();
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const q = `${x + i},${y + j}`, e = cells.get(q); if (!e || used.has(q)) continue; used.add(q); items.push(...e.items); e.days.forEach(v => days.add(v)); }
+    if (days.size < 6) continue;
+    const lat = c.items.reduce((s, it) => s + cur(it, 'gps').lat, 0) / c.items.length, lon = c.items.reduce((s, it) => s + cur(it, 'gps').lon, 0) / c.items.length;
+    if (mem.corners.some(e => kmBetween(e, { lat, lon }) < 0.3)) continue;
+    const n = new Map(); for (const it of items) { const v = placeOf(it, 'sublocation'); if (v) tally(n, v); }
+    const top = [...n].sort((a, b) => b[1] - a[1])[0];
+    out.push({ lat: round6(lat), lon: round6(lon), days: days.size, items, name: top && top[1] >= items.length * 0.3 ? top[0] : '' });
+    if (out.length >= 12) break;
+  }
+  cornerMemo = { v: dataVer, mem, list: out }; return out;
+}
+const RADII = [50, 100, 150, 300, 500, 1000];
+const radiusSelect = (v) => h('select', { 'aria-label': 'Rayon', title: 'Rayon' }, [...new Set([...RADII, Number(v) || 150])].sort((a, b) => a - b).map(m => h('option', { value: m, selected: m === (Number(v) || 150) || null }, m >= 1000 ? `${m / 1000} km` : `${m} m`)));
+function cornerCard(c, redraw) {
+  const names = namesOf(gpsZoneOf(c.items[0])) || {}, name = h('input', { type: 'text', class: 'grow', value: c.name, placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' });
+  const tag = h('input', { type: 'text', class: 'grow', list: 'dl-corner', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé' }), rad = radiusSelect(150);
+  const ok = async () => {
+    const v = name.value.trim(); if (!v) return name.focus();
+    const e = lib().places[v], old = e && !e.del ? (({ t, ...x }) => x)(e) : { sublocation: v, city: names.city || '', state: names.state || '', country: names.country || '', countryCode: names.countryCode || '' };
+    if (e && !e.del && e.gps && kmBetween(e.gps, c) > 1 && !confirm(`Le lieu « ${v} » existe ailleurs : le déplacer ici ?`)) return;
+    const t = cleanPath(tag.value); if (t) addKnownTag(t);
+    libPut('places', v, { ...old, gps: { lat: c.lat, lon: c.lon, alt: null }, r: Number(rad.value), ...(t ? { tag: t } : {}) });
+    redraw();
+  };
+  for (const el of [name, tag]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+  return h('div', { class: 'todogrp corner' }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, [names.city, names.country].filter(Boolean).join(', ') || `${c.lat}, ${c.lon}`, h('small', {}, plural(c.days, 'jour'))), useChip(c.items.length, () => { if (todo.dlg) todo.dlg.close(); showPhotos(c.items, 'Lieu fréquent'); })),
+    photoStrip(c.items, null, (it) => { if (todo.dlg) todo.dlg.close(); showOne(it); }),
+    h('div', { class: 'row one' }, name, rad), h('div', { class: 'row one' }, tag, h('button', { class: 'io', title: 'Enregistrer ce lieu', 'data-k': 'ok', onclick: ok }, icon('check')),
+      h('button', { class: 'ghost io', title: 'Ignorer', 'aria-label': 'Ignorer', 'data-k': 'no', onclick: () => { libPut('autotags', `coin|${c.lat},${c.lon}`, { lat: c.lat, lon: c.lon, no: 1, s: 'Lieu fréquent ignoré', p: `${c.lat}, ${c.lon}` }); redraw(); } }, icon('close'))));
+}
+const todoOffReady = async () => { if (!todo.off) todo.off = (await idbGet('todoOff')) || {}; };
+async function openTodo() {
+  if (todo.dlg) return;
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
+  if (state.loading) return toast('Lecture des photos en cours…');
+  const d = todo.dlg = openSheet({ cls: 'wide', id: 'tododlg', onClose: () => { todo.dlg = null; } }); d.setAttribute('autofocus', '');
+  d.append(sheetHead('À traiter'), emptyBox(icon('apply', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
+  let last = null;
+  await todoOffReady(); await sleep(30);
+  const zones = async () => { try { await loadGpsZones(todoScope()); } catch (e) { console.warn('zones', e); } };
+  await zones(); draw();
+  facesReady().then(() => { todo.faces = true; whenIdleIn(d, draw); }).catch(e => console.warn('faces', e));
+  function draw(kept) { // kept: only a photo left out or put back
+    if (!d.isConnected) return;
+    if (kept !== true || !last) { const scope = todoScope(); last = { scope, groups: todoKinds().flatMap(k => todoFind(k, scope)) }; }
+    const y = d.scrollTop, { scope, groups } = last, on = todoKinds(), dirty = dirtyCount();
+    const n = new Set(groups.flatMap(g => g.items.filter(it => !todoOut(g, it)).map(it => it.id))).size;
+    const ev = eventScan().todo.length, corners = on.includes('habit') ? frequentPlaces() : [];
+    const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { d.close(); showPhotos(g.items, g.label); })),
+      photoStrip(g.items, (it) => todoOut(g, it), (it) => { flipIn(todo.out, `${g.k}|${g.key}|${it.id}`); draw(true); }),
+      h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ok', disabled: !m || null, onclick: () => { let l = []; libBatch(() => { l = todoDo(g); }); if (!g.all) afterEdit(l); draw(); } }, icon('check'), `Accepter (${m})`),
+        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { for (const it of g.items) { const k = ckKey(it); (todo.off[k] || (todo.off[k] = {}))[g.k] = g.key; } idbSet('todoOff', todo.off); draw(); } }, 'Ignorer'))); };
+    const sec = (k) => { const l = groups.filter(g => g.k === k), max = todo.more.get(k) || 10; return !l.length ? null : sheetSec(TODO[k].label, ...l.slice(0, max).map(card), l.length > max ? h('button', { class: 'text', onclick: () => { todo.more.set(k, max + 30); draw(); } }, `Afficher la suite (${l.length - max})`) : null); };
+    const off = scope.filter(it => todo.off[ckKey(it)]).length;
+    d.replaceChildren(...[sheetHead('À traiter', n ? `${plural(n, 'photo')} sur ${scope.length}` : `Rien à compléter sur ${plural(scope.length, 'photo')}`),
+      h('datalist', { id: 'dl-corner' }, corners.length ? allKnownTags().map(t => h('option', { value: t })) : []),
+      segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); draw(); }, { id: 'todo-days' }),
+      n ? h('div', { class: 'row' }, h('button', { class: 'grow', id: 'btn-todoall', onclick: () => { const m = todoAll(); draw(); toast(`${plural(m, 'photo')} complétée${m > 1 ? 's' : ''}. Reste à enregistrer.`, 'ok'); } }, icon('check'), `Tout accepter (${plural(n, 'photo')})`)) : null,
+      h('div', { class: 'sheetacts' }, ev ? h('button', { class: 'sheetbtn', 'data-k': 'events', onclick: () => { d.close(); openEvents(); } }, icon('calendar'), 'Voyages et événements à nommer', h('span', { class: 'note' }, String(ev))) : null,
+        h('button', { class: 'sheetbtn', 'data-k': 'rules', onclick: () => { d.close(); openAutoRules(); } }, icon('apply'), 'Règles automatiques', h('span', { class: 'note' }, String(autoMem().rules.length)))),
+      corners.length ? sheetSec('Lieux fréquents à nommer', ...corners.slice(0, 4).map(c => cornerCard(c, draw))) : null,
+      ...on.map(sec),
+      capChips('Proposer', 'todo-kinds', Object.entries(TODO).map(([k, x]) => [k, x.label]), on, (l) => { libPut('autotags', 'boite', { off: Object.keys(TODO).filter(k => !l.includes(k)), s: 'À traiter', p: 'propositions désactivées' }); draw(); }),
+      off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'back', onclick: () => { for (const it of scope) delete todo.off[ckKey(it)]; idbSet('todoOff', todo.off); draw(); } }, `Réafficher les ignorées (${off})`)) : null,
+      saveRow(d, dirty)].filter(Boolean));
+    foldableSections(d, 'pm.todoFold', draw); d.scrollTop = y;
+  }
+}
+// A redraw not asked by the user waits until nothing is being typed in the window
+function whenIdleIn(d, run) { if (!d.isConnected) return; const a = document.activeElement; if (a && d.contains(a) && /^(INPUT|SELECT)$/.test(a.tagName) && a.type !== 'checkbox') setTimeout(() => whenIdleIn(d, run), 1500); else run(); }
+// Once a day, when the app opens: the photos of the last days that can be completed
+async function todoTell(force) {
+  const day = localDt(Date.now()).slice(0, 10);
+  if (NIGHT || !state.phone || (!force && (navigator.webdriver || lsGet('pm.todoTold', '') === day)) || document.visibilityState !== 'visible') return;
+  await todoOffReady(); await geoLoad();
+  const l = todoScope(), its = new Set(todoKinds().filter(k => k !== 'face').flatMap(k => todoFind(k, l)).flatMap(g => g.items));
+  if (!its.size || $('dialog[open]')) return;
+  lsSet('pm.todoTold', day);
+  toast(`${plural(its.size, 'photo')} à compléter`, '', { label: 'Voir', run: openTodo });
+}
+
 // --- Keywords to tidy up (« Analyser »): keywords no photo carries (phone only: there every photo is known, so a count of
 // 0 means something), keywords of the same name in several places (merge or delete), and the branches never compared with
 // each other ([[path, path]], sub-keywords included; twice the same = not compared inside it). These are kept in the
@@ -9953,7 +10506,7 @@ let tagAuditMemo = null;
 // → { usage, unused: Set of paths, dups: [[path, …]] most used first }
 function tagAudit() {
   const apart = tagApart(), k = [dataVer, libRev, autoSig(), JSON.stringify(apart)].join('|');
-  if (tagAuditMemo && tagAuditMemo.k === k) return tagAuditMemo;
+  if (tagAuditMemo && tagAuditMemo.k === k && tagAuditMemo.lib === lib()) return tagAuditMemo;
   const usage = tagUsage(), nodes = new Set(), used = new Set(usage.keys());
   // A keyword taken off but not saved yet is still in the file
   for (const it of state.items) if (it.edits.tags && it.meta) for (const t of it.meta.tags || []) addLevels(used, t);
@@ -9980,7 +10533,7 @@ function tagAudit() {
     }
   }
   dups.sort((a, b) => byFr(leafOf(a[0]), leafOf(b[0])));
-  return tagAuditMemo = { k, usage, unused, dups };
+  return tagAuditMemo = { k, lib: lib(), usage, unused, dups };
 }
 // Where two paths part: Lieux/France/X and Lieux/Italie/X → [Lieux/France, Lieux/Italie]
 function apartOf(a, b) {
@@ -10085,9 +10638,7 @@ async function openTagAudit() {
     for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
     const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
     d.replaceChildren(...[sheetHead('Analyser les mots-clés'), state.phone ? unusedSec(m) : null, dupSec(m), apartSec(),
-      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
-        picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null,
-        dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null)].filter(Boolean));
+      saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null)].filter(Boolean));
     foldableSections(d, 'pm.tagAuditFold', draw);
     d.scrollTop = y;
   };
@@ -10152,7 +10703,7 @@ function libAuthors(body) {
 // Edit form for a template (rename or place): name + fields; saving under a new name replaces the old entry.
 function templateForm(kind, name, fields, toData) {
   const nameIn = h('input', { type: 'text', value: name, placeholder: 'Nom' });
-  const inputs = fields.map(([k, label, v, cls]) => [k, h('input', { type: k === 'n' ? 'number' : 'text', value: v ?? '', placeholder: label, class: cls || '' })]);
+  const inputs = fields.map(([k, label, v, cls, list]) => [k, h('input', { type: k === 'n' ? 'number' : 'text', value: v ?? '', placeholder: label, class: cls || '', list: list || null })]);
   const save = () => {
     const nn = nameIn.value.trim(); if (!nn) return toast('Donnez un nom au modèle.', 'error');
     const vals = Object.fromEntries(inputs.map(([k, el]) => [k, el.value.trim()]));
@@ -10194,24 +10745,57 @@ function libPlaces(body) {
       const e = lib().places[n], g = e.gps || {};
       if (isEditing('places', n)) return h('li', {}, templateForm('places', n,
         [['sublocation', 'Lieu précis', e.sublocation], ['city', 'Ville', e.city], ['state', 'Région / État', e.state], ['country', 'Pays', e.country],
-         ['countryCode', 'Code pays', e.countryCode], ['lat', 'Latitude', g.lat], ['lon', 'Longitude', g.lon], ['alt', 'Altitude (m)', g.alt]],
+         ['countryCode', 'Code pays', e.countryCode], ['lat', 'Latitude', g.lat], ['lon', 'Longitude', g.lon], ['alt', 'Altitude (m)', g.alt], ['r', 'Rayon (m)', e.r || ''], ['tag', 'Mot-clé', e.tag, '', 'dl-placetags']],
         (v) => {
           const num = (x) => { const f = parseFloat(String(x).replace(',', '.')); return isFinite(f) ? f : null; };
           const la = num(v.lat), lo = num(v.lon), al = num(v.alt);
           if ((v.lat || v.lon) && (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180)) { toast('Coordonnées invalides (ou laissez-les vides).', 'error'); return null; }
           const d = { sublocation: v.sublocation, city: v.city, state: v.state, country: v.country, countryCode: v.countryCode };
           if (la != null && lo != null) d.gps = { lat: round6(la), lon: round6(lo), alt: al };
+          const r = num(v.r), tag = cleanPath(v.tag); if (r > 0) d.r = r; if (tag) { d.tag = tag; addKnownTag(tag); }
           return d;
         }));
-      const detail = [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '');
+      const detail = [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '') + (e.gps && e.r ? ` · reconnu à ${e.r} m` : '') + (e.tag ? ` · ${e.tag}` : '');
       return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted' }, detail)),
         moreBtn('Actions', () => actionSheet(n, detail, [
           { icon: 'apply', label: 'Appliquer à la sélection', note: state.selected.size ? `${state.selected.size} photo(s)` : 'aucune photo sélectionnée', disabled: !state.selected.size,
-            run: () => { applyPlaceTemplate(sel(), e); toast(`« ${n} » appliqué à ${state.selected.size} photo(s).`, 'ok'); } },
+            run: () => { applyPlaceTemplate(sel(), e); askPlaceLinks(sel()); toast(`« ${n} » appliqué à ${state.selected.size} photo(s).`, 'ok'); } },
           { icon: 'edit', label: 'Modifier', run: () => startEdit('places', n) },
           { icon: 'trash', label: 'Supprimer', danger: true, run: () => { if (confirm(`Supprimer le lieu « ${n} » ?`)) libDel('places', n); } },
         ])));
-    }))) : h('p', { class: 'intro' }, 'Aucun modèle de lieu.'));
+    }))) : h('p', { class: 'intro' }, 'Aucun modèle de lieu.'), h('datalist', { id: 'dl-placetags' }, allKnownTags().map(t => h('option', { value: t }))));
+  knownPlaces(body);
+}
+// Every place name met (history), by field: rename (photos too), take off the list
+function knownPlaces(body) {
+  const mem = autoMem(), f = PLACE_F.includes(libUi.placeF) ? libUi.placeF : 'city', q = fold((libUi.placeQ || '').trim());
+  const all = mem.seen[f].slice().sort((a, b) => byFr(a.v, b.v)), hit = all.filter(x => fold([x.v, ...x.w].join(' ')).includes(q)), max = libUi.placeN || 60;
+  const count = new Map(); for (const it of state.items) { const v = placeOf(it, f); if (v) addTo(count, fold(v) + '|' + (f === 'country' ? '' : fold(placeOf(it, 'country'))), it); }
+  const photos = (x) => (count.get(fold(x.v) + '|' + (f === 'country' ? '' : fold(x.w[2] || ''))) || []).filter(it => f !== 'sublocation' || fold(placeOf(it, 'city')) === fold(x.w[0] || ''));
+  const rename = (x, to) => {
+    if (to === x.v) return;
+    const l = photos(x);
+    if (l.length && confirm(`Remplacer aussi « ${x.v} » par « ${to} » dans ${plural(l.length, 'photo')} du dossier ouvert ?\n(Les photos ne changent qu'en cliquant sur « Enregistrer ».)`)) {
+      for (const it of l) setEdit(it, 'place', { ...EMPTY_PLACE, ...cur(it, 'place'), [f]: to });
+      afterEdit(l);
+    }
+    const link = linkOf(f, x.v); if (link && link.tag && !linkOf(f, to)) putLink(f, to, link.tag);
+    const { t, ...e } = lib().autotags[x.key]; libDel('autotags', x.key);
+    libPut('autotags', seenKey(f, { [f]: to, city: x.w[0], country: x.w[2] }), { ...e, p: to });
+  };
+  const search = h('input', { type: 'search', value: libUi.placeQ || '', placeholder: 'Chercher un lieu', 'data-k': 'placeq' });
+  search.addEventListener('input', () => { libUi.placeQ = search.value; const pos = search.selectionStart; renderLibrary(); const x = libDialog.querySelector('[data-k="placeq"]'); if (x) { x.focus(); x.setSelectionRange(pos, pos); } });
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'),
+    segBtns(PLACE_F.map(k => [k, `${PLACE_L[k]} (${mem.seen[k].length})`]), f, (k) => { libUi.placeF = k; libUi.placeN = 0; renderLibrary(); }, { id: 'known-seg' }), h('div', { class: 'row find' }, searchBox(search)),
+    hit.length ? h('div', { class: 'card2', id: 'knownplaces' }, h('ul', { class: 'flat' }, hit.slice(0, max).map(x => {
+      const l = photos(x), link = linkOf(f, x.v), ed = isEditing('vu', x.key);
+      return h('li', {}, ed ? inlineInput(x.v, (v) => rename(x, v)) : h('span', { class: 'grow' }, h('b', {}, x.v), h('div', { class: 'small muted' }, [x.w[0], x.w[1], x.w[2], link && link.tag ? '→ ' + link.tag : ''].filter(Boolean).join(' · '))),
+        ed ? null : useChip(l.length, () => showPhotos(l, `${PLACE_L[f]} « ${x.v} »`)),
+        ed ? null : moreBtn('Actions', () => actionSheet(x.v, null, [
+          { icon: 'rename', label: 'Renommer', run: () => startEdit('vu', x.key) },
+          { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => libDel('autotags', x.key) }])));
+    }))) : h('p', { class: 'intro' }, 'Aucun lieu.'),
+    hit.length > max ? h('button', { class: 'text', onclick: () => { libUi.placeN = max + 200; renderLibrary(); } }, `Afficher la suite (${hit.length - max})`) : '');
 }
 function libFilters(body) {
   const names = libKeys(lib(), 'filters');
@@ -10314,4 +10898,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, unknownFaceGroups, facesModel, nearSave, likeFull, like: () => like, nameFaceGroup, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
