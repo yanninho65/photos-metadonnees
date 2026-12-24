@@ -6,7 +6,7 @@ os.makedirs('tests/output', exist_ok=True)
 DIRS = ['DCIM/Camera', 'DCIM/Noël 2019', 'Photos/noel_2019', 'Photos/noel_2019/Soir', '2019/Été', '2020/Été', '2019/07', '2020/07', 'Voyages/Vacances Rome', 'Voyages/Vacances Paris', 'Voyages/vacances-Oslo',
   'Tri/2021-07-14 Feu', 'Tri/20210714_120000', 'Tri/2021-08 Mer', 'Seul', 'Bali', 'Bali/Bali plage', 'A/Mer/Plage', 'B/Mer/Plage', 'Prive/Seul', 'C/Seul Noël', 'D/seul_noel', 'D/seul_noel', 'E/Mars', 'E/Mars/Prive', 'F/Mars', 'Tours/Tours',
   'Voyages/Vacance à Rome', 'Voyages/Rome (1)', 'Tri/Week-end Lyon', 'Divers/Weekend Lyon', 'Divers/Noël 2020', 'Divers/Lyon 2018', 'Divers/2018 Lyon', 'X/Anniversaire/Matin', 'Y/Anniversiare/Matin',
-  'J/19-08-12 Naples', 'J/19-08-13 Naples', 'K/2019-08-12 Naple', 'J/21-08-12 Naples', 'J/22-12-24 Réveillon', 'J/23-12-24 Réveillon', 'J/20-03-01 Zoo', 'J/20-03-01 Zoo Vincennes', 'J/20-03-02 Musée',
+  'J/19-08-12 Naples', 'J/19-08-13 Naples', 'K/2019-08-12 Naple', 'J/21-08-12 Naples', 'J/22-12-24 Réveillon', 'J/23-12-24 Réveillon', 'J/20-03-01 Zoo', 'J/20-03-01 Zoo Vincennes', 'J/20-03-02 Musée', 'K/2020-03-02 Restaurant',
   *[f'J/18-05-{d:02} Balade' for d in range(1, 13)], 'K/18-05-03 Balades']
 rows = []
 for i, r in enumerate(DIRS):
@@ -22,7 +22,7 @@ async def main():
         pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('dialog', lambda d: errs.append('dialog ' + d.message))
         await pg.goto(URL); await pg.wait_for_function(f'window.__photoMeta && __photoMeta.state.items.length === {len(rows) - 2}')
-        A = "(() => { const a = __photoMeta.folderAudit(), f = (l) => l.map(g => [g.k, [...g.l].sort()]); return { same: f(a.same), near: f(a.near) }; })()"
+        A = "(() => { const a = __photoMeta.folderAudit(), f = (l) => l.map(g => [g.k, [...g.l].sort()]); return { same: f(a.same), near: f(a.near), dated: f(a.dated) }; })()"
         await pg.click('#fbar [data-k="view"], #btn-view') if await pg.locator('#btn-view').count() else await pg.click('#fbar button:has-text("Vue")')
         await pg.click('#place-chips [data-k="dirs"]'); D = '#dirauditdlg'; await pg.wait_for_selector(D + '[open]'); await pg.wait_for_timeout(300)
         a = await pg.evaluate(A); print(json.dumps(a, ensure_ascii=False, indent=1))
@@ -33,7 +33,11 @@ async def main():
         assert sorted(near) == sorted([ROME, ['Divers/Weekend Lyon', 'Tri/Week-end Lyon'], ['Divers/2018 Lyon', 'Divers/Lyon 2018'],
           ['A/Mer/Plage', 'B/Mer/Plage', 'Bali/Bali plage'], ['Voyages/Rome (1)', *ROME], ['C/Seul Noël', 'D/seul_noel', 'Seul'],
           # names starting with a date (year of 2 digits): same title some days apart, not another year; a usual title: same day only
-          ['J/19-08-12 Naples', 'J/19-08-13 Naples', 'K/2019-08-12 Naple'], ['J/20-03-01 Zoo', 'J/20-03-01 Zoo Vincennes'], ['J/18-05-03 Balade', 'K/18-05-03 Balades']]), near # a name found in a longer one
+          ['J/19-08-12 Naples', 'J/19-08-13 Naples', 'K/2019-08-12 Naple'], ]), near # a name found in a longer one
+        # same date at the start of the name, whatever the title: not again in « Noms proches »
+        assert {k: l for k, l in a['dated']} == {'2020-03-01': ['J/20-03-01 Zoo', 'J/20-03-01 Zoo Vincennes'], '2018-05-03': ['J/18-05-03 Balade', 'K/18-05-03 Balades'], '2019-08-12': ['J/19-08-12 Naples', 'K/2019-08-12 Naple'], '2020-03-02': ['J/20-03-02 Musée', 'K/2020-03-02 Restaurant'], '2021-07-14': ['Tri/2021-07-14 Feu', 'Tri/20210714_120000']}, a['dated']
+        assert await pg.locator('#dirauditdlg [data-g="date|2020-03-02"] input:checked').count() == 2
+        assert await pg.evaluate("[...document.querySelectorAll('#dirauditdlg .flabel')].map(x => x.textContent.trim()).slice(0, 3)") == ['Même nom', 'Même date', 'Noms proches']
         N = 'near|' + next(k for k, l in a['near'] if l == ROME)
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
         await pg.screenshot(path='tests/output/diraudit.png')

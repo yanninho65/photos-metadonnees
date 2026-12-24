@@ -11554,7 +11554,7 @@ async function openTagAudit() {
 
 // --- Names of the folders of the phone (Vue ▸ Noms de dossiers): folders of the same name in several places, and folders
 // whose names are close; to merge, rename or ignore. Case, accents and signs do not count (« Noël_2019 » = « noel 2019 »).
-// Ignored: library, collection autotags, key « dossier|same|… » { k, l: paths } or « dossier|near|… » (the same).
+// Ignored: library, collection autotags, key « dossier|same|… » { k, l: paths } or « dossier|near|… », « dossier|date|… » (the same).
 const DIR_OFF = 'dossier|';
 const dirOff = () => libKeys(lib(), 'autotags').filter(k => k.startsWith(DIR_OFF)).map(id => ({ id, ...lib().autotags[id] })).filter(o => o.l);
 // Ignored folders follow a folder renamed, moved or merged
@@ -11631,7 +11631,7 @@ function dirWithin(x, y) {
 const DIR_COMMON = 5; // a name found in more names than that: a common word (« Vacances »), nothing to merge
 const dirLastOnly = () => lsGet('pm.dirLast', '1') === '1'; // option: only the last folders of the tree
 let folderAuditMemo = null;
-// → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group] }; group = { kind, k, l: [paths], loose: only a part in common }
+// → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group], dated: [group] }; group = { kind, k, l: [paths], loose: only a part in common }
 function folderAudit() {
   const last = dirLastOnly(), key = [dataVer, libRev, last, ...phone.excluded].join('|');
   if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
@@ -11663,7 +11663,8 @@ function folderAudit() {
     const l = all.filter(a => all.some(b => a !== b && !apart(a, b) && (kind === 'same' || dirKey(leafOf(a)) !== dirKey(leafOf(b))))).sort(most);
     return l.length < 2 || !l.some(canRenameFolder) || off.some(o => l.every(p => o.l.includes(p))) ? null : { kind, k, l };
   };
-  const same = [], near = [], families = new Map(), at = new Map(keys.map((k, i) => [k, i]));
+  let near = [];
+  const same = [], families = new Map(), at = new Map(keys.map((k, i) => [k, i]));
   keys.forEach((k) => { addTo(families, family.get(k), k); const g = group('same', k, byKey.get(k)); if (g) same.push(g); });
   for (const ks of families.values()) { const g = ks.length > 1 && group('near', [...ks].sort().join(' / '), ks.flatMap(k => byKey.get(k))); if (g) near.push({ ...g, loose: new Set(ks.map(k => shapes[at.get(k)].day)).size > 1 }); }
   const fams = [...families.values()].map(ks => ({ ks, shape: shapes[at.get(ks[0])], all: ks.flatMap(k => byKey.get(k)) }));
@@ -11673,8 +11674,17 @@ function folderAudit() {
     const ok = (a, b) => !under(a, b) && !under(b, a) && !apart(a, b), rest = long.flatMap(o => o.all).filter(b => f.all.some(a => ok(a, b)));
     const g = rest.length && group('near', f.ks[0] + '…', [...f.all.filter(a => rest.some(b => ok(a, b))), ...rest]); if (g) near.push({ ...g, loose: true });
   }
+  // Names starting with the same date, whatever the title. A group is shown once: same name, else same date, else close names
+  const dated = [], byDate = new Map(), within = (g, lists) => lists.some(l => l.some(o => g.l.every(p => o.l.includes(p))));
+  for (const p of [...byKey.values()].flat()) { const x = dirDate(leafOf(p)); if (x) addTo(byDate, x.day, p); }
+  for (const [day, all] of byDate) {
+    const l = all.filter(a => all.some(b => a !== b && !under(a, b) && !under(b, a))), g = l.length > 1 && !within({ l }, [same]) && group('date', new Date(day * 864e5).toISOString().slice(0, 10), l);
+    if (g) dated.push({ ...g, loose: true });
+  }
+  dated.sort((a, b) => a.k < b.k ? 1 : -1);
+  near = near.filter(g => !within(g, [same, dated]));
   for (const l of [same, near]) l.sort((a, b) => byFr(leafOf(a.l[0]), leafOf(b.l[0])));
-  return folderAuditMemo = { key, lib: lib(), info, same, near };
+  return folderAuditMemo = { key, lib: lib(), info, same, near, dated };
 }
 const DIR_ROWS = 8; // folders of a card shown at first
 async function openFolderAudit() {
@@ -11715,7 +11725,7 @@ async function openFolderAudit() {
     d.replaceChildren(...[sheetHead(title),
       h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Derniers sous-dossiers seulement'),
         h('input', { type: 'checkbox', id: 'dir-last', checked: dirLastOnly() || null, onchange: (e) => { lsSet('pm.dirLast', e.target.checked ? '1' : '0'); draw(); } }))),
-      sec('Même nom', m.same), sec('Noms proches', m.near),
+      sec('Même nom', m.same), sec('Même date', m.dated), sec('Noms proches', m.near),
       off.length ? sheetSec('Ignorés', h('div', { class: 'xlist' }, ...off.map(o => h('div', { class: 'xrow' }, h('span', { class: 't' }, o.p),
         h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null,
       closeRow(d)].filter(Boolean));
