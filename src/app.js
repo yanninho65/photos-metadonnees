@@ -10186,17 +10186,30 @@ function askSaveTagRule(rules) {
     [{ icon: 'check', label: 'Enregistrer ce changement', run: () => saveTagRule(path, { to: to || null, kids: kids ?? null }) }],
     { cancel: 'Ne pas enregistrer' });
 }
+// Photos still carrying keywords covered by saved changes: Map root -> { rule, photos: Set, pairs: Map(old -> new) }
+function tagRuleGroups(items, skip) {
+  const groups = new Map(), memo = new Map();
+  if (!tagRuleRoots().length) return groups;
+  for (const it of items) for (const t of cur(it, 'tags') || []) {
+    if (!memo.has(t)) memo.set(t, ruleFor(t));
+    const m = memo.get(t);
+    if (!m || (skip && skip.has(m.root))) continue;
+    if (!groups.has(m.root)) groups.set(m.root, { rule: m.rule, photos: new Set(), pairs: new Map() });
+    const g = groups.get(m.root); g.photos.add(it); if (!g.pairs.has(t)) g.pairs.set(t, ruleTarget(t));
+  }
+  return groups;
+}
+// Sub-keywords concerned by a change, under its title
+function rulePairs(root, g) {
+  const pairs = [...g.pairs].sort((a, b) => byFr(a[0], b[0]));
+  return pairs.length > 1 || pairs[0][0] !== root ? h('ul', { class: 'flat small muted' }, pairs.slice(0, 4).map(([a, b]) => h('li', {}, `${a} → ${b || 'retiré'}`)),
+    pairs.length > 4 ? h('li', {}, `… et ${pairs.length - 4} autre(s)`) : null) : null;
+}
 // After reading photos: if some carry keywords covered by saved changes, offer to apply them (as pending edits).
 let rulesDlg = null;
 function proposeTagRules(items) {
-  if (rulesDlg || !tagRuleRoots().length) return;
-  const groups = new Map(); // root -> { rule, photos: Set, pairs: Map(old -> new) }
-  for (const it of items) for (const t of cur(it, 'tags') || []) {
-    const m = ruleFor(t);
-    if (!m || state.rulesSkipped.has(m.root)) continue;
-    if (!groups.has(m.root)) groups.set(m.root, { rule: m.rule, photos: new Set(), pairs: new Map() });
-    const g = groups.get(m.root); g.photos.add(it); g.pairs.set(t, ruleTarget(t));
-  }
+  if (rulesDlg) return;
+  const groups = tagRuleGroups(items, state.rulesSkipped);
   if (!groups.size) return;
   const checked = new Set(groups.keys());
   const skipRest = () => { for (const r of groups.keys()) if (!checked.has(r) || d.dataset.applied !== '1') state.rulesSkipped.add(r); };
@@ -10210,25 +10223,23 @@ function proposeTagRules(items) {
     for (const [root, g] of groups) {
       const cb = h('input', { type: 'checkbox', checked: checked.has(root) || null,
         onchange: () => { if (cb.checked) checked.add(root); else checked.delete(root); draw(); } });
-      const pairs = [...g.pairs].sort((a, b) => byFr(a[0], b[0]));
       const k = g.photos.size;
       body.append(h('div', { class: 'card2 rule', 'data-root': root },
         h('div', { class: 'phead' },
           h('label', { class: 'grow rulelbl' }, cb, h('span', {}, h('b', {}, ruleText(root, g.rule)), h('span', { class: 'cnt' }, ` · ${plural(k, 'photo')}`))),
           h('button', { class: 'ghost small', onclick: () => { d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`); } }, 'Voir'),
           h('button', { class: 'ghost small', title: 'Ne plus proposer ce changement', onclick: () => { forgetTagRule(root); groups.delete(root); checked.delete(root); if (groups.size) draw(); else d.close(); } }, 'Oublier')),
-        pairs.length > 1 || pairs[0][0] !== root ? h('ul', { class: 'flat small muted' }, pairs.slice(0, 4).map(([a, b]) => h('li', {}, `${a} → ${b || 'retiré'}`)),
-          pairs.length > 4 ? h('li', {}, `… et ${pairs.length - 4} autre(s)`) : null) : null));
+        rulePairs(root, g)));
     }
     d.append(body, h('div', { class: 'row end pfoot' },
       h('button', { class: 'ghost', onclick: () => d.close() }, 'Pas maintenant'),
-      h('button', { class: 'save', disabled: !checked.size || null, onclick: () => applyTagRules(groups, checked, d) },
+      h('button', { class: 'save', disabled: !checked.size || null, onclick: () => { d.dataset.applied = '1'; d.close(); applyTagRules(groups, checked); } },
         n ? `Appliquer (${plural(n, 'photo')})` : 'Appliquer')));
   };
   draw();
   d.showModal();
 }
-function applyTagRules(groups, checked, d) {
+function applyTagRules(groups, checked) {
   const only = new Set(checked);
   const touched = new Set([...groups].filter(([r]) => only.has(r)).flatMap(([, g]) => [...g.photos]));
   for (const it of touched) {
@@ -10236,7 +10247,6 @@ function applyTagRules(groups, checked, d) {
     for (const t of cur(it, 'tags') || []) { const x = ruleTarget(t, only); if (x && !list.includes(x)) list.push(x); }
     setEdit(it, 'tags', list);
   }
-  d.dataset.applied = '1'; d.close();
   afterEdit([...touched]);
   toast(`Mots-clés changés sur ${touched.size} photo(s). Cliquez sur « Enregistrer » pour écrire les fichiers.`, 'ok');
 }
@@ -11268,7 +11278,7 @@ async function todoTell(force) {
 }
 
 // --- Keywords to tidy up (« Analyser »): keywords no photo carries (phone only: there every photo is known, so a count of
-// 0 means something), keywords of the same name in several places (merge or delete), and the branches never compared with
+// 0 means something), old keywords still on photos (saved changes), keywords of the same name in several places (merge or delete), and the branches never compared with
 // each other ([[path, path]], sub-keywords included; twice the same = not compared inside it). These are kept in the
 // library, collection autotags, key « apart|a|b » (a collection the deployed script already knows): { a, b, s, p: text }.
 const APART = 'apart|';
@@ -11283,7 +11293,7 @@ function setTagApart(list) {
 const tagIn = (t, p) => fold(t) === fold(p) || autoUnder(t, p);
 const sameNameKey = (t) => fold(leafOf(t)).replace(/\s+/g, ' ').trim();
 let tagAuditMemo = null;
-// → { usage, unused: Set of paths, dups: [[path, …]] most used first }
+// → { usage, old: tagRuleGroups(), unused: Set of paths, dups: [[path, …]] most used first }
 function tagAudit() {
   const apart = tagApart(), k = [dataVer, libRev, autoSig(), JSON.stringify(apart)].join('|');
   if (tagAuditMemo && tagAuditMemo.k === k && tagAuditMemo.lib === lib()) return tagAuditMemo;
@@ -11291,7 +11301,8 @@ function tagAudit() {
   // A keyword taken off but not saved yet is still in the file
   for (const it of state.items) if (it.edits.tags && it.meta) for (const t of it.meta.tags || []) addLevels(used, t);
   for (const t of libKeys(lib(), 'tags')) addLevels(nodes, t);
-  for (const t of usage.keys()) nodes.add(t);
+  const old = tagRuleGroups(state.items);
+  for (const t of usage.keys()) if (!old.size || !ruleFor(t)) nodes.add(t); // an old keyword is settled by its saved change
   const kept = [peopleRoot(), ...autoRules().map(r => r.p)];
   const unused = new Set([...nodes].filter(t => !used.has(t) && !kept.some(p => tagIn(p, t))));
   const n = (t) => (usage.get(t) || new Set()).size, off = (a, b) => apart.some(([p, q]) => (tagIn(a, p) && tagIn(b, q)) || (tagIn(a, q) && tagIn(b, p)));
@@ -11313,7 +11324,7 @@ function tagAudit() {
     }
   }
   dups.sort((a, b) => byFr(leafOf(a[0]), leafOf(b[0])));
-  return tagAuditMemo = { k, lib: lib(), usage, unused, dups };
+  return tagAuditMemo = { k, lib: lib(), usage, old, unused, dups };
 }
 // Where two paths part: Lieux/France/X and Lieux/Italie/X → [Lieux/France, Lieux/Italie]
 function apartOf(a, b) {
@@ -11376,6 +11387,19 @@ async function openTagAudit() {
       ...[...opts].map(([label, p]) => ({ icon: 'ungroup', label, run: () => put([p]) }))]);
   };
 
+  // Photos still carrying a keyword changed in the library (saved change)
+  const oldSec = ({ old }) => {
+    const n = new Set([...old.values()].flatMap(g => [...g.photos])).size, apply = (roots) => { applyTagRules(old, new Set(roots)); draw(); };
+    return sheetSec('Anciens mots-clés',
+      old.size ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(old.size, 'changement') + ` · ${plural(n, 'photo')}${where}`),
+        old.size > 1 ? h('button', { class: 'ghost small', 'data-k': 'oldall', onclick: () => apply(old.keys()) }, 'Tout appliquer') : null) : h('p', { class: 'small muted' }, 'Aucun'),
+      ...[...old].sort((a, b) => byFr(a[0], b[0])).map(([root, g]) => h('div', { class: 'tagdup', 'data-old': root },
+        h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, ruleText(root, g.rule)),
+          useChip(g.photos.size, () => { const back = backTo(d, 'Analyse', openTagAudit); d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`, { back }); })),
+        rulePairs(root, g),
+        h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'oldok', onclick: () => apply([root]) }, icon('check'), `Appliquer (${g.photos.size})`),
+          h('button', { class: 'ghost', 'data-k': 'oldno', title: 'Ne plus proposer ce changement', onclick: () => { forgetTagRule(root); draw(); } }, 'Oublier')))));
+  };
   const unusedSec = ({ unused }) => {
     const root = tree(), roots = [...unused].filter(p => !levels(p, false).some(x => unused.has(x)));
     const all = roots.length && roots.every(p => picked.has(p));
@@ -11418,7 +11442,7 @@ async function openTagAudit() {
     const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount();
     for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
     const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
-    d.replaceChildren(...[sheetHead('Analyser les mots-clés'), state.phone ? unusedSec(m) : null, dupSec(m), apartSec(),
+    d.replaceChildren(...[sheetHead('Analyser les mots-clés'), oldSec(m), state.phone ? unusedSec(m) : null, dupSec(m), apartSec(),
       saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null)].filter(Boolean));
     foldableSections(d, 'pm.tagAuditFold', draw);
     d.scrollTop = y;

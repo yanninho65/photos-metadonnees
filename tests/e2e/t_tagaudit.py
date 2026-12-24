@@ -72,6 +72,20 @@ async def main():
         await pg.click('#btn-tagaudit'); await pg.wait_for_selector(D + '[open]')
         await pg.click(D + ' .xrow:has-text("Photographe") button'); assert 'Photographe/Yann' in str((await pg.evaluate(A))['dups'])
         await pg.click(D + ' .frow button:has-text("Fermer")'); await pg.evaluate("document.querySelector('#libdlg').close()")
+        # Old keywords still on photos: applied one by one or all together, forgotten; not counted as same name
+        await pg.evaluate("""() => { const m = __photoMeta, L = m.lib(), t = Date.now() + 1e6, set = (n, l) => { const it = m.state.items.find(i => i.name === n); m.setEdit(it, 'tags', l); m.afterEdit([it]); };
+          L.tags['Vieux'] = { t, del: 1, rule: { to: 'Neuf', kids: 'Neuf' } }; L.tags['Jeter'] = { t, del: 1, rule: { to: null, kids: null } }; L.tags['Z/Mont'] = { t, del: 1, rule: { to: 'Neuf/Mont', kids: 'Neuf/Mont' } }; L.tags['Garde'] = { t, del: 1, rule: { to: 'Autre', kids: 'Autre' } };
+          set('P0.jpg', ['Vieux/Sous', 'Neuf/Mont']); set('P1.jpg', ['Vieux', 'Jeter']); set('P2.jpg', ['Z/Mont', 'Garde']); m.libPut('tags', 'Neuf/Mont', {}, true); m.openLibrary('tags'); }""")
+        await pg.click('#btn-tagaudit'); await pg.wait_for_selector(D + '[open]'); old = lambda k: f'{D} [data-old="{k}"]'
+        assert await pg.evaluate(f"[...document.querySelectorAll('{D} [data-old]')].map(e => e.dataset.old)") == ['Garde', 'Jeter', 'Vieux', 'Z/Mont']
+        assert 'Z/Mont' not in str((await pg.evaluate(A))['dups']); assert 'Vieux/Sous → Neuf/Sous' in await pg.inner_text(old('Vieux'))
+        await pg.screenshot(path='tests/output/tagaudit_old.png')
+        await pg.click(old('Garde') + ' [data-k="oldno"]'); await pg.wait_for_selector(old('Garde'), state='detached'); assert await tags('P2.jpg') == ['Z/Mont', 'Garde']
+        await pg.click(old('Vieux') + ' [data-k="oldok"]'); await pg.wait_for_selector(old('Vieux'), state='detached')
+        assert await tags('P0.jpg') == ['Neuf/Sous', 'Neuf/Mont'] and await tags('P1.jpg') == ['Neuf', 'Jeter']
+        await pg.click(D + ' [data-k="oldall"]'); await pg.wait_for_selector(D + ' [data-old]', state='detached')
+        assert await tags('P1.jpg') == ['Neuf'] and await tags('P2.jpg') == ['Neuf/Mont', 'Garde']
+        await pg.click(D + ' .frow button:has-text("Fermer")'); await pg.evaluate("document.querySelector('#libdlg').close()")
         # Order of the sections with a finger
         await pg.evaluate("document.querySelector('#btn-more').click()"); await pg.click('#moredlg [data-act="order-panel"]'); await pg.wait_for_selector('#orderdlg[open]'); await pg.wait_for_timeout(400)
         order = lambda: pg.evaluate("[...document.querySelectorAll('#orderdlg .orderrow')].map(r => r.dataset.t)")
