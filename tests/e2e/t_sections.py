@@ -88,7 +88,7 @@ async def main():
         await pg.wait_for_timeout(600); await pg.screenshot(path='tests/output/sections_folded.png')
         await pg.click(f'{sec("Mots-clés")} h3')
         await pg.click(f'{sec("Renommer")} h3')
-        assert await pg.is_visible(f'{sec("Renommer")} input >> nth=0')
+        assert await pg.is_visible(f'{sec("Renommer")} textarea >> nth=0')
         await pg.click('#panel .secttools button[title="Tout déplier"]')
         n_closed = await pg.evaluate("document.querySelectorAll('#panel section.closed').length")
         assert n_closed == 0, n_closed

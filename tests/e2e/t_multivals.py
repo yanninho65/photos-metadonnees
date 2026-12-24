@@ -52,6 +52,7 @@ async def main():
         await pg.tap(L + ' .suggitem >> nth=1'); assert await pg.input_value(lab('Latitude')) == '45.4342'
         await pg.tap(L + ' button[title="Appliquer la localisation"]')
         assert await pg.evaluate("__photoMeta.state.items.every(i => i.edits.gps.lat === 45.4342 && i.edits.gps.lon === 12.3388)")
+        await pg.evaluate("document.querySelectorAll('dialog.sheet[open]:not(#moredlg)').forEach(d => d.close())") # « nouveau lieu → mot-clé »
         # title and authors: applied at once
         T = sec('Titre et légende'); A = sec('Auteur et droits')
         for x in (T, A):

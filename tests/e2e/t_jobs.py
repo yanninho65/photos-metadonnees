@@ -28,7 +28,7 @@ async def main():
         await pg.wait_for_function("__photoMeta.faceRun.done >= 2", timeout=120000)
         await pg.evaluate("__photoMetaJob('pause', 'téléphone chaud')"); await pg.wait_for_timeout(2500)
         a = await pg.evaluate("__photoMeta.faceRun.done"); await pg.wait_for_timeout(2500)
-        assert a == await pg.evaluate("__photoMeta.faceRun.done") < N and 'téléphone chaud' in await pg.inner_text('#status')
+        assert a == await pg.evaluate("__photoMeta.faceRun.done") < N and 'téléphone chaud' in await pg.inner_text('#busy')
         await pg.evaluate("__photoMetaJob('go')"); await pg.wait_for_function(f"__photoMeta.faceRun.done > {a}", timeout=30000)
         await pg.evaluate("__photoMetaJob('stop')"); await pg.wait_for_function("!__photoMeta.faceRun.on", timeout=30000)
         j = await jobs(pg, 'faces'); left = await pend(pg); print('faces', j[0], j[-1], 'left', left)

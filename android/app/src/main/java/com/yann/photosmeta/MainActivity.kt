@@ -87,6 +87,7 @@ class MainActivity : Activity() {
             }
         }
     }
+    private val toPage: (String) -> Unit = { js -> main.post { try { web.evaluateJavascript(js, null) } catch (e: Exception) { Log.w(TAG, "command", e) } } }
     private val syncSoon = Runnable { if (index.canRead()) index.requestSync() }
 
     /** A result already in JSON text (index rows: thousands of them, the metadata inlined as is). */
@@ -160,7 +161,7 @@ class MainActivity : Activity() {
         handleIntent(intent)
         askPermissions()
         index.addListener(onIndex)
-        AnalysisService.appPage = { js -> main.post { try { web.evaluateJavascript(js, null) } catch (e: Exception) { Log.w(TAG, "command", e) } } }
+        AnalysisService.appPage = toPage
         AnalysisService.appFree = { web.release() }
         try { index.scheduleBackground() } catch (e: Exception) { Log.w(TAG, "background", e) }
         web.loadUrl("$ORIGIN/assets/index.html")
@@ -194,7 +195,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         index.removeListener(onIndex)
-        AnalysisService.pageGone()
+        AnalysisService.pageGone(toPage)
         io.shutdown()
         web.destroy()
         super.onDestroy()
@@ -212,7 +213,12 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_NOTIF) return
+        if (requestCode == REQ_NOTIF) {
+            if (grantResults.isEmpty()) notifAsked = false // another question was on screen: asked again next time
+            else if (canNotify()) AnalysisService.refresh()
+            else event(JSONObject().put("event", "notif"))
+            return
+        }
         if (!hasOriginal()) Toast.makeText(this,
             "Sans l'accès à toutes les photos et à leur position, Android retire la position GPS des fichiers.",
             Toast.LENGTH_LONG).show()
@@ -222,13 +228,15 @@ class MainActivity : Activity() {
 
     private fun hasOriginal() = files.hasOriginal()
 
-    private fun canNotify() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    private fun canNotify() = AnalysisService.canNotify(this)
     private var notifAsked = false
-    // At the first long analysis
+    // At the first long analysis or save; blocked in Android's settings: the page tells it (event 'notif')
     private fun askNotifications() {
         if (notifAsked || canNotify() || !visible) return
         notifAsked = true
-        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+        else event(JSONObject().put("event", "notif"))
     }
     private fun open(i: Intent) { try { startActivity(i) } catch (e: Exception) { Log.w(TAG, "open", e) } }
 

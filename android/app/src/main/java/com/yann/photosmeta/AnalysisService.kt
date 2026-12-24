@@ -75,9 +75,9 @@ class AnalysisService : Service() {
                 round++
             }
             hidden = false
-            synchronized(jobs) { jobs.clear() }
+            val left = synchronized(jobs) { jobs.keys.retainAll(ofPage); jobs.isNotEmpty() } // the app opened meanwhile may be saving
             if (!MainActivity.visible) synchronized(resume) { resume.clear() } // done: nothing left for the page to go on with
-            main.post { finish(!night && !stopped && !MainActivity.visible) }
+            main.post { if (left && !stopped) { keepJobs(); show(); endSoon() } else finish(!night && !stopped && !MainActivity.visible) }
         }
     }
 
@@ -164,7 +164,7 @@ class AnalysisService : Service() {
     private fun stopAll() {
         stopped = true
         command("stop", "")
-        synchronized(jobs) { jobs.clear() }
+        synchronized(jobs) { jobs.clear(); ofPage.clear() }
         synchronized(resume) { resume.clear() }
         finish(false)
     }
@@ -226,6 +226,7 @@ class AnalysisService : Service() {
         @Volatile private var last = ""
         @Volatile private var lastSave = false
         private val jobs = LinkedHashMap<String, IntArray>() // kind → done, total
+        private val ofPage = HashSet<String>() // those of the app's page, the others being done off screen (under jobs)
         private val steps = HashMap<String, String>() // kind → name of its step, if any (under jobs)
         private val resume = LinkedHashSet<String>()
         /** Sends a command to the page doing the work (MainActivity, NightFaces). */
@@ -243,11 +244,13 @@ class AnalysisService : Service() {
 
         private fun command(cmd: String, why: String) {
             val js = "window.__photoMetaJob && __photoMetaJob(${JSONObject.quote(cmd)}, ${JSONObject.quote(why)})"
-            (if (hidden) hiddenPage else appPage)?.invoke(js)
+            if (hidden) hiddenPage?.invoke(js)
+            if (!hidden || synchronized(jobs) { ofPage.isNotEmpty() }) appPage?.invoke(js)
         }
 
         /** Progress told by a page (op 'job'). The app's page starts the service: it is on screen then. */
         fun report(ctx: Context, j: JSONObject, fromHidden: Boolean) {
+            if (fromHidden && !hidden) return // last words of a page already left
             val kind = j.getString("kind")
             val end = j.optString("state") == "end"
             val counts = intArrayOf(j.optInt("done"), j.optInt("total"))
@@ -256,6 +259,7 @@ class AnalysisService : Service() {
                 val step = if (end) "" else j.optString("step")
                 if (end || !jobs.containsKey(kind) || step != (steps[kind] ?: "")) since = null // another speed
                 if (step.isEmpty()) steps.remove(kind) else steps[kind] = step
+                if (end || fromHidden) ofPage.remove(kind) else ofPage.add(kind)
                 if (end) {
                     jobs.remove(kind)
                     lastSave = kind == SAVES
@@ -272,9 +276,10 @@ class AnalysisService : Service() {
             }
             if (!fromHidden) phone = j.optBoolean("phone")
             if (s != null) { s.main.post { s.keepJobs(); s.show() }; return }
-            if (!fromHidden && MainActivity.visible) try {
+            // Left meanwhile: Android still allows it when the battery is not restricted
+            if (!fromHidden && (MainActivity.visible || unrestricted(ctx))) try {
                 ctx.startForegroundService(Intent(ctx, AnalysisService::class.java))
-            } catch (e: Exception) { Log.w(TAG, "start", e) } // the app was left meanwhile: no notification
+            } catch (e: Exception) { Log.w(TAG, "start", e) }
         }
 
         /** The night's analysis with a notification, without the 10 minutes limit; false when Android does not allow it. */
@@ -284,14 +289,25 @@ class AnalysisService : Service() {
             catch (e: Exception) { Log.w(TAG, "night", e); false }
         }
 
-        /** The app's page is gone (app closed): what it was doing goes on without it. */
-        fun pageGone() {
+        /** Notifications have just been allowed: shown at once. */
+        fun refresh() { inst?.show() }
+
+        /** Allowed by the user, for the app and for this kind of notification. */
+        fun canNotify(ctx: Context): Boolean {
+            val n = ctx.getSystemService(NotificationManager::class.java)
+            return n.areNotificationsEnabled() && n.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+        /** The app's page is gone (app closed): what it was doing goes on without it. page: its appPage; a newer one is left alone. */
+        fun pageGone(page: ((String) -> Unit)?) {
+            if (appPage !== page) return
             appPage = null; appFree = null
-            val s = inst ?: return
-            if (hidden) return
-            val cut = synchronized(jobs) { jobs.remove(SAVES) }
-            if (cut != null) s.tellCut(cut)
-            val kinds = synchronized(jobs) { val k = jobs.keys.toList(); jobs.clear(); k }
+            val s = inst
+            val cut = synchronized(jobs) { ofPage.remove(SAVES); jobs.remove(SAVES) }
+            if (cut != null) s?.tellCut(cut)
+            if (hidden) { synchronized(jobs) { jobs.keys.removeAll(ofPage); ofPage.clear() }; return }
+            val kinds = synchronized(jobs) { val k = jobs.keys.toList(); jobs.clear(); ofPage.clear(); k }
+            if (s == null) return
             if (kinds.isEmpty() || !phone) { s.finish(false); return }
             synchronized(resume) { resume.clear(); resume.addAll(kinds) }
             s.keep(kinds.joinToString("|"))

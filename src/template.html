@@ -194,7 +194,7 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 :is(#actions, .dock) > .fb.on { color: var(--accent); }
 :is(#actions, .dock) > .fb span:not(.ic) { display: none; }
 body:not(.files) #actions > .act, body.over #actions > .act { display: none; }
-body:not(.dirty) #savegroup, body.ufpick #savegroup, #tab-edit { display: none; }
+body.saving #savegroup > :not(#btn-save), body:not(.dirty, .saving) #savegroup, body.ufpick #savegroup, #tab-edit { display: none; }
 body.dirty #panel { padding-bottom: 90px; }
 /* Fast scroll handle on the right of a long grid (shown while scrolling or dragging) */
 .fastscroll { position: absolute; right: 2px; width: 34px; z-index: 25; pointer-events: none; opacity: 0; transition: opacity .25s; }
@@ -1047,6 +1047,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   </div>
   <button id="btn-dest" class="ghost" title="Dossier des copies"></button>
   <button id="btn-install" class="ghost hbtn hidden" title="Installer cette page comme une application (fenêtre à part, icône, fonctionne hors connexion)"><i data-ic="install"></i><span>Installer</span></button>
+  <button id="btn-stop" class="ghost hbtn hidden" title="Arrêter l'analyse en cours"><i data-ic="close"></i><span>Arrêter</span></button>
   <span id="foldslot"></span>
   <button id="btn-open" class="ghost hbtn" title="Ouvrir un dossier de photos"><i data-ic="folder"></i><span>Ouvrir</span></button>
 </header>

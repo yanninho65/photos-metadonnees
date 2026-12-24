@@ -385,6 +385,11 @@ function parseFaces(o) {
 // ---------------------------------------------------------------------------
 // Writing: the same fields digiKam writes with the agreed settings
 // ---------------------------------------------------------------------------
+function iptcDate(set, dt, off) {
+  const [d, t] = dt.split(' ');
+  for (const k of ['DateCreated', 'DigitalCreationDate']) set('IPTC:' + k, d);
+  for (const k of ['TimeCreated', 'DigitalCreationTime']) set('IPTC:' + k, t + off);
+}
 const XMP_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'XMP-photoshop:DateCreated',
   'XMP-tiff:DateTime', 'XMP-xmp:CreateDate', 'XMP-xmp:ModifyDate', 'XMP-xmp:MetadataDate'];
 // A value inside an ExifTool structure ({Key=value,…}): its special characters are escaped with '|'.
@@ -427,11 +432,7 @@ function buildArgs(item) {
       if (off) for (const t of ['EXIF:OffsetTimeOriginal', 'EXIF:OffsetTimeDigitized', 'EXIF:OffsetTime']) set(t, off);
       // XMP dates written by digiKam, with the time zone appended
       for (const t of XMP_DATES) set(t, dt + off);
-      if (iptc) {
-        const [dpart, tpart] = dt.split(' ');
-        set('IPTC:DateCreated', dpart); set('IPTC:TimeCreated', tpart + off);
-        set('IPTC:DigitalCreationDate', dpart); set('IPTC:DigitalCreationTime', tpart + off);
-      }
+      if (iptc) iptcDate(set, dt, off);
     }
   }
 
@@ -572,11 +573,7 @@ function buildArgs(item) {
     // value everywhere), so that a zone left by an older program (e.g. +00:00) does not contradict EXIF and XMP.
     if (!('date' in e || 'offset' in e)) {
       const dt = cur(item, 'date'), off = cur(item, 'offset') || '';
-      if (dt && off) {
-        const [dpart, tpart] = dt.split(' ');
-        set('IPTC:DateCreated', dpart); set('IPTC:TimeCreated', tpart + off);
-        set('IPTC:DigitalCreationDate', dpart); set('IPTC:DigitalCreationTime', tpart + off);
-      }
+      if (dt && off) iptcDate(set, dt, off);
     }
     // IPTC text in UTF-8 (accents), as digiKam does
     a.push('-IPTC:CodedCharacterSet=UTF8');
@@ -1135,28 +1132,32 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-// Saves the edited shared photos: over the originals in the Android app (photos of the phone), otherwise as
-// new files in the copies folder (the originals in the gallery are not touched).
-async function saveShared(items) {
+// All that has to be asked before a save, so that nothing waits for an answer once it runs (the app may be left).
+// → null (nothing saved), or where shared photos go: over the originals in the Android app (photos of the phone),
+// otherwise new files in the copies folder (the originals in the gallery are not touched).
+async function askSave(items) {
+  if (osHidesPosition()) {
+    const lost = items.filter(it => it.meta && it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
+    if (lost.length && !await askSheet('Enregistrer sans position ?', `${plural(lost.length, 'photo')} sans position : Android la retire des fichiers transmis au navigateur. Si l'original en avait une, elle sera perdue.`,
+      { label: 'Enregistrer quand même', danger: true })) return null;
+  }
+  if (!state.shared && !state.phone) return {};
   const here = items.filter(inPlaceOf), copies = items.filter(it => !inPlaceOf(it));
   // Web: ensureDest() first (the folder picker needs the click). App: Android asks once to modify the originals.
   const dest = copies.length ? await ensureDest() : null;
-  if (copies.length && !dest) { toast('Choisissez le dossier où enregistrer les photos modifiées.', 'error'); return; }
+  if (copies.length && !dest) { toast('Choisissez le dossier où enregistrer les photos modifiées.', 'error'); return null; }
   if (here.length) {
     let allowed = false;
     try {
-      if (!await confirmHere('Enregistrer les modifications ?', here, { label: 'Enregistrer', icon: 'check' })) return;
+      if (!await confirmHere('Enregistrer les modifications ?', here, { label: 'Enregistrer', icon: 'check' })) return null;
       allowed = await window.PhotosMetaApk.writeAccess(here.map(it => it.src.media));
-    } catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return; }
-    if (!allowed) { toast('Android n\'a pas autorisé la modification des photos : rien n\'a été enregistré.', 'error'); return; }
+    } catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return null; }
+    if (!allowed) { toast('Android n\'a pas autorisé la modification des photos : rien n\'a été enregistré.', 'error'); return null; }
   }
-  state.saving = true; updateSaveButton(); undoBegin();
-  const plan = plannedNames();
-  const backup = $('#opt-backup').checked;
   // A file of the same name in the destination (e.g. the original in DCIM/Camera): replace it or keep both.
   let replace = false;
   if (dest && dest !== 'download') {
-    const clash = [];
+    const clash = [], plan = plannedNames();
     for (const it of copies) {
       const t = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
       try { await dest.getFileHandle(t); clash.push(t); } catch (e) { /* free */ }
@@ -1164,11 +1165,23 @@ async function saveShared(items) {
     if (clash.length) replace = await askSheet(clash.length > 1 ? `${clash.length} fichiers existent déjà` : 'Ce fichier existe déjà', `Dans « ${dest.name} » : ${clash.slice(0, 3).join(', ')}${clash.length > 3 ? '…' : ''}`,
       { label: clash.length > 1 ? 'Les remplacer par les versions modifiées' : 'Le remplacer par la version modifiée' }, 'Garder les deux (nom suivi de _1)');
   }
+  return { here, copies, dest, replace };
+}
+async function saveShared(items, { here, copies, dest, replace }) {
+  // Index photos are read in full (ExifTool) before being written: by lots on the way, or all of them first when names depend on it
+  if (state.phone && items.some(it => it.rename != null)) {
+    await hydrate(items, { told: (n, all) => jobTell('saves', n, all, 'run', { step: 'Lecture' }) });
+    if (state.saveStop) return;
+  }
+  undoBegin();
+  const plan = plannedNames();
+  const backup = $('#opt-backup').checked;
   let ok = 0; const errors = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
+    if (state.phone && it.meta && it.meta.light && !state.saveStop) await hydrate(items.slice(i, i + READ_MAX), { quiet: true });
     if (state.saveStop) break;
-    await saveStatus(items, i);
+    saveStatus(items, i);
     if (inPlaceOf(it)) {
       try { if (await saveInPlace(it, plan, backup)) ok++; } catch (e) { errors.push(`${it.name} : ${e.message}`); }
       continue;
@@ -1228,10 +1241,11 @@ function writtenHere(it, name, data) {
 }
 
 // Counts beside the title; what is going on (« … · lecture 3 / 10 ») apart, so that the counts stay readable
+let readBusy = '';
 function setStatus(s) {
-  const m = /^(.*(?:photo|vidéo)s?) · ((?:lecture|visages|accès).*)$/.exec(s || '');
+  const m = /^(.*(?:photo|vidéo)s?) · ((?:lecture|accès).*)$/.exec(s || '');
   $('#status').textContent = m ? m[1] : s || '';
-  $('#busy').textContent = m ? m[2].charAt(0).toUpperCase() + m[2].slice(1) : '';
+  readBusy = m ? m[2].charAt(0).toUpperCase() + m[2].slice(1) : ''; drawRuns();
 }
 function countText() {
   const v = state.items.filter(isVideo).length, p = state.items.length - v;
@@ -2984,7 +2998,7 @@ function hasFilterSection(chip) {
     nearResults = 'busy'; showResults();
     const { online: on, offline: off } = await searchPlaces(query);
     nearResults = [...on.map(r => ({ lat: r.lat, lon: r.lon, label: r.title, sub: r.sub })),
-      ...off.map(r => ({ lat: r.lat, lon: r.lon, label: r.city, sub: [r.region, r.country].filter(Boolean).join(', ') }))].slice(0, 8);
+      ...off.map(cityResult)].slice(0, 8);
     showResults();
   };
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
@@ -4377,7 +4391,7 @@ function sectionPlace(items) {
     const dirtyKeys = Object.entries(fields).filter(([, el]) => el.dataset.d).map(([k]) => k);
     if (dirtyKeys.length) {
       for (const it of items) {
-        const pl = { sublocation: '', city: '', state: '', country: '', countryCode: '', ...(cur(it, 'place') || {}) };
+        const pl = { ...EMPTY_PLACE, ...cur(it, 'place') };
         for (const k of dirtyKeys) pl[k] = fields[k].value.trim();
         setEdit(it, 'place', pl);
       }
@@ -4454,8 +4468,8 @@ function sectionPlace(items) {
     const pl = Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value.trim()]));
     if (!Object.values(pl).some(Boolean)) return toast('Remplissez d\'abord au moins un nom de lieu (ville, pays…).', 'error');
     const gg = readGps();
-    const name = (prompt('Nom du modèle de lieu' + (gg ? ' (les coordonnées GPS sont incluses)' : '') + ' :',
-      [pl.sublocation, pl.city, pl.country].filter(Boolean).join(', ')) || '').trim();
+    const name = ((await askText('Nouveau modèle de lieu', { sub: gg ? 'Avec les coordonnées GPS' : '', hint: 'Nom', label: 'Enregistrer',
+      value: [pl.sublocation, pl.city, pl.country].filter(Boolean).join(', ') })) || {}).v;
     if (!name) return;
     const e = lib().places[name];
     if (e && !e.del && !await askReplace(`le modèle « ${name} »`)) return;
@@ -4759,7 +4773,7 @@ function sectionRename(items) {
   };
   const saveTemplate = async () => {
     const pat = input.value.trim(); if (!pat) return toast('Le modèle est vide.', 'error');
-    const name = (prompt('Nom du modèle de renommage :', pat) || '').trim(); if (!name) return;
+    const name = ((await askText('Nouveau modèle de renommage', { hint: 'Nom', value: pat, label: 'Enregistrer' })) || {}).v; if (!name) return;
     const e = lib().renames[name];
     if (e && !e.del && !await askReplace(`le modèle « ${name} »`)) return;
     libPut('renames', name, { p: pat, n: lastStart });
@@ -5266,7 +5280,7 @@ function updateSaveButton() {
   const b = $('#btn-save');
   b.disabled = !n || state.saving;
   $('span:not(.ic)', b).textContent = n ? `Enregistrer (${n})` : 'Enregistrer';
-  $('#btn-revert').disabled = !n || state.saving;
+  $('#btn-revert').disabled = !n || state.saving; drawRuns();
   const pb = $('#btn-pending');
   if (pb) { const t = n ? pendingTotal() : 0; pb.disabled = !n; $('span:not(.ic)', pb).textContent = t ? `Modifications (${t})` : 'Modifications'; pb.dataset.n = t || ''; }
   if (pendDlg) renderPending();
@@ -5298,12 +5312,9 @@ function fmtSize(n) {
 }
 const typeOf = (it) => RULE_FIELDS.type.get(it);
 const formatOf = (it) => ({ JPEG: 'JPG', HEIF: 'HEIC', HIF: 'HEIC', TIFF: 'TIF' })[it.ext.toUpperCase()] || it.ext.toUpperCase();
-async function sizeNote(it) {
-  if (!isVideo(it)) return '';
-  try { const mb = (await fileOf(it)).size / 1048576; return mb >= 20 ? ` (${Math.round(mb)} Mo, vidéo)` : ''; } catch { return ''; }
-}
+const sizeNote = (it) => isVideo(it) && it.size >= 20 * 1048576 ? ` (${fmtSize(it.size)}, vidéo)` : '';
 const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' : 'photo(s) enregistrée(s)';
-async function saveStatus(items, i) { jobTell('saves', i, items.length); setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${await sizeNote(items[i])}`); }
+function saveStatus(items, i) { jobTell('saves', i, items.length); setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${sizeNote(items[i])}`); }
 // No pending edit left; the preview URL points at the old file contents: drop it.
 function savedItem(it) {
   clearEdits(it); it.fchk = null;
@@ -5312,14 +5323,14 @@ function savedItem(it) {
 // End of saveAll / saveShared: read back what was written (the display reflects the files on disk), then report.
 async function endSave(items, ok, errors, okMsg) {
   await undoEnd();
-  state.saving = false;
   const saved = items.filter(it => !isDirty(it));
-  if (saved.length) await readAllMeta(saved, { propose: false });
+  if (saved.length) { jobTell('saves', saved.length, items.length, 'run', { step: 'Relecture' }); await readAllMeta(saved, { propose: false }); }
+  state.saving = false;
   renderGrid(); renderPanel(); updateSaveButton();
   if (errors.length) {
     toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
     console.warn(errors);
-  } else if (state.saveStop) toast(`${ok} ${savedWord(items)}, ${items.length - saved.length} à enregistrer.`);
+  } else if (state.saveStop && items.some(isDirty)) toast(`${ok} ${savedWord(items)}, ${items.length - saved.length} à enregistrer.`);
   else toast(okMsg, 'ok', ok && undo.last && undo.fresh ? { label: 'Annuler', run: undoLast } : null);
   undo.fresh = false;
 }
@@ -5372,10 +5383,11 @@ async function undoLast() { // → true when done
   try { if (media.length && !await apk.writeAccess(media)) return toast('Android n\'a pas autorisé la modification des photos.', 'error'); }
   catch (e) { return toast('Autorisation impossible : ' + e.message, 'error'); }
   faceKeepScans(items);
-  state.saving = true; updateSaveButton();
+  state.saving = true; saveStart(here.length); updateSaveButton();
   const left = jobs.filter(j => !here.includes(j)).map(j => j.e), errors = []; let ok = 0;
   for (const [i, { e, it }] of here.entries()) {
-    setStatus(`Annulation ${i + 1} / ${here.length} : ${e.name}`);
+    if (state.saveStop) { left.push(e); continue; }
+    jobTell('saves', i, here.length, 'run', { step: 'Annulation' }); setStatus(`Annulation ${i + 1} / ${here.length} : ${e.name}`);
     try {
       if (e.gone) { items.push(await fileBack(e)); ok++; continue; }
       let old = null;
@@ -5397,7 +5409,7 @@ async function undoLast() { // → true when done
   if (undo.last) await idbSet('undo', undo.last); else await undoClear();
   if (state.phone) await phoneAfterSave(items);
   await endSave(items, ok, errors, files ? `Suppression annulée : ${plural(ok, 'fichier')} remis en place.` : `Enregistrement annulé : ${plural(ok, 'fichier')} remis comme avant.`);
-  showCount();
+  jobTell('saves', ok, here.length, 'end'); updateSaveButton(); showCount();
   return true;
 }
 // A deleted file put back in its folder, and among the photos
@@ -5426,26 +5438,17 @@ async function putInFolder(it, target, data) {
 async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
-  // App: a notification follows the save, which goes on when the app is left; stopped from there, the rest stays to be saved
-  state.saveStop = false;
-  jobStart('saves', items.length, () => { state.saveStop = true; }, 3);
-  try { await saveItems(items); } finally { jobTell('saves', items.filter(it => !isDirty(it)).length, items.length, 'end'); }
-}
-async function saveItems(items) {
-  if (osHidesPosition()) {
-    const lost = items.filter(it => it.meta && it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
-    if (lost.length && !await askSheet('Enregistrer sans position ?', `${plural(lost.length, 'photo')} sans position : Android la retire des fichiers transmis au navigateur. Si l'original en avait une, elle sera perdue.`,
-      { label: 'Enregistrer quand même', danger: true })) return;
-  }
-  faceKeepScans(items);
-  if (state.phone) {
-    // Index photos are read in full (ExifTool) before being written
-    state.saving = true; updateSaveButton();
-    try { await hydrate(items, { told: () => jobTell('saves', 0, items.length) }); } finally { state.saving = false; }
-    if (state.saveStop) { updateSaveButton(); return; }
-  }
-  if (state.shared || state.phone) return saveShared(items);
   state.saving = true; updateSaveButton();
+  try {
+    const to = await askSave(items); if (!to) return;
+    // App: a notification follows the save, which goes on when the app is left; stopped there or here, the rest stays to be saved
+    saveStart(items.length);
+    try { faceKeepScans(items); await (to.here ? saveShared(items, to) : saveFolder(items)); }
+    finally { jobTell('saves', items.filter(it => !isDirty(it)).length, items.length, 'end'); }
+  } finally { state.saving = false; updateSaveButton(); }
+}
+function saveStart(n) { state.saveStop = false; jobStart('saves', n, () => { state.saveStop = true; }, 3); }
+async function saveFolder(items) {
   undoBegin();
   const backup = $('#opt-backup').checked;
   const plan = plannedNames();
@@ -5453,7 +5456,7 @@ async function saveItems(items) {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (state.saveStop) break;
-    await saveStatus(items, i);
+    saveStatus(items, i);
     try {
       const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
       let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
@@ -5724,7 +5727,7 @@ const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 // Filling a field follows it in the keywords (withAutoTags, from setEdit); « Vérifier » lists the photos where they differ.
 // A deeper keyword (Ville/Paris/Paris 15) is right for Paris, but the value's own keyword (Ville/Paris) must be there too.
 const placeField = (k, label) => ({ label, f: 'place', get: it => [(cur(it, 'place') || {})[k]],
-  put: (it, v) => setEdit(it, 'place', { sublocation: '', city: '', state: '', country: '', countryCode: '', ...(cur(it, 'place') || {}), [k]: v }) });
+  put: (it, v) => setEdit(it, 'place', { ...EMPTY_PLACE, ...cur(it, 'place'), [k]: v }) });
 const AUTO_FIELDS = {
   sublocation: placeField('sublocation', 'Lieu précis'), city: placeField('city', 'Ville'), state: placeField('state', 'Région / État'), country: placeField('country', 'Pays'),
   author: { label: 'Auteur', f: 'author', get: it => cur(it, 'author') || [], put: (it, v) => setEdit(it, 'author', [v]) },
@@ -6147,7 +6150,7 @@ function renderCheck() {
   const todo = scope.filter(it => it.meta && !it.fchk).length, dirty = dirtyCount(), run = ck.run;
   d.replaceChildren(...[sheetHead('Vérifier', groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
-      run ? h('button', { class: 'ghost', onclick: () => { run.stop = true; } }, 'Arrêter')
+      run ? h('button', { class: 'ghost', onclick: () => stopRun('checks') }, 'Arrêter')
         : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: () => checkFiles() }, icon('search'), `Contrôler les fichiers en entier (${todo})`) : null) : null,
     ...groups.map(section),
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
@@ -6419,7 +6422,7 @@ async function dupNight(until, asked = false) {
   if (asked) dupScopeBack();
   const items = (asked ? dupScope() : state.items).filter(it => it.meta), whole = items.length === state.items.filter(it => it.meta).length; let d = 0, ready = false;
   const run = dup.prep = { stop: false, text: 'Préparation…' }, said = (text) => (n, all) => { run.text = `${text} ${n} / ${all}`; };
-  const on = () => !run.stop && !job.stopped && Date.now() < until, tell = (n, all) => { said('Préparation')(n, all); jobTell('dups', n, all); };
+  const on = () => !run.stop && !job.stopped && Date.now() < until, told = (...a) => { if (dup.prep === run) jobTell('dups', ...a); }, tell = (n, all) => { said('Préparation')(n, all); told(n, all); };
   if (!on()) { dup.prep = null; return { d, left: true }; }
   jobStart('dups', items.length, () => { run.stop = true; });
   try {
@@ -6427,11 +6430,11 @@ async function dupNight(until, asked = false) {
     if (d) lsSet('pm.dupReady', '0');
     ready = lsGet('pm.dupReady', '0') === '1';
     if (on() && !ready) {
-      const pairs = await dupAlike(items, DUP_LOOK, on, (p) => { said('Comparaison')(Math.round(p * items.length), items.length); jobTell('dups', Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); });
-      ready = !!(pairs && await dupSure(items, pairs, on, (n, all) => jobTell('dups', n, all, 'run', { step: 'Contrôle des copies' })));
+      const pairs = await dupAlike(items, DUP_LOOK, on, (p) => { said('Comparaison')(Math.round(p * items.length), items.length); told(Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); });
+      ready = !!(pairs && await dupSure(items, pairs, on, (n, all) => told(n, all, 'run', { step: 'Contrôle des copies' })));
       if (ready && whole) lsSet('pm.dupReady', '1');
     }
-  } finally { dup.prep = null; jobTell('dups', d, items.length, 'end', asked && ready ? { note: 'recherche prête, à relancer dans Vue ▸ Doublons' } : {}); }
+  } finally { told(d, items.length, 'end', asked && ready ? { note: 'recherche prête, à relancer dans Vue ▸ Doublons' } : {}); if (dup.prep === run) dup.prep = null; }
   return { d, left: asked ? !ready && !run.stop && !job.stopped : Date.now() >= until };
 }
 // What is searched, kept while a search runs: gone on with off screen or at the next opening if the app is closed.
@@ -6441,19 +6444,20 @@ function dupScopeBack() { const q = lsJson('pm.dup.scope', null) || {}; Object.a
 // notification as soon as there is real work (≥ 10 photos to read), and it goes on with its window closed.
 async function dupSearch() {
   if (dup.run) return;
-  if (dup.prep) dup.prep.stop = true; // the search does it itself
+  if (dup.prep) { dup.prep.stop = true; dup.prep = null; } // the search does it itself
   const items = dupScope().filter(it => it.meta), run = dup.run = { stop: false, text: 'Préparation…', part: 0 }, gen = loadGen;
   const on = () => !run.stop && gen === loadGen;
   const tell = (text, part) => { run.text = text; run.part = part; dupTold(); };
-  let told = false;
-  const work = (n, all, step) => { if (!told && all >= 10 && on()) { told = true; dupScopeKeep(); jobStart('dups', all, () => { run.stop = true; }); } if (told) jobTell('dups', n, all, 'run', { step }); };
+  let told = false; const start = (all, min) => jobStart('dups', all, () => { run.stop = true; }, min);
+  const work = (n, all, step) => { if (!told && all >= 10 && on()) { told = true; dupScopeKeep(); start(all); } jobTell('dups', n, all, 'run', { step }); };
+  start(items.length, Infinity);
   dup.kept = false; dup.pairs = null; dup.failed = 0; dup.sel.clear(); dup.folded.clear(); dup.anchor.id = null;
   renderDups();
   try {
     await ignTake();
     dup.failed = (await dupPrints(items, on, (n, all) => { tell(`Analyse ${n} / ${all}…`, 0.8 * n / all); work(n, all); })).failed;
     if (!on()) return;
-    const pairs = await dupAlike(items, DUP_MIN, on, (p) => { tell('Comparaison…', 0.8 + 0.1 * p); if (told) work(Math.round(p * items.length), items.length, 'Comparaison'); }); if (!pairs) return;
+    const pairs = await dupAlike(items, DUP_MIN, on, (p) => { tell('Comparaison…', 0.8 + 0.1 * p); jobTell('dups', Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); }); if (!pairs) return;
     const maybe = await dupSure(items, pairs, on, (n, all) => { tell(`Contrôle des copies ${n} / ${all}…`, 0.9 + 0.1 * n / all); work(n, all, 'Contrôle des copies'); }); if (!maybe) return;
     for (const p of maybe) if (items[p[0]].fp.x && items[p[0]].fp.x === items[p[1]].fp.x) p[2] = DUP_SAME;
     dup.items = items; dup.pairs = pairs;
@@ -6461,7 +6465,7 @@ async function dupSearch() {
   finally {
     dup.run = null; dupGroups();
     const found = dup.pairs ? (dup.groups.length ? plural(dup.groups.length, 'groupe') : 'aucun') : '';
-    if (told) { jobTell('dups', items.length, items.length, 'end', found ? { note: found } : {}); localStorage.removeItem('pm.dup.scope'); }
+    jobTell('dups', items.length, items.length, 'end', found ? { note: found } : {}); if (told) localStorage.removeItem('pm.dup.scope');
     if (!dup.dlg && dup.pairs) { dup.kept = true; toast(`Doublons : ${found}`, 'ok', dup.groups.length ? { label: 'Voir', run: openDups } : null); }
     renderDups();
   }
@@ -6538,10 +6542,11 @@ async function dupDelete(items) {
 async function deleteFiles(items, sure = false) {
   const size = items.reduce((n, it) => n + (it.size || 0), 0), back = size < UNDO_MAX;
   if ((!sure || !back) && !await askSheet(back ? 'Supprimer ?' : 'Supprimer définitivement ?', `${filesLabel(items)} · ${back ? 'annulation possible pendant 2 jours' : 'trop volumineux pour pouvoir annuler'}`, { label: 'Supprimer', icon: 'trash', danger: true })) return false;
-  state.saving = true; updateSaveButton(); undoBegin();
+  state.saving = true; saveStart(items.length); updateSaveButton(); undoBegin();
   const done = [], errors = [];
   for (const [i, it] of items.entries()) {
-    setStatus(`Suppression ${i + 1} / ${items.length}…`);
+    if (state.saveStop) break;
+    jobTell('saves', i, items.length, 'run', { step: 'Suppression' }); setStatus(`Suppression ${i + 1} / ${items.length}…`);
     try {
       const e = back ? await undoSave(it, await snapshotOf(it)) : null;
       if (back && !e) throw new Error('pas assez de place pour garder une copie, fichier laissé');
@@ -6550,7 +6555,7 @@ async function deleteFiles(items, sure = false) {
       done.push(it);
     } catch (x) { errors.push(`${it.name} : ${x.message}`); }
   }
-  await undoEnd(); undo.fresh = false; state.saving = false;
+  await undoEnd(); undo.fresh = false; state.saving = false; jobTell('saves', done.length, items.length, 'end');
   dropItems(done); setStatus(countText());
   if (errors.length) toast(`${plural(done.length, 'fichier')} supprimé${done.length > 1 ? 's' : ''}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
   else toast(`${plural(done.length, 'fichier')} supprimé${done.length > 1 ? 's' : ''}`, 'ok');
@@ -6575,7 +6580,7 @@ function renderDups() {
   if (dup.view) renderDupView();
   if (dup.run) {
     d.replaceChildren(sheetHead('Doublons'), h('div', { class: 'dupwait' }, h('div', { id: 'duprun' }, job.why ? `En pause : ${job.why}` : dup.run.text), h('progress', { id: 'dupbar', max: 1, value: dup.run.part })),
-      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => { dup.run.stop = true; } }, 'Arrêter')));
+      h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => stopRun('dups') }, 'Arrêter')));
     return;
   }
   dup.pairs ? renderDupList(d) : renderDupAsk(d);
@@ -7225,33 +7230,50 @@ async function scanOne(eng, it, pic) {
     if (!kept && it.bigUrl && !state.selected.has(it.id)) dropBig(it);
   }
 }
-// Long analyses (faces, file check) in the Android app: a notification shows how far they are and keeps them going once
-// the app is left (AnalysisService.kt). The app answers with __photoMetaJob('pause' | 'go' | 'stop', why).
-const job = { gate: null, open: null, why: '', stopped: false, stops: new Map(), told: new Map() };
+// Long work of the page (analyses, saves): job.runs holds what is going on, shown with its stop in the page (drawRuns()). In the
+// Android app a notification shows it too and keeps it going once the app is left (AnalysisService.kt), which answers with
+// __photoMetaJob('pause' | 'go' | 'stop', why).
+const job = { gate: null, open: null, why: '', stopped: false, runs: new Map() };
+const JOBS = { faces: 'Visages', checks: 'Vérification', dups: 'Doublons', saves: 'Enregistrement' };
 const hasJobs = () => !!(window.PhotosMetaApk && window.PhotosMetaApk.job);
 window.__photoMetaJob = (cmd, why = '') => {
-  if (cmd === 'stop') { job.stopped = true; for (const f of job.stops.values()) f(); }
+  if (cmd === 'stop') { job.stopped = true; for (const k of [...job.runs.keys()]) stopRun(k); }
   if (cmd === 'pause' && !job.gate) job.gate = new Promise(r => { job.open = r; });
   if (cmd !== 'pause' && job.gate) { job.open(); job.gate = null; }
   job.why = cmd === 'pause' ? why : '';
-  if (job.why && !NIGHT) setStatus(`Analyse en pause : ${job.why}`);
-  dupTold();
+  drawRuns(); dupTold();
 };
-// kind: 'faces' | 'checks' | 'dups' | 'saves' (never paused); more: { step: name of the step, note: result told at the end }; stop() ends it (button of the notification). A few photos need no notification.
+// kind: 'faces' | 'checks' | 'dups' | 'saves' (never paused); more: { step: name of the step, note: result told at the end }; stop() ends it. min: a few photos need no notification.
 function jobStart(kind, total, stop, min = NIGHT ? 1 : 10) {
   job.stopped = false;
-  if (!hasJobs() || total < min) return;
-  job.stops.set(kind, stop); jobTell(kind, 0, total);
+  job.runs.set(kind, { done: 0, total, stop, told: 0, app: hasJobs() && total >= min }); jobTell(kind, 0, total);
 }
 function jobTell(kind, done, total, state = 'run', more = {}) {
-  if (!job.stops.has(kind)) return;
-  if (state === 'end') { job.stops.delete(kind); job.told.delete(kind); }
-  else {
-    const [t, step] = job.told.get(kind) || [0]; // once a second, and each new step
-    if (job.stopped || (done && step === more.step && Date.now() - t < 1000)) return;
-    job.told.set(kind, [Date.now(), more.step]);
-  }
+  const r = job.runs.get(kind); if (!r) return;
+  const tell = r.app && (state === 'end' || (!job.stopped && (!done || r.step !== more.step || Date.now() - r.told >= 1000))); // once a second, and each new step
+  if (state === 'end') job.runs.delete(kind); else Object.assign(r, { done, total, step: more.step });
+  drawRuns();
+  if (!tell) return;
+  r.told = Date.now();
   idx('job', { kind, state, done, total, ...more, phone: state === 'end' ? false : !!phone.byMid.size }).catch(() => {});
+}
+function stopRun(kind) {
+  const r = job.runs.get(kind); if (!r) return;
+  r.ending = true; r.stop();
+  if (job.gate) { const open = job.open; job.gate = new Promise(res => { job.open = res; }); open(); } // paused: it ends, the others wait again
+  drawRuns();
+}
+// What is going on: analyses beside the title with « Arrêter »; a save on its own button, which stops it
+function drawRuns() {
+  if (NIGHT) return;
+  const l = [...job.runs].filter(([k]) => k !== 'saves'), b = $('#btn-stop'), at = ([k, r]) => `${JOBS[k]} ${r.done} / ${r.total}`;
+  $('#busy').textContent = job.why && l.length ? `En pause : ${job.why}` : l.map(at).join(' · ') || readBusy;
+  b.classList.toggle('hidden', !l.length); b.disabled = l.every(([, r]) => r.ending);
+  b.onclick = () => l.length === 1 ? stopRun(l[0][0]) : actionSheet('Arrêter', '', l.map(x => ({ icon: 'close', label: at(x), run: () => stopRun(x[0]) })));
+  const r = job.runs.get('saves'), s = $('#btn-save'); document.body.classList.toggle('saving', !!r);
+  if (!r) return;
+  s.disabled = !!r.ending || r.step === 'Relecture';
+  $('span:not(.ic)', s).textContent = r.step === 'Relecture' ? 'Relecture…' : r.ending ? 'Arrêt…' : `Arrêter · ${r.done} / ${r.total}`;
 }
 // Lets the page breathe between two photos (a timer would be slowed down once the app is left).
 const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
@@ -7290,7 +7312,6 @@ async function faceScanRun(items, { bg = false, until = 0 } = {}) {
         bad.push([it, String(e && e.message || e)]);
       } finally { if (page) faceBusy = false; }
       faceRun.done++;
-      if (!NIGHT && !job.gate) setStatus(`${placeCount()} · visages ${faceRun.done} / ${faceRun.total}`);
       facesProgress(); jobTell('faces', faceRun.done, faceRun.total);
       if (ok || page) await breathe();
     }
@@ -8064,7 +8085,7 @@ function renderFaces(at = 0) { // at: where to scroll when it opens
   if (!named) facePending().then(todo => {
     if (!d.isConnected || (!faceRun.on && !todo.length && !m.all.length)) return;
     run.classList.remove('hidden');
-    if (faceRun.on) { run.firstChild.replaceWith(icon('close')); run.onclick = () => { faceRun.stop = true; }; facesProgress(); return; }
+    if (faceRun.on) { run.firstChild.replaceWith(icon('close')); run.onclick = () => stopRun('faces'); facesProgress(); return; }
     if (!todo.length) {
       run.firstChild.replaceWith(icon('sync')); $('.w', run).textContent = 'Réanalyser'; run.dataset.k = 'review';
       run.title = 'Comparer de nouveau les visages avec les personnes identifiées'; run.onclick = () => { run.disabled = true; faceReview().finally(() => { run.disabled = false; }); };
@@ -8482,7 +8503,7 @@ function mapSearch() {
     if (!et) await startEngines().catch(() => {}); // cities, without Internet
     const { online, offline, error } = await searchPlaces(query); if (t !== token) return;
     const f = fold(query), mine = libKeys(lib(), 'places').filter(k => fold(k).includes(f) && lib().places[k].gps).map(k => ({ ...lib().places[k].gps, label: k, sub: 'Mes lieux', zoom: 16 }));
-    const l = [...mine, ...online.map(r => ({ lat: r.lat, lon: r.lon, label: r.title, sub: r.sub, zoom: r.zoom })), ...offline.map(r => ({ lat: r.lat, lon: r.lon, label: r.city, sub: [r.region, r.country].filter(Boolean).join(', ') }))].slice(0, 10);
+    const l = [...mine, ...online.map(r => ({ lat: r.lat, lon: r.lon, label: r.title, sub: r.sub, zoom: r.zoom })), ...offline.map(cityResult)].slice(0, 10);
     show(...l.map(p => h('button', { class: 'res', onclick: () => go(p) }, h('b', {}, p.label), p.sub ? ` — ${p.sub}` : '')), ...(l.length ? [] : [h('div', { class: 'small' }, 'Aucun résultat.')]),
       ...(error ? [h('div', { class: 'small muted' }, 'Sans accès à Internet : seules les villes sont proposées.')] : []));
   };
@@ -8999,7 +9020,7 @@ function phoneGo(change) {
   state.selected.clear();
   const grid = $('#grid');
   renderGrid(); grid.scrollTop = 0; renderPanel();
-  if (!state.saving && !faceRun.on && !job.stops.size) setStatus(phoneCount());
+  if (!state.saving && !faceRun.on && !job.runs.size) setStatus(phoneCount());
 }
 // Counts of the open place in the header
 const placeCount = () => state.phone ? phoneCount() : countText(), showCount = () => setStatus(placeCount());
@@ -9288,20 +9309,21 @@ async function openNight() {
       sw('Préparation des doublons', st.dupsAt ? last(st.dupsN, 'photo', 'préparée', st.dupsAt) : 'après le contrôle', dupAutoOn(), pref('pm.dupAuto')),
       st.battery === false || st.notif === false ? h('div', { class: 'row wrap' },
         st.battery === false ? h('button', { class: 'ghost', id: 'btn-battery', onclick: () => idx('askBattery').catch(e => toast(e.message, 'error')) }, icon('check'), 'Autoriser toute la nuit') : null,
-        st.notif === false ? h('button', { class: 'ghost', id: 'btn-notif', onclick: () => idx('askNotif').catch(e => toast(e.message, 'error')) }, icon('check'), 'Autoriser la notification') : null) : null), closeRow(d)]);
+        st.notif === false ? h('button', { class: 'ghost', id: 'btn-notif', onclick: askNotif }, icon('check'), 'Autoriser la notification') : null) : null), closeRow(d)]);
   };
   draw(); d.showModal();
   phone.status = await idx('idxStatus').catch(() => phone.status) || phone.status;
   if (d.isConnected) draw();
 }
+const askNotif = () => idx('askNotif').catch(e => toast(e.message, 'error'));
 // What is left to analyse on the phone, each with its button; follows what is running while the settings are open.
 const PHONE_TODO = {
   faces: { label: 'Visages non analysés', count: async () => (await facePending()).length, on: () => faceRun.on, text: () => `Analyse ${faceRun.done} / ${faceRun.total}`,
-    go: async () => faceScanRun(await facePending(), { bg: true }), stop: () => { faceRun.stop = true; } },
+    go: async () => faceScanRun(await facePending(), { bg: true }) },
   checks: { label: 'Fichiers non contrôlés', count: async () => { await checkLoad(); return checkPending(state.items).length; }, on: () => !!ck.run, text: () => ck.run.text,
-    go: () => checkFiles(state.items), stop: () => { ck.run.stop = true; } },
+    go: () => checkFiles(state.items) },
   dups: { label: 'Doublons non préparés', count: async () => { await dupLoad(); return state.items.filter(it => it.meta && !dupKnown(it)).length; }, on: () => !!(dup.prep || dup.run), text: () => (dup.prep || dup.run).text,
-    go: () => dupNight(Infinity), stop: () => { (dup.prep || dup.run).stop = true; } },
+    go: () => dupNight(Infinity) },
 };
 let phoneTodoN = {}, phoneTodoTimer = 0;
 function phoneTodo() {
@@ -9311,7 +9333,7 @@ function phoneTodo() {
   const draw = () => box.replaceChildren(...Object.entries(PHONE_TODO).map(([k, x]) => {
     const on = x.on(), n = phoneTodoN[k];
     return h('div', { class: 'xrow', 'data-k': k }, h('span', { class: 't' }, x.label, h('small', {}, on ? x.text() : n == null ? '…' : plural(n, 'photo'))),
-      on ? h('button', { class: 'ghost', 'data-k': 'stop', onclick: () => { x.stop(); } }, icon('close'), 'Arrêter')
+      on ? h('button', { class: 'ghost', 'data-k': 'stop', onclick: () => stopRun(k) }, icon('close'), 'Arrêter')
         : h('button', { class: 'ghost', 'data-k': 'go', disabled: !n || going.has(k) || null, onclick: () => start(k) }, icon('play'), 'Lancer'));
   }));
   draw(); for (const k in PHONE_TODO) count(k);
@@ -9356,7 +9378,7 @@ async function hydrate(items, { quiet = false, files = null, told = null } = {})
   try {
     await startEngines();
     for (let i = 0; i < todo.length;) {
-      if (told) { if (state.saveStop) break; told(); }
+      if (told) { if (state.saveStop) break; told(i, todo.length); }
       const chunk = []; let bytes = 0;
       while (i < todo.length && chunk.length < READ_MAX && bytes < READ_BYTES) {
         const it = todo[i++];
@@ -9479,7 +9501,7 @@ async function allFilesAccess() {
 }
 async function renameFile(it) {
   const ext = extOf(it.name);
-  const base = sanitizeName((prompt('Nouveau nom :', baseName(it.name)) || '').trim());
+  const r = await askText('Renommer le fichier', { sub: it.name, value: baseName(it.name) }), base = r && sanitizeName(r.v);
   if (!base || base === baseName(it.name)) return;
   const apk = window.PhotosMetaApk, run = () => apk.renameMedia(it.src.media, base + (ext ? '.' + ext : ''));
   let e = null;
@@ -9689,7 +9711,7 @@ async function boot() {
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
   });
   $('#btn-dest').onclick = chooseDest;
-  $('#btn-save').onclick = saveAll;
+  $('#btn-save').onclick = () => job.runs.has('saves') ? stopRun('saves') : saveAll();
   $('#btn-revert').onclick = revertAll;
   $('#btn-pending').onclick = openPending;
   $('#btn-all').onclick = toggleSelectAll;
@@ -9755,7 +9777,7 @@ async function boot() {
   // Android app: the photos of the whole phone (index) when nothing else was opened
   const apk = window.PhotosMetaApk;
   if (apk && apk.ready) {
-    apk.onIndex = onIndexEvent;
+    apk.onIndex = onIndexEvent; apk.onNotif = () => toast('Notifications bloquées par Android.', '', { label: 'Autoriser', run: askNotif });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') takeStored(); });
     apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
   }
@@ -10636,6 +10658,8 @@ function autoMem() {
   for (const [name, e] of Object.entries(L.places)) if (!e.del && e.r > 0 && e.gps) m.habits.push({ name, ...e });
   return autoMemo = m;
 }
+// A city found offline (geoSearch), as the lists of places show it
+const cityResult = (r) => ({ lat: r.lat, lon: r.lon, label: r.city, sub: [r.region, r.country].filter(Boolean).join(', ') });
 const EMPTY_PLACE = { sublocation: '', city: '', state: '', country: '', countryCode: '' };
 // Fills the empty names of a photo's place → something changed
 function fillPlaceOf(it, o) {
@@ -11870,6 +11894,14 @@ function dirWithin(x, y) {
 const DIR_COMMON = 5; // a name found in more names than that: a common word (« Vacances »), nothing to merge
 const dirLastOnly = () => lsGet('pm.dirLast', '1') === '1'; // option: only the last folders of the tree
 let folderAuditMemo = null;
+// Names that can go together: dates at most DIR_DAYS apart, or none for both. shapes → near(day) = their places in the list, in order
+function dirNear(shapes) {
+  const by = new Map(), kept = new Map(); shapes.forEach((x, i) => addTo(by, x.day, i));
+  return (day) => {
+    if (!kept.has(day)) kept.set(day, day == null ? by.get(null) : Array.from({ length: 2 * DIR_DAYS + 1 }, (_, k) => by.get(day - DIR_DAYS + k) || []).flat().sort((a, b) => a - b));
+    return kept.get(day);
+  };
+}
 // → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group], dated: [group] }; group = { kind, k, l: [paths], loose: only a part in common }
 function folderAudit() {
   const last = dirLastOnly(), key = [dataVer, libRev, last, ...phone.excluded].join('|');
@@ -11890,9 +11922,9 @@ function folderAudit() {
   // Names close to one another, together: family of a name = its first one
   const keys = [...byKey.keys()], shapes = keys.map(k => dirShape(leafOf(byKey.get(k)[0]))), boss = keys.map((_, i) => i);
   const top = (i) => { while (boss[i] !== i) i = boss[i] = boss[boss[i]]; return i; };
-  for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (shapes[i].day === shapes[j].day && dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
-  const sameDay = keys.map((_, i) => top(i)), dates = new Map();
-  for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (shapes[i].day !== shapes[j].day && dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
+  const nearOf = dirNear(shapes), join = (sameDay) => shapes.forEach((x, i) => { for (const j of nearOf(x.day)) { if (j >= i) break; if ((x.day === shapes[j].day) === sameDay && dirClose(x, shapes[j])) boss[top(i)] = top(j); } });
+  join(true); const sameDay = keys.map((_, i) => top(i)), dates = new Map();
+  join(false);
   shapes.forEach((x, i) => { const r = top(i); if (!dates.has(r)) dates.set(r, new Set()); dates.get(r).add(x.day); });
   const famOf = keys.map((_, i) => dates.get(top(i)).size > DIR_DATES ? 'd' + sameDay[i] : top(i));
   const family = new Map(keys.map((k, i) => [k, famOf[i]])), familyOf = (p) => family.get(dirKey(leafOf(p))) ?? p;
@@ -11907,8 +11939,9 @@ function folderAudit() {
   keys.forEach((k) => { addTo(families, family.get(k), k); const g = group('same', k, byKey.get(k)); if (g) same.push(g); });
   for (const ks of families.values()) { const g = ks.length > 1 && group('near', [...ks].sort().join(' / '), ks.flatMap(k => byKey.get(k))); if (g) near.push({ ...g, loose: new Set(ks.map(k => shapes[at.get(k)].day)).size > 1 }); }
   const fams = [...families.values()].map(ks => ({ ks, shape: shapes[at.get(ks[0])], all: ks.flatMap(k => byKey.get(k)) }));
-  for (const f of fams) {
-    const long = fams.filter(o => o !== f && dirWithin(f.shape, o.shape)); if (!long.length || long.length > DIR_COMMON) continue;
+  const famsNear = dirNear(fams.map(f => f.shape));
+  for (const f of fams) { // without a date: maybe in a dated name
+    const long = (f.shape.day == null ? fams : famsNear(f.shape.day).map(i => fams[i])).filter(o => o !== f && dirWithin(f.shape, o.shape)); if (!long.length || long.length > DIR_COMMON) continue;
     // Not a folder and what it holds
     const ok = (a, b) => !under(a, b) && !under(b, a) && !apart(a, b), rest = long.flatMap(o => o.all).filter(b => f.all.some(a => ok(a, b)));
     const g = rest.length && group('near', f.ks[0] + '…', [...f.all.filter(a => rest.some(b => ok(a, b))), ...rest]); if (g) near.push({ ...g, loose: true });
@@ -12234,7 +12267,10 @@ function appsScriptCode() {
 }
 async function copyText(text, what) {
   try { await navigator.clipboard.writeText(text); toast(`${what} copié.`, 'ok'); }
-  catch { prompt('Copiez (Ctrl+C) :', text); }
+  catch { // not allowed here: the text itself, ready to be copied
+    const d = openSheet({ cls: 'asktext' }), t = h('textarea', { readonly: '', rows: 6, class: 'mono', 'aria-label': 'Texte à copier' }, text);
+    d.append(sheetHead('Copier'), h('div', { class: 'askbody' }, t), closeRow(d)); d.showModal(); t.focus(); t.select();
+  }
 }
 function libSync(body) {
   const url = h('input', { type: 'url', value: syncUrl(), placeholder: 'URL de l\'application Web', class: 'grow mono' });
@@ -12314,4 +12350,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

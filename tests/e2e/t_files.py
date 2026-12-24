@@ -13,9 +13,9 @@ async def main():
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
         ctx = await b.new_context(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True)
         await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script=INIT)
-        pg = await ctx.new_page(); errs = []; answers = []
+        pg = await ctx.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
-        pg.on('dialog', lambda d: asyncio.ensure_future(d.accept(answers.pop(0)) if d.type == 'prompt' else d.accept()))
+        pg.on('dialog', lambda d: asyncio.ensure_future(d.accept()))
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
         await pg.evaluate("""async (files) => { const d = new Uint8Array(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer());
           for (const [rel, n] of files) __mockFs.set(rel + n, { data: d.slice(), mtime: 1766000000000 }); }""", FILES)
@@ -60,8 +60,8 @@ async def main():
         sel = await pg.evaluate(f"[...{P}.state.selected].map(i => {P}.state.byId.get(i).name)"); print('next', sel); assert len(sel) == 1
         assert not await pg.evaluate("document.body.classList.contains('dirty')")
         # rename one photo
-        one = sel[0]; answers.append('Tour Eiffel')
-        await pg.click('#act-rename'); await pg.wait_for_function(f"{P}.state.items.some(i => i.name === 'Tour Eiffel.jpg')")
+        one = sel[0]
+        await pg.click('#act-rename'); await pg.fill('dialog.asktext[open] input', 'Tour Eiffel'); await pg.click('dialog.asktext[open] [data-k=ok]'); await pg.wait_for_function(f"{P}.state.items.some(i => i.name === 'Tour Eiffel.jpg')")
         assert one not in await names()
         # several photos: the rename section alone; back to top first of the line, everything fits a narrow phone
         await pg.evaluate(f"{P}.setMobileTab(false)"); await pg.set_viewport_size({'width': 360, 'height': 640}); await pg.wait_for_timeout(300)

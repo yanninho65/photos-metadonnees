@@ -6,7 +6,7 @@
 //   writes    writeBegin, binary chunks (ArrayBuffer, or base64 'chunk' messages), writeEnd
 //   reads     GET /fs/read?u=<content uri>  (served by the app: the original file, GPS included)
 //   native    GET /fs/faces, /fs/picture, /fs/check (MediaFiles.kt): done by the phone itself, see apk.nativeFaces…
-//   events    JSON {event: 'shared' | 'perm' | 'idx', ...} sent by the app
+//   events    JSON {event: 'shared' | 'perm' | 'idx' | 'notif' (notifications blocked), ...} sent by the app
 //   index     idx* requests (phone index, PhotoIndex.kt); thumbnails GET /fs/thumb?u=<content uri>&v=<date>
 (() => {
   const N = window.PhotosMetaNative;
@@ -147,7 +147,7 @@
     return { old: j.old, known: 'cut' in j ? { cut: j.cut } : null,
       file: new Blob([new Uint8Array(b, at, cut - at), ...(j.gap ? nothing(j.gap[1]) : []), new Uint8Array(b, cut)]) };
   };
-  apk.onIndex = null;
+  apk.onIndex = apk.onNotif = null;
   // A folder handle kept in IndexedDB comes back as a plain object: make it a handle again.
   apk.revive = (o) => (o && o._e && o.kind === 'directory' && !(o instanceof DirHandle)) ? new DirHandle(o._e) : o;
 
@@ -171,6 +171,7 @@
     if (m.event === 'shared') openShared();
     if (m.event === 'perm') apk.original = !!m.original;
     if (m.event === 'idx' && apk.onIndex) apk.onIndex(m);
+    if (m.event === 'notif' && apk.onNotif) apk.onNotif();
   }
 
   // Back button of the phone: the page closes what is open, otherwise the app goes to the background.
