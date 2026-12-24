@@ -59,7 +59,10 @@ Yann's standing wishes:
 | Fold / unfold all: always **one** button (something folded → unfold all, else fold all) | `foldBtn(any, run(open), cls)`; groups `foldAllBtn(keys, folded, redraw)`, trees `treeFoldBtn(paths, openSet, redraw)` (`.refresh()`), sheets `foldableSections()`, panel `updateSectionTools()` |
 | Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)`, `fsGoTo(L, el)` (per list) |
-| The only bar (bottom, photos and Personnes) | `floatBar({buttons})`, `FB.photos/search/filter/group/view/all/settings` |
+| The only bar (bottom: photos, Personnes, every list of the library) | `floatBar({buttons})` (`on`, `cls`), `FB.photos/search/filter/group/view/all/settings`; library: `LIB_BAR[tab]()` = its buttons after Retour and Chercher. **What acts on a list goes in its bar, never at its top** (Yann's rule: still there once scrolled) |
+| Photos per value (keyword, person, author, place) | `libUse(kind, of(it) → values)`: one pass, kept until a photo changes; never one pass per value |
+| Where to put a keyword | `pickParent(title, { sub, at, paths, leaf, id, ok, no })` (tree, search, create); `askMoveTags(paths)`, `askNewTag()` |
+| Rename pattern field | `patternInput(value)` (wraps, whole text seen) + `renameTokens(input, upd)` |
 | Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ back arrow alone), in the app `.act` round buttons left of it (`#act-share`, `#act-move`, `#act-rename`, `#act-trash`; `body.files`), on a phone `#btn-all` left of those, and `#totop` first of the line when scrolled (`placeToTop()`); they shrink to fit; phone with pending edits: own line over `#savegroup`; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
 | Select all; cancels the selection as soon as something is selected | `FB.all`, look `drawAll(b, any, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
 | Search box over the bar: × clears; folds with results kept on Enter, touch on the list, Back (then Back clears) | `searchFolds(input, host, fold)`, `foldSearch()`, `setSearchOpen()`; Personnes `fui.searchOpen` |
@@ -211,9 +214,9 @@ Yann's standing wishes:
   (`[AAAA] [AA] [MM] [JJ] [hh] [mm] [ss] [n] [nom] [titre] [auteur] [appareil]`, counter no zero-padding; `[auteur]` = initials, `[appareil]` = short name typed by the user, never guessed (Yann's wish; `camerasToName()` counts those missing), both set in « Abréviations » `openAbbr()`: `autotags['abr|…']`, an author's may be the camera; separators only from the user's pattern, one left at the end without a value is dropped), pending-changes list (undo per
   line/file/kind), **Copie des originaux** (`_originaux/`, off by default), theme, installable PWA,
   share target.
-- **Library** (Paramètres): keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos;
-  **Sélectionner** / ⋮ Sélectionner plusieurs → check boxes (`libUi.pick`, parent covers its sub-keywords), bar `.libpick`
-  Déplacer under one parent / Supprimer, drag of a checked row moves all; an existing target is merged),
+- **Library** (Paramètres): every list has the bar (`libBar()`: search `libUi.filter` kept in `.facetbar`, Ajouter; Lieux: Vue = `openPlaceView()`, `addKnownPlace()`; `.typing` hides it while a field of the list is used). Dock kept as is while its search is typed in. Back key: `libEnd()`.
+  Keywords tree (rename/move/drag/ungroup/delete, apply to folder, counts, Voir les photos; long press (touch), **Sélectionner** or ⋮ → check boxes (`libUi.pick`, parent covers its sub-keywords), `libPickBar()` over the bar:
+  Déplacer (`askMoveTags()`) / Supprimer / Annuler, drag of a checked row moves all; an existing target is merged; **Deux listes** (computer ≥ 900 px, `pm.libSplit`, `libSplit()`): second tree `#libright` with its own search and folds (`libUi.q2`, `open2`), drag either way),
   **Analyser les mots-clés** (`openTagAudit()`, `#tagauditdlg`, data `tagAudit()`): Anciens mots-clés (photos still carrying the old keyword of a saved change, `tagRuleGroups()` shared with `#rulesdlg`; whole index on the phone, else open folder; Appliquer / Tout appliquer = `applyTagRules()`, pending edits; Oublier = `forgetTagRule()`; such keywords are left out of Même nom), Sans photo (**phone index only**, `state.phone`: 0 photo in the index, pending removals still counted; starts of automatic keywords and `Personnes` left out; check boxes → Supprimer),
   Même nom (`sameNameKey()`: last level without case / accents; per keyword « Déplacer l'autre ici » = `moveTags()`, faces and learned faces follow between two persons, or Supprimer), Ne pas comparer (`tagApart()` = pairs of branches, library `autotags['apart|a|b']` = `{ a, b, s, p }`, so in the backup without a new collection; from a card or typed; follows renames in `rewriteTags()`);
   faces, authors, rename/place templates, filters, saved keyword changes, ignored faces, automatic keywords; online backup to a Google Sheet
@@ -380,7 +383,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/merge.sh               # DirMerge.kt on real files (after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
