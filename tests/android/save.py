@@ -1,4 +1,4 @@
-"""Real Android (emulator): saving photos shows a notification with its progress and goes on once the app is left.
+"""Real Android (emulator): saving photos shows a notification with its progress (permission asked then) and goes on once the app is left, from its very start.
 Usage: python3 tests/android/save.py app.apk   (adb device ready). Started by .github/workflows/android-test.yml."""
 import json, os, random, re, subprocess, sys, tempfile, time, urllib.request
 import websocket
@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as d:
     sh('push', p, '/sdcard/DCIM/', check=True)
 sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
 sh('install', '-r', '-g', APK); sh('shell', 'appops', 'set', PKG, 'MANAGE_EXTERNAL_STORAGE', 'allow')
+N13 = 'android.permission.POST_NOTIFICATIONS'; sh('shell', 'pm', 'revoke', PKG, N13); sh('shell', 'pm', 'clear-permission-flags', PKG, N13, 'user-set', 'user-fixed')
 sh('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 mine = "__photoMeta.state.items.filter(i => i.name.startsWith('SAVE_'))"
 for _ in range(60):
@@ -34,16 +35,16 @@ for _ in range(60):
 print('photos', n, flush=True); assert n == N
 left = lambda: page(f"{mine}.filter(i => Object.keys(i.edits).length).length")
 page(f"(() => {{ const l = {mine}; for (const it of l) __photoMeta.setEdit(it, 'title', 'Essai'); __photoMeta.afterEdit(l); void __photoMeta.saveAll(); }})()")
-seen = []
+seen, allowed = [], False
 for i in range(120):
     page("(() => { const b = [...document.querySelectorAll('dialog[open] .sheetbtn')].find(b => b.textContent.trim().startsWith('Enregistrer')); if (b) b.click(); })()") if i < 40 else None
     # Android's own question
     x = sh('exec-out', 'uiautomator', 'dump', '/dev/tty'); m = re.search(r'text="(?:Allow|Autoriser)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
     if i % 10 == 9: print('screen', [w for w in re.findall(r' text="([^"]+)"', x)][:12], flush=True)
-    if m: l, t0, r, b0 = map(int, m.groups()); print('allow', flush=True); sh('shell', 'input', 'tap', str((l + r) // 2), str((t0 + b0) // 2))
+    if m: allowed = True; l, t0, r, b0 = map(int, m.groups()); print('allow', flush=True); sh('shell', 'input', 'tap', str((l + r) // 2), str((t0 + b0) // 2))
     t = note()
     if t and (not seen or seen[-1] != t): seen.append(t); print(t, flush=True)
-    if re.search(r'Enregistrement des photos : Photos [1-9]', t): break
+    if allowed and 'Enregistrement des photos' in t: break # as soon as the notification is there
     time.sleep(1)
 assert any('Enregistrement des photos' in t for t in seen), seen
 a = left(); sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); print('left the app with', a, 'to save', flush=True)
