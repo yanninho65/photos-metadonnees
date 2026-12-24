@@ -107,7 +107,7 @@ async def main():
             await a.wait_for_function("__photoMeta.lib().places['Tour Eiffel']")
             await a.click('dialog.sheet[open] .sheetbtn:has-text("150 m")'); await a.wait_for_function("__photoMeta.lib().places['Tour Eiffel'].r === 150")
             # Rename template
-            await a.fill(f'{sec("Renommer")} input.mono', '[AAAA]-[MM]-[JJ] Voyage [n]')
+            await a.fill(f'{sec("Renommer")} .pattern', '[AAAA]-[MM]-[JJ] Voyage [n]')
             await a.fill(f'{sec("Renommer")} input[type=number]', '5')
             await a.dispatch_event(f'{sec("Renommer")} input[type=number]', 'input')
             a.once('dialog', lambda d: asyncio.ensure_future(d.accept('Voyage')))
@@ -170,7 +170,7 @@ async def main():
                 assert place == {'sublocation': 'Tour Eiffel', 'city': 'Paris', 'state': '', 'country': 'France', 'countryCode': 'FR'}, place
                 assert gps == {'lat': 48.8584, 'lon': 2.2945, 'alt': None}, gps
             await bp.select_option(f'{sec("Renommer")} select.my-renames', 'Voyage')
-            assert await bp.input_value(f'{sec("Renommer")} input.mono') == '[AAAA]-[MM]-[JJ] Voyage [n]'
+            assert await bp.input_value(f'{sec("Renommer")} .pattern') == '[AAAA]-[MM]-[JJ] Voyage [n]'
             assert await bp.input_value(f'{sec("Renommer")} input[type=number]') == '5'
             await bp.screenshot(path='tests/output/library_panel.png', full_page=True)
             # Autocomplete offers the library's keywords
@@ -198,10 +198,10 @@ async def main():
             node = lambda name: f'#libdlg .tree .node:has(> .lbl:text-matches("^{name}( [0-9]+)?$"))'
             await lib_go(a, 'Mots-clés')
             for t in ['Animaux/Tigre', 'Lion']:
-                await a.fill('#libdlg input.add', t); await a.press('#libdlg input.add', 'Enter')
+                await a.click('#libdlg .dock [data-k=add]'); await a.fill('.asktext input', t); await a.press('.asktext input', 'Enter')
             # Group: put Lion under Animaux with the move button
             await sheet_do(a, node('Lion'), 'Déplacer')
-            await a.fill('#libdlg .inline input', 'Animaux'); await a.press('#libdlg .inline input', 'Enter')
+            await a.click('#movetagdlg label[title="Animaux"]'); await a.click('#movetagdlg [data-k=ok]')
             await answer_save(a, False)
             assert await a.evaluate("!!__photoMeta.lib().tags['Animaux/Lion'] && __photoMeta.lib().tags['Lion'].del === 1")
             await unfold(a)

@@ -14,7 +14,7 @@ async def main():
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta && __photoMeta.state.items.length === 5')
         await pg.evaluate("(() => { const m = __photoMeta; m.state.items.forEach(i => m.state.selected.add(i.id)); m.setMobileTab(true); m.renderPanel(); })()")
-        S = '#panel section[data-title="Renommer"]'; inp = S + ' input.mono'
+        S = '#panel section[data-title="Renommer"]'; inp = S + ' .pattern'
         await pg.fill(inp, '[JJ]-'); await pg.locator(inp).scroll_into_view_if_needed(); assert await pg.is_hidden(S + ' [data-k=abbr]')
         await pg.click(S + ' .tok[data-t="[auteur]"]'); assert await pg.input_value(inp) == '[JJ]-[auteur]'
         names = lambda pat: pg.evaluate("""async p => { const m = __photoMeta; for (const i of m.state.items) i.rename = p; const n = m.plannedNames(), r = [...m.state.items].sort((a, b) => a.mid - b.mid).map(i => n.get(i.id).split('.')[0]); for (const i of m.state.items) i.rename = null; return r; }""", pat)

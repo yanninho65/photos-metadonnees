@@ -3,7 +3,7 @@ Photos carry 2018, 2019/Noël, Année/2018 and Brouillon/A, Brouillon/B, Vieux. 
 check 2018 and 2019 (its sub-keyword is checked and greyed), move them under "Année": 2018 merges with the existing
 Année/2018 (one keyword per photo, no duplicate), 2019/Noël becomes Année/2019/Noël, applied to the open folder,
 both changes saved at once. Then from the ⋮ menu "Sélectionner plusieurs" on Brouillon, add Vieux, delete:
-everything below them disappears. Moving a keyword under itself is refused. Annuler leaves the mode."""
+everything below them disappears. A keyword cannot go under itself. Annuler leaves the mode."""
 import asyncio, sys
 from playwright.async_api import async_playwright
 from ask import auto_ask
@@ -44,7 +44,7 @@ async def main():
 
         await pg.evaluate("__photoMeta.openLibrary('tags')")
         await pg.click('#libdlg button[title="Tout déplier"]')
-        await pg.click('#libdlg .row.find button[title="Sélectionner plusieurs mots-clés"]')
+        await pg.click('#libdlg .dock button[title="Sélectionner plusieurs mots-clés"]')
         await pg.wait_for_selector('#libdlg .libpick')
         assert await pg.locator('#libdlg .node .more').count() == 0, 'no ⋮ while selecting'
         assert await pg.is_disabled('#libdlg .libpick button:has-text("Déplacer")')
@@ -54,18 +54,17 @@ async def main():
         assert '2 mots-clés sélectionnés' in await pg.inner_text('#libdlg .libpick')
         await pg.screenshot(path='tests/output/tagmulti_pick.png')
 
-        # move under itself: refused
+        # the window to choose the place offers neither them nor what is under them; closed: still selecting
         await pg.click('#libdlg .libpick button:has-text("Déplacer")')
-        await pg.fill('#libdlg .libpick input', '2019/Noël')
-        await pg.click('#libdlg .libpick button:has-text("OK")')
-        await pg.wait_for_selector('.toast:has-text("sous lui-même")')
+        await pg.wait_for_selector('#movetagdlg [title="Année"]')
+        assert await pg.locator('#movetagdlg [title="2019"], #movetagdlg [title="2018"]').count() == 0
+        await pg.click('#movetagdlg [data-k=no]')
         assert await pg.locator('#libdlg .libpick').count() == 1, 'still selecting after a refusal'
 
         # move under Année: apply to the folder, save both changes
         await pg.click('#libdlg .libpick button:has-text("Déplacer")')
-        await pg.fill('#libdlg .libpick input', 'Année')
         answers.append(True)  # also in the open folder
-        await pg.click('#libdlg .libpick button:has-text("OK")')
+        await pg.click('#movetagdlg label[title="Année"]'); await pg.click('#movetagdlg [data-k=ok]')
         await pg.wait_for_selector('dialog.sheet[open] .sheethead:has-text("Enregistrer ces changements ?")')
         await pg.click('dialog.sheet[open] .sheetbtn:has-text("Enregistrer ces changements")')
         await pg.wait_for_function("__photoMeta.lib().tags['2019'] && __photoMeta.lib().tags['2019'].rule")
@@ -90,7 +89,7 @@ async def main():
         assert not await pg.evaluate("Object.values(__photoMeta.lib().tags).some(e => e.rule && !e.rule.to)"), 'deletions not saved'
 
         # Annuler leaves the mode
-        await pg.click('#libdlg .row.find button[title="Sélectionner plusieurs mots-clés"]')
+        await pg.click('#libdlg .dock button[title="Sélectionner plusieurs mots-clés"]')
         await pg.check(box('Garder'))
         await pg.click('#libdlg .libpick button:has-text("Annuler")')
         assert await pg.locator('#libdlg .libpick').count() == 0 and await pg.locator('#libdlg .node .more').count() > 0

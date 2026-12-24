@@ -74,7 +74,7 @@ async def main():
         await pg.evaluate("document.querySelector('#tall').remove()"); await pg.set_viewport_size({'width': 412, 'height': 900})
         await pg.click('#act-rename'); await pg.wait_for_selector('#editdlg[open]'); await pg.screenshot(path='tests/output/files_rename.png')
         assert await pg.locator('#editdlg section').count() == 1 and '3 photos' in await pg.inner_text('#editdlg .sheethead')
-        await pg.fill('#editdlg input.mono', 'Voyage [n]'); await pg.click('#editdlg button[title="Renommer la sélection"]')
+        await pg.fill('#editdlg .pattern', 'Voyage [n]'); await pg.click('#editdlg button[title="Renommer la sélection"]')
         assert await pg.evaluate(f"{P}.state.items.every(i => i.rename === 'Voyage [n]')")
         await pg.click('#editdlg button:has-text("Ne pas renommer")'); await pg.keyboard.press('Escape')
         await pg.evaluate(f"(() => {{ const m = {P}; m.state.selected.clear(); m.state.selected.add(m.state.items[0].id); m.renderPanel(); }})()")

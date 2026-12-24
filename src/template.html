@@ -78,6 +78,7 @@ input[type=text], input[type=url], input[type=search], input[type=number], input
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 ::placeholder { color: var(--muted); opacity: 1; }
 textarea { width: 100%; resize: vertical; }
+textarea.pattern { resize: none; field-sizing: content; overflow-wrap: anywhere; }
 input.n { width: 64px; }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 18px; height: 18px; }
 /* One UI switch */
@@ -488,11 +489,22 @@ dialog.sheet > .sheetbtn.cancel:last-child { border-radius: 0; }
 #libdlg { position: fixed; inset: 20px 0; margin: 0 auto; width: min(920px, 96vw); height: auto; max-height: none;
   border-radius: 30px; display: none; flex-direction: column; overflow: hidden; z-index: 40; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 #libdlg[open] { display: flex; }
+#libdlg.split { width: min(1500px, 96vw); }
+.libwrap { position: relative; flex: 1; min-height: 0; display: flex; container: left / inline-size; }
+#libdlg .facetbar { margin: 4px 0 10px; }
+@media (min-width: 800.02px) and (not (pointer: coarse)) { body.libopen #actions { bottom: calc(var(--fbar-h, 0px) + 44px); } } /* Enregistrer over the bar */
+/* Two lists side by side: each scrolls on its own */
+#libdlg.split .libbody { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; overflow: hidden; padding-bottom: 0; }
+.libcol { overflow: auto; min-height: 0; min-width: 0; padding-bottom: 110px; }
+#libright { border-left: 1px solid var(--line); padding-left: 16px; }
+.coltop { position: sticky; top: 0; z-index: 2; background: var(--bg); padding-bottom: 6px; }
 #libscrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 39; }
 .libhead { display: flex; align-items: center; gap: 8px; padding: 16px 18px 6px; }
-.libhead h2 { margin: 0; font-size: 28px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.libhead h2 { margin: 0; font-size: 28px; font-weight: 700; flex: 1; min-width: 0; line-height: 1.15; overflow-wrap: break-word; }
 .libstatus { padding: 0 22px 8px; color: var(--muted); font-size: 13px; }
-.libbody { padding: 6px 18px 24px; overflow: auto; flex: 1; }
+.libbody { padding: 6px 18px 110px; overflow: auto; flex: 1; min-width: 0; }
+#libdlg[data-tab=home] .libbody { padding-bottom: 24px; }
+#libdlg:has(.libpick) :is(.libbody, .libcol) { padding-bottom: 210px; } #libdlg.split:has(.libpick) .libbody { padding-bottom: 0; }
 .libtiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .libtile { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 18px; background: var(--surface); color: var(--ink);
   border-radius: var(--r-card); padding: 18px; min-height: 140px; text-align: left; white-space: normal; box-shadow: var(--shadow); }
@@ -532,8 +544,7 @@ ul.flat li .grow { min-width: 0; overflow-wrap: anywhere; }
 ul.tree label.lbl.pk { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 0; }
 ul.tree label.lbl.pk input { flex: none; width: 20px; height: 20px; }
 ul.tree .node.on { background: var(--sel); }
-.libpick { margin: 10px -18px 0; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); }
-.libpick .row { flex-wrap: wrap; }
+.libpick .cnt { padding: 2px 8px 0; color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
 .rootzone { border: 2px dashed var(--line); border-radius: 16px; padding: 10px; text-align: center; margin-top: 10px; color: var(--muted); font-size: 13px; }
 .inline { flex: 1; margin: 0; flex-wrap: wrap; }
 .inline input { min-width: 140px; }
@@ -924,7 +935,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .mvbar [data-k=place] span:not(.ic) { display: inline; }
   .d-only { display: none !important; }
   #actions { left: 10px; right: 10px; bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)); }
-  body.m-edit #actions, body.big #actions, body.over:not(.ufopen) #actions { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body.m-edit #actions, body.big #actions, body.over:not(.ufopen, .libopen) #actions { bottom: calc(12px + env(safe-area-inset-bottom)); }
   #reviewbar { --side: 0px; bottom: calc(8px + env(safe-area-inset-bottom)); }
   #reviewbar button { padding: 8px 12px; font-size: 14px; }
   body.review #actions { bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)) !important; }
@@ -949,11 +960,10 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   #facesdlg .plist.has-sel { padding-bottom: 266px; }
   #toasts { bottom: calc(var(--bar-h) + 84px); }
   body.dirty.files #toasts { bottom: calc(var(--bar-h) + 138px); }
-  body.dirty #libdlg .libbody { padding-bottom: 100px; }
+  body.dirty #libdlg .libbody { padding-bottom: 170px; } body.dirty #libdlg[data-tab=home] .libbody { padding-bottom: 100px; } body.dirty #libdlg:has(.libpick) .libbody { padding-bottom: 270px; }
+  #libdlg.typing .dock { display: none; }
   .libbody .row.find .searchbox { flex: 1 1 0; }
   .libbody .row.find button { flex: none; }
-  .libbody .row.find > button.ghost { width: 38px; min-height: 38px; padding: 0; }
-  .libbody .row.find > button.ghost .w { display: none; }
   /* Fold button beside other things: the icon alone, everything on one line */
   #panel .secttools, .picktools, .libbody .row.find { flex-wrap: nowrap; }
   #panel .secttools button { padding: 6px 7px; }
@@ -1003,9 +1013,8 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   #savegroup { margin-right: auto; }
   #libdlg { inset: 0; width: 100vw; max-width: 100vw; border-radius: 0; box-shadow: none; }
   #libscrim { display: none; }
-  .libhead h2 { font-size: 30px; }
-  .libbody { padding: 6px 12px 30px; }
-  .libpick { margin: 10px -12px 0; padding-left: 12px; padding-right: 12px; }
+  .libhead h2 { font-size: 26px; }
+  .libbody { padding: 6px 12px 110px; }
   .libtiles { grid-template-columns: 1fr 1fr; gap: 10px; }
   .libtile { min-height: 128px; padding: 16px; }
   dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 28px 28px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }

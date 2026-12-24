@@ -2373,6 +2373,7 @@ function placeAll() {
 }
 // Height of the floating bar in use (it grows with the search): the buttons over it (#actions) follow (--fbar-h).
 function placeActions() {
+  if (libDialog && libDialog.open) return document.documentElement.style.setProperty('--fbar-h', ($('.dock', libDialog)?.offsetHeight || 0) + 'px');
   const fb = (facesDlg && $('.fbar', facesDlg)) || $(review() ? '#reviewbar' : '#fbar');
   if (fb && fb.offsetHeight) document.documentElement.style.setProperty('--fbar-h', fb.offsetHeight + 'px');
 }
@@ -2381,7 +2382,7 @@ const fbarRO = new ResizeObserver(placeActions);
 // o: { id, cls, scopes, ids: { scopes, search, input, close }, buttons: [{ id, k, icon, lg, sh, title, count, onclick }] }
 function floatBar(o) {
   const ids = o.ids || {};
-  const fb = (b) => h('button', { id: b.id || null, class: 'fb', 'data-k': b.k, title: b.title, onclick: b.onclick || null }, icon(b.icon),
+  const fb = (b) => h('button', { id: b.id || null, class: 'fb' + (b.on ? ' on' : '') + (b.cls ? ' ' + b.cls : ''), 'data-k': b.k, title: b.title, onclick: b.onclick || null }, icon(b.icon),
     h('span', {}, ...(b.sh ? fbLabel(b.lg, b.sh) : [b.lg])), b.count ? h('span', { class: 'fcount' }) : null);
   return h('div', { id: o.id || null, class: 'fbar' + (o.cls ? ' ' + o.cls : '') },
     o.scopes ? h('div', { id: ids.scopes || null, class: 'fscopes fchips hidden', 'aria-label': 'Chercher dans' }) : null,
@@ -2852,7 +2853,7 @@ function setupToTop() {
     // In the middle, over whatever floats there: bar, selection, Enregistrer, Modifier, last row of a window
     const x = r.left + r.width / 2 - 23;
     let bottom = r.bottom;
-    const over = [el.matches('.plist') && $('.dock, .fbar', el.parentElement), ...$$('#actions > *'), ...$$('.frow:last-child, .sheetbtn.cancel:last-child, .pfoot', host)];
+    const over = [(el.matches('.plist') || el.closest('.libwrap')) && $('.dock, .fbar', el.closest('.libwrap') || el.parentElement), ...$$('#actions > *'), ...$$('.frow:last-child, .sheetbtn.cancel:last-child, .pfoot', host)];
     for (const o of over) {
       if (!o || !o.getClientRects().length || (host !== document.body && !host.contains(o) && host.matches(':modal'))) continue;
       const q = o.getBoundingClientRect();
@@ -3017,7 +3018,7 @@ function showPhotos(items, label, o = {}) {
 }
 // Back to a window (id), scrolled where it was: { label, run }
 function backTo(d, label, open) { const y = d.scrollTop, id = '#' + d.id; return { label, run: async () => { await open(); const n = $(id); if (n) n.scrollTop = y; } }; }
-function libBack() { const tab = libTab, b = $('.libbody', libDialog), y = b ? b.scrollTop : 0; return { label: 'Bibliothèque', run: () => { openLibrary(tab); const n = $('.libbody', libDialog); if (n) n.scrollTop = y; } }; }
+function libBack() { const tab = libTab, y = libScroll(); return { label: 'Bibliothèque', run: () => { openLibrary(tab); libScrollTo(y); } }; }
 function facesBack() {
   const { mode, who, q, searchOpen, picking } = fui, was = { who, q, searchOpen, picking, sel: new Set(fui.sel), folded: new Set(fui.folded), y: facesList ? facesList.host.scrollTop : 0 };
   return { label: 'Personnes', run: () => openPeople(mode, was) };
@@ -4684,8 +4685,22 @@ function refreshMapMarkers(items = (map && mapItems) || sel()) {
 
 // --- Rename
 let lastPattern = RENAME_PRESETS[0][0], lastStart = 1;
+// Rename pattern: whole text shown (it wraps), and the buttons that insert its elements
+function patternInput(value) {
+  const el = h('textarea', { rows: 1, class: 'grow mono pattern', spellcheck: 'false' }); el.value = value || '';
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  el.addEventListener('input', () => { if (/\n/.test(el.value)) el.value = el.value.replace(/\s*\n\s*/g, ' '); });
+  return el;
+}
+const renameTokens = (input, upd) => h('div', { class: 'tokens' }, RENAME_TOKENS.map(([t, label]) => h('button', { class: 'tok', title: `${TOKEN_TIPS[t] || label} ${t}`, 'data-t': t, onclick: () => {
+  const st = input.selectionStart ?? input.value.length, en = input.selectionEnd ?? st;
+  input.value = input.value.slice(0, st) + t + input.value.slice(en);
+  input.focus(); input.setSelectionRange(st + t.length, st + t.length); upd();
+} }, label)));
+// Photo shown as an example: the one selected, else the latest read
+const renameSample = () => sel().find(it => it.meta) || state.items.find(it => it.meta && cur(it, 'date')) || state.items.find(it => it.meta) || null;
 function sectionRename(items) {
-  const input = h('input', { type: 'text', value: lastPattern, class: 'grow mono', spellcheck: 'false' });
+  const input = patternInput(lastPattern);
   const presets = h('select', {}, h('option', { value: '' }, 'Exemples…'),
     RENAME_PRESETS.map(([p, ex]) => h('option', { value: p }, ex)));
   const start = h('input', { type: 'number', min: 0, step: 1, value: lastStart, class: 'n' });
@@ -4693,13 +4708,7 @@ function sectionRename(items) {
     h('span', { class: 'small muted' }, '(+1 par photo, sans zéro devant)'));
   const abbrNote = h('span', { class: 'small', 'data-k': 'toname' }), abbrRow = h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'abbr', onclick: () => openAbbr(() => { if (input.isConnected) upd(); if (state.items.some(i => i.rename != null)) renderGrid(); }) }, icon('edit'), 'Abréviations'), abbrNote);
   const preview = h('div', { class: 'small mono prev' });
-  const insert = (tok) => {
-    const st = input.selectionStart ?? input.value.length, en = input.selectionEnd ?? st;
-    input.value = input.value.slice(0, st) + tok + input.value.slice(en);
-    input.focus(); input.setSelectionRange(st + tok.length, st + tok.length); upd();
-  };
-  const tokens = h('div', { class: 'tokens' }, RENAME_TOKENS.map(([t, label]) =>
-    h('button', { class: 'tok', title: `${TOKEN_TIPS[t] || label} ${t}`, 'data-t': t, onclick: () => insert(t) }, label)));
+  const tokens = renameTokens(input, () => upd());
   const upd = () => {
     lastPattern = input.value; lastStart = Math.max(0, parseInt(start.value, 10) || 0);
     startRow.classList.toggle('hidden', !/\[n\]/.test(input.value)); abbrRow.classList.toggle('hidden', !ABBR_RE.test(input.value));
@@ -6681,7 +6690,7 @@ function appBack() {
   const dlg = $$('dialog[open]').pop();
   if (dlg && dlg === facesDlg && fui.picking) { endFacesPicking(); return true; }
   if (dlg && dlg === facesDlg && fui.searchOpen) { fui.searchOpen = false; renderFaces(); return true; }
-  if (dlg) { if (dlg === libDialog) closeLibrary(); else dlg.close(); return true; }
+  if (dlg) { if (dlg !== libDialog) dlg.close(); else if (!libEnd()) closeLibrary(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (editOpen()) { setMobileTab(false); return true; }
   if (state.pick && state.pick.back) { leavePick(true); return true; }
@@ -6708,6 +6717,7 @@ function updateTabs() {
   // Library or Personnes open over the photos: no « Modifier » button
   document.body.classList.toggle('over', !!((libDialog && libDialog.open) || facesDlg));
   document.body.classList.toggle('ufopen', !!facesDlg);
+  document.body.classList.toggle('libopen', !!(libDialog && libDialog.open));
   document.body.classList.toggle('hassel', n > 0);
   document.body.classList.toggle('files', fileItems().length > 0);
   $('#act-move').classList.toggle('hidden', !apkIndex());
@@ -9672,7 +9682,7 @@ async function boot() {
   const roots = lsJson('pm.groupTags', []); facet.tagRoots = Array.isArray(roots) ? roots.filter(x => typeof x === 'string' && x) : [];
   document.addEventListener('keydown', (e) => {
     if ($('dialog[open]')) { // sheets handle their own keys; library and Personnes are not modal
-      if (e.key === 'Escape' && !$('dialog:modal')) { e.preventDefault(); if (libDialog && libDialog.open) closeLibrary(); else if (facesDlg && fui.picking) endFacesPicking(); else if (facesDlg) facesDlg.close(); }
+      if (e.key === 'Escape' && !$('dialog:modal')) { e.preventDefault(); if (libDialog && libDialog.open) { if (!libEnd()) closeLibrary(); } else if (facesDlg && fui.picking) endFacesPicking(); else if (facesDlg) facesDlg.close(); }
       return;
     }
     const tag = (e.target.tagName || '').toLowerCase();
@@ -9949,10 +9959,15 @@ function openLibrary(tab) {
   if (!libDialog) {
     // Not modal: « Enregistrer » stays usable over it (a scrim covers the rest on a computer).
     libDialog = h('dialog', { id: 'libdlg' });
-    libDialog.addEventListener('close', () => { libUi.edit = null; $('#libscrim')?.remove(); updateTabs(); if (state.selected.size) renderPanel(); });
+    libDialog.append(h('div', { class: 'libhead' }), h('div', { class: 'libstatus' }), h('div', { class: 'libwrap' }, h('div', { class: 'libbody' })));
+    typingMode(libDialog, LIB_TYPED);
+    libDialog.addEventListener('pointerdown', (e) => { if (libUi.search && e.pointerType === 'touch' && e.target.closest('.libbody')) foldLibSearch(); }, { passive: true });
+    libDialog.addEventListener('dragstart', () => { if (libDialog.contains(document.activeElement)) document.activeElement.blur(); });
+    libDialog.addEventListener('close', () => { libUi.edit = null; libUi.pick = null; $('#libscrim')?.remove(); updateTabs(); if (state.selected.size) renderPanel(); });
     document.body.append(libDialog);
   }
-  libTab = tab || 'home';
+  tab = tab || 'home'; if (tab !== libTab) libClear();
+  libTab = tab;
   renderLibrary();
   if (!libDialog.open) {
     document.body.append(h('div', { id: 'libscrim', onclick: () => libDialog.close() }));
@@ -9961,32 +9976,105 @@ function openLibrary(tab) {
   }
 }
 function closeLibrary() { if (libDialog && libDialog.open) libDialog.close(); }
-function libGo(tab) { libTab = tab; libUi.edit = null; libUi.pick = null; renderLibrary(); }
+function libClear() { Object.assign(libUi, { edit: null, pick: null, filter: '', search: false }); }
+function libGo(tab) { libTab = tab; libClear(); renderLibrary(); }
+// Places scrolled in the window (the list, or both lists side by side)
+const libScroll = () => $$('.libbody, .libcol', libDialog).map(e => e.scrollTop);
+const libScrollTo = (l) => $$('.libbody, .libcol', libDialog).forEach((e, i) => { e.scrollTop = l[i] || 0; });
+const LIB_TYPED = '.libbody :is(input:not([type=checkbox]), textarea)';
 function renderLibrary() {
   const d = libDialog; if (!d) return;
-  const old = d.querySelector('.libbody');
-  const keepScroll = old && d.dataset.tab === libTab ? old.scrollTop : 0;
+  const y = d.dataset.tab === libTab ? libScroll() : [], a = document.activeElement;
+  // The search field in use stays as it is: the keyboard of a phone must not close
+  const old = $('.dock', d), live = old && d.dataset.tab === libTab && old.contains(a) && a.tagName === 'INPUT';
+  const again = !live && a && a.type === 'search' && $('.libcol', d)?.parentElement.contains(a) ? [a.dataset.k, a.selectionStart] : null;
   d.dataset.tab = libTab;
-  d.textContent = '';
-  const sec = LIB_SECTIONS.find(x => x[0] === libTab);
-  const body = h('div', { class: 'libbody' });
+  const sec = LIB_SECTIONS.find(x => x[0] === libTab), body = h('div', { class: 'libbody' });
+  if (libUi.filter.trim()) body.append(h('div', { class: 'facetbar' }, ...facetBarKids({ text: quoted(libUi.filter), onOpen: () => setLibSearch(true), onClear: () => { libUi.filter = ''; setLibSearch(false); } })));
+  d.classList.toggle('split', libSplit());
   if (!sec) libHome(body);
   else ({ tags: libTags, faces: libFaces, authors: libAuthors, renames: libRenames, places: libPlaces, filters: libFilters, sync: libSync })[libTab](body);
-  d.append(
-    h('div', { class: 'libhead' },
-      sec ? h('button', { class: 'icon', title: 'Retour', onclick: () => libGo('home') }, icon('back')) : null,
-      h('h2', {}, sec ? sec[1] : 'Bibliothèque'),
-      h('button', { class: 'icon', title: 'Fermer', onclick: () => d.close() }, icon('close'))),
-    h('div', { class: 'libstatus' }, libStatusLine()), body);
-  body.scrollTop = keepScroll;
+  $('.libhead', d).replaceChildren(...[sec ? h('button', { class: 'icon', title: 'Retour', onclick: () => libGo('home') }, icon('back')) : null,
+    h('h2', {}, sec ? sec[1] : 'Bibliothèque'),
+    h('button', { class: 'icon', title: 'Fermer', onclick: () => d.close() }, icon('close'))].filter(Boolean));
+  $('.libstatus', d).textContent = libStatusLine();
+  $('.libbody', d).replaceWith(body);
+  const pick = libTab === 'tags' && libUi.pick ? libPickBar() : null;
+  if (live) { $('.libpick', old)?.remove(); if (pick) old.prepend(pick); }
+  else { old?.remove(); const dock = sec ? h('div', { class: 'dock' }, pick, libBar()) : null; if (dock) $('.libwrap', d).append(dock); }
+  if (!isField(document.activeElement, LIB_TYPED)) d.classList.remove('typing'); // the field went with the list
+  libScrollTo(y);
+  if (again) { const i = $(`.libbody input[data-k="${again[0]}"]`, d); if (i) { i.focus(); i.setSelectionRange(again[1], again[1]); } }
+  placeActions();
 }
+// --- Bar at the bottom of a list of the library: back, search, add, then what the list can do
+const LIB_BAR = {
+  tags: () => [libAddBtn('Nouveau mot-clé', () => addTagsAsked()),
+    FB.pick('Sélectionner plusieurs mots-clés', { lg: 'Sélectionner', sh: 'Choisir', on: !!libUi.pick, onclick: () => { libUi.pick = libUi.pick ? null : new Set(); libUi.edit = null; renderLibrary(); } }),
+    libFoldBtn(), { k: 'split', cls: 'd-only', icon: 'grid', lg: 'Deux listes', title: 'Deuxième liste à droite, pour glisser les mots-clés de l\'une à l\'autre', on: libSplit(), onclick: () => { lsSet('pm.libSplit', libSplit() ? '0' : '1'); renderLibrary(); } },
+    { id: 'btn-tagaudit', k: 'audit', icon: 'target', lg: 'Analyser', title: 'Analyser les mots-clés', onclick: openTagAudit }],
+  faces: () => [libAddBtn('Nouvelle personne', async () => {
+    const r = await askText('Nouvelle personne', { hint: 'Nom (« ; » pour plusieurs)', label: 'Ajouter' }); if (!r) return;
+    libBatch(() => { for (const x of splitAuthors(r.v)) { const n = x.replace(/\//g, '-'), e = lib().faces[n]; if (!e || e.del) libPut('faces', n, { d: [] }); addKnownTag(personTag(n)); } });
+  })],
+  authors: () => [libAddBtn('Nouvel auteur', async () => {
+    const r = await askText('Nouvel auteur', { hint: 'Nom (« ; » pour plusieurs)', label: 'Ajouter' }); if (r) { libBatch(() => splitAuthors(r.v).forEach(a => addKnownAuthor(a))); }
+  }), { k: 'cams', icon: 'camera', lg: 'Appareils', title: 'Comparer avec les appareils', onclick: () => openCams() }],
+  renames: () => [libAddBtn('Nouveau modèle', () => newTemplate('renames')), { k: 'abbr', icon: 'edit', lg: 'Abréviations', sh: 'Abrév.', title: 'Abréviations : auteurs et appareils', onclick: () => openAbbr() }],
+  places: () => [FB.view('Lieux, villes, régions ou pays', { on: false, onclick: openPlaceView }),
+    libAddBtn('Ajouter un lieu', () => actionSheet('Ajouter', null, [...PLACE_F.map(f => ({ icon: 'place', label: PLACE_L[f], run: () => addKnownPlace(f) })),
+      { icon: 'plus', label: 'Modèle de lieu', run: () => newTemplate('places') }])),
+    { k: 'compare', icon: 'tag', lg: 'Comparer', title: 'Comparer avec les mots-clés', onclick: openLinks }],
+  filters: () => [libAddBtn('Nouveau filtre', () => { if (!state.items.length) return toast('Ouvrez d\'abord un dossier.'); closeLibrary(); openFilters(); })],
+  sync: () => syncUrl() ? [{ k: 'sync', icon: 'sync', lg: 'Synchroniser', title: 'Synchroniser maintenant', onclick: () => syncNow() }] : [],
+};
+const libAddBtn = (title, onclick) => ({ k: 'add', icon: 'plus', lg: 'Ajouter', title, onclick });
+function libFoldBtn() {
+  const ps = libUi.branches || [], any = ps.some(p => !libUi.open.has(p));
+  return { k: 'foldall', icon: any ? 'unfoldall' : 'foldall', lg: any ? 'Tout déplier' : 'Tout replier', sh: any ? 'Déplier' : 'Replier', title: any ? 'Tout déplier' : 'Tout replier',
+    onclick: () => { for (const p of ps) any ? libUi.open.add(p) : libUi.open.delete(p); renderLibrary(); } };
+}
+function libBar() {
+  const btns = [{ k: 'home', icon: 'back', lg: 'Bibliothèque', sh: 'Retour', title: 'Revenir à la bibliothèque', onclick: () => libGo('home') },
+    ...(libTab === 'sync' ? [] : [FB.search('Rechercher dans la liste', { on: !!libUi.filter.trim(), onclick: () => setLibSearch(true) })]), ...LIB_BAR[libTab]()];
+  const bar = floatBar({ buttons: btns }), box = $('.fsearch', bar), input = $('input', box);
+  input.value = libUi.filter; box.classList.toggle('hidden', !libUi.search); $('[data-k="search"]', bar)?.classList.toggle('hidden', libUi.search);
+  let wait = 0;
+  input.addEventListener('input', () => { libUi.filter = input.value; libUi.placeN = 0; clearTimeout(wait); wait = setTimeout(() => { renderLibrary(); libScrollTo([]); }, 80); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); foldLibSearch(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); libUi.filter = ''; setLibSearch(false); } });
+  box.lastChild.onclick = () => { libUi.filter = ''; setLibSearch(false); };
+  fbarRO.observe(bar);
+  return bar;
+}
+function setLibSearch(open) {
+  libUi.search = open; if (document.activeElement) document.activeElement.blur();
+  renderLibrary();
+  if (open) $('.dock .fsearch input', libDialog)?.focus();
+}
+// Search box put away, results kept (the list under the finger stays as it is)
+function foldLibSearch() {
+  libUi.search = false; const dock = $('.dock', libDialog); if (!dock) return;
+  $('.fsearch', dock).classList.add('hidden'); $('input', dock).blur();
+  const b = $('[data-k="search"]', dock); b.classList.remove('hidden'); b.classList.toggle('on', !!libUi.filter.trim());
+}
+// Back key, Escape: what is open in the library first → false when only the window is left
+function libEnd() {
+  if (!libDialog || !libDialog.open) return false;
+  if (libUi.search) { foldLibSearch(); return true; }
+  if (libUi.pick) { libUi.pick = null; renderLibrary(); return true; }
+  return false;
+}
+// Entries of a list that match the search
+const libHits = (names, text = (n) => n) => { const q = fold(libUi.filter.trim()); return q ? names.filter(n => fold(text(n)).includes(q)) : names; };
+const libNone = (text) => h('p', { class: 'intro' }, libUi.filter.trim() ? 'Aucun résultat.' : text);
+function newTemplate(kind) { libUi.filter = ''; libUi.search = false; startEdit(kind, ''); libScrollTo([]); }
 function libStatusLine() { return syncUrl() ? syncStatusText() : 'Sauvegarde en ligne non configurée.'; }
 // Re-renders the library window after a change, unless the user is typing in it (then only the
 // status line is updated, so a background synchronization never wipes what is being typed).
 function refreshLibrary() {
   if (!libDialog || !libDialog.open) return;
   const a = document.activeElement;
-  if (libUi.edit || (a && libDialog.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'))) {
+  if (libUi.edit || (a && libDialog.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.type !== 'search')) {
     const st = libDialog.querySelector('.libstatus'); if (st) st.textContent = libStatusLine();
     return;
   }
@@ -10000,8 +10088,7 @@ function syncStatusText() {
   return sync.at ? 'Sauvegardée en ligne le ' + new Date(sync.at).toLocaleString('fr-FR') : 'Sauvegarde en ligne configurée';
 }
 function libHome(body) {
-  const used = tagUsage();
-  const usedTags = new Set(state.items.flatMap(it => cur(it, 'tags') || [])).size;
+  const usedTags = new Set(libUse('tag', it => cur(it, 'tags') || []).keys()).size;
   const n = (k) => libKeys(lib(), k).length;
   const subs = {
     tags: `${n('tags')} mot(s)-clé(s)` + (state.items.length ? ` · ${usedTags} utilisé(s) dans le dossier ouvert` : ''),
@@ -10061,25 +10148,32 @@ const useChip = (n, onclick) => n ? h('button', { class: 'use', title: 'Voir ces
 
 // --- Usage in the open folder
 // Keyword path (and every parent level) -> ids of the photos of the open folder that carry it.
-function tagUsage() {
-  const m = new Map();
-  for (const it of state.items) for (const t of cur(it, 'tags') || []) {
-    for (const k of levels(t)) { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(it.id); }
-  }
-  return m;
+const tagUsage = () => libUse('tags', it => { const s = new Set(); for (const t of cur(it, 'tags') || []) addLevels(s, t); return s; }, (l) => new Set(l.map(it => it.id)));
+// Value → photos of the open folder that carry it, in one pass kept until a photo changes (never one pass per value: 36,000 photos)
+const libUses = new Map();
+function libUse(kind, of, end) {
+  const root = peopleRoot(); let m = libUses.get(kind);
+  if (m && m.v === dataVer && m.items === state.items && m.n === state.items.length && m.root === root) return m.map;
+  const map = new Map(); for (const it of state.items) for (const k of new Set(of(it))) addTo(map, k, it);
+  if (end) for (const [k, l] of map) map.set(k, end(l));
+  libUses.set(kind, { v: dataVer, items: state.items, n: state.items.length, root, map }); return map;
 }
 const photosWithTag = (path) => state.items.filter(it => (cur(it, 'tags') || []).some(t => under(t, path)));
-const photosWithAuthor = (a) => state.items.filter(it => (cur(it, 'author') || []).includes(a));
-const photosWithPerson = (n) => state.items.filter(it => (cur(it, 'faces') || []).some(f => f.name === n) || (cur(it, 'tags') || []).includes(personTag(n)));
+const photosWithAuthor = (a) => libUse('author', it => cur(it, 'author') || []).get(a) || [];
+const photosWithPerson = (n) => libUse('person', it => {
+  const root = personTag(''), out = []; for (const f of cur(it, 'faces') || []) if (f.name) out.push(f.name);
+  for (const t of cur(it, 'tags') || []) if (t.startsWith(root)) out.push(t.slice(root.length));
+  return out;
+}).get(n) || [];
 
 // --- Library editor: every list can be renamed, edited, reorganized and deleted from.
 // Changes made here can also be applied, as pending edits, to the photos of the open folder.
-const libUi = { open: new Set(), edit: null, filter: '', drag: null, scope: 'all', pick: null }; // pick: Set of checked keywords (multi-selection)
-function libAddRow(placeholder, onAdd, list) {
-  const input = h('input', { type: 'text', placeholder, class: 'grow add', list: list || null });
-  const go = () => { const v = input.value.trim(); if (!v) return; onAdd(v); renderLibrary(); setTimeout(() => { const i = libDialog.querySelector('.libbody input.add'); if (i) i.focus(); }, 0); };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-  return h('div', { class: 'row' }, input, h('button', { onclick: go }, icon('plus'), 'Ajouter'));
+const libUi = { open: new Set(), open2: new Set(), q2: '', edit: null, filter: '', search: false, drag: null, scope: 'all', pick: null, branches: [] }; // pick: Set of checked keywords (multi-selection)
+// Two lists of keywords side by side (computer)
+const libSplit = () => libTab === 'tags' && !isMobile() && innerWidth >= 900 && lsGet('pm.libSplit', '0') === '1';
+async function addTagsAsked() {
+  const r = await askText('Nouveau mot-clé', { hint: '« / » pour un sous-mot-clé, « ; » pour plusieurs', label: 'Ajouter', options: allKnownTags() }); if (!r) return;
+  libBatch(() => { for (const t of splitAuthors(r.v).map(cleanPath).filter(Boolean)) { addKnownTag(t); addLevels(libUi.open, t, false); } });
 }
 // An inline text field that applies on Enter (or the OK button) and cancels on Escape.
 function inlineInput(value, onOk, { placeholder = '', list = null } = {}) {
@@ -10094,7 +10188,7 @@ function inlineInput(value, onOk, { placeholder = '', list = null } = {}) {
     h('button', { class: 'ghost', onclick: () => { libUi.edit = null; renderLibrary(); } }, 'Annuler'));
 }
 const isEditing = (kind, key, mode) => libUi.edit && libUi.edit.kind === kind && libUi.edit.key === key && (!mode || libUi.edit.mode === mode);
-const startEdit = (kind, key, mode) => { libUi.edit = { kind, key, mode }; renderLibrary(); };
+const startEdit = (kind, key, mode, side = 'a') => { libUi.edit = { kind, key, mode, side }; renderLibrary(); };
 
 // Applies f (old keyword -> new keyword, or null to remove) to the library and, if the user
 // agrees, to the photos of the open folder. Every keyword below a changed one follows it.
@@ -10133,7 +10227,7 @@ async function rewriteTags(change, what, rule, sure) {
   });
   const apart = tagApart();
   if (apart.length) setTagApart(apart.map(([a, b]) => [f(a), f(b), a === b]).filter(([a, b, one]) => a && b && (one || a !== b)).map(([a, b]) => [a, b]));
-  for (const p of [...libUi.open]) { const n = f(p); if (n && n !== p) libUi.open.add(n); }
+  for (const o of [libUi.open, libUi.open2]) for (const p of [...o]) { const n = f(p); if (n && n !== p) o.add(n); }
   refreshLibrary();
   if (rule) askSaveTagRule(rule);
 }
@@ -10261,7 +10355,7 @@ function moveTags(pairs, what, sure) {
   if (pairs.some(([f, t]) => under(t, f))) { toast('Impossible de ranger un mot-clé sous lui-même.', 'error'); return false; }
   rewriteTags(t => { for (const [f, to] of pairs) if (under(t, f)) return to + t.slice(f.length); return t; }, what(pairs),
     pairs.map(([path, to]) => ({ path, to, kids: to })), sure);
-  for (const [, to] of pairs) addLevels(libUi.open, to, false);
+  for (const [, to] of pairs) { addLevels(libUi.open, to, false); addLevels(libUi.open2, to, false); }
   return true;
 }
 const relocateTag = (from, to) => moveTags([[from, to]], ([[f, t]]) => `Renommer « ${f} » en « ${t} »`);
@@ -10276,6 +10370,33 @@ const pickedTags = () => { const p = [...(libUi.pick || [])]; return p.filter(x 
 const parentOf = (path) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 const leafOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 
+// Every keyword of the tree of the library: known ones and those of the open photos, with their parents
+const treeTags = () => [...new Set([...allKnownTags(), ...tagUsage().keys()])].sort(byFr);
+async function removePickedTags() {
+  const ps = pickedTags(); if (!ps.length) return;
+  const kids = treeTags().filter(t => ps.some(p => t !== p && under(t, p))).length, one = ps.length === 1;
+  const what = one ? `« ${ps[0]} »` : `ces ${ps.length} mots-clés`;
+  if (!await askDelete(`Supprimer ${what} de la bibliothèque ?`, [one ? '' : ps.join(', '), kids ? `avec ${subTags(kids)}` : ''].filter(Boolean).join(' · ') || null)) return;
+  libUi.pick = null;
+  rewriteTags(t => ps.some(p => under(t, p)) ? null : t, `Retirer ${what}`, ps.map(p => ({ path: p, to: null, kids: null })));
+  renderLibrary();
+}
+// Where to put these keywords: the tree, with a search and « Créer le parent »
+async function askMoveTags(froms) {
+  const one = froms.length === 1, at = froms.every(f => parentOf(f) === parentOf(froms[0])) ? parentOf(froms[0]) : '';
+  const to = await pickParent(one ? `Déplacer « ${leafOf(froms[0])} »` : `Déplacer ${froms.length} mots-clés`, { sub: 'Choisissez où ranger.', at, id: 'movetagdlg', leaf: one ? leafOf(froms[0]) : '',
+    paths: treeTags().filter(t => !froms.some(f => under(t, f))), ok: 'Déplacer' });
+  if (to !== null && relocateTags(froms, to)) { libUi.pick = null; renderLibrary(); }
+}
+// Keywords checked: what to do with them, over the bar (as for the faces in Personnes)
+function libPickBar() {
+  const ps = pickedTags(), n = ps.length, off = !n || null;
+  return h('div', { class: 'ufbar libpick' }, h('b', { class: 'cnt' }, n > 1 ? `${n} mots-clés sélectionnés` : n ? `« ${leafOf(ps[0])} »` : 'Touchez des mots-clés'),
+    h('div', { class: 'row acts' }, h('button', { disabled: off, onclick: () => askMoveTags(pickedTags()) }, icon('move'), 'Déplacer'),
+      h('button', { class: 'ghost danger', disabled: off, onclick: removePickedTags }, icon('trash'), 'Supprimer'),
+      h('button', { class: 'ghost', onclick: () => { libUi.pick = null; renderLibrary(); } }, icon('close'), 'Annuler')));
+}
+
 function libTags(body) {
   const libTagList = libKeys(lib(), 'tags');
   const usage = tagUsage();
@@ -10284,12 +10405,8 @@ function libTags(body) {
   const scope = state.items.length ? libUi.scope : 'all';
   const source = [...exact].filter(t => scope === 'all' || usage.has(t));
   const root = pathTree(source);
-  const allNodes = [];
-  const nodeOf = new Map();
-  const walk = (m) => { for (const n of m.values()) { allNodes.push(n.path); nodeOf.set(n.path, n); walk(n.kids); } };
-  walk(root);
-  const q = libUi.filter.trim();
-  const matches = treeMatcher(q);
+  const sideA = { k: 'a', open: libUi.open, q: () => libUi.filter }, sideB = { k: 'b', open: libUi.open2, q: () => libUi.q2 };
+  libUi.branches = treeBranches(root);
   const total = (n) => [...n.kids.values()].reduce((s, k) => s + 1 + total(k), 0);
   const nUsed = (path) => (usage.get(path) || new Set()).size;
 
@@ -10314,37 +10431,30 @@ function libTags(body) {
     if (!await askDelete(`Supprimer « ${n.path} » de la bibliothèque ?`, kids ? `avec ${subTags(kids)}` : null)) return;
     rewriteTags(t => under(t, n.path) ? null : t, `Retirer « ${n.path} »`, { path: n.path, to: null, kids: null });
   };
-  const removePicked = async () => {
-    const ps = pickedTags(); if (!ps.length) return;
-    const kids = ps.reduce((s, p) => s + (nodeOf.has(p) ? total(nodeOf.get(p)) : 0), 0), one = ps.length === 1;
-    const what = one ? `« ${ps[0]} »` : `ces ${ps.length} mots-clés`;
-    if (!await askDelete(`Supprimer ${what} de la bibliothèque ?`, [one ? '' : ps.join(', '), kids ? `avec ${subTags(kids)}` : ''].filter(Boolean).join(' · ') || null)) return;
-    libUi.pick = null;
-    rewriteTags(t => ps.some(p => under(t, p)) ? null : t, `Retirer ${what}`, ps.map(p => ({ path: p, to: null, kids: null })));
-    renderLibrary();
-  };
   const startPick = (path) => { libUi.pick = new Set(path ? [path] : []); libUi.edit = null; renderLibrary(); };
   const togglePick = (path, on) => { if (on) libUi.pick.add(path); else libUi.pick.delete(path); renderLibrary(); };
-  const menu = (n) => {
+  const menu = (n, side) => {
     const used = nUsed(n.path), kids = n.kids.size > 0;
     actionSheet(leafOf(n.path), n.path !== leafOf(n.path) ? n.path : null, [
       { icon: 'eye', label: 'Voir les photos', note: state.items.length ? `${used} dans le dossier ouvert` : 'aucun dossier ouvert', disabled: !used,
         run: () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`) },
-      { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename') },
-      { icon: 'move', label: 'Déplacer / ranger sous…', run: () => startEdit('tags', n.path, 'move') },
-      { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add') },
+      { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename', side.k) },
+      { icon: 'move', label: 'Déplacer / ranger sous…', run: () => askMoveTags([n.path]) },
+      { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add', side.k) },
       { icon: 'selectall', label: 'Sélectionner plusieurs', run: () => startPick(n.path) },
       kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
       { icon: 'trash', label: kids ? 'Supprimer avec ses sous-mots-clés' : 'Supprimer', danger: true, run: () => remove(n) },
     ]);
   };
-  const draw = (m) => treeList(m, { matches, isOpen: (n) => libUi.open.has(n.path) || !!q || scope === 'used',
-    onToggle: (n) => { flipIn(libUi.open, n.path); renderLibrary(); },
+  // Right list: where to drop, no check boxes
+  const editingAt = (n, side) => isEditing('tags', n.path) && libUi.edit.side === side.k;
+  const draw = (m, side) => treeList(m, { matches: treeMatcher(side.q()), isOpen: (n) => side.open.has(n.path) || !!side.q().trim() || (side === sideA && scope === 'used'),
+    onToggle: (n) => { flipIn(side.open, n.path); renderLibrary(); },
     node: (n, hasKids) => {
-      const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = isEditing('tags', n.path);
+      const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
       return { cls: pick && (pick.has(n.path) || covered) ? ' on' : '',
-        attrs: { draggable: editing || (pick && !pick.has(n.path)) ? null : 'true',
-          onclick: (e) => { if (!editing && !pick && hasKids && e.target.closest('.lbl')) { flipIn(libUi.open, n.path); renderLibrary(); } } },
+        attrs: { 'data-path': n.path, draggable: isMobile() || editing || (pick && !pick.has(n.path)) ? null : 'true',
+          onclick: (e) => { if (!editing && (!pick || side === sideB) && hasKids && e.target.closest('.lbl')) { flipIn(side.open, n.path); renderLibrary(); } } },
         after: (row) => {
           row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
           row.addEventListener('dragend', () => { libUi.drag = null; });
@@ -10353,55 +10463,37 @@ function libTags(body) {
     },
     row: (n, open, hasKids) => {
       let label;
-      const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p));
+      const pick = side === sideA && libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
       if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group'), title: n.path },
         h('input', { type: 'checkbox', checked: pick.has(n.path) || covered || null, disabled: covered || null, onchange: (e) => togglePick(n.path, e.target.checked) }),
         h('span', { class: 'nm' }, leafOf(n.path)), hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
-      else if (isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
-      else if (isEditing('tags', n.path, 'move')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger « ${leafOf(n.path)} » sous (vide ou « / » = premier niveau) :`),
-        inlineInput(parentOf(n.path) || '/', (v) => relocateTag(n.path, (cleanPath(v) ? cleanPath(v) + '/' : '') + leafOf(n.path)), { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }));
-      else if (isEditing('tags', n.path, 'add')) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
+      else if (editing && isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
+      else if (editing) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
         inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Sous-mot-clé' }));
-      else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename') }, leafOf(n.path),
+      else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename', side.k) }, leafOf(n.path),
         hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
-      const editing = isEditing('tags', n.path);
       return [label,
         editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
-        editing || pick ? null : moreBtn('Actions', () => menu(n))].filter(Boolean);
+        editing || pick ? null : moreBtn('Actions', () => menu(n, side))].filter(Boolean);
     } });
-  const search = h('input', { type: 'search', value: libUi.filter, placeholder: 'Chercher un mot-clé' });
-  search.addEventListener('input', () => { libUi.filter = search.value; const pos = search.selectionStart; renderLibrary(); const s = libDialog.querySelector('.libbody input[type=search]'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } });
   const usedCount = [...exact].filter(t => usage.has(t)).length;
   const seg = segBtns([['all', `Tous (${exact.size})`], ['used', `Dans le dossier ouvert (${usedCount})`, state.items.length ? null : 'Ouvrez d\'abord un dossier', !state.items.length]],
     scope, (v) => { libUi.scope = v; renderLibrary(); });
-  const tree = source.length ? h('div', { class: 'card2' }, draw(root))
+  const tree = source.length ? h('div', { class: 'card2' }, root.size && treeKeys(root).some(k => treeMatcher(libUi.filter)(root.get(k))) ? draw(root, sideA) : libNone(''))
     : h('p', { class: 'intro' }, scope === 'used' ? 'Aucun mot-clé sur les photos du dossier ouvert.' : 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
-  const pickBar = () => {
-    const ps = pickedTags(), n = ps.length;
-    const moving = isEditing('tags', '', 'pickmove');
-    return h('div', { class: 'ufbar libpick' },
-      moving ? h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Ranger ${n === 1 ? '« ' + leafOf(ps[0]) + ' »' : 'ces ' + n + ' mots-clés'} sous (vide ou « / » = premier niveau) :`),
-        inlineInput('/', (v) => { if (relocateTags(pickedTags(), v)) libUi.pick = null; }, { list: 'dl-libnodes', placeholder: 'Mot-clé parent' }))
-      : h('div', { class: 'row' },
-        h('b', { class: 'grow' }, n > 1 ? `${n} mots-clés sélectionnés` : n ? '1 mot-clé sélectionné' : 'Cochez des mots-clés'),
-        h('button', { disabled: !n || null, onclick: () => startEdit('tags', '', 'pickmove') }, icon('move'), 'Déplacer'),
-        h('button', { class: 'danger', disabled: !n || null, onclick: removePicked }, icon('trash'), 'Supprimer'),
-        h('button', { class: 'ghost', onclick: () => { libUi.pick = null; libUi.edit = null; renderLibrary(); } }, 'Annuler')));
-  };
-  const rootZone = h('div', { class: 'rootzone' }, 'Déposer ici un mot-clé pour le mettre au premier niveau');
-  dropOn(rootZone, '');
-  body.append(
-    h('p', { class: 'intro' }, 'Touchez ▸ pour déplier, le nombre de photos pour les voir, ⋮ pour renommer, déplacer, grouper ou supprimer. Sur ordinateur, vous pouvez aussi glisser un mot-clé sur un autre.'),
-    libAddRow('Nouveau mot-clé', (v) => { const t = cleanPath(v); addKnownTag(t); addLevels(libUi.open, t, false); }),
-    h('div', { class: 'row' }, h('button', { class: 'ghost', id: 'btn-tagaudit', onclick: openTagAudit }, icon('search'), 'Analyser les mots-clés')),
-    seg,
-    h('div', { class: 'row find' }, searchBox(search),
-      treeFoldBtn(() => treeBranches(root), libUi.open, renderLibrary),
-      source.length && !libUi.pick ? h('button', { class: 'ghost', title: 'Sélectionner plusieurs mots-clés', onclick: () => startPick() }, icon('selectall'), h('span', { class: 'w' }, 'Sélectionner')) : null),
-    tree, source.length ? rootZone : '', libUi.pick ? pickBar() : '',
-    h('datalist', { id: 'dl-libnodes' }, allNodes.map(p => h('option', { value: p }))));
+  const zone = () => { const z = h('div', { class: 'rootzone' }, 'Déposer ici un mot-clé pour le mettre au premier niveau'); dropOn(z, ''); return z; };
+  let main = body;
+  if (libSplit()) {
+    const all = pathTree(exact), box = h('div', { class: 'card2' }), search = h('input', { type: 'search', value: libUi.q2, placeholder: 'Rechercher', 'aria-label': 'Rechercher dans la liste de droite', 'data-k': 'right' });
+    const right = () => box.replaceChildren(draw(all, sideB)); right();
+    search.addEventListener('input', () => { libUi.q2 = search.value; right(); });
+    main = h('div', { class: 'libcol' }, ...body.childNodes);
+    body.append(main, h('div', { class: 'libcol', id: 'libright' }, h('div', { class: 'coltop' }, h('div', { class: 'row find' }, searchBox(search), treeFoldBtn(() => treeBranches(all), libUi.open2, renderLibrary)), zone()), box));
+  }
+  main.append(seg, tree, source.length ? zone() : '');
+  if (isMobile() && !libUi.pick) onLongPress(main, (row) => startPick(row.dataset.path), '.node'); // as on a photo
   const roots = tagRuleRoots();
-  if (roots.length) body.append(h('div', { class: 'card2 rules' },
+  if (roots.length) main.append(h('div', { class: 'card2 rules' },
     h('div', { class: 'phead' }, h('b', { class: 'grow' }, `Changements enregistrés (${roots.length})`)),
     h('p', { class: 'small muted', style: 'margin: 0 6px 4px' }, 'Proposés quand une photo porte encore l\'ancien mot-clé. Ajouter de nouveau un ancien mot-clé oublie son changement.'),
     h('ul', { class: 'flat' }, roots.map(r => h('li', {}, h('span', { class: 'grow' }, ruleText(r, tagRule(r))),
@@ -10506,7 +10598,9 @@ function learnPlaces(items, explicit = false) {
     if (placeRaw.has(raw) && !explicit) continue;
     placeRaw.add(raw); todo.push({ ...EMPTY_PLACE, ...pl });
   }
-  if (!todo.length) return;
+  if (todo.length) learnPlaceNames(todo, explicit);
+}
+function learnPlaceNames(todo, explicit) {
   libBatch(() => {
     for (const pl of todo) for (const f of PLACE_F) {
       if (!pl[f]) continue;
@@ -10558,14 +10652,15 @@ function placeParent(f, it) {
 }
 // Name of the keyword of a place: « Musée du Louvre, 99 Rue de Rivoli » → « Musée du Louvre »; '' for an address alone
 const placeLeaf = (v) => { const n = v.split(',')[0].trim().replace(/\//g, '-'); return STREET.test(fold(n)) ? '' : n; };
-// New keyword « v »: where in the tree? → its path, null when not wanted
-function askNewTag(title, v, at) {
+// Place in the tree of the keywords → path of the parent ('' = first level), null when closed.
+// o: { sub, at: parent chosen first, paths: keywords offered, leaf: name put there, id, ok, no: labels of the buttons }
+function pickParent(title, o) {
   return new Promise(res => {
-    const paths = allKnownTags().filter(t => !under(t, peopleRoot())), open = new Set(), leaf = placeLeaf(v); let root = null, to = at, q = '', out = null;
+    const paths = o.paths, open = new Set(); let root = null, to = o.at, q = '', out = null;
     const grow = () => { root = pathTree(paths); }; if (to && !paths.includes(to)) paths.push(to); grow(); if (to) addLevels(open, to);
-    const d = openSheet({ calm: true, cls: 'tagpick', id: 'newtagdlg', onClose: () => res(out) });
+    const d = openSheet({ calm: true, cls: 'tagpick', id: o.id, onClose: () => res(out) });
     const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un parent', 'aria-label': 'Chercher ou créer un parent' });
-    const box = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' }), full = () => to ? `${to}/${leaf}` : leaf;
+    const box = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' });
     const fold1 = treeFoldBtn(() => treeBranches(root), open, () => draw());
     const pick = (p) => { to = p; if (p) addLevels(open, p); draw(); };
     const radio = (p, label) => h('label', { class: 'lbl', title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
@@ -10574,14 +10669,19 @@ function askNewTag(title, v, at) {
       box.replaceChildren(...[t && !paths.some(p => fold(p) === fold(t)) ? h('button', { class: 'ghost pickcreate', 'data-k': 'parent', onclick: () => { paths.push(t); grow(); q = search.value = ''; pick(t); } }, icon('plus'), `Créer le parent « ${t} »`) : null,
         q ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
         treeList(root, { matches, isOpen: (n) => !!q.trim() || open.has(n.path), onToggle: (n) => { open.has(n.path) ? open.delete(n.path) : open.add(n.path); draw(); }, row: (n) => [radio(n.path, leafOf(n.path))] })].filter(Boolean));
-      box.scrollTop = y; sum.textContent = full();
+      box.scrollTop = y; sum.textContent = [to, o.leaf].filter(Boolean).join('/') || 'À la racine';
     };
     search.addEventListener('input', () => { q = search.value; box.scrollTop = 0; draw(); });
-    d.append(sheetHead(title, 'Nouveau nom : en faire un mot-clé ? Choisissez où le ranger.'), pickTools(search, fold1), box,
-      h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, 'Non'), h('button', { 'data-k': 'ok', onclick: () => { out = full(); d.close(); } }, icon('check'), 'Créer')));
+    d.append(sheetHead(title, o.sub), pickTools(search, fold1), box,
+      h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, o.no || 'Annuler'), h('button', { 'data-k': 'ok', onclick: () => { out = to; d.close(); } }, icon('check'), o.ok)));
     draw(); d.showModal();
     const el = $('input:checked', box); if (el) el.scrollIntoView({ block: 'center' });
   });
+}
+// New keyword « v »: where in the tree? → its path, null when not wanted
+async function askNewTag(title, v, at) {
+  const leaf = placeLeaf(v), to = await pickParent(title, { sub: 'Nouveau nom : en faire un mot-clé ? Choisissez où le ranger.', at, id: 'newtagdlg', leaf, paths: allKnownTags().filter(t => !under(t, peopleRoot())), ok: 'Créer', no: 'Non' });
+  return to === null ? null : [to, leaf].filter(Boolean).join('/');
 }
 // fresh: names met for the first time. No keyword for one of them, and no automatic start: asked whether to make one.
 // The widest first, so that a city can go under the country just made.
@@ -11562,7 +11662,7 @@ async function openFolderAudit() {
 }
 
 function libFaces(body) {
-  const names = libKeys(lib(), 'faces');
+  const names = libHits(libKeys(lib(), 'faces'));
   const rename = async (from, to) => {
     if (to === from) return;
     const ex = lib().faces[to];
@@ -11581,19 +11681,17 @@ function libFaces(body) {
           { icon: 'rename', label: 'Renommer', run: () => startEdit('faces', n) },
           { icon: 'trash', label: 'Oublier ce visage', danger: true, run: async () => { if (await askDelete(`Oublier le visage de « ${n} » ?`, null, 'Oublier')) libDel('faces', n); } },
         ])));
-    }))) : h('p', { class: 'intro' }, 'Aucun visage appris : nommez des visages dans le panneau « Personnes », ou panneau « Personnes » ▸ ⋮ ▸ « Apprendre les visages déjà nommés ».'));
+    }))) : libNone('Aucun visage appris : nommez des visages dans le panneau « Personnes », ou panneau « Personnes » ▸ ⋮ ▸ « Apprendre les visages déjà nommés ».'));
 }
 
 function libAuthors(body) {
-  const names = libKeys(lib(), 'authors');
+  const names = libHits(libKeys(lib(), 'authors'));
   const rename = async (from, to) => {
     if (to === from) return;
     const touched = photosWithAuthor(from);
     renameAuthor(from, to, touched.length && await askPhotosToo(`Remplacer « ${from} » par « ${to} » aussi dans les photos ?`, touched.length) ? touched : []);
   };
   body.append(h('p', { class: 'intro' }, 'Auteurs proposés à la saisie. Les retirer de la liste ne les retire pas des photos.'),
-    h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'cams', onclick: () => openCams() }, icon('camera'), 'Comparer avec les appareils')),
-    libAddRow('Nouvel auteur', (v) => splitAuthors(v).forEach(a => addKnownAuthor(a))),
     names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
       const used = photosWithAuthor(n);
       return h('li', {},
@@ -11604,13 +11702,13 @@ function libAuthors(body) {
           { icon: 'rename', label: 'Renommer', run: () => startEdit('authors', n) },
           { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => { libDel('authors', n); state.knownAuthors.delete(n); } },
         ])));
-    }))) : h('p', { class: 'intro' }, 'Aucun auteur.'));
+    }))) : libNone('Aucun auteur.'));
 }
 
 // Edit form for a template (rename or place): name + fields; saving under a new name replaces the old entry.
 function templateForm(kind, name, fields, toData) {
   const nameIn = h('input', { type: 'text', value: name, placeholder: 'Nom' });
-  const inputs = fields.map(([k, label, v, cls, list]) => [k, h('input', { type: k === 'n' ? 'number' : 'text', value: v ?? '', placeholder: label, class: cls || '', list: list || null })]);
+  const inputs = fields.map(([k, label, v, cls, list]) => [k, k === 'p' ? patternInput(v) : h('input', { type: k === 'n' ? 'number' : 'text', value: v ?? '', placeholder: label, class: cls || '', list: list || null })]);
   const save = async () => {
     const nn = nameIn.value.trim(); if (!nn) return toast('Donnez un nom au modèle.', 'error');
     const vals = Object.fromEntries(inputs.map(([k, el]) => [k, el.value.trim()]));
@@ -11618,40 +11716,42 @@ function templateForm(kind, name, fields, toData) {
     const ex = lib()[kind][nn];
     if (nn !== name && ex && !ex.del && !await askReplace(`le modèle « ${nn} »`)) return;
     libUi.edit = null;
-    if (nn !== name) libDel(kind, name);
+    if (name && nn !== name) libDel(kind, name);
     libPut(kind, nn, data);
     renderLibrary();
   };
+  const pat = kind === 'renames' && inputs.find(x => x[0] === 'p')[1], ex = pat && renameSample(), start = pat && inputs.find(x => x[0] === 'n')[1];
+  const preview = h('div', { class: 'small mono prev' }), showEx = () => { start.parentElement?.classList.toggle('hidden', !/\[n\]/.test(pat.value)); preview.textContent = ex && pat.value.trim() ? `${ex.name} → ${(renderPattern(pat.value, ex, parseInt(start.value, 10) || 0) || '(pas de date)')}.${extOf(ex.name)}` : ''; };
   for (const el of [nameIn, ...inputs.map(x => x[1])]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
   setTimeout(() => nameIn.focus(), 0);
-  return h('div', { class: 'tform' },
+  const form = h('div', { class: 'tform' },
     h('label', { class: 'fl' }, 'Nom', nameIn),
-    h('div', { class: 'grid2' }, inputs.map(([k, el]) => h('label', { class: 'fl' }, fields.find(f => f[0] === k)[1], el))),
+    h('div', { class: 'grid2' }, inputs.flatMap(([k, el]) => [h('label', { class: 'fl' + (k === 'p' ? ' full' : '') }, fields.find(f => f[0] === k)[1], el), k === 'p' ? h('div', { class: 'full' }, renameTokens(pat, showEx), preview) : null]).filter(Boolean)),
     h('div', { class: 'row' }, h('button', { onclick: save }, icon('check'), 'Enregistrer'), h('button', { class: 'ghost', onclick: () => { libUi.edit = null; renderLibrary(); } }, 'Annuler')));
+  if (pat) { pat.addEventListener('input', showEx); start.addEventListener('input', showEx); showEx(); }
+  return form;
 }
 function libRenames(body) {
-  const names = libKeys(lib(), 'renames');
-  body.append(h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'abbr', onclick: () => openAbbr() }, icon('edit'), 'Abréviations : auteurs et appareils')),
-    h('p', { class: 'intro' }, 'Modèles enregistrés depuis le panneau « Renommer » (« Enregistrer ce modèle »), à choisir dans « Mes modèles ».'),
+  const names = libHits(libKeys(lib(), 'renames'), n => n + ' ' + (lib().renames[n].p || ''));
+  const form = (n, e) => templateForm('renames', n, [['p', 'Modèle', e.p], ['n', 'Compteur [n] à partir de', e.n ?? 1]],
+    (v) => v.p ? { p: v.p, n: Math.max(0, parseInt(v.n, 10) || 0) } : (toast('Le modèle est vide.', 'error'), null));
+  body.append(h('p', { class: 'intro' }, 'Modèles enregistrés depuis le panneau « Renommer » (« Enregistrer ce modèle »), à choisir dans « Mes modèles ».'),
+    isEditing('renames', '') ? h('div', { class: 'card2 newform' }, form('', { p: lastPattern })) : '',
     names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
       const e = lib().renames[n];
-      if (isEditing('renames', n)) return h('li', {}, templateForm('renames', n,
-        [['p', 'Modèle', e.p, 'mono'], ['n', 'Compteur [n] à partir de', e.n ?? 1]],
-        (v) => v.p ? { p: v.p, n: Math.max(0, parseInt(v.n, 10) || 0) } : (toast('Le modèle est vide.', 'error'), null)));
+      if (isEditing('renames', n)) return h('li', {}, form(n, e));
       return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted mono' }, e.p || ''),
         /\[n\]/.test(e.p || '') ? h('div', { class: 'small muted' }, `Compteur à partir de ${e.n ?? 1}`) : null),
         moreBtn('Actions', () => actionSheet(n, e.p, [
           { icon: 'edit', label: 'Modifier', run: () => startEdit('renames', n) },
           { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le modèle « ${n} » ?`)) libDel('renames', n); } },
         ])));
-    }))) : h('p', { class: 'intro' }, 'Aucun modèle de renommage.'));
+    }))) : libNone('Aucun modèle de renommage.'));
 }
 function libPlaces(body) {
-  const names = libKeys(lib(), 'places');
-  body.append(h('p', { class: 'intro' }, 'Lieux enregistrés depuis le panneau « Localisation » (« Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ».'),
-    names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
-      const e = lib().places[n], g = e.gps || {};
-      if (isEditing('places', n)) return h('li', {}, templateForm('places', n,
+  const detailOf = (e) => [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '') + (e.gps && e.r ? ` · reconnu à ${e.r} m` : '') + (e.tag ? ` · ${e.tag}` : '');
+  const names = libHits(libKeys(lib(), 'places'), n => n + ' ' + detailOf(lib().places[n]));
+  const form = (n, e, g) => templateForm('places', n,
         [['sublocation', 'Lieu précis', e.sublocation], ['city', 'Ville', e.city], ['state', 'Région / État', e.state], ['country', 'Pays', e.country],
          ['countryCode', 'Code pays', e.countryCode], ['lat', 'Latitude', g.lat], ['lon', 'Longitude', g.lon], ['alt', 'Altitude (m)', g.alt], ['r', 'Rayon (m)', e.r || ''], ['tag', 'Mot-clé', e.tag, '', 'dl-placetags']],
         (v) => {
@@ -11662,8 +11762,13 @@ function libPlaces(body) {
           if (la != null && lo != null) d.gps = { lat: round6(la), lon: round6(lo), alt: al };
           const r = num(v.r), tag = cleanPath(v.tag); if (r > 0) d.r = r; if (tag) { d.tag = tag; addKnownTag(tag); }
           return d;
-        }));
-      const detail = [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '') + (e.gps && e.r ? ` · reconnu à ${e.r} m` : '') + (e.tag ? ` · ${e.tag}` : '');
+        });
+  body.append(h('p', { class: 'intro' }, 'Lieux enregistrés depuis le panneau « Localisation » (« Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ».'),
+    isEditing('places', '') ? h('div', { class: 'card2 newform' }, form('', {}, {})) : '',
+    names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
+      const e = lib().places[n], g = e.gps || {};
+      if (isEditing('places', n)) return h('li', {}, form(n, e, g));
+      const detail = detailOf(e);
       return h('li', {}, h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'small muted' }, detail)),
         moreBtn('Actions', () => actionSheet(n, detail, [
           { icon: 'apply', label: 'Appliquer à la sélection', note: state.selected.size ? `${state.selected.size} photo(s)` : 'aucune photo sélectionnée', disabled: !state.selected.size,
@@ -11671,24 +11776,44 @@ function libPlaces(body) {
           { icon: 'edit', label: 'Modifier', run: () => startEdit('places', n) },
           { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le lieu « ${n} » ?`)) libDel('places', n); } },
         ])));
-    }))) : h('p', { class: 'intro' }, 'Aucun modèle de lieu.'), tagList('dl-placetags'));
+    }))) : libNone('Aucun modèle de lieu.'), tagList('dl-placetags'));
   knownPlaces(body);
+}
+const libPlaceF = () => PLACE_F.includes(libUi.placeF) ? libUi.placeF : 'city';
+function setPlaceField(f) { libUi.placeF = f; libUi.placeN = 0; renderLibrary(); }
+function openPlaceView() {
+  const seen = autoMem().seen;
+  actionSheet('Vue', null, PLACE_F.map(f => ({ icon: f === libPlaceF() ? 'check' : 'place', label: `${PLACE_L[f]} (${seen[f].length})`,
+    note: plural(libUse('in|' + f, it => placeOf(it, f) ? [1] : []).get(1)?.length || 0, 'photo'),
+    run: () => { setPlaceField(f); $('.libsub', libDialog)?.scrollIntoView({ block: 'start' }); } })));
+}
+// New known place, with what it is in
+function addKnownPlace(f) {
+  const d = openSheet({ id: 'newplacedlg' }), ks = PLACE_F.slice(PLACE_F.indexOf(f)), known = (k) => [...new Set(autoMem().seen[k].map(x => x.v))].sort(byFr);
+  const F = Object.fromEntries(ks.map(k => [k, h('input', { type: 'text', list: 'dl-np-' + k })]));
+  const go = () => {
+    const pl = { ...EMPTY_PLACE }; for (const k of ks) pl[k] = F[k].value.trim(); if (!pl[f]) return F[f].focus();
+    const land = autoMem().seen.country.find(x => fold(x.v) === fold(pl.country)); if (land) pl.countryCode = land.w[3] || '';
+    learnPlaceNames([pl], true); d.close(); setPlaceField(f);
+  };
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); go(); } });
+  d.append(sheetHead(`Ajouter : ${PLACE_L[f].toLowerCase()}`), h('div', { class: 'askbody' }, ks.map(k => h('label', { class: 'fl' }, PLACE_L[k], F[k], h('datalist', { id: 'dl-np-' + k }, known(k).slice(0, 2000).map(v => h('option', { value: v })))))),
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Ajouter')));
+  d.showModal(); F[f].focus();
 }
 // Every place name met (history), by field: rename (photos too), take off the list
 function knownPlaces(body) {
-  const mem = autoMem(), f = PLACE_F.includes(libUi.placeF) ? libUi.placeF : 'city', q = fold((libUi.placeQ || '').trim());
+  const mem = autoMem(), f = libPlaceF(), q = fold(libUi.filter.trim());
   const all = mem.seen[f].slice().sort((a, b) => byFr(a.v, b.v)), hit = all.filter(x => fold([x.v, ...x.w].join(' ')).includes(q)), max = libUi.placeN || 60;
-  const count = new Map(); for (const it of state.items) { const v = placeOf(it, f); if (v) addTo(count, fold(v) + '|' + (f === 'country' ? '' : fold(placeOf(it, 'country'))), it); }
+  const count = libUse('place|' + f, it => { const v = placeOf(it, f); return v ? [fold(v) + '|' + (f === 'country' ? '' : fold(placeOf(it, 'country')))] : []; });
   const photos = (x) => (count.get(fold(x.v) + '|' + (f === 'country' ? '' : fold(x.w[2] || ''))) || []).filter(it => f !== 'sublocation' || fold(placeOf(it, 'city')) === fold(x.w[0] || ''));
   const rename = async (x, to) => {
     if (to === x.v) return;
     const l = photos(x);
     renamePlace(f, [x], to, l.length && await askPhotosToo(`Remplacer « ${x.v} » par « ${to} » aussi dans les photos ?`, l.length) ? l : []);
   };
-  const search = h('input', { type: 'search', value: libUi.placeQ || '', placeholder: 'Chercher un lieu', 'data-k': 'placeq' });
-  search.addEventListener('input', () => { libUi.placeQ = search.value; const pos = search.selectionStart; renderLibrary(); const x = libDialog.querySelector('[data-k="placeq"]'); if (x) { x.focus(); x.setSelectionRange(pos, pos); } });
-  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'compare', onclick: openLinks }, icon('search'), 'Comparer avec les mots-clés')),
-    segBtns(PLACE_F.map(k => [k, `${PLACE_L[k]} (${mem.seen[k].length})`]), f, (k) => { libUi.placeF = k; libUi.placeN = 0; renderLibrary(); }, { id: 'known-seg' }), h('div', { class: 'row find' }, searchBox(search)),
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'),
+    segBtns(PLACE_F.map(k => [k, `${PLACE_L[k]} (${mem.seen[k].length})`]), f, setPlaceField, { id: 'known-seg' }),
     hit.length ? h('div', { class: 'card2', id: 'knownplaces' }, h('ul', { class: 'flat' }, hit.slice(0, max).map(x => {
       const l = photos(x), link = linkOf(f, x.v), ed = isEditing('vu', x.key);
       return h('li', {}, ed ? inlineInput(x.v, (v) => rename(x, v)) : h('span', { class: 'grow' }, h('b', {}, x.v), h('div', { class: 'small muted' }, [x.w[0], x.w[1], x.w[2], link && link.tag ? '→ ' + link.tag : ''].filter(Boolean).join(' · '))),
@@ -11696,7 +11821,7 @@ function knownPlaces(body) {
         ed ? null : moreBtn('Actions', () => actionSheet(x.v, null, [
           { icon: 'rename', label: 'Renommer', run: () => startEdit('vu', x.key) },
           { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => libDel('autotags', x.key) }])));
-    }))) : h('p', { class: 'intro' }, 'Aucun lieu.'),
+    }))) : libNone('Aucun lieu.'),
     hit.length > max ? h('button', { class: 'text', onclick: () => { libUi.placeN = max + 200; renderLibrary(); } }, `Afficher la suite (${hit.length - max})`) : '');
 }
 // --- Menu of a group of photos (long press, right click): folder → folderMenu(), else its value renamed, moved (keywords)
@@ -11772,7 +11897,7 @@ function groupMenu(kind, g) {
 }
 
 function libFilters(body) {
-  const names = libKeys(lib(), 'filters');
+  const names = libHits(libKeys(lib(), 'filters'), n => n + ' ' + (lib().filters[n].s || ''));
   const rename = async (from, to) => {
     to = String(to || '').trim(); if (!to || to === from) return;
     if (libKeys(lib(), 'filters').includes(to) && !await askReplace(`le filtre « ${to} »`)) return;
@@ -11789,7 +11914,7 @@ function libFilters(body) {
         { icon: 'rename', label: 'Renommer', run: () => startEdit('filters', n) },
         { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le filtre « ${n} » ?`)) libDel('filters', n); } },
       ])));
-  }))) : h('p', { class: 'intro' }, 'Aucun filtre. Dans « Filtres », choisissez des critères puis « Enregistrer ce filtre ».'));
+  }))) : libNone('Aucun filtre. Dans « Filtres », choisissez des critères puis « Enregistrer ce filtre ».'));
 }
 function appsScriptCode() {
   return document.getElementById('apps-script').textContent.replace('__KEY__', syncKey().replace(/[\\']/g, ''));

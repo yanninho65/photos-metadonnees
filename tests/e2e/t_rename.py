@@ -18,7 +18,7 @@ async def main():
             window.__dir = d; await __photoMeta.loadFolder(d); }""")
         await pg.wait_for_function("document.querySelector('#status').textContent.includes('4 photos')", timeout=60000)
         await pg.click('#btn-all')
-        inp = '#panel section:last-of-type .row input.mono'
+        inp = '#panel section:last-of-type .row .pattern'
         await pg.fill(inp, 'OEA ')
         await pg.click('#panel .tok:has-text("Année")')
         await pg.type(inp, '-')

@@ -119,4 +119,4 @@ async def main():
         await group(pg, 'month'); assert await pg.locator('#grid .ghead.hasmenu').count() == 0
         assert not errs, errs
         print('OK t_groupmenu'); await b.close()
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())
