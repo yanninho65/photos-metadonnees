@@ -9558,10 +9558,10 @@ async function moveItems(items, to) {
 }
 // Folders Android and the camera expect under their own name are left alone.
 const canRenameFolder = (rel) => !!rel && !/^(Android(\/.*)?|DCIM|DCIM\/Camera|Pictures|Movies|Music|Download|Documents|Alarms|Audiobooks|Notifications|Podcasts|Recordings|Ringtones)$/i.test(rel);
-async function renameFolder(rel, wish = folderLabel(rel)) { // wish: name proposed
+async function renameFolder(rel) {
   if (dirtyIn(rel)) return;
   try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
-  const r = await askText('Renommer le dossier', { sub: rel, value: wish });
+  const r = await askText('Renommer le dossier', { sub: rel, value: folderLabel(rel) });
   const name = r && cleanFolder(r.v.replace(/\//g, ' '));
   if (!name || name === folderLabel(rel)) return;
   let to;
@@ -9575,7 +9575,7 @@ async function mergeFolders(from, to) {
   const shut = phone.excluded.find(e => list.some(p => under(e, p)));
   if (shut) { toast(`« ${shut} » est exclu de l'index : incluez-le avant de fusionner.`, 'error'); return; }
   const n = state.items.filter(it => list.some(p => under(it.rel, p))).length, q = (p) => `« ${p} »`;
-  if (!await askSheet(`Fusionner dans ${q(to)} ?`, `${list.map(q).join(', ')} → ${q(to)} · ${plural(n, 'photo')} et tout le reste du contenu, sous-dossiers compris. Rien n'est remplacé : un nom déjà pris devient « nom_1 ». Ne s'annule pas.`, { icon: 'move', label: 'Fusionner' })) return;
+  if (!await askSheet(`Fusionner dans ${q(to)} ?`, `${list.map(q).join(', ')} → ${q(to)} · ${plural(n, 'photo')} et tout le reste du contenu. Les sous-dossiers de même nom sont fusionnés aussi. Rien n'est remplacé : un nom déjà pris devient « nom_1 ». Ne s'annule pas.`, { icon: 'move', label: 'Fusionner' })) return;
   try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
   setStatus('Fusion…');
   const errors = [], moves = [];
@@ -10545,7 +10545,7 @@ function joinLearned(from, to) {
 //   vu|f|value|…  { w: [city, state, country, countryCode] } every place name met, with what it is in
 //   regle|id      { any, if: [{ f, op, v }], do: [{ f, v }] }
 //   evt|id        { a, b, tag, k } trip or event named (dates), or { a, b, no: 1 } put aside
-//   dossier|…     { k } or { k, l: [paths] } folders whose names are not compared (folderAudit())
+//   dossier|…     { k, l: [paths] } folders whose names are not compared (folderAudit())
 //   abr|kind|n    { v, n } short name of an author or a camera in file names (openAbbr())
 //   debut|k     { p } keyword under which trips / events are put
 //   appar|camera { c, who: [authors] } whose camera it is, told by the user (camScan())
@@ -11551,30 +11551,54 @@ async function openTagAudit() {
 }
 
 // --- Names of the folders of the phone (Vue ▸ Noms de dossiers): folders of the same name in several places, and folders
-// whose names start alike; to merge, rename or ignore. Case, accents and signs do not count (« Noël_2019 » = « noel 2019 »).
-// Ignored: library, collection autotags, key « dossier|same|… » { k, l: paths } or « dossier|start|… » { k }.
+// whose names are close; to merge, rename or ignore. Case, accents and signs do not count (« Noël_2019 » = « noel 2019 »).
+// Ignored: library, collection autotags, key « dossier|same|… » { k, l: paths } or « dossier|near|… » (the same).
 const DIR_OFF = 'dossier|';
-const dirOff = () => libKeys(lib(), 'autotags').filter(k => k.startsWith(DIR_OFF)).map(id => ({ id, ...lib().autotags[id] }));
+const dirOff = () => libKeys(lib(), 'autotags').filter(k => k.startsWith(DIR_OFF)).map(id => ({ id, ...lib().autotags[id] })).filter(o => o.l);
 // Ignored folders follow a folder renamed, moved or merged
 function dirKept(re) {
-  libBatch(() => { for (const { id, k, l, s, p } of dirOff()) if (l && l.some(x => re(x) !== x)) libPut('autotags', id, { k, s, p, l: [...new Set(l.map(re))] }); });
+  libBatch(() => { for (const { id, k, l, s, p } of dirOff()) if (l.some(x => re(x) !== x)) libPut('autotags', id, { k, s, p, l: [...new Set(l.map(re))] }); });
 }
 // Words of a name, letters and digits apart: [{ w, end }] (end: where it stops in the name)
 const dirWords = (t) => [...t.normalize('NFC').matchAll(/\p{L}[\p{L}\p{M}]*|\d+/gu)].map(m => ({ w: fold(m[0]), end: m.index + m[0].length }));
 const dirKey = (t) => dirWords(t).map(x => x.w).join(' ') || fold(t).trim();
-// Start of a name: up to its first real word (3 letters), or a whole date (8 digits) → { k, raw } or null
-function dirStart(t) {
-  const words = dirWords(t); let digits = ''; const k = [];
-  for (const { w, end } of words) {
-    const num = /^\d/.test(w); k.push(w);
-    digits = num && digits != null ? digits + w : null;
-    if (digits != null && digits.length >= 8) return { k: digits.slice(0, 8), raw: t.normalize('NFC').slice(0, end - digits.length + 8) }; // a time may be stuck to it
-    if (!num && w.length >= 3) return { k: k.join(' '), raw: t.normalize('NFC').slice(0, end) };
+// Two names close to each other (« Vacances Rome » / « Vacance à Rome », « Week-end » / « Weekend », « Rome (1) »): same words
+// in any order, small words and marks of a copy left out, a letter or two apart in a long word. Other numbers: other folders.
+const DIR_SMALL = new Set('a à au aux d de des du en et l la le les the of and'.split(' ').map(fold));
+function dirShape(t) {
+  const all = dirWords(t.replace(/\s*\(\d{1,2}\)\s*$/, '').replace(/[\s_-]+(copie|copy)$/i, '')).map(x => x.w), l = all.filter(w => !DIR_SMALL.has(w)), w = (l.length ? l : all).sort();
+  return { glued: all.join(''), set: w.join(' '), num: w.filter(x => /^\d/.test(x)).join(' '), text: w.filter(x => !/^\d/.test(x)) };
+}
+// Are two words at most max letters apart (one added, missing, changed, or two swapped)?
+function lettersApart(a, b, max) {
+  let old = [], row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const r = [i];
+    for (let j = 1; j <= b.length; j++) {
+      r[j] = Math.min(row[j] + 1, r[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) r[j] = Math.min(r[j], old[j - 2] + 1);
+    }
+    old = row; row = r;
   }
-  return null;
+  return row[b.length] <= max;
+}
+const wordsSeen = new Map(); // pairs of words already compared
+function wordsClose(a, b) {
+  if (a === b || a + 's' === b || b + 's' === a) return true;
+  const n = Math.min(a.length, b.length), max = n >= 9 ? 2 : 1;
+  if (n < 5 || Math.abs(a.length - b.length) > max) return false;
+  const k = a + ' ' + b; let r = wordsSeen.get(k);
+  if (r == null) { if (wordsSeen.size > 200000) wordsSeen.clear(); wordsSeen.set(k, r = lettersApart(a, b, max)); }
+  return r;
+}
+function dirClose(x, y) {
+  if ((x.glued && x.glued === y.glued) || (x.set && x.set === y.set)) return true;
+  if (x.num !== y.num || !x.text.length || x.text.length !== y.text.length) return false;
+  const left = [...y.text];
+  return x.text.every(w => { let i = left.indexOf(w); if (i < 0) i = left.findIndex(v => wordsClose(w, v)); if (i < 0) return false; left.splice(i, 1); return true; });
 }
 let folderAuditMemo = null;
-// → { info: Map(path → { n, a, b: first and last day }), same: [group], start: [group] }; group = { kind, k, l: [paths], wish: Map(path → name proposed) }
+// → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group] }; group = { kind, k, l: [paths] }
 function folderAudit() {
   const key = [dataVer, libRev].join('|');
   if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
@@ -11582,37 +11606,28 @@ function folderAudit() {
   const more = (m, p, x) => { const e = m.get(p); if (!e) { m.set(p, { ...x }); return; } e.n += x.n; if (x.a && (!e.a || x.a < e.a)) e.a = x.a; if (x.b > e.b) e.b = x.b; };
   for (const it of state.items) if (it.rel) { const d = dateKey(it) || ''; more(own, it.rel, { n: 1, a: d, b: d }); }
   for (const [rel, x] of own) for (const p of levels(rel)) more(info, p, x);
-  const off = dirOff(), bySame = new Map(), byStart = new Map(), most = (a, b) => info.get(b).n - info.get(a).n || byFr(a, b);
+  const off = dirOff(), byKey = new Map(), most = (a, b) => info.get(b).n - info.get(a).n || byFr(a, b);
   for (const p of info.keys()) {
-    const name = leafOf(p), k = dirKey(name), up = parentOf(p);
+    const k = dirKey(leafOf(p)), up = parentOf(p);
     // « 07 » of 2019 and « 07 » of 2020: months, days
-    if (!(/^\d{1,2}$/.test(k) && up && /\d/.test(leafOf(up)))) addTo(bySame, k, p);
-    const st = canRenameFolder(p) && dirStart(name); if (st) addTo(byStart, st.k, p);
+    if (!(/^\d{1,2}$/.test(k) && up && /\d/.test(leafOf(up)))) addTo(byKey, k, p);
   }
-  const same = [], start = [];
-  for (const [k, all] of bySame) {
-    if (all.length < 2) continue;
-    // In two folders that have themselves the same name: settled with them
-    const alike = (a, b) => { const p = parentOf(a), q = parentOf(b); return !(p && q && p !== q && dirKey(leafOf(p)) === dirKey(leafOf(q))); };
-    const l = all.filter(a => all.some(b => a !== b && alike(a, b))).sort(most);
-    if (l.length < 2 || !l.some(canRenameFolder) || off.some(o => o.l && o.k === k && l.every(p => o.l.includes(p)))) continue;
-    // Told apart by the folder they are in
-    const wish = new Map(), ups = l.map(parentOf);
-    if (ups.every(up => up && canRenameFolder(up) && !k.includes(dirKey(leafOf(up))))) l.forEach((p, i) => wish.set(p, `${leafOf(p)} ${leafOf(ups[i])}`));
-    same.push({ kind: 'same', k, l, wish });
-  }
-  for (const [k, all] of byStart) {
-    // Only names already together above, or a folder and what it holds: nothing to say
-    if (new Set(all.map(p => dirKey(leafOf(p)))).size < 2 || !all.some((a, i) => all.some((b, j) => j > i && !under(a, b) && !under(b, a))) || off.some(o => !o.l && o.k === k)) continue;
-    // The start written as in most of them
-    const raw = new Map(all.map(p => [p, dirStart(leafOf(p)).raw])), count = new Map(); for (const r of raw.values()) tally(count, r);
-    const [best, n] = byCount(count)[0], wish = new Map();
-    if (n > 1) for (const [p, r] of raw) if (r !== best) wish.set(p, best + leafOf(p).normalize('NFC').slice(r.length));
-    start.push({ kind: 'start', k, l: all.sort((a, b) => byFr(leafOf(a), leafOf(b)) || byFr(a, b)), wish, label: best });
-  }
-  const order = (g) => leafOf(g.l[0]);
-  same.sort((a, b) => byFr(order(a), order(b))); start.sort((a, b) => byFr(a.label, b.label));
-  return folderAuditMemo = { key, lib: lib(), info, same, start };
+  // Names close to one another, together: family of a name = its first one
+  const keys = [...byKey.keys()], shapes = keys.map(k => dirShape(leafOf(byKey.get(k)[0]))), boss = keys.map((_, i) => i);
+  const top = (i) => { while (boss[i] !== i) i = boss[i] = boss[boss[i]]; return i; };
+  for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
+  const family = new Map(keys.map((k, i) => [k, top(i)])), familyOf = (p) => family.get(dirKey(leafOf(p))) ?? p;
+  // In two folders that are themselves together: settled with them
+  const apart = (a, b) => { const p = parentOf(a), q = parentOf(b); return p && q && p !== q && familyOf(p) === familyOf(q); };
+  const group = (kind, k, all) => {
+    const l = all.filter(a => all.some(b => a !== b && !apart(a, b) && (kind === 'same' || dirKey(leafOf(a)) !== dirKey(leafOf(b))))).sort(most);
+    return l.length < 2 || !l.some(canRenameFolder) || off.some(o => l.every(p => o.l.includes(p))) ? null : { kind, k, l };
+  };
+  const same = [], near = [], families = new Map();
+  for (const [k, all] of byKey) { addTo(families, family.get(k), k); const g = group('same', k, all); if (g) same.push(g); }
+  for (const ks of families.values()) { const g = ks.length > 1 && group('near', [...ks].sort().join(' / '), ks.flatMap(k => byKey.get(k))); if (g) near.push(g); }
+  for (const l of [same, near]) l.sort((a, b) => byFr(leafOf(a.l[0]), leafOf(b.l[0])));
+  return folderAuditMemo = { key, lib: lib(), info, same, near };
 }
 const DIR_ROWS = 8; // folders of a card shown at first
 async function openFolderAudit() {
@@ -11623,26 +11638,24 @@ async function openFolderAudit() {
   const idOf = (g) => g.kind + '|' + g.k;
   const see = (p) => { const back = backTo(d, title, openFolderAudit); d.close(); showPhotos(state.items.filter(it => under(it.rel, p)), `Dossier « ${folderLabel(p)} »`, { back }); };
   const act = async (run) => { if (busy) return; busy = true; try { await run(); } finally { busy = false; draw(); } };
-  const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: 'Dossiers à ne pas comparer', p: g.kind === 'same' ? g.l.join(' ; ') : `${g.label}…`, ...(g.kind === 'same' ? { l: g.l } : {}) }); draw(); };
+  const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: 'Dossiers à ne pas comparer', p: g.l.join(' ; '), l: g.l }); draw(); };
   const card = (info) => (g) => {
     const id = idOf(g);
-    // Same name: all ticked; same start: often different folders, nothing ticked
-    if (!picked.has(id)) picked.set(id, new Set(g.kind === 'same' ? g.l.filter(canRenameFolder) : []));
+    if (!picked.has(id)) picked.set(id, new Set(g.l.filter(canRenameFolder)));
     const on = picked.get(id); for (const p of on) if (!g.l.includes(p)) on.delete(p);
     const shown = long.has(id) ? g.l : g.l.slice(0, DIR_ROWS);
     return h('div', { class: 'tagdup', 'data-g': id }, ...shown.map(p => {
-      const x = info.get(p), free = canRenameFolder(p), from = [...on].filter(q => !under(p, q)), wish = g.wish.get(p), up = parentOf(p);
+      const x = info.get(p), free = canRenameFolder(p), from = [...on].filter(q => !under(p, q)), up = parentOf(p);
       return h('div', { class: 'tagduprow', 'data-p': p },
         h('div', { class: 'tagdupname' }, h('label', { class: 'grow dirpick', title: p },
           h('input', { type: 'checkbox', checked: on.has(p) || null, disabled: !free || null, onchange: () => { flipIn(on, p); draw(); } }),
           h('span', {}, leafOf(p), h('small', {}, [up || folderLabel(''), periodText(x.a, x.b)].filter(Boolean).join(' · ')))), useChip(x.n, () => see(p))),
-        wish ? h('button', { class: 'text small', 'data-k': 'wish', onclick: () => act(() => renameFolder(p, wish)) }, `Renommer en « ${wish} »`) : null,
         h('div', { class: 'row one' },
           h('button', { class: 'ghost', 'data-k': 'merge', disabled: !from.length || null, title: from.length ? `Déplacer dans « ${p} » le contenu de ${from.map(q => `« ${q} »`).join(', ')}` : 'Cochez les dossiers à fusionner dans celui-ci', onclick: () => act(() => mergeFolders(from, p)) }, icon('move'), `Fusionner ici${from.length ? ` (${from.length})` : ''}`),
           h('button', { class: 'ghost', 'data-k': 'ren', disabled: !free || null, onclick: () => act(() => renameFolder(p)) }, icon('rename'), 'Renommer')));
     }),
     g.l.length > shown.length ? h('button', { class: 'text small', 'data-k': 'long', onclick: () => { long.add(id); draw(); } }, `Afficher les ${g.l.length - shown.length} autres`) : null,
-    h('button', { class: 'text small', 'data-k': 'no', onclick: () => ignore(g) }, g.kind === 'same' ? 'Ignorer' : `Ignorer « ${g.label}… »`));
+    h('button', { class: 'text small', 'data-k': 'no', onclick: () => ignore(g) }, 'Ignorer'));
   };
   const draw = () => {
     if (!d.isConnected) return;
@@ -11651,7 +11664,7 @@ async function openFolderAudit() {
     const y = d.scrollTop, m = folderAudit(), off = dirOff();
     const sec = (label, l) => sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, 'Aucun'),
       ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null);
-    d.replaceChildren(...[sheetHead(title), sec('Même nom', m.same), sec('Même début', m.start),
+    d.replaceChildren(...[sheetHead(title), sec('Même nom', m.same), sec('Noms proches', m.near),
       off.length ? sheetSec('Ignorés', h('div', { class: 'xlist' }, ...off.map(o => h('div', { class: 'xrow' }, h('span', { class: 't' }, o.p),
         h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null,
       closeRow(d)].filter(Boolean));
