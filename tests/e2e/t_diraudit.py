@@ -5,7 +5,9 @@ URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
 DIRS = ['DCIM/Camera', 'DCIM/Noël 2019', 'Photos/noel_2019', 'Photos/noel_2019/Soir', '2019/Été', '2020/Été', '2019/07', '2020/07', 'Voyages/Vacances Rome', 'Voyages/Vacances Paris', 'Voyages/vacances-Oslo',
   'Tri/2021-07-14 Feu', 'Tri/20210714_120000', 'Tri/2021-08 Mer', 'Seul', 'Bali', 'Bali/Bali plage', 'A/Mer/Plage', 'B/Mer/Plage', 'Prive/Seul', 'C/Seul Noël', 'D/seul_noel', 'D/seul_noel', 'E/Mars', 'E/Mars/Prive', 'F/Mars', 'Tours/Tours',
-  'Voyages/Vacance à Rome', 'Voyages/Rome (1)', 'Tri/Week-end Lyon', 'Divers/Weekend Lyon', 'Divers/Noël 2020', 'Divers/Lyon 2018', 'Divers/2018 Lyon', 'X/Anniversaire/Matin', 'Y/Anniversiare/Matin']
+  'Voyages/Vacance à Rome', 'Voyages/Rome (1)', 'Tri/Week-end Lyon', 'Divers/Weekend Lyon', 'Divers/Noël 2020', 'Divers/Lyon 2018', 'Divers/2018 Lyon', 'X/Anniversaire/Matin', 'Y/Anniversiare/Matin',
+  'J/19-08-12 Naples', 'J/19-08-13 Naples', 'K/2019-08-12 Naple', 'J/21-08-12 Naples', 'J/22-12-24 Réveillon', 'J/23-12-24 Réveillon', 'J/20-03-01 Zoo', 'J/20-03-01 Zoo Vincennes', 'J/20-03-02 Musée',
+  *[f'J/18-05-{d:02} Balade' for d in range(1, 13)], 'K/18-05-03 Balades']
 rows = []
 for i, r in enumerate(DIRS):
     for j in range(3 if r == 'DCIM/Noël 2019' else 1):
@@ -28,11 +30,16 @@ async def main():
         assert set(same) == {'ete', 'plage', 'matin', 'seul noel'}, same.keys() # last folders only: not Mer (holds Plage), Tours, Noël 2019 (holds Soir)
         # not Rome / Paris / Oslo, not another year, not other dates, not Bali / Bali plage
         ROME = ['Voyages/Vacance à Rome', 'Voyages/Vacances Rome']
-        assert sorted(near) == sorted([ROME, ['Divers/Weekend Lyon', 'Tri/Week-end Lyon'], ['Divers/2018 Lyon', 'Divers/Lyon 2018']]), near
+        assert sorted(near) == sorted([ROME, ['Divers/Weekend Lyon', 'Tri/Week-end Lyon'], ['Divers/2018 Lyon', 'Divers/Lyon 2018'],
+          ['A/Mer/Plage', 'B/Mer/Plage', 'Bali/Bali plage'], ['Voyages/Rome (1)', *ROME], ['C/Seul Noël', 'D/seul_noel', 'Seul'],
+          # names starting with a date (year of 2 digits): same title some days apart, not another year; a usual title: same day only
+          ['J/19-08-12 Naples', 'J/19-08-13 Naples', 'K/2019-08-12 Naple'], ['J/20-03-01 Zoo', 'J/20-03-01 Zoo Vincennes'], ['J/18-05-03 Balade', 'K/18-05-03 Balades']]), near # a name found in a longer one
         N = 'near|' + next(k for k, l in a['near'] if l == ROME)
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
         await pg.screenshot(path='tests/output/diraudit.png')
         g = lambda k: f'{D} [data-g="{k}"]'; r = lambda k, q: f'{g(k)} [data-p="{q}"]'
+        # only a part in common, more than two folders: nothing ticked
+        assert await pg.locator(g('near|rome 1…') + ' input:checked').count() == 0 and await pg.locator(g(N) + ' input:checked').count() == 2
         # option off: every folder; what is in two folders already together is settled with them
         await pg.click(D + ' label.switch:has(#dir-last)'); await pg.wait_for_selector(g('same|noel 2019'))
         a = await pg.evaluate(A); same = {k: l for k, l in a['same']}

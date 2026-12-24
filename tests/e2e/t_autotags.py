@@ -29,6 +29,9 @@ async def main():
         pick = lambda n: pg.evaluate("n => { const m = __photoMeta; m.state.selected.clear(); m.state.selected.add(m.state.items.find(i => i.name === n + '.jpg').id); m.renderPanel(); }", n)
         assert await pg.evaluate(PROBS) == {}
         # Settings
+        await pg.evaluate('void __photoMeta.openAutoTags()'); await pg.wait_for_selector('#autotagdlg[open]')
+        assert await pg.evaluate("document.activeElement.id") == 'autotagdlg' # no field with the focus: no keyboard on the phone
+        await pg.evaluate("document.querySelector('#autotagdlg').close()")
         await pg.click('#btn-more'); await pg.click('#moredlg [data-act="autotags"]'); await pg.wait_for_selector('#autotagdlg[open]')
         async def start(k, v): await pg.fill(f'#autotagdlg input[data-k="{k}"]', v); await pg.dispatch_event(f'#autotagdlg input[data-k="{k}"]', 'change')
         await start('city', ' Ville / '); await start('author', 'Auteur')

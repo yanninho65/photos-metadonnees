@@ -824,7 +824,9 @@ function attachSuggest(inp, vals = null) {
 // closes it (unless backdrop is false). The caller fills it, then calls d.showModal().
 // calm: no field takes the focus when it opens (no keyboard on a phone before one is touched)
 function openSheet({ cls = '', id = null, onClose = null, backdrop = true, calm = false } = {}) {
-  const d = h('dialog', { class: 'sheet' + (cls ? ' ' + cls : ''), id, autofocus: calm ? '' : null });
+  const d = h('dialog', { class: 'sheet' + (cls ? ' ' + cls : ''), id, tabindex: calm ? '-1' : null });
+  // calm: opened without its first field taking the focus (the phone's keyboard would come up); the window itself has it
+  if (calm) d.showModal = () => { d.inert = true; HTMLDialogElement.prototype.showModal.call(d); d.inert = false; d.focus({ preventScroll: true }); };
   d.addEventListener('close', () => { if (onClose) onClose(d); d.remove(); });
   if (backdrop) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   document.body.append(d);
@@ -11565,9 +11567,25 @@ const dirKey = (t) => dirWords(t).map(x => x.w).join(' ') || fold(t).trim();
 // Two names close to each other (« Vacances Rome » / « Vacance à Rome », « Week-end » / « Weekend », « Rome (1) »): same words
 // in any order, small words and marks of a copy left out, a letter or two apart in a long word. Other numbers: other folders.
 const DIR_SMALL = new Set('a à au aux d de des du en et l la le les the of and'.split(' ').map(fold));
+const DIR_MONTHS = new Map(['janvier january', 'fevrier february', 'mars march', 'avril april', 'mai may', 'juin june', 'juillet july', 'aout august', 'septembre september', 'octobre october', 'novembre november', 'decembre december']
+  .flatMap((x, i) => x.split(' ').map(w => [w, String(i + 1)])));
+// « 20190812 », « 2019-08-12 », « 12 août 2019 »: the same numbers
+function dirNumbers(w) {
+  const m = /^((?:19|20)\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?$/.exec(w);
+  return (m ? m.slice(1).filter(Boolean) : [DIR_MONTHS.get(w) || w]).map(x => /^\d/.test(x) ? x.replace(/^0+(?=\d)/, '') : x);
+}
+// Date a name starts with (« 19-08-12 Rome », year of 2 or 4 digits, « 20190812 ») → { day: count of days, parts, len } or null
+function dirDate(t) {
+  const m = /^\s*(\d{4}|\d{2})([-_. ])(\d{2})\2(\d{2})(?!\d)/.exec(t) || /^\s*((?:19|20)\d{2})()(\d{2})(\d{2})(?!\d)/.exec(t); if (!m) return null;
+  const y = m[1].length === 4 ? +m[1] : +m[1] + (+m[1] < 70 ? 2000 : 1900), at = Date.UTC(y, m[3] - 1, +m[4]), d = new Date(at);
+  return d.getUTCMonth() + 1 === +m[3] && d.getUTCDate() === +m[4] ? { day: at / 864e5, parts: [y, +m[3], +m[4]].map(String), len: m[0].length } : null;
+}
+const DIR_DAYS = 14; // same title at most so many days apart: may be the same event
+const DIR_DATES = 10; // a title found on more dates than that: a usual one, only its folders of the same day go together
 function dirShape(t) {
-  const all = dirWords(t.replace(/\s*\(\d{1,2}\)\s*$/, '').replace(/[\s_-]+(copie|copy)$/i, '')).map(x => x.w), l = all.filter(w => !DIR_SMALL.has(w)), w = (l.length ? l : all).sort();
-  return { glued: all.join(''), set: w.join(' '), num: w.filter(x => /^\d/.test(x)).join(' '), text: w.filter(x => !/^\d/.test(x)) };
+  const date = dirDate(t); if (date) t = t.slice(date.len);
+  const all = dirWords(t.replace(/\s*\(\d{1,2}\)\s*$/, '').replace(/[\s_-]+(copie|copy)$/i, '')).map(x => x.w), l = all.filter(w => !DIR_SMALL.has(w)), w = (l.length ? l : all).flatMap(dirNumbers).sort();
+  return { day: date ? date.day : null, parts: date ? date.parts : [], glued: all.join(''), set: w.join(' '), num: w.filter(x => /^\d/.test(x)).join(' '), text: w.filter(x => !/^\d/.test(x)) };
 }
 // Are two words at most max letters apart (one added, missing, changed, or two swapped)?
 function lettersApart(a, b, max) {
@@ -11592,14 +11610,28 @@ function wordsClose(a, b) {
   return r;
 }
 function dirClose(x, y) {
-  if ((x.glued && x.glued === y.glued) || (x.set && x.set === y.set)) return true;
+  if ((x.day == null) !== (y.day == null) || Math.abs(x.day - y.day) > DIR_DAYS) return false;
+  if (x.day != null && x.day === y.day && !x.glued && !y.glued) return true;
+  if ((x.glued && x.glued === y.glued) || (x.set && x.set === y.set && (x.text.length || /\d{4}/.test(x.num)))) return true;
   if (x.num !== y.num || !x.text.length || x.text.length !== y.text.length) return false;
-  const left = [...y.text];
-  return x.text.every(w => { let i = left.indexOf(w); if (i < 0) i = left.findIndex(v => wordsClose(w, v)); if (i < 0) return false; left.splice(i, 1); return true; });
+  return wordsIn(x.text, y.text);
 }
+// Are all these words among the others (each one used once)?
+function wordsIn(few, many) {
+  const left = [...many];
+  return few.every(w => { let i = left.indexOf(w); if (i < 0) i = left.findIndex(v => wordsClose(w, v)); if (i < 0) return false; left.splice(i, 1); return true; });
+}
+// Is all of a name in a longer one (« Rome » in « Vacances Rome 2019 », « Noël » in « Noël 2019 »)?
+function dirWithin(x, y) {
+  if (!x.text.some(w => w.length >= 3) || x.text.length > y.text.length) return false;
+  if (x.day == null ? y.day == null && x.set.length >= y.set.length : y.day == null || x.set.length >= y.set.length || Math.abs(x.day - y.day) > DIR_DAYS) return false;
+  const nums = [...y.num.split(' '), ...y.parts];
+  return (!x.num || x.num.split(' ').every(n => nums.includes(n))) && wordsIn(x.text, y.text);
+}
+const DIR_COMMON = 5; // a name found in more names than that: a common word (« Vacances »), nothing to merge
 const dirLastOnly = () => lsGet('pm.dirLast', '1') === '1'; // option: only the last folders of the tree
 let folderAuditMemo = null;
-// → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group] }; group = { kind, k, l: [paths] }
+// → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group] }; group = { kind, k, l: [paths], loose: only a part in common }
 function folderAudit() {
   const last = dirLastOnly(), key = [dataVer, libRev, last, ...phone.excluded].join('|');
   if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
@@ -11619,17 +11651,28 @@ function folderAudit() {
   // Names close to one another, together: family of a name = its first one
   const keys = [...byKey.keys()], shapes = keys.map(k => dirShape(leafOf(byKey.get(k)[0]))), boss = keys.map((_, i) => i);
   const top = (i) => { while (boss[i] !== i) i = boss[i] = boss[boss[i]]; return i; };
-  for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
-  const family = new Map(keys.map((k, i) => [k, top(i)])), familyOf = (p) => family.get(dirKey(leafOf(p))) ?? p;
+  for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (shapes[i].day === shapes[j].day && dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
+  const sameDay = keys.map((_, i) => top(i)), dates = new Map();
+  for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (shapes[i].day !== shapes[j].day && dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
+  shapes.forEach((x, i) => { const r = top(i); if (!dates.has(r)) dates.set(r, new Set()); dates.get(r).add(x.day); });
+  const famOf = keys.map((_, i) => dates.get(top(i)).size > DIR_DATES ? 'd' + sameDay[i] : top(i));
+  const family = new Map(keys.map((k, i) => [k, famOf[i]])), familyOf = (p) => family.get(dirKey(leafOf(p))) ?? p;
   // In two folders that are themselves together: settled with them
   const apart = (a, b) => { const p = parentOf(a), q = parentOf(b); return !last && p && q && p !== q && familyOf(p) === familyOf(q); };
   const group = (kind, k, all) => {
     const l = all.filter(a => all.some(b => a !== b && !apart(a, b) && (kind === 'same' || dirKey(leafOf(a)) !== dirKey(leafOf(b))))).sort(most);
     return l.length < 2 || !l.some(canRenameFolder) || off.some(o => l.every(p => o.l.includes(p))) ? null : { kind, k, l };
   };
-  const same = [], near = [], families = new Map();
+  const same = [], near = [], families = new Map(), at = new Map(keys.map((k, i) => [k, i]));
   keys.forEach((k) => { addTo(families, family.get(k), k); const g = group('same', k, byKey.get(k)); if (g) same.push(g); });
-  for (const ks of families.values()) { const g = ks.length > 1 && group('near', [...ks].sort().join(' / '), ks.flatMap(k => byKey.get(k))); if (g) near.push(g); }
+  for (const ks of families.values()) { const g = ks.length > 1 && group('near', [...ks].sort().join(' / '), ks.flatMap(k => byKey.get(k))); if (g) near.push({ ...g, loose: new Set(ks.map(k => shapes[at.get(k)].day)).size > 1 }); }
+  const fams = [...families.values()].map(ks => ({ ks, shape: shapes[at.get(ks[0])], all: ks.flatMap(k => byKey.get(k)) }));
+  for (const f of fams) {
+    const long = fams.filter(o => o !== f && dirWithin(f.shape, o.shape)); if (!long.length || long.length > DIR_COMMON) continue;
+    // Not a folder and what it holds
+    const ok = (a, b) => !under(a, b) && !under(b, a) && !apart(a, b), rest = long.flatMap(o => o.all).filter(b => f.all.some(a => ok(a, b)));
+    const g = rest.length && group('near', f.ks[0] + '…', [...f.all.filter(a => rest.some(b => ok(a, b))), ...rest]); if (g) near.push({ ...g, loose: true });
+  }
   for (const l of [same, near]) l.sort((a, b) => byFr(leafOf(a.l[0]), leafOf(b.l[0])));
   return folderAuditMemo = { key, lib: lib(), info, same, near };
 }
@@ -11645,7 +11688,8 @@ async function openFolderAudit() {
   const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: 'Dossiers à ne pas comparer', p: g.l.join(' ; '), l: g.l }); draw(); };
   const card = (info) => (g) => {
     const id = idOf(g);
-    if (!picked.has(id)) picked.set(id, new Set(g.l.filter(canRenameFolder)));
+    // Ticked, but for several folders with only a part of the name in common
+    if (!picked.has(id)) picked.set(id, new Set(g.loose && g.l.length > 2 ? [] : g.l.filter(canRenameFolder)));
     const on = picked.get(id); for (const p of on) if (!g.l.includes(p)) on.delete(p);
     const shown = long.has(id) ? g.l : g.l.slice(0, DIR_ROWS);
     return h('div', { class: 'tagdup', 'data-g': id }, ...shown.map(p => {
@@ -11666,7 +11710,7 @@ async function openFolderAudit() {
     clearTimeout(wait);
     if (auditWaits(d, title, 'folder')) { wait = setTimeout(draw, 700); return; }
     const y = d.scrollTop, m = folderAudit(), off = dirOff();
-    const sec = (label, l) => sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, 'Aucun'),
+    const sec = (label, l) => sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, dirLastOnly() ? 'Aucun parmi les derniers sous-dossiers' : 'Aucun'),
       ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null);
     d.replaceChildren(...[sheetHead(title),
       h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Derniers sous-dossiers seulement'),

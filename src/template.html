@@ -458,6 +458,7 @@ body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 [data-sync="err"] > .ic::after { background: var(--danger); }
 
 /* Sheets (Plus, action menus) and the library window */
+dialog:focus { outline: none; }
 dialog { border: none; padding: 0; color: var(--ink); background: light-dark(var(--bg), #0f0f11); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
 dialog.sheet { width: min(440px, 94vw); border-radius: 28px; padding: 10px 10px 12px; background: var(--raised); max-height: var(--sheet-max); overflow: auto; }
