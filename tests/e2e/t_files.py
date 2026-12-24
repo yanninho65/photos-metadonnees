@@ -112,7 +112,7 @@ async def main():
         await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/2020/Été')")
         # rename a folder from the folder browser; system folders have no such entry
         await pg.evaluate(f"{P}.phoneGo({{ view: 'folders', path: 'Photos' }})"); await pg.wait_for_selector('.frow2')
-        answers.append('Vacances'); await pg.click('.frow2 button.icon'); await item('Renommer le dossier')
+        await pg.click('.frow2 button.icon'); await item('Renommer le dossier'); await pg.fill('.asktext input', 'Vacances'); await pg.click('.asktext [data-k="ok"]')
         await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/Vacances/Été')")
         await pg.evaluate(f"{P}.phoneGo({{ path: '' }})"); await pg.wait_for_selector('.frow2:has-text("DCIM")')
         await pg.click('.frow2:has-text("DCIM") button.icon'); assert await pg.locator('dialog[open] .sheetbtn:has-text("Renommer")').count() == 0
