@@ -140,7 +140,7 @@ class AnalysisService : Service() {
         val title = when {
             pause.isNotEmpty() -> "Analyse en pause : $pause"
             saving && l.size > 1 -> "Enregistrement et analyse des photos"
-            saving -> "Enregistrement des photos"
+            saving || (l.isEmpty() && lastSave && !hidden) -> "Enregistrement des photos"
             else -> "Analyse des photos"
         }
         val b = builder(CHANNEL).setContentTitle(title).setContentText(text)

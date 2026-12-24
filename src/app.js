@@ -387,8 +387,7 @@ function parseFaces(o) {
 // ---------------------------------------------------------------------------
 function iptcDate(set, dt, off) {
   const [d, t] = dt.split(' ');
-  for (const k of ['DateCreated', 'DigitalCreationDate']) set('IPTC:' + k, d);
-  for (const k of ['TimeCreated', 'DigitalCreationTime']) set('IPTC:' + k, t + off);
+  for (const [day, time] of [['DateCreated', 'TimeCreated'], ['DigitalCreationDate', 'DigitalCreationTime']]) { set('IPTC:' + day, d); set('IPTC:' + time, t + off); }
 }
 const XMP_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'XMP-photoshop:DateCreated',
   'XMP-tiff:DateTime', 'XMP-xmp:CreateDate', 'XMP-xmp:ModifyDate', 'XMP-xmp:MetadataDate'];

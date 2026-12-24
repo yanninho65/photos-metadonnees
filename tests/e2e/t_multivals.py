@@ -45,6 +45,8 @@ async def main():
         await pg.tap(L + ' button[title="Appliquer la localisation"]')
         got = await pg.evaluate("__photoMeta.state.items.map(i => [i.edits.place.city, i.edits.place.sublocation, i.edits.gps.lat])")
         assert got == [['Vérone', 'Autre lieu', 45.4384], ['Vérone', 'Autre lieu', 45.4384], ['Vérone', 'Autre lieu', 45.4342]], got
+        for _ in range(6): # « nouveau lieu → mot-clé », asked once per name
+            await pg.wait_for_timeout(200); await pg.evaluate("document.querySelectorAll('#newtagdlg[open]').forEach(d => d.close())")
         # altitude alone: positions kept; then one position for all
         await pg.fill(lab('Altitude'), '10'); await pg.tap(L + ' button[title="Appliquer la localisation"]')
         got = await pg.evaluate("__photoMeta.state.items.map(i => [i.edits.gps.lat, i.edits.gps.alt])"); assert got == [[45.4384, 10], [45.4384, 10], [45.4342, 10]], got
@@ -52,7 +54,6 @@ async def main():
         await pg.tap(L + ' .suggitem >> nth=1'); assert await pg.input_value(lab('Latitude')) == '45.4342'
         await pg.tap(L + ' button[title="Appliquer la localisation"]')
         assert await pg.evaluate("__photoMeta.state.items.every(i => i.edits.gps.lat === 45.4342 && i.edits.gps.lon === 12.3388)")
-        await pg.evaluate("document.querySelectorAll('dialog.sheet[open]:not(#moredlg)').forEach(d => d.close())") # « nouveau lieu → mot-clé »
         # title and authors: applied at once
         T = sec('Titre et légende'); A = sec('Auteur et droits')
         for x in (T, A):
