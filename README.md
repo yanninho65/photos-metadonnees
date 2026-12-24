@@ -33,7 +33,7 @@ Yann's standing wishes:
 - What the phone does faster by itself goes to the app's native side (see « Done by the phone itself »), with the page's own code as fallback and the same function in browsers.
 - Weekly optimization pass (scheduled task, Saturday evening): duplicates, dead code, harmonized dialogs, Android speed, **no loss of
   function** (check with `t_same.py` + e2e). Weekly ExifTool update check (Saturday 19:30).
-- **To do in the next optimization pass** (asked by Yann; remove this line once done): the browser's own input windows (`prompt()`: new name of a file or folder, name of a place / rename template, copy fallback) → a shared sheet in the app's look, like `askSheet()`; adapt the tests that answer `prompt` dialogs (`t_files.py`…).
+- **To do in the next optimization pass** (asked by Yann; remove this line once done): the browser's own input windows (`prompt()`: new name of a file, name of a place / rename template, copy fallback) → `askText()`; adapt the tests that answer `prompt` dialogs (`t_files.py`…).
 - Library backup via Google Apps Script, same method as his Pokédex and finance app.
 - Workflows delete runs/artifacts/caches older than 48 h.
 
@@ -53,6 +53,9 @@ Yann's standing wishes:
 | Message with a button | `toast(msg, kind, { label, run })` (shown over an open window, but its button is inert there) |
 | Write a file in the open folder / state after a write on the phone | `putInFolder(it, target, data)` / `writtenHere(it, name, data)` (save and undo) |
 | Group header (fold, count, icon-only select) | `groupHead`, `setGroupHeadSel` |
+| Menu of an element of a list (long press; right click / menu key on a computer) | `withMenu(el, run)` (`.hasmenu`), `menuHost(host)` once per list; groups: `menu(g)` of `listGroups`; albums and folder rows → `folderMenu()` |
+| Text to type (instead of `prompt()`) | `askText(title, { sub, value, label, hint, options, empty, scopes })` → `{ v, k }` or null (`.asktext`) |
+| Picture of a photo in the panel / edit window | `picFrame(it, old)`: final size before it is loaded (`shownRatio()`, `.fwrap.fit`, `--ph`), element kept for the same photo |
 | Fold / unfold all: always **one** button (something folded → unfold all, else fold all) | `foldBtn(any, run(open), cls)`; groups `foldAllBtn(keys, folded, redraw)`, trees `treeFoldBtn(paths, openSet, redraw)` (`.refresh()`), sheets `foldableSections()`, panel `updateSectionTools()` |
 | Header (computer: one line; phone: title + reading state `#busy`, counts below; buttons `.hbtn` icon-only on phone; `setStatus()` splits counts / activity) | `.appbar` (`#appbar`, `facesHead()`); fold button of the groups in `#foldslot` |
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)`, `fsGoTo(L, el)` (per list) |
@@ -114,14 +117,15 @@ Yann's standing wishes:
   (`afterEdit` → `refreshFacet()`; edited photos stay selected); photos changed otherwise (re-read) stay until **Actualiser (n)**. Sheet sections fold
   by title + Tout replier/déplier (`foldableSections()`, `pm.filterFold`).
 - **Groups** by keyword, person, place fields, time zone, author, rating, day (`dayLabel()`), month, year, camera, brand (`brandOf()`, names in `BRANDS`), type, format, folder; sticky headers,
-  select/fold a group, fold all in the header; a photo appears in each of its groups. Keyword grouping:
+  select/fold a group, fold all in the header; a photo appears in each of its groups. Menu of a group (`groupMenu(kind, g)`, `GROUP_EDIT`; also persons in Identifiées):
+  folder → `folderMenu()` (a browser cannot: entries disabled); keyword, person, author, place fields → Renommer, Déplacer (keywords), Retirer, for the photos of the group or all of them (library follows: `moveTags()`, `renamePerson()`, `renameAuthor()`, `renamePlace()`, shared with Bibliothèque), as pending edits; none for the other groupings. Folded groups follow (`refold()`). Keyword grouping:
   **Mots-clés à regrouper** tree (any level, search, counts; `facet.tagRoots`, `pm.groupTags`, open nodes
   `pm.groupTreeOpen`): only keywords in the chosen branches, labelled from the branch down (branch name kept when
   several), parent dropped when a deeper keyword of the same photo matches, a chosen branch's own keyword counts only
   if it has no sub-keywords; last group « Sans mot-clé dans … ». In the button's title and saved filters (`tags`).
 - **Map** (Vue ▸ Carte, `renderFolderMap()`): search `mapSearch()` (own places, online, cities offline) → pin, « Placer la sélection ici ».
 - **Selection** (click, Ctrl, Shift, Ctrl+A, check box): every panel section edits the whole selection.
-- **One photo selected**: ← → and dragging the picture (panel, large view) go to the previous / next one, also in the phone's edit view.
+- **One photo selected**: ← → and dragging the picture (panel, large view) go to the previous / next one, also in the phone's edit view (`stepTo()`): scroll kept, picture and info line never shorter than those of the photo left (`floor` in `renderPanel()`), so that nothing moves.
 - **Panel sections** (foldable, remembered, orange dot when pending; Tout replier/déplier): Date, Fuseau horaire,
   Titre et légende (+ stars), Auteur (+ copyright, "© année + auteur"), Mots-clés, Localisation, Renommer, Personnes,
   Photo animée. Order of panel sections and simple-view rows set in Paramètres ▸ **Ordre des rubriques** (per device).
@@ -373,7 +377,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
 python3 tests/e2e/t_phone.py http://localhost:8765/apk.html   # phone mode, rows from the Kotlin reader (needs run.sh first)
@@ -389,6 +393,7 @@ python3 tests/e2e/t_faceperf.py http://localhost:8765/apk.html # Personnes with 
 - `t_video.py` needs `TZ=America/New_York`. `t_library.py` starts `mock_apps_script.mjs` (port 8767). `t_faces.py` and
   `t_facescan.py` need photos with faces in `tests/fixtures/faces/` (not committed; face-api's `demo/sample1-6.jpg` from
   raw.githubusercontent.com work for `t_facescan.py`). OSM tiles may be blocked in the sandbox (not needed).
+- `t_multivals.py` fails since the « Nouveau lieu → mot-clé » window (`#newtagdlg`) covers its last tap: test to adapt.
 - `tests/e2e/ask.py`: `auto_ask(pg, answer)` answers the page's questions (`dialog.ask`); a test that clicks them itself must not use it.
 - Tests share `tests/output/`: two run at once may overwrite each other's files (run a failure again alone).
 - Refactoring check: `t_same.py` compares `base.html` (published page) and `new.html` served with `fixtures/` → must print `EQUIVALENT`.
