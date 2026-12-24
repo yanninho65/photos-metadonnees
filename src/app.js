@@ -6845,7 +6845,7 @@ function placeSecs(d) {
   const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
   const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['todo', 'À traiter'], ['events', 'Voyages'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['todo', 'À traiter'], ['events', 'Voyages'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(ph && window.PhotosMetaApk.mergeDir ? [['dirs', 'Noms de dossiers']] : []), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
@@ -6857,6 +6857,7 @@ function goPlace(k) {
   if (k === 'events') { openEvents(); return; }
   if (k === 'trash') { openTrash(); return; }
   if (k === 'dups') { openDups(); return; }
+  if (k === 'dirs') { openFolderAudit(); return; }
   if (k === 'people') { closeLibrary(); openPeople(); return; }
   if (facesDlg) facesDlg.close();
   closeLibrary();
@@ -9493,24 +9494,44 @@ async function moveItems(items, to) {
 }
 // Folders Android and the camera expect under their own name are left alone.
 const canRenameFolder = (rel) => !!rel && !/^(Android(\/.*)?|DCIM|DCIM\/Camera|Pictures|Movies|Music|Download|Documents|Alarms|Audiobooks|Notifications|Podcasts|Recordings|Ringtones)$/i.test(rel);
-async function renameFolder(rel) {
+async function renameFolder(rel, wish = folderLabel(rel)) { // wish: name proposed
   if (dirtyIn(rel)) return;
   try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
-  const r = await askText('Renommer le dossier', { sub: rel, value: folderLabel(rel) });
+  const r = await askText('Renommer le dossier', { sub: rel, value: wish });
   const name = r && cleanFolder(r.v.replace(/\//g, ' '));
   if (!name || name === folderLabel(rel)) return;
   let to;
   try { to = await window.PhotosMetaApk.renameDir(rel, name); } catch (e) { toast('Renommage impossible : ' + e.message, 'error'); return; }
   await folderIsNow(rel, to); toast(`Dossier renommé : ${name}`, 'ok');
 }
+// All that some folders hold goes into another one (names already taken: « nom_1 », done by the app)
+async function mergeFolders(from, to) {
+  const list = [...from].sort((a, b) => b.split('/').length - a.split('/').length); // a sub-folder before the folder it is in
+  if (list.some(dirtyIn)) return;
+  const shut = phone.excluded.find(e => list.some(p => under(e, p)));
+  if (shut) { toast(`« ${shut} » est exclu de l'index : incluez-le avant de fusionner.`, 'error'); return; }
+  const n = state.items.filter(it => list.some(p => under(it.rel, p))).length, q = (p) => `« ${p} »`;
+  if (!await askSheet(`Fusionner dans ${q(to)} ?`, `${list.map(q).join(', ')} → ${q(to)} · ${plural(n, 'photo')} et tout le reste du contenu, sous-dossiers compris. Rien n'est remplacé : un nom déjà pris devient « nom_1 ». Ne s'annule pas.`, { icon: 'move', label: 'Fusionner' })) return;
+  try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
+  setStatus('Fusion…');
+  const errors = [], moves = [];
+  for (const p of list) {
+    try { const r = await window.PhotosMetaApk.mergeDir(p, to); if (r.errors.length) errors.push(...r.errors); else moves.push([p, to]); } catch (e) { errors.push(`${folderLabel(p)} : ${e.message}`); }
+  }
+  await foldersAreNow(moves); showCount();
+  if (errors.length) toast(`Fusion incomplète, ${plural(errors.length, 'erreur')}. ${errors.slice(0, 3).join(' | ')}`, 'error');
+  else toast(`${plural(n, 'photo')} dans ${q(to)}`, 'ok');
+}
 function dirtyIn(rel) {
   const on = state.items.some(it => under(it.rel, rel) && isDirty(it));
   if (on) toast('Enregistrez d\'abord les modifications des photos de ce dossier.', 'error');
   return on;
 }
-// A folder has another path: what points at it follows
-async function folderIsNow(rel, to) {
-  const re = (p) => p != null && under(p, rel) ? to + p.slice(rel.length) : p;
+// Folders have another path: what points at them follows
+const folderIsNow = (rel, to) => foldersAreNow([[rel, to]]);
+async function foldersAreNow(moves) {
+  const re = (p) => moves.reduce((q, [rel, to]) => q != null && under(q, rel) ? to + q.slice(rel.length) : q, p);
+  dirKept(re);
   phone.checked = new Set([...phone.checked].map(re)); lsSet('pm.phone.checked', JSON.stringify([...phone.checked]));
   refold('folder', re);
   await phonePull(); await refreshFolders(true);
@@ -10368,6 +10389,7 @@ function joinLearned(from, to) {
 //   vu|f|value|…  { w: [city, state, country, countryCode] } every place name met, with what it is in
 //   regle|id      { any, if: [{ f, op, v }], do: [{ f, v }] }
 //   evt|id        { a, b, tag, k } trip or event named (dates), or { a, b, no: 1 } put aside
+//   dossier|…     { k } or { k, l: [paths] } folders whose names are not compared (folderAudit())
 //   abr|kind|n    { v, n } short name of an author or a camera in file names (openAbbr())
 //   debut|k     { p } keyword under which trips / events are put
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
@@ -11086,6 +11108,13 @@ function apartOf(a, b) {
   while (i < A.length - 1 && i < B.length - 1 && A[i] === B[i]) i++;
   return [A.slice(0, i + 1).join('/'), B.slice(0, i + 1).join('/')];
 }
+// Counts mean nothing before every photo of the index has been read: the window says so → true (to draw again soon)
+function auditWaits(d, title, ic) {
+  const st = phone.status || {}, busy = state.phone ? phone.pulling || st.running : state.loading;
+  if (!busy && !(state.phone && !state.items.length)) return false;
+  d.replaceChildren(sheetHead(title), emptyBox(icon(ic, 'hero'), busy ? 'Lecture des photos en cours…' : 'Aucune photo dans l\'index'), closeRow(d));
+  return true;
+}
 async function openTagAudit() {
   const old = lsJson('pm.tagApart', null); // kept on the device before
   if (Array.isArray(old)) { setTagApart([...tagApart(), ...old]); localStorage.removeItem('pm.tagApart'); }
@@ -11172,18 +11201,124 @@ async function openTagAudit() {
   const draw = () => {
     if (!d.isConnected) return;
     clearTimeout(wait);
-    // Counts mean nothing before every photo of the index has been read
-    const st = phone.status || {}, busy = state.phone ? phone.pulling || st.running : state.loading;
-    if (busy || (state.phone && !state.items.length)) {
-      if (busy) wait = setTimeout(draw, 700);
-      d.replaceChildren(sheetHead('Analyser les mots-clés'), emptyBox(icon('tag', 'hero'), busy ? 'Lecture des photos en cours…' : 'Aucune photo dans l\'index'), closeRow(d)); return;
-    }
+    if (auditWaits(d, 'Analyser les mots-clés', 'tag')) { wait = setTimeout(draw, 700); return; }
     const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount();
     for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
     const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
     d.replaceChildren(...[sheetHead('Analyser les mots-clés'), state.phone ? unusedSec(m) : null, dupSec(m), apartSec(),
       saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null)].filter(Boolean));
     foldableSections(d, 'pm.tagAuditFold', draw);
+    d.scrollTop = y;
+  };
+  draw(); d.showModal();
+}
+
+// --- Names of the folders of the phone (Vue ▸ Noms de dossiers): folders of the same name in several places, and folders
+// whose names start alike; to merge, rename or ignore. Case, accents and signs do not count (« Noël_2019 » = « noel 2019 »).
+// Ignored: library, collection autotags, key « dossier|same|… » { k, l: paths } or « dossier|start|… » { k }.
+const DIR_OFF = 'dossier|';
+const dirOff = () => libKeys(lib(), 'autotags').filter(k => k.startsWith(DIR_OFF)).map(id => ({ id, ...lib().autotags[id] }));
+// Ignored folders follow a folder renamed, moved or merged
+function dirKept(re) {
+  libBatch(() => { for (const { id, k, l, s, p } of dirOff()) if (l && l.some(x => re(x) !== x)) libPut('autotags', id, { k, s, p, l: [...new Set(l.map(re))] }); });
+}
+// Words of a name, letters and digits apart: [{ w, end }] (end: where it stops in the name)
+const dirWords = (t) => [...t.normalize('NFC').matchAll(/\p{L}[\p{L}\p{M}]*|\d+/gu)].map(m => ({ w: fold(m[0]), end: m.index + m[0].length }));
+const dirKey = (t) => dirWords(t).map(x => x.w).join(' ') || fold(t).trim();
+// Start of a name: up to its first real word (3 letters), or a whole date (8 digits) → { k, raw } or null
+function dirStart(t) {
+  const words = dirWords(t); let digits = ''; const k = [];
+  for (const { w, end } of words) {
+    const num = /^\d/.test(w); k.push(w);
+    digits = num && digits != null ? digits + w : null;
+    if (digits != null && digits.length >= 8) return { k: digits.slice(0, 8), raw: t.normalize('NFC').slice(0, end - digits.length + 8) }; // a time may be stuck to it
+    if (!num && w.length >= 3) return { k: k.join(' '), raw: t.normalize('NFC').slice(0, end) };
+  }
+  return null;
+}
+let folderAuditMemo = null;
+// → { info: Map(path → { n, a, b: first and last day }), same: [group], start: [group] }; group = { kind, k, l: [paths], wish: Map(path → name proposed) }
+function folderAudit() {
+  const key = [dataVer, libRev].join('|');
+  if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
+  const own = new Map(), info = new Map();
+  const more = (m, p, x) => { const e = m.get(p); if (!e) { m.set(p, { ...x }); return; } e.n += x.n; if (x.a && (!e.a || x.a < e.a)) e.a = x.a; if (x.b > e.b) e.b = x.b; };
+  for (const it of state.items) if (it.rel) { const d = dateKey(it) || ''; more(own, it.rel, { n: 1, a: d, b: d }); }
+  for (const [rel, x] of own) for (const p of levels(rel)) more(info, p, x);
+  const off = dirOff(), bySame = new Map(), byStart = new Map(), most = (a, b) => info.get(b).n - info.get(a).n || byFr(a, b);
+  for (const p of info.keys()) {
+    const name = leafOf(p), k = dirKey(name), up = parentOf(p);
+    // « 07 » of 2019 and « 07 » of 2020: months, days
+    if (!(/^\d{1,2}$/.test(k) && up && /\d/.test(leafOf(up)))) addTo(bySame, k, p);
+    const st = canRenameFolder(p) && dirStart(name); if (st) addTo(byStart, st.k, p);
+  }
+  const same = [], start = [];
+  for (const [k, all] of bySame) {
+    if (all.length < 2) continue;
+    // In two folders that have themselves the same name: settled with them
+    const alike = (a, b) => { const p = parentOf(a), q = parentOf(b); return !(p && q && p !== q && dirKey(leafOf(p)) === dirKey(leafOf(q))); };
+    const l = all.filter(a => all.some(b => a !== b && alike(a, b))).sort(most);
+    if (l.length < 2 || !l.some(canRenameFolder) || off.some(o => o.l && o.k === k && l.every(p => o.l.includes(p)))) continue;
+    // Told apart by the folder they are in
+    const wish = new Map(), ups = l.map(parentOf);
+    if (ups.every(up => up && canRenameFolder(up) && !k.includes(dirKey(leafOf(up))))) l.forEach((p, i) => wish.set(p, `${leafOf(p)} ${leafOf(ups[i])}`));
+    same.push({ kind: 'same', k, l, wish });
+  }
+  for (const [k, all] of byStart) {
+    // Only names already together above, or a folder and what it holds: nothing to say
+    if (new Set(all.map(p => dirKey(leafOf(p)))).size < 2 || !all.some((a, i) => all.some((b, j) => j > i && !under(a, b) && !under(b, a))) || off.some(o => !o.l && o.k === k)) continue;
+    // The start written as in most of them
+    const raw = new Map(all.map(p => [p, dirStart(leafOf(p)).raw])), count = new Map(); for (const r of raw.values()) tally(count, r);
+    const [best, n] = byCount(count)[0], wish = new Map();
+    if (n > 1) for (const [p, r] of raw) if (r !== best) wish.set(p, best + leafOf(p).normalize('NFC').slice(r.length));
+    start.push({ kind: 'start', k, l: all.sort((a, b) => byFr(leafOf(a), leafOf(b)) || byFr(a, b)), wish, label: best });
+  }
+  const order = (g) => leafOf(g.l[0]);
+  same.sort((a, b) => byFr(order(a), order(b))); start.sort((a, b) => byFr(a.label, b.label));
+  return folderAuditMemo = { key, lib: lib(), info, same, start };
+}
+const DIR_ROWS = 8; // folders of a card shown at first
+async function openFolderAudit() {
+  const d = openSheet({ calm: true, cls: 'wide', id: 'dirauditdlg' }), title = 'Noms de dossiers', picked = new Map(), long = new Set(); let more = 30, wait = 0, busy = false;
+  d.addEventListener('close', () => clearTimeout(wait));
+  await refreshFolders(true);
+  if (!d.isConnected) return;
+  const idOf = (g) => g.kind + '|' + g.k;
+  const see = (p) => { const back = backTo(d, title, openFolderAudit); d.close(); showPhotos(state.items.filter(it => under(it.rel, p)), `Dossier « ${folderLabel(p)} »`, { back }); };
+  const act = async (run) => { if (busy) return; busy = true; try { await run(); } finally { busy = false; draw(); } };
+  const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: 'Dossiers à ne pas comparer', p: g.kind === 'same' ? g.l.join(' ; ') : `${g.label}…`, ...(g.kind === 'same' ? { l: g.l } : {}) }); draw(); };
+  const card = (info) => (g) => {
+    const id = idOf(g);
+    // Same name: all ticked; same start: often different folders, nothing ticked
+    if (!picked.has(id)) picked.set(id, new Set(g.kind === 'same' ? g.l.filter(canRenameFolder) : []));
+    const on = picked.get(id); for (const p of on) if (!g.l.includes(p)) on.delete(p);
+    const shown = long.has(id) ? g.l : g.l.slice(0, DIR_ROWS);
+    return h('div', { class: 'tagdup', 'data-g': id }, ...shown.map(p => {
+      const x = info.get(p), free = canRenameFolder(p), from = [...on].filter(q => !under(p, q)), wish = g.wish.get(p), up = parentOf(p);
+      return h('div', { class: 'tagduprow', 'data-p': p },
+        h('div', { class: 'tagdupname' }, h('label', { class: 'grow dirpick', title: p },
+          h('input', { type: 'checkbox', checked: on.has(p) || null, disabled: !free || null, onchange: () => { flipIn(on, p); draw(); } }),
+          h('span', {}, leafOf(p), h('small', {}, [up || folderLabel(''), periodText(x.a, x.b)].filter(Boolean).join(' · ')))), useChip(x.n, () => see(p))),
+        wish ? h('button', { class: 'text small', 'data-k': 'wish', onclick: () => act(() => renameFolder(p, wish)) }, `Renommer en « ${wish} »`) : null,
+        h('div', { class: 'row one' },
+          h('button', { class: 'ghost', 'data-k': 'merge', disabled: !from.length || null, title: from.length ? `Déplacer dans « ${p} » le contenu de ${from.map(q => `« ${q} »`).join(', ')}` : 'Cochez les dossiers à fusionner dans celui-ci', onclick: () => act(() => mergeFolders(from, p)) }, icon('move'), `Fusionner ici${from.length ? ` (${from.length})` : ''}`),
+          h('button', { class: 'ghost', 'data-k': 'ren', disabled: !free || null, onclick: () => act(() => renameFolder(p)) }, icon('rename'), 'Renommer')));
+    }),
+    g.l.length > shown.length ? h('button', { class: 'text small', 'data-k': 'long', onclick: () => { long.add(id); draw(); } }, `Afficher les ${g.l.length - shown.length} autres`) : null,
+    h('button', { class: 'text small', 'data-k': 'no', onclick: () => ignore(g) }, g.kind === 'same' ? 'Ignorer' : `Ignorer « ${g.label}… »`));
+  };
+  const draw = () => {
+    if (!d.isConnected) return;
+    clearTimeout(wait);
+    if (auditWaits(d, title, 'folder')) { wait = setTimeout(draw, 700); return; }
+    const y = d.scrollTop, m = folderAudit(), off = dirOff();
+    const sec = (label, l) => sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, 'Aucun'),
+      ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null);
+    d.replaceChildren(...[sheetHead(title), sec('Même nom', m.same), sec('Même début', m.start),
+      off.length ? sheetSec('Ignorés', h('div', { class: 'xlist' }, ...off.map(o => h('div', { class: 'xrow' }, h('span', { class: 't' }, o.p),
+        h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null,
+      closeRow(d)].filter(Boolean));
+    foldableSections(d, 'pm.dirAuditFold', draw);
     d.scrollTop = y;
   };
   draw(); d.showModal();
@@ -11499,4 +11634,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, viewFacePhotos, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cur, viewFacePhotos, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

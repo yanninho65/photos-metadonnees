@@ -93,6 +93,12 @@
             for (const r of I.rows) if (r[2].startsWith(a)) { r[2] = to + '/' + r[2].slice(a.length); r[11] = ++I.seq; }
             res = to; break;
           }
+          case 'mergeDir': {
+            const I = window.__mockIndex, a = j.rel + '/'; if (window.__mockMergeError) throw { errName: 'NotAllowedError', error: window.__mockMergeError };
+            (window.__mockMerged = window.__mockMerged || []).push([j.rel, j.to]); let n = 0;
+            for (const r of I.rows) if (r[2].startsWith(a)) { r[2] = j.to + '/' + r[2].slice(a.length); r[11] = ++I.seq; n++; }
+            res = { moved: n, errors: [] }; break;
+          }
           case 'backupMedia': { const dir = p.split('/').slice(0, -1).join('/'), b = (dir ? dir + '/' : '') + j.dir; fs.set(b, { dir: true }); fs.set(b + '/' + name(p), { data: fs.get(p).data.slice(), mtime: Date.now() }); res = ent(b + '/' + name(p)); break; }
           default: throw { errName: 'NotSupportedError', error: j.op };
         }

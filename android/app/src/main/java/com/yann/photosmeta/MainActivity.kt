@@ -319,6 +319,7 @@ class MainActivity : Activity() {
             "moveMedia" -> moveMedia(uriList(j), j.getString("rel"))
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
             "moveDir" -> moveDir(j.getString("rel"), j.getString("to"))
+            "mergeDir" -> mergeDir(j.getString("rel"), j.getString("to"))
             "backupMedia" -> backupMedia(uri!!, j.optString("dir", "_originaux"))
             // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
             "askPerm" -> { main.post { askPermissions() }; true }
@@ -604,17 +605,6 @@ class MainActivity : Activity() {
         return parts.joinToString("/")
     }
 
-    /** Free name in a folder: "a.jpg", "a_1.jpg"… */
-    private fun freeFile(dir: File, wanted: String): File {
-        val dot = wanted.lastIndexOf('.')
-        val base = if (dot > 0) wanted.substring(0, dot) else wanted
-        val ext = if (dot > 0) wanted.substring(dot) else ""
-        var f = File(dir, wanted)
-        var n = 1
-        while (f.exists()) f = File(dir, "${base}_${n++}$ext")
-        return f
-    }
-
     /** Moves photos into a folder of the same storage (created if needed). Result: { moved: [uri], errors: [text] }. */
     private fun moveMedia(uris: List<Uri>, to: String): JSONObject {
         needAllFiles()
@@ -630,7 +620,7 @@ class MainActivity : Activity() {
             val dir = File(root, rel)
             if (dir.path == src.parent) continue
             if (!dir.isDirectory && !dir.mkdirs()) { errors.put("Impossible de créer $rel"); break }
-            val dst = freeFile(dir, src.name)
+            val dst = DirMerge.freeFile(dir, src.name)
             if (!src.renameTo(dst)) { errors.put("${info.name} : déplacement refusé"); continue }
             moved.add(u); paths.add(src.path); paths.add(dst.path)
         }
@@ -655,6 +645,24 @@ class MainActivity : Activity() {
         val parent = if (into.isBlank()) "" else cleanRel(into)
         if ((parent + "/").startsWith("$rel/", ignoreCase = true)) throw FsError("Un dossier ne peut pas aller dans lui-même", "NotAllowedError")
         return relocateDir(rel, (parent + "/" + rel.substringAfterLast('/')).trim('/'))
+    }
+
+    /** All that a folder holds goes into another one that exists (DirMerge). Result: { moved, errors: [text] }. */
+    private fun mergeDir(from: String, into: String): JSONObject {
+        needAllFiles()
+        val rel = cleanRel(from)
+        val to = cleanRel(into)
+        if ("$to/".startsWith("$rel/", ignoreCase = true)) throw FsError("Un dossier ne peut pas aller dans lui-même", "NotAllowedError")
+        @Suppress("DEPRECATION")
+        val root = Environment.getExternalStorageDirectory()
+        val src = File(root, rel)
+        val dst = File(root, to)
+        for (d in listOf(src, dst)) if (!d.isDirectory) throw FsError("Dossier introuvable : ${d.name}", "NotFoundError")
+        val r = DirMerge.merge(src, dst)
+        MediaScannerConnection.scanFile(this, arrayOf(src.path, dst.path), null, null)
+        if (r.errors.isEmpty()) index.folderRenamed(rel, to) // else the sync tells which ones moved
+        index.requestSync()
+        return JSONObject().put("moved", r.moved).put("errors", JSONArray(r.errors))
     }
 
     private fun relocateDir(rel: String, to: String): String {
