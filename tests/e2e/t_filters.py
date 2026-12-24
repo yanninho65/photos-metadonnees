@@ -62,7 +62,7 @@ async def main():
         # at least one
         await pg.click('#facet-any button:text-is("Au moins un")')
         assert await shown(pg) == ['IMG_0002.heic', 'PHOTO_0003.jpg', 'PXL_0007.MP.jpg'], await shown(pg)
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         assert len(await shown(pg)) == 4
         # region only (place parts are separate): B has a city but no region
         await chip(pg, '.fsec:first-of-type', 'Région')

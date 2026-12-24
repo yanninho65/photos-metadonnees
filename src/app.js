@@ -1574,7 +1574,7 @@ const viewMemos = new Map(); let viewMemosVer = -1;
 const scopeSig = () => state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], state.recursive] : 0;
 function viewMemo() {
   if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
-  const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules,
+  const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, fullPath(facet.group), groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules,
     facet.keepVer, scopeSig(), peopleRoot()]);
   let m = viewMemos.get(sig);
   if (!m || m.items !== state.items || m.pick !== state.pick) {
@@ -1704,7 +1704,7 @@ function groupHead(g, o) {
     title: (o.folded ? 'Déplier ce groupe' : 'Replier ce groupe') + (o.menu ? ' (clic droit : renommer…)' : ''), onclick: o.onFold,
     onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
     h('span', { class: 'gchev' }, icon('chevdown')),
-    h('span', { class: 'gt', title: g.label }, o.icon ? icon(o.icon) : null, h('span', {}, g.label)),
+    h('span', { class: 'gt', title: g.full || g.label }, o.icon ? icon(o.icon) : null, h('span', {}, g.label)),
     h('span', { class: 'gn' }, String(g.n ?? g.items.length)),
     !o.onSelect ? null : h('button', { class: 'gsel ghost' + (o.allSel ? ' on' : ''), 'aria-label': 'Sélectionner ce groupe', 'aria-pressed': String(!!o.allSel), title: o.selTitle || 'Sélectionner ce groupe (Ctrl+clic : l\'ajouter à la sélection)',
       onclick: (e) => { e.stopPropagation(); o.onSelect(e); } }, ...gselContent(o.allSel))), o.menu);
@@ -1937,6 +1937,25 @@ const placeGroup = (k, withCountry) => (it) => {
 };
 // Name of the open folder (or of the shared photos), for the photos at its top level.
 const rootName = () => state.root ? state.root.name : state.shared ? 'Photos partagées' : 'Dossier';
+// Paths of folders / keywords shown whole or by their last name (switch of the Vue sheet, whole by default).
+const FULL_PATHS = { folder: 'Chemin complet des dossiers', tag: 'Chemin complet des mots-clés' };
+const fullPath = (kind) => lsGet('pm.fullPath.' + kind, '1') === '1';
+const dirText = (rel) => rel && !fullPath('folder') ? leafOf(rel) : rel || '';
+// Groups named by a path, by last name when asked: as many parents as needed to tell two groups of the same name apart
+// (g.full = whole path, g.sort = the name shown).
+function shortPaths(kind, groups) {
+  if (!FULL_PATHS[kind] || fullPath(kind)) return groups;
+  const sep = kind === 'tag' ? ' › ' : '/', rows = groups.map(g => ({ g, p: kind === 'folder' && !g.key ? [g.label] : g.label.split(sep), n: 1 }));
+  for (let same = rows; same.length;) {
+    const by = new Map(); for (const x of rows) addTo(by, fold(x.p.slice(-x.n).join(sep)), x);
+    same = [...by.values()].filter(l => l.length > 1).flat().filter(x => x.n < x.p.length);
+    for (const x of same) x.n++;
+  }
+  for (const { g, p, n } of rows) { g.full = g.label; g.label = g.sort = p.slice(-n).join(sep); }
+  return groups;
+}
+const pathSwitch = (kind, redraw) => h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, FULL_PATHS[kind]),
+  h('input', { type: 'checkbox', 'data-path': kind, checked: fullPath(kind) || null, onchange: (e) => { lsSet('pm.fullPath.' + kind, e.target.checked ? '1' : '0'); redraw(); } })));
 // Grouping: keys(it) gives the groups of a photo ({ key, label, sort? }); a photo can be in several.
 const GROUPS = {
   tag: { label: 'Mot-clé', icon: 'tag', none: () => facet.tagRoots.length ? 'Sans mot-clé dans ' + facet.tagRoots.map(r => r.split('/').join(' › ')).join(', ') : 'Sans mot-clé',
@@ -2197,7 +2216,7 @@ function computeGroups(list) {
       }
     }
   });
-  const out = [...map.values()].sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
+  const out = shortPaths(facet.group, [...map.values()]).sort((a, b) => typeof a.sort === 'number' ? a.sort - b.sort
     : GROUP_ORDER.compare(String(a.sort), String(b.sort)));
   if (facet.group === 'folder' && sortField(state.sort) === 'date') { for (const g of out) g.last = lastDate(g.items); out.sort((a, b) => byLast(a.last, b.last)); }
   if (sortDesc() && ['day', 'month', 'year'].includes(facet.group)) out.reverse();
@@ -2812,13 +2831,13 @@ function renderFilters() {
         (v) => { setFacet({ any: v === 'any' }); renderFilters(); }, { id: 'facet-any' })),
     hasFilterSection(chip),
     h('div', { class: 'frow' },
-      h('button', { class: 'ghost', disabled: !facetFiltering() || null, onclick: () => { clearFilters(); renderFilters(); } }, icon('undo'), 'Tout effacer'),
+      h('button', { class: 'ghost', title: 'Tout effacer', disabled: !facetFiltering() || null, onclick: () => { clearFilters(); renderFilters(); } }, icon('undo'), 'Effacer'),
       h('button', { onclick: () => d.close() }, icon('check'), `Voir ${al ? plural(al.list.length, 'album') : plural(n, 'photo')}`)));
   foldableSections(d, 'pm.filterFold', renderFilters);
   d.scrollTop = y;
 }
 // Sheet sections (.fsec whose first child is a .flabel title) folded by a click on the title, remembered by title
-// in localStorage[key]; a "Tout replier / Tout déplier" button is put under the sheet head.
+// in localStorage[key]; a "Tout replier / Tout déplier" button is put in the last row (footTools()).
 function foldableSections(d, key, redraw) {
   const secs = [...d.querySelectorAll(':scope > .fsec')].filter(x => x.firstElementChild && x.firstElementChild.classList.contains('flabel'));
   if (!secs.length) return;
@@ -2833,9 +2852,14 @@ function foldableSections(d, key, redraw) {
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lab.click(); } } });
     lab.setAttribute('role', 'button'); lab.setAttribute('aria-expanded', String(!closed));
   });
-  const head = d.querySelector('.sheethead');
-  const bar = h('div', { class: 'foldbar' }, foldBtn(titles.some(t => folded.has(t)), (open) => { for (const t of titles) open ? folded.delete(t) : folded.add(t); save(); }));
-  if (head) head.after(bar); else d.prepend(bar);
+  footTools(d, null, foldBtn(titles.some(t => folded.has(t)), (open) => { for (const t of titles) open ? folded.delete(t) : folded.add(t); save(); }));
+}
+// Last row of a window, always in sight: its pages (segBtns) on a line of their own, fold button beside them (without
+// pages: at the left of the buttons).
+function footTools(d, pages, fold) {
+  const foot = d.lastElementChild;
+  if (pages) foot.prepend(h('div', { class: 'pages' }, pages));
+  if (fold) { const line = $('.pages', foot); line ? line.append(fold) : foot.prepend(fold); }
 }
 // "Remonter" arrow: shown at the bottom right of any list scrolled down by more than its height (grid, sheets,
 // library, panel…); goes back to the top. Inside an open dialog it is put in the dialog (top layer).
@@ -2856,7 +2880,7 @@ function setupToTop() {
     // In the middle, over whatever floats there: bar, selection, Enregistrer, Modifier, last row of a window
     const x = r.left + r.width / 2 - 23;
     let bottom = r.bottom;
-    const over = [(el.matches('.plist') || el.closest('.libwrap')) && $('.dock, .fbar', el.closest('.libwrap') || el.parentElement), ...$$('#actions > *'), ...$$('.frow:last-child, .sheetbtn.cancel:last-child, .pfoot', host)];
+    const over = [(el.matches('.plist') || el.closest('.libwrap')) && $('.dock, .fbar', el.closest('.libwrap') || el.parentElement), ...$$('#actions > *'), ...$$('.frow:last-child, .sheetbtn.cancel:last-child', host)];
     for (const o of over) {
       if (!o || !o.getClientRects().length || (host !== document.body && !host.contains(o) && host.matches(':modal'))) continue;
       const q = o.getBoundingClientRect();
@@ -3087,7 +3111,7 @@ const CAPTIONS = {
   brand: { label: 'Marque', get: it => brandOf(it) }, camera: { label: 'Appareil', get: it => camOf(it) },
   author: { label: 'Auteur', get: it => (cur(it, 'author') || []).join(' ; ') },
   rating: { label: 'Note', get: it => '★'.repeat(Number(cur(it, 'rating')) || 0) },
-  folder: { label: 'Dossier', get: it => it.rel || rootName() },
+  folder: { label: 'Dossier', get: it => dirText(it.rel) || rootName(), full: it => it.rel },
 };
 const CAPTIONS_DEFAULT = ['name', 'date', 'title', 'tags', 'people'];
 let capMemo = null;
@@ -3139,7 +3163,7 @@ function fillCard(card, it, plan) {
       if (k === 'name') return [[h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name), it.name]];
       if (k === 'date') { const v = it.meta ? fmtShort(cur(it, 'date')) : 'lecture…'; return [[h('div', { class: 'dt' }, v), v]]; }
       const v = CAPTIONS[k].get(it);
-      return v ? [[h('div', { class: k === 'title' ? 'tt' : 'tg', 'data-k': k, title: v }, v), v]] : [];
+      return v ? [[h('div', { class: k === 'title' ? 'tt' : 'tg', 'data-k': k, title: CAPTIONS[k].full?.(it) || v }, v), v]] : [];
     })).map(x => x[0]), newName && newName !== it.name ? h('div', { class: 'nn' }, '→ ' + newName) : null));
 }
 
@@ -5520,11 +5544,11 @@ function undoChange(it, ch) {
 }
 function pendingTotal() { const plan = plannedNames(); return state.items.filter(isDirty).reduce((n, it) => n + pendingOf(it, plan).length, 0); }
 
-let pendDlg = null, pendBy = 'photo';
+let pendDlg = null, pendBy = 'photo'; const pendFold = new Set(); // folded groups: 'photo|id', 'field|kind of change'
 function openPending() {
   if (pendDlg) { renderPending(); return; }
   const d = pendDlg = openSheet({ cls: 'wide', id: 'pendlg', onClose: () => { pendDlg = null; } });
-  renderPending(); d.showModal();
+  pendFold.clear(); renderPending(); d.showModal();
 }
 function renderPending() {
   const d = pendDlg; if (!d) return;
@@ -5544,18 +5568,25 @@ function renderPending() {
   d.append(sheetHead('Modifications en attente',
     total ? `${items.length} fichier${items.length > 1 ? 's' : ''} · ${total} modification${total > 1 ? 's' : ''}. Rien n'est écrit dans les fichiers avant « Enregistrer » ; ↶ annule une modification.`
       : 'Aucune modification en attente.'));
+  const keys = [];
+  // One group: its title folds it
+  const group = (key, title, n, act, rows) => {
+    key = pendBy + '|' + key; keys.push(key);
+    const closed = pendFold.has(key), t = closed ? 'Déplier' : 'Replier';
+    return h('div', { class: 'card2' + (closed ? ' closed' : '') },
+      h('div', { class: 'phead' }, h('button', { class: 'icon pfold', title: t, 'aria-label': t, 'aria-expanded': String(!closed), onclick: () => { flipIn(pendFold, key); renderPending(); } }, icon('chevdown')),
+        title, closed && n ? h('span', { class: 'cnt' }, String(n)) : null, act),
+      closed ? null : h('ul', { class: 'flat' }, rows()));
+  };
   if (total) {
-    const seg = segBtns([['photo', 'Par photo'], ['field', 'Par type de modification']], pendBy, (v) => { pendBy = v; renderPending(); });
-    d.append(h('div', { style: 'padding: 0 6px' }, seg));
     const body = h('div', { class: 'pendbody' });
     if (pendBy === 'photo') {
       for (const [it, chs] of changes) {
-        body.append(h('div', { class: 'card2' },
-          h('div', { class: 'phead' }, nameBtn(it),
-            h('button', { class: 'ghost small', onclick: () => { clearEdits(it); done([it]); } }, 'Tout annuler pour ce fichier')),
-          h('ul', { class: 'flat' }, chs.map(ch => h('li', {},
+        body.append(group(it.id, nameBtn(it), chs.length,
+            h('button', { class: 'ghost small', title: 'Tout annuler pour ce fichier', onclick: () => { clearEdits(it); done([it]); } }, 'Tout annuler'),
+          () => chs.map(ch => h('li', {},
             h('div', { class: 'grow' }, h('div', { class: 'plbl' }, ch.f === 'fix' ? fixLabel(ch.k) : FIELD_LABELS[ch.f]), change(it, ch)),
-            undoBtn('Annuler cette modification', () => { undoChange(it, ch); done([it]); }))))));
+            undoBtn('Annuler cette modification', () => { undoChange(it, ch); done([it]); })))));
       }
     } else {
       // One block per kind of change; keywords: one block per keyword added or removed
@@ -5569,21 +5600,21 @@ function renderPending() {
       for (const [k, { ch, list }] of [...groups].sort((a, b) => order(a[0]) - order(b[0]) || byFr(a[0], b[0]))) {
         const title = ch.tag ? `Mot-clé ${ch.add ? 'ajouté' : 'retiré'} : ${ch.tag}` : ch.f === 'fix' ? `${fixLabel(ch.k)} (correction)` : FIELD_LABELS[ch.f];
         const n = list.length;
-        body.append(h('div', { class: 'card2' },
-          h('div', { class: 'phead' }, h('b', { class: 'grow' }, title, h('span', { class: 'cnt' }, ` · ${n} fichier${n > 1 ? 's' : ''}`)),
+        body.append(group(k, h('b', { class: 'grow' }, title, h('span', { class: 'cnt' }, ` · ${n} fichier${n > 1 ? 's' : ''}`)), 0,
             h('button', { class: 'ghost small', onclick: () => { for (const [it, c] of list) undoChange(it, c); done(list.map(x => x[0])); } },
-              n > 1 ? `Annuler pour les ${n}` : 'Annuler')),
-          h('ul', { class: 'flat' }, list.map(([it, c]) => h('li', {},
+              n > 1 ? `Annuler pour les ${n}` : 'Annuler'),
+          () => list.map(([it, c]) => h('li', {},
             h('div', { class: 'grow' }, nameBtn(it), c.tag ? null : h('div', {}, change(it, c))),
-            undoBtn('Annuler pour ce fichier', () => { undoChange(it, c); done([it]); }))))));
+            undoBtn('Annuler pour ce fichier', () => { undoChange(it, c); done([it]); })))));
       }
     }
     d.append(body);
   }
-  d.append(h('div', { class: 'row end pfoot' },
+  d.append(h('div', { class: 'frow' },
     total ? h('button', { class: 'ghost danger', onclick: () => { d.close(); revertAll(); } }, 'Tout annuler') : null,
     h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
     total ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${items.length})`) : null));
+  if (total) footTools(d, segBtns([['photo', 'Par photo'], ['field', 'Par type', 'Par type de modification']], pendBy, (v) => { pendBy = v; d.scrollTop = 0; renderPending(); }), foldAllBtn(keys, pendFold, renderPending));
   d.scrollTop = keep;
 }
 
@@ -6581,7 +6612,7 @@ function renderDupList(d) {
   const off = dup.pairs.filter(([i, j]) => dupIsOff(dup.items[i], dup.items[j]));
   const undoable = undo.last && undo.last.list.some(e => e.gone);
   d.replaceChildren(...[sheetHead('Doublons', G.length ? `${plural(G.length, 'groupe')} · ${plural(copies.length, 'copie')} · ${fmtSize(size)}` : `Aucun sur ${plural(dup.items.length, 'photo')}`),
-    h('div', { class: 'foldbar' }, foldAllBtn(keys, dup.folded, redraw)), h('div', { class: 'duplevel' }, dupLevelSeg(() => { dupGroups(); redraw(); })), host,
+    h('div', { class: 'duplevel pages' }, dupLevelSeg(() => { dupGroups(); redraw(); }), foldAllBtn(keys, dup.folded, redraw)), host,
     h('div', { class: 'frow dupfoot' }, h('button', { class: 'ghost', title: 'Autre recherche', 'data-k': 'back', onclick: () => { dup.pairs = null; dup.groups = []; dup.sel.clear(); redraw(); } }, icon('back')),
       undoable ? h('button', { class: 'ghost', title: 'Annuler la dernière suppression', 'data-k': 'undo', onclick: async () => { if (await undoLast()) dupSearch(); } }, icon('undo')) : null,
       h('span', { class: 'grow' }), copies.length ? h('button', { class: 'ghost', 'data-k': 'all', title: 'Cocher toutes les photos sauf la meilleure de chaque groupe', onclick: () => { if (allOn) dup.sel.clear(); else for (const it of copies) dup.sel.add(it.id); redraw(); } }, allOn ? 'Décocher' : 'Cocher les copies') : null,
@@ -6917,7 +6948,10 @@ function viewSheetBody(d, o = {}) {
 function openViewSheet() {
   if ($('#viewdlg')) return;
   const d = openSheet({ id: 'viewdlg' });
-  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, albumList() ? { tail: [albumCapSec(draw)] } : { big: true, caps: captionSecs(draw) })); applyThumbs(); d.scrollTop = y; };
+  // Whole paths or last names: with the grouping when it is by folder or keyword, else after the captions (folder shown there)
+  const paths = () => FULL_PATHS[facet.group] ? { extra: [pathSwitch(facet.group, renderGrid)] } : {};
+  const capPath = () => facet.group !== 'folder' && captions().includes('folder') ? [pathSwitch('folder', renderGrid)] : [];
+  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, albumList() ? { tail: [albumCapSec(draw)] } : { big: true, ...paths(), caps: [...captionSecs(draw), ...capPath()] })); applyThumbs(); d.scrollTop = y; };
   draw();
   d.showModal();
 }
@@ -6995,13 +7029,13 @@ function pasteMeta(items) {
     toast(`${ks.length} champ${ks.length > 1 ? 's' : ''} collé${ks.length > 1 ? 's' : ''} sur ${plural(items.length, 'photo')}.`, 'ok');
   };
   d.append(sheetHead('Coller les métadonnées', `De ${clip.from} sur ${plural(items.length, 'photo')} sélectionnée${items.length > 1 ? 's' : ''}`),
-    avail.length ? h('div', { class: 'foldbar' }, h('button', { class: 'ghost gfold', 'data-k': 'allfields', onclick: () => {
-      const cs = $$('input[data-k]', d), on = !cs.every(c => c.checked); cs.forEach(c => { c.checked = on; }); } }, icon('selectall'), 'Tout / rien')) : null,
     h('div', { class: 'sheetsec pastebody' }, avail.length ? boxes : h('div', { class: 'small muted' }, 'La photo copiée n\'a aucune métadonnée à coller.')),
     avail.some(([k]) => k === 'tags' || k === 'people') ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' },
       h('span', { class: 't' }, 'Remplacer les mots-clés', h('small', {}, 'Sinon ils sont ajoutés à ceux de chaque photo')), replace)) : null,
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'),
       h('button', { onclick: go, disabled: !avail.length || null }, icon('paste'), `Coller sur ${plural(items.length, 'photo')}`)));
+  if (avail.length) footTools(d, null, h('button', { class: 'ghost gfold', title: 'Tout cocher / décocher', 'aria-label': 'Tout cocher / décocher', 'data-k': 'allfields', onclick: () => {
+    const cs = $$('input[data-k]', d), on = !cs.every(c => c.checked); cs.forEach(c => { c.checked = on; }); } }, icon('selectall'), h('span', {}, 'Tout / rien')));
   d.showModal();
 }
 
@@ -7880,7 +7914,7 @@ function faceGroupsOf(list) {
       groups = by(f => f.name, (k) => k);
       break;
     case 'folder':
-      groups = by(f => f.it.rel || '', (k) => k || (state.root ? state.root.name : 'Stockage interne')).sort((a, b) => NAME_ORDER.compare(a.key, b.key));
+      groups = shortPaths('folder', by(f => f.it.rel || '', (k) => k || (state.root ? state.root.name : 'Stockage interne'))).sort((a, b) => NAME_ORDER.compare(a.sort ?? a.key, b.sort ?? b.key));
       break;
     case 'day': case 'month': {
       const n = mode === 'day' ? 10 : 7;
@@ -7912,7 +7946,7 @@ function faceGroupsOf(list) {
 // What the window shows: faces of the chosen kind found by the search, their groups, and the order of the viewer.
 let facesMemo = null;
 function facesModel() {
-  const key = () => JSON.stringify([fui.mode, fui.show, fui.group, fui.sort, fui.gsort, fui.by, fui.who, fui.q, dataVer, libRev, facesVer, faceLibSig(), state.items.length]);
+  const key = () => JSON.stringify([fui.mode, fui.show, fui.group, fui.sort, fui.gsort, fui.by, fui.who, fui.q, fullPath('folder'), dataVer, libRev, facesVer, faceLibSig(), state.items.length]);
   if (!facesMemo || facesMemo.key !== key()) { const m = facesWork(); facesMemo = { m, key: key() }; } // (the work may correct fui.who)
   return facesMemo.m;
 }
@@ -8141,7 +8175,8 @@ function openFacesGroups() {
 function openFacesView() {
   facesSheet('uviewdlg', (d, draw) => {
     const set = (v) => { fui.by = v; lsSet(fuiPfx() + 'by', v); fui.folded.clear(); renderFaces(); draw(); };
-    const body = viewSheetBody(d, { extra: [sheetSec('Afficher', segBtns([['face', 'Visages'], ['photo', 'Photos']], fui.by, set, { id: 'ufby-seg', attr: 'by' }))] });
+    const body = viewSheetBody(d, { extra: [sheetSec('Afficher', segBtns([['face', 'Visages'], ['photo', 'Photos']], fui.by, set, { id: 'ufby-seg', attr: 'by' })),
+      ...(fui.group === 'folder' ? [pathSwitch('folder', renderFaces)] : [])] });
     setTimeout(applyThumbs, 0);
     return body;
   });
@@ -10349,7 +10384,7 @@ function proposeTagRules(items) {
           h('button', { class: 'ghost small', title: 'Ne plus proposer ce changement', onclick: () => { forgetTagRule(root); groups.delete(root); checked.delete(root); if (groups.size) draw(); else d.close(); } }, 'Oublier')),
         rulePairs(root, g)));
     }
-    d.append(body, h('div', { class: 'row end pfoot' },
+    d.append(body, h('div', { class: 'frow' },
       h('button', { class: 'ghost', onclick: () => d.close() }, 'Pas maintenant'),
       h('button', { class: 'save', disabled: !checked.size || null, onclick: () => { d.dataset.applied = '1'; d.close(); applyTagRules(groups, checked); } },
         n ? `Appliquer (${plural(n, 'photo')})` : 'Appliquer')));
@@ -11001,12 +11036,12 @@ function openLinks() {
         if (await askSheet(`Associer ces ${x.length} lieux ?`, x.slice(0, 8).map(e => `${e.v} → ${chosen(e)}`).join(' · ') + (x.length > 8 ? ' …' : ''), { icon: 'check', label: 'Associer' })) take(x); } }, 'Tout associer')) : null,
       ...x.slice(0, max).map(row), x.length > max ? h('button', { class: 'text', onclick: () => { more.set(how, max + 60); draw(); } }, `Afficher la suite (${x.length - max})`) : null); };
     d.replaceChildren(...[sheetHead('Lieux et mots-clés', list.length + starts.length ? `${list.length + starts.length} à associer` : 'Tout est associé'),
-      segBtns([['', 'Tous'], ...PLACE_F.map(f => [f, PLACE_L[f], plural(n(f), 'proposition')])], only, (v) => { only = v; draw(); }, { id: 'links-seg' }),
       late.length ? h('div', { class: 'row' }, h('button', { class: 'grow', 'data-k': 'late', onclick: () => { for (const it of late) tagsMore(it, linkTags(it)); afterEdit(late); draw(); } }, icon('tag'), `Ajouter les mots-clés à ${plural(late.length, 'photo')}`)) : null,
       ...starts.filter(x => !only || x.f === only).map(x => sheetSec(`${PLACE_L[x.f]} : tous sous « ${x.p} »`, h('p', { class: 'small muted' }, `${x.n} sur ${x.of} y sont déjà. Les autres y seront ajoutés.`),
         h('div', { class: 'row one' }, h('button', { 'data-k': 'start', onclick: () => { libPut('autotags', x.f, { p: x.p, s: AUTO_FIELDS[x.f].label }); draw(); } }, icon('check'), 'Associer tous'),
           h('button', { class: 'ghost', 'data-k': 'nostart', onclick: () => { libPut('autotags', `lien|${x.f}|*`, { no: 1, s: `${PLACE_L[x.f]} → mot-clé`, p: 'un par un' }); draw(); } }, 'Un par un')))),
       ...Object.keys(LINK_HOW).map(sec), saveRow(d, dirty)].filter(Boolean));
+    footTools(d, segBtns([['', 'Tous'], ...PLACE_F.map(f => [f, PLACE_L[f], plural(n(f), 'proposition')])], only, (v) => { only = v; d.scrollTop = 0; draw(); }, { id: 'links-seg' }));
     foldableSections(d, 'pm.linkFold', draw); d.scrollTop = y;
   };
   draw(); d.showModal();
@@ -11555,7 +11590,6 @@ async function openTodo(y0 = 0) {
     const off = ignAny('t') ? scope.filter(it => ignGet('t', ignName(it))).length : 0;
     d.replaceChildren(...[sheetHead('À traiter', n ? `${plural(n, 'photo')} sur ${scope.length}` : `Rien à compléter sur ${plural(scope.length, 'photo')}`),
       corners.length ? tagList('dl-corner') : null,
-      segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); draw(); }, { id: 'todo-days' }),
       n ? h('div', { class: 'row' }, h('button', { class: 'grow', id: 'btn-todoall', onclick: () => { const m = todoAll(); draw(); toast(`${plural(m, 'photo')} complétée${m > 1 ? 's' : ''}. Reste à enregistrer.`, 'ok'); } }, icon('check'), `Tout accepter (${plural(n, 'photo')})`)) : null,
       h('div', { class: 'sheetacts' }, ev ? h('button', { class: 'sheetbtn', 'data-k': 'events', onclick: () => { d.close(); openEvents(); } }, icon('calendar'), 'Voyages et événements à nommer', h('span', { class: 'note' }, String(ev))) : null,
         lk ? h('button', { class: 'sheetbtn', 'data-k': 'links', onclick: () => { d.close(); openLinks(); } }, icon('tag'), 'Lieux et mots-clés à associer', h('span', { class: 'note' }, String(lk))) : null,
@@ -11566,6 +11600,7 @@ async function openTodo(y0 = 0) {
       capChips('Proposer', 'todo-kinds', Object.entries(TODO).map(([k, x]) => [k, x.label]), on, (l) => { libPut('autotags', 'boite', { off: Object.keys(TODO).filter(k => !l.includes(k)), s: 'À traiter', p: 'propositions désactivées' }); draw(); }),
       off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'back', onclick: () => { ignBack('t', scope); draw(); } }, `Réafficher les ignorées (${off})`)) : null,
       saveRow(d, dirty)].filter(Boolean));
+    footTools(d, segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); d.scrollTop = 0; draw(); }, { id: 'todo-days' }));
     foldableSections(d, 'pm.todoFold', draw); d.scrollTop = y;
   }
 }

@@ -64,6 +64,14 @@ async def main():
         tags = await pg.evaluate("__photoMeta.state.items.slice().sort((x, y) => x.name.localeCompare(y.name)).map(i => i.edits.tags || null)")
         print('tags:', tags)
         assert 'Famille' not in tags[0] and 'Famille' in tags[1]
+        # Pages and fold button stay in sight at the bottom; a group folds by its arrow, all of them by the button
+        await pg.set_viewport_size({'width': 412, 'height': 480}); await pg.evaluate("document.querySelector('#pendlg').scrollTop = 0")
+        assert await pg.evaluate("(() => { const d = document.querySelector('#pendlg'), r = d.querySelector('.pages').getBoundingClientRect(); return d.scrollHeight > d.clientHeight && r.bottom < innerHeight && r.top > 0; })()")
+        await pg.screenshot(path='tests/output/pending_phone.png')
+        n = await pg.locator('#pendlg .card2').count(); await pg.click('#pendlg .pfold >> nth=0'); assert await pg.locator('#pendlg .card2.closed').count() == 1
+        await pg.click('#pendlg .pages .gfold'); assert await pg.locator('#pendlg .card2.closed').count() == 0, 'something folded: unfold all'
+        await pg.click('#pendlg .pages .gfold'); assert await pg.locator('#pendlg .card2.closed').count() == n and await pg.locator('#pendlg li').count() == 0
+        await pg.screenshot(path='tests/output/pending_folded.png'); await pg.click('#pendlg .pages .gfold'); await pg.set_viewport_size({'width': 1280, 'height': 720})
         # By kind of change: undo the title for both
         await pg.click('#pendlg .seg button:has-text("Par type")')
         await pg.click('#pendlg .card2:has(b:has-text("Titre ·")) button:has-text("Annuler pour les 2")')

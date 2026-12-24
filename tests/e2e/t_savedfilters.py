@@ -59,7 +59,7 @@ async def main():
         assert await shown(pg) == ['IMG_0002.heic'], await shown(pg)
         await pg.fill('#facet-saved input', 'Sans auteur'); await pg.click('#facet-saved button:has-text("Enregistrer ce filtre")')
         # Clear, then apply the saved one from its chip
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         assert len(await shown(pg)) == 3
         await pg.locator('#facet-saved .fchip:has-text("Avec auteur")').click()
         assert await shown(pg) == ['IMG_0001.heic', 'PHOTO_0003.jpg'], await shown(pg)

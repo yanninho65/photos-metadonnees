@@ -123,18 +123,18 @@ async def main():
         assert await pg.evaluate("document.querySelectorAll('#grid .card').length") == 3
         assert 'Tout replier' in await pg.inner_text('#foldslot [data-k=foldall]')
         # Filters: sections fold one by one (title) or all at once, remembered
-        await pg.click('#btn-filter'); await pg.wait_for_selector('dialog[open] .foldbar button')
+        await pg.click('#btn-filter'); await pg.wait_for_selector('dialog[open] .frow .gfold')
         d = 'dialog[open]'
         nsec = await pg.evaluate(f"document.querySelectorAll('{d} .fsec.foldable').length"); assert nsec >= 3, nsec
         await pg.click(f'{d} #facet-rules > .flabel')
         assert await pg.is_hidden(f'{d} #facet-rules .rule, {d} #facet-rules button:not(.flabel)') or await pg.evaluate(f"document.querySelector('{d} #facet-rules').classList.contains('closed')")
-        assert 'Tout déplier' in await pg.inner_text(f'{d} .foldbar button')  # one section folded: unfold all first
-        await pg.click(f'{d} .foldbar button')
-        await pg.click(f'{d} .foldbar button')
+        assert 'Tout déplier' in await pg.get_attribute(f'{d} .frow .gfold', 'title')  # one section folded: unfold all first
+        await pg.click(f'{d} .frow .gfold')
+        await pg.click(f'{d} .frow .gfold')
         assert await pg.evaluate(f"document.querySelectorAll('{d} .fsec.closed').length") == nsec
-        assert 'Tout déplier' in await pg.inner_text(f'{d} .foldbar button')
+        assert 'Tout déplier' in await pg.get_attribute(f'{d} .frow .gfold', 'title')
         await pg.screenshot(path='output/filters_folded.png')
-        await pg.click(f'{d} .foldbar button')
+        await pg.click(f'{d} .frow .gfold')
         assert await pg.evaluate(f"document.querySelectorAll('{d} .fsec.closed').length") == 0
         await pg.keyboard.press('Escape')
 

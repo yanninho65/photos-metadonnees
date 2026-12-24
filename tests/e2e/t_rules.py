@@ -66,18 +66,18 @@ async def main():
         await pg.fill('#facet-saved input', 'S26 sans mot-clé'); await pg.click('#facet-saved button:has-text("Enregistrer ce filtre")')
         saved = await pg.evaluate("__photoMeta.lib().filters['S26 sans mot-clé']")
         assert saved['f']['rules']['list'] == [{'f': 'camera', 'op': 'has', 'v': 's26'}, {'f': 'tags', 'op': 'isnot', 'v': 'Téléphones'}], saved
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         assert len(await shown(pg)) == 4 and await pg.locator(r).count() == 0
         await pg.locator('#facet-saved .fchip:has-text("S26 sans mot-clé")').click()
         assert await shown(pg) == ['IMG_0002.heic'], await shown(pg)
         # An older saved filter (keyword containing) becomes a rule
         await pg.evaluate("""() => { const L = __photoMeta.lib(); L.filters['Ancien'] = { t: Date.now(), f: { missing: [], any: false, group: '',
             has: { minRating: 0, from: '', to: '', tags: [], words: [{ q: 'famille', not: true }], camera: null, near: null } }, s: 'x' }; }""")
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         await pg.locator('#facet-saved .fchip:has-text("Ancien")').click()
         assert await shown(pg) == ['PHOTO_0003.jpg', 'PXL_0007.MP.jpg'], await shown(pg)
         assert await pg.locator(f'{r} input').input_value() == 'famille'
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         await pg.keyboard.press('Escape')
 
         # Simple view

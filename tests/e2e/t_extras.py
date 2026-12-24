@@ -120,22 +120,22 @@ async def main():
         await pg.press('#facet-tags input', 'Enter')
         assert await pg.evaluate(shown) == ['A.heic'], await pg.evaluate(shown)
         assert 'Avec : Marine' in await pg.inner_text('#facetbar')
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         await pg.click('#facet-camera .fchip:has-text("Canon EOS 80D")')
         assert await pg.evaluate(shown) == ['B.heic', 'D.jpg'], await pg.evaluate(shown)
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         # brand: chips, camera list reduced to it, summary, grouping
         await pg.click('#facet-brand .fchip:has-text("Samsung")')
         assert await pg.evaluate(shown) == ['20261120_184512.heic', 'A.heic'] and 'Marque : Samsung' in await pg.inner_text('#facetbar'), await pg.evaluate(shown)
         assert await pg.locator('#facet-camera .fchip:has-text("Canon")').count() == 0
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         # a day of every year, a month, a year
         pick = lambda k, v: pg.select_option(f'#facet-day select[data-k={k}]', v)
         await pick('day', '14'); await pick('month', '7')
         assert await pg.evaluate(shown) == ['A.heic', 'B.heic', 'D.jpg'] and 'Le 14 juillet' in await pg.inner_text('#facetbar'), await pg.evaluate(shown)
         await pick('year', '2025'); assert await pg.evaluate(shown) == []
         await pick('day', '0'); await pick('month', '0'); assert await pg.evaluate(shown) == ['IMG-20251225-WA0001.jpg'] and 'En 2025' in await pg.inner_text('#facetbar')
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         # many cameras: six chips, the others in « Plus » (several can be chosen)
         await pg.evaluate("() => { const l = __photoMeta.state.items; window.__cams = l.map(i => i.meta.camera); const b = l[0]; for (let i = 0; i < 9; i++) { const n = { ...b, id: 9000 + i, name: 'X' + i + '.jpg', edits: {}, meta: { ...b.meta, camera: 'NIKON CORPORATION D' + i } }; l.push(n); __photoMeta.state.byId.set(n.id, n); } __photoMeta.afterEdit([b]); }")
         await pg.keyboard.press('Escape'); await pg.click('#btn-filter')
@@ -152,7 +152,7 @@ async def main():
         assert saved[0] == saved[1] == ['NIKON CORPORATION D7', 'NIKON CORPORATION D8'], saved
         await pg.evaluate("() => { const M = __photoMeta; M.lib().filters.OLD = { t: 1, f: { has: { camera: 'NIKON CORPORATION D3' } } }; M.applySavedFilter('OLD'); }")
         assert await pg.evaluate(shown) == ['X3.jpg']
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         await pg.evaluate("() => { const M = __photoMeta; M.setFacet({ group: 'brand' }); }")
         heads = await pg.evaluate("[...document.querySelectorAll('#grid .ghead .gt > span:not(.ic)')].map(e => e.textContent)"); assert heads == ['Canon', 'Nikon', 'Samsung', 'Marque inconnue'], heads
         await pg.evaluate("() => { const M = __photoMeta, S = M.state; for (const i of S.items.filter(i => i.id >= 9000)) S.byId.delete(i.id); S.items = S.items.filter(i => i.id < 9000); M.setFacet({ group: '' }); M.afterEdit([S.items[0]]); delete M.lib().filters.OLD; }")
@@ -160,13 +160,13 @@ async def main():
         await pg.eval_on_selector('#facet-dates input >> nth=1', "e => { e.value = '2025-12-31'; e.dispatchEvent(new Event('change')); }")
         assert await pg.evaluate(shown) == ['IMG-20251225-WA0001.jpg'], await pg.evaluate(shown)
         assert 'Du 01/12/2025 au 31/12/2025' in await pg.inner_text('#facetbar'), await pg.inner_text('#facetbar')
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         await pg.keyboard.press('Escape')
         await select('A.heic')
         await pg.click('#btn-filter')
         await pg.click('#filterdlg button:has-text("Autour de la photo sélectionnée")')
         assert await pg.evaluate(shown) == ['A.heic', 'B.heic'], await pg.evaluate(shown)
-        await pg.click('#filterdlg button:has-text("Tout effacer")')
+        await pg.click('#filterdlg button:has-text("Effacer")')
         await pg.keyboard.press('Escape')
 
         # --- Copy / paste

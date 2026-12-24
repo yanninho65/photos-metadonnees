@@ -141,9 +141,13 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 .gfold .ic { width: 19px; height: 19px; }
 .tfold { display: contents; }
 /* On the title's line */
-.foldbar { position: relative; height: 0; z-index: 1; }
-.foldbar .gfold { position: absolute; right: 8px; bottom: 6px; }
-.sheethead:has(+ .foldbar) { padding-right: 150px; }
+/* Last row of a window: pages on their own line, fold button beside them, else at the left of the buttons */
+.frow > .pages { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.pages { display: flex; align-items: center; gap: 8px; }
+.pages > .seg { flex: 1; min-width: 0; margin: 0; }
+.frow > .gfold { margin-right: auto; flex: none; width: 40px; padding: 0; }
+.frow > .gfold span:not(.ic) { display: none; }
+:is(.frow, .pages) .gfold { min-height: 40px; }
 .fsec.foldable > .flabel { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; outline: none; border-radius: 10px; }
 .fsec.foldable > .flabel:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .fsec.foldable > .flabel .ic { color: var(--muted); transition: transform .15s; }
@@ -652,7 +656,13 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
 .pto { font-weight: 600; }
 .padd { color: var(--ok); font-weight: 600; }
 .prem { color: var(--danger); font-weight: 600; text-decoration: line-through; }
-.pfoot { padding: 10px 8px 2px; flex-wrap: wrap; }
+.phead .pfold { flex: none; width: 34px; min-height: 34px; padding: 0; margin: 0 -4px 0 -6px; color: var(--muted); background: transparent; }
+.phead .pfold .ic { transition: transform .15s; }
+.card2.closed .pfold .ic { transform: rotate(-90deg); }
+.card2.closed .phead { border-bottom: 0; padding-bottom: 4px; }
+.phead > .cnt { color: var(--muted); font-size: 13px; }
+/* Pages of a list of the library: stay at the top */
+.libbody > .seg, .libcol > .seg { position: sticky; top: 0; z-index: 3; box-shadow: 0 0 0 10px var(--bg); }
 #checkdlg .flabel + .cktools { margin-top: 2px; }
 .cktools, .ckfix, .ckfile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cktools .cnt { color: var(--muted); font-size: 13px; margin-right: 4px; }
@@ -814,7 +824,7 @@ body.mapv #grid, body.mapv #viewer { display: none; }
 .dupask .grid2 { margin-top: 10px; }
 .dupwait { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font-weight: 600; }
 .dupwait progress { width: min(320px, 80%); accent-color: var(--accent); }
-.duplevel { flex: none; padding: 0 4px; } .duplevel .seg { margin: 0 0 8px; }
+.duplevel { flex: none; padding: 0 4px 8px; }
 #duplevel button { flex: 1 1 auto; padding: 8px 6px; white-space: nowrap; }
 #dupdlg .plist .card .chk { opacity: 1; pointer-events: auto; z-index: 1; }
 #dupdlg .plist .card .chk::before { content: ''; position: absolute; inset: -10px; }
@@ -968,8 +978,8 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   /* Fold button beside other things: the icon alone, everything on one line */
   #panel .secttools, .picktools, .libbody .row.find { flex-wrap: nowrap; }
   #panel .secttools button { padding: 6px 7px; }
-  :is(.secttools, .picktools, .find) .gfold { flex: none; width: 38px; min-height: 38px; padding: 0 !important; }
-  :is(.secttools, .picktools, .find) .gfold span:not(.ic) { display: none; }
+  :is(.secttools, .picktools, .find, .frow, .pages) .gfold { flex: none; width: 38px; min-height: 38px; padding: 0 !important; }
+  :is(.secttools, .picktools, .find, .frow, .pages) .gfold span:not(.ic) { display: none; }
   .navbtn { width: 44px; height: 44px; }
 }
 /* Tablet, unfolded phone, phone held sideways: the photos on the whole width, the edit panel opens beside them
