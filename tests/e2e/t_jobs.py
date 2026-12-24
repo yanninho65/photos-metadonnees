@@ -41,8 +41,11 @@ async def main():
         await pg.wait_for_function("(window.__mockJobs || []).some(j => j.kind === 'checks' && j.state === 'end')", timeout=120000)
         j = await jobs(pg, 'checks'); print('checks', j[0], j[-1]); assert j[-1]['done'] == N, j
         # settings
-        await pg.click('#btn-more'); await pg.wait_for_selector('#btn-battery'); assert not await pg.query_selector('#btn-notif')
-        assert 'null' not in await pg.inner_text('#phone-set'); await pg.screenshot(path='tests/output/jobs_settings.png'); await pg.keyboard.press('Escape')
+        await pg.click('#btn-more'); await pg.wait_for_selector('#phone-todo [data-k="faces"]:has-text("photo")'); T = '#phone-todo > [data-k="%s"]'
+        assert f'{left} photo' in await pg.inner_text(T % 'faces') and '0 photo' in await pg.inner_text(T % 'checks') and await pg.is_disabled(T % 'checks' + ' button'), await pg.inner_text('#phone-todo')
+        assert 'null' not in await pg.inner_text('#phone-set'); await pg.screenshot(path='tests/output/jobs_settings.png')
+        await pg.click('#btn-night'); await pg.wait_for_selector('#nightdlg #btn-battery'); assert not await pg.query_selector('#btn-notif') and await pg.locator('#nightdlg .switch').count() == 4
+        await pg.screenshot(path='tests/output/jobs_night.png'); await pg.keyboard.press('Escape')
         # app closed in the middle: the rest off screen, whatever the night settings; then found by the app
         await pg.evaluate("localStorage.setItem('pm.faceAuto', '0'); localStorage.setItem('pm.checkAuto', '0')")
         left = await pend(pg)

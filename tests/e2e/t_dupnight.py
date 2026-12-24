@@ -40,6 +40,11 @@ async def main():
         assert g == [[['a.jpg', 'b.jpg'], [1.01]]] and not reads, (g, reads)
         # Setting
         await pg.evaluate("document.querySelector('#dupdlg').close(); document.querySelector('#btn-more').click()")
-        await pg.wait_for_selector('#phone-set:has-text("Préparation des doublons la nuit")'); await pg.screenshot(path='tests/output/dupnight_settings.png')
+        # what is left, launched from there
+        D = '#phone-todo > [data-k="dups"]'; await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'bad.jpg').meta = {}; __photoMeta.phone.pulling = false"); await pg.keyboard.press('Escape'); await pg.evaluate("document.querySelector('#btn-more').click()")
+        await pg.wait_for_selector(D + ':has-text("1 photo")'); await pg.screenshot(path='tests/output/dupnight_settings.png')
+        await pg.evaluate("window.fetch = ((f) => async (u, o) => String(u).includes('bad.jpg') ? f('fixtures/PHOTO_0003.jpg') : f(u, o))(window.fetch)")
+        await pg.click(D + ' [data-k="go"]'); await pg.wait_for_selector(D + ':has-text("0 photo")', timeout=30000)
+        await pg.click('#btn-night'); await pg.wait_for_selector('#nightdlg:has-text("Préparation des doublons")')
         assert not errs, errs; await b.close(); print('OK')
 asyncio.run(main())
