@@ -23,6 +23,16 @@ assert.equal(m.renames['Jour'].p, '[AAAA][MM][JJ]');
 assert.deepEqual(m.faces['Céleste'].d, [[0, 0, 0], [1, 1, 1], [2, 2, 2]]); // united, near-duplicate dropped
 assert.equal(m.places['Bureau'].city, 'Washington');
 assert.deepEqual(libMerge(m, libMerge(b, a)), libMerge(libMerge(b, a), m));
+// Choices photo by photo (« ign| » lots): the latest of each photo, whatever the order; what neither side had gets a later t
+{
+  const p = libEmpty(), q = libEmpty(), K = 'ign|c|1';
+  p.autotags[K] = { t: 9, m: { 'a.jpg': [5, { tags: 'x' }], 'b.jpg': [7, 0], 'c.jpg': [1, 1] } };
+  q.autotags[K] = { t: 12, m: { 'a.jpg': [4, 0], 'b.jpg': [6, { tags: 'y' }], 'd.jpg': [3, 1] } };
+  const r = libMerge(p, q).autotags[K];
+  assert.deepEqual(r, { t: 13, m: { 'a.jpg': [5, { tags: 'x' }], 'b.jpg': [7, 0], 'c.jpg': [1, 1], 'd.jpg': [3, 1] } });
+  assert.deepEqual(libMerge(q, p).autotags[K].m, r.m);
+  const back = libMerge({ autotags: { [K]: r } }, p).autotags[K]; assert.equal(back.t, 13); // stable
+}
 // A descriptor taken away from a person on one device does not come back from the other
 {
   const p = libEmpty(), q = libEmpty(), bad = [5, 5, 5, 5], good = [1, 1, 1, 1], more = [2, 2, 2, 2];

@@ -976,6 +976,7 @@ async function loadFolder(dir) {
   renderGrid(); renderPanel(); updateSaveButton();
   if (!state.items.length) { setStatus('Aucune photo ni vidéo dans ce dossier.'); return; }
   await readAllMeta(state.items);
+  ignTake();
 }
 
 // The file of an item: a folder item reads its handle, a shared item holds a File.
@@ -1217,7 +1218,7 @@ async function saveInPlace(it, plan, backup) {
   savedItem(it);
   return true;
 }
-const setName = (it, name) => { it.name = it.origName = name; it.ext = extOf(name).toLowerCase(); };
+const setName = (it, name) => { ignFollow(it.name, name); it.name = it.origName = name; it.ext = extOf(name).toLowerCase(); };
 // A photo of the phone after a write (data null: only renamed); one of the index is read from the phone each time (not kept in memory)
 function writtenHere(it, name, data) {
   it.src.name = name;
@@ -5766,7 +5767,7 @@ function findAutoTags(k, list) {
   return out;
 }
 async function openAutoTags() {
-  if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
+  await ignTake();
   const d = openSheet({ calm: true, id: 'autotagdlg' });
   // Changed in place: leaving a field for this button must not take it away under the finger
   const txt = h('span', {}), note = h('span', { class: 'note' }), btn = h('button', { class: 'sheetbtn', 'data-k': 'check', onclick: () => { d.close(); openCheck('auto-'); } }, icon('search'), txt, note), foot = h('div', { class: 'sheetacts' }, btn);
@@ -6025,11 +6026,10 @@ function findTagVariants(list) {
   return out;
 }
 
-// Problems put aside (« Ignorer »): { photo key: { k: signature } }, kept on this device; back if the problem changes.
-let ckOff = null;
+// Problems put aside (« Ignorer »): ignPut('c', …), value { k: marks of the signatures }; back if the problem changes.
 const ckKey = (it) => faceBase(it) || '#' + it.id;
 const ckSig = (e) => [e.from, ...e.to.map(t => t.text)].join('|').slice(0, 120);
-const ckIgnored = (k, e) => { const x = ckOff && ckOff[ckKey(e.it)]; return !!x && x[k] === ckSig(e); };
+const ckIgnored = (k, e) => ignHas('c', e.it, k, ckSig(e));
 // What each photo shows on its own is kept, and looked for again only in the photos changed since (a correction among
 // tens of thousands of photos). → { find(check) }
 let ckSeen = null;
@@ -6065,7 +6065,7 @@ async function openCheck(at) { // at: start of the kind to show first
   if (checkDlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
-  if (!ckOff) ckOff = (await idbGet('checkOff')) || {};
+  await ignTake();
   ck.more.clear();
   checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; } });
   ck.zones = true; await checkLoad(); await faceErrsReady(); renderCheck(); checkDlg.showModal();
@@ -6077,7 +6077,7 @@ function renderCheck() {
   const d = checkDlg; if (!d) return;
   const y = d.scrollTop, scope = checkScope(), { groups, off, minor } = findProblems(scope), n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
   const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
-  const ignore = (g, l) => { for (const e of l) { const k = ckKey(e.it); (ckOff[k] || (ckOff[k] = {}))[g.k] = ckSig(e); } idbSet('checkOff', ckOff); renderCheck(); };
+  const ignore = (g, l) => { ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
   const row = (g, e) => {
     const im = h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); } });
     ckThumb(im, e.it);
@@ -6121,7 +6121,7 @@ function renderCheck() {
     ...groups.map(section),
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
-    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { for (const it of scope) delete ckOff[ckKey(it)]; idbSet('checkOff', ckOff); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
+    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
     saveRow(d, dirty)].filter(Boolean));
   foldableSections(d, 'pm.checkFold', renderCheck);
   d.scrollTop = y;
@@ -6289,10 +6289,11 @@ function dupScope() {
 
 // Fingerprints kept on this device (IndexedDB 'photos-meta-dups', key faceBase()): { s: stamp, t, d: fingerprint, x: dupExact() }
 const DUP_V = '1';
-let dupSt = null, dupOff = null; // dupOff: pairs put aside, 'a|b' (IndexedDB kv)
+let dupSt = null; // pairs put aside: ignPut('d', …), key dupKey()
 const dupDb = deviceDb('photos-meta-dups', 1, 'fp');
 const dupStore = async (mode) => (await dupDb(mode)).objectStore('fp');
-const dupKey = (a, b) => [ckKey(a), ckKey(b)].sort().join('|');
+const dupKey = (a, b) => [ignName(a), ignName(b)].sort().join('|');
+const dupIsOff = (a, b) => !!ignGet('d', dupKey(a, b));
 const dupStamp = (it) => { const s = faceStampOf(it); return s && DUP_V + ':' + s; };
 async function dupKeep(list) {
   const put = list.map(it => [faceBase(it), dupStamp(it), it]).filter(([b, s]) => b && s).map(([b, s, it]) => [b, { s, t: Date.now(), d: it.fp.d, x: it.fp.x }]);
@@ -6418,7 +6419,7 @@ async function dupSearch() {
   dup.kept = false; dup.pairs = null; dup.failed = 0; dup.sel.clear(); dup.folded.clear(); dup.anchor.id = null;
   renderDups();
   try {
-    if (!dupOff) dupOff = new Set((await idbGet('dupOff')) || []);
+    await ignTake();
     dup.failed = (await dupPrints(items, on, (n, all) => { tell(`Analyse ${n} / ${all}…`, 0.8 * n / all); work(n, all); })).failed;
     if (!on()) return;
     const pairs = await dupAlike(items, DUP_MIN, on, (p) => { tell('Comparaison…', 0.8 + 0.1 * p); if (told) work(Math.round(p * items.length), items.length, 'Comparaison'); }); if (!pairs) return;
@@ -6439,7 +6440,7 @@ function dupTold() { const s = $('#duprun'); if (s && dup.run) { s.textContent =
 function dupGroups() {
   dup.groups = []; if (!dup.pairs) return;
   const L = dup.items, min = DUP_LEVELS[dupLevel()][1], here = L.map(it => state.byId.get(it.id) === it);
-  const near = dup.pairs.filter(([i, j, s]) => s >= min && here[i] && here[j] && !dupOff.has(dupKey(L[i], L[j])));
+  const anyOff = ignAny('d'), near = dup.pairs.filter(([i, j, s]) => s >= min && here[i] && here[j] && !(anyOff && dupIsOff(L[i], L[j])));
   const data = new Map(), of = (i) => { if (!data.has(i)) data.set(i, [dupPixels(L[i]), L[i].meta.motion ? 1 : 0, Object.keys(dupData(L[i])).length + (cur(L[i], 'tags') || []).length, L[i].size || 0]); return data.get(i); };
   const order = [...new Set(near.flatMap(p => [p[0], p[1]]))].sort((a, b) => { const x = of(a), y = of(b); for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return y[k] - x[k]; return L[a].name.length - L[b].name.length || NAME_ORDER.compare(L[a].name, L[b].name); });
   dup.groups = groupPairs(near, order, () => true).map(([a, ...rest]) => ({ key: String(L[a].id), items: [L[a], ...rest.map(([j]) => L[j])], of: new Map(rest.map(([j, s]) => [L[j], s])) }))
@@ -6577,7 +6578,7 @@ function renderDupList(d) {
     return c;
   };
   const keys = G.map(g => g.key), size = copies.reduce((n, it) => n + (it.size || 0), 0), allOn = copies.length > 0 && copies.every(it => dup.sel.has(it.id));
-  const off = dup.pairs.filter(([i, j]) => dupOff.has(dupKey(dup.items[i], dup.items[j])));
+  const off = dup.pairs.filter(([i, j]) => dupIsOff(dup.items[i], dup.items[j]));
   const undoable = undo.last && undo.last.list.some(e => e.gone);
   d.replaceChildren(...[sheetHead('Doublons', G.length ? `${plural(G.length, 'groupe')} · ${plural(copies.length, 'copie')} · ${fmtSize(size)}` : `Aucun sur ${plural(dup.items.length, 'photo')}`),
     h('div', { class: 'foldbar' }, foldAllBtn(keys, dup.folded, redraw)), h('div', { class: 'duplevel' }, dupLevelSeg(() => { dupGroups(); redraw(); })), host,
@@ -6589,7 +6590,7 @@ function renderDupList(d) {
   if (!G.length) host.append(emptyBox(icon('photos', 'hero'), 'Aucun doublon à ce niveau de ressemblance'));
   listGroups(L, G, { folded: dup.folded, fkey: (g) => g.key, isSel: (it) => first.has(it) || dup.sel.has(it.id), selTitle: 'Cocher les copies de ce groupe', onSelect: (g) => flip(g.items.slice(1)), redraw, card });
   if (dup.failed) listRow(L, () => h('p', { class: 'intro duprow' }, `${plural(dup.failed, 'fichier')} sans aperçu, non comparé${dup.failed > 1 ? 's' : ''}.`));
-  if (off.length) listRow(L, () => h('div', { class: 'duprow' }, h('button', { class: 'text small', 'data-k': 'unhide', onclick: () => { for (const [i, j] of off) dupOff.delete(dupKey(dup.items[i], dup.items[j])); idbSet('dupOff', [...dupOff]); dupGroups(); redraw(); } }, `Réafficher les ignorés (${off.length})`)));
+  if (off.length) listRow(L, () => h('div', { class: 'duprow' }, h('button', { class: 'text small', 'data-k': 'unhide', onclick: () => { ignPut('d', new Map(off.map(([i, j]) => [dupKey(dup.items[i], dup.items[j]), 0]))); dupGroups(); redraw(); } }, `Réafficher les ignorés (${off.length})`)));
   listFinish(L, y); host.scrollTop = y;
 }
 // One of the two photos on the whole screen; the other takes its place at the same zoom (arrows, buttons)
@@ -6657,7 +6658,7 @@ function renderDupView() {
   };
   // What differs among the chosen fields; the larger in bold
   const rows = dupFields().map(k => DUP_ROWS[k]).map(([l, get, n]) => [l, get(a) || '—', get(b) || '—', n ? Math.sign(n(a) - n(b)) : 0]).filter(([, x, y]) => x !== y);
-  const ignore = (l) => { for (let i = 0; i < l.length; i++) for (let j = 0; j < i; j++) dupOff.add(dupKey(l[i], l[j])); idbSet('dupOff', [...dupOff]); dupGroups(); renderDups(); };
+  const ignore = (l) => { const m = new Map(); for (let i = 0; i < l.length; i++) for (let j = 0; j < i; j++) m.set(dupKey(l[i], l[j]), 1); ignPut('d', m); dupGroups(); renderDups(); };
   const take = [[a, b], [b, a]].filter(([k, o]) => Object.keys(dupMissing(k, o)).length);
   d.replaceChildren(sheetHead(s >= DUP_SAME ? 'Images identiques' : `Ressemblance ${dupPct(s)}`, `${dup.pos + 1} / ${P.length}`),
     h('div', { class: 'dupbody' }, h('div', { class: 'duppair' + (wide ? ' wide' : '') }, pane(a, 0), pane(b, 1)),
@@ -9290,13 +9291,13 @@ function phoneTodo() {
 async function drawPhoneSettings() {
   const box = $('#phone-set'); box.classList.toggle('hidden', !apkIndex()); $('#row-faceauto').classList.toggle('hidden', apkIndex());
   if (!apkIndex()) return;
-  const todo = phoneTodo();
+  const todo = phoneTodo(), file = h('div'), drawFile = async () => file.replaceChildren(...await fileBox(drawFile)); drawFile();
   const draw = () => {
     const st = phone.status || {}, close = () => $('#moredlg').close();
     box.replaceChildren(h('div', { class: 'flabel' }, 'Téléphone'),
       h('div', { class: 'small muted' }, st.running ? `Lecture ${st.done} / ${st.total}` : `${plural(st.count || 0, 'fichier')} · ${st.last ? fmtStamp(st.last) : '—'}`),
       h('button', { class: 'sheetbtn', id: 'btn-night', onclick: () => { close(); openNight(); } }, icon('moon'), 'Analyses de nuit', h('span', { class: 'note' }, st.bg ? `${[faceAutoOn(), checkAutoOn(), dupAutoOn()].filter(Boolean).length} / 3` : 'désactivées')),
-      todo,
+      todo, file,
       h('div', { class: 'fsub' }, 'Dossiers exclus'),
       phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
         h('button', { class: 'ghost', onclick: async () => { await setExcluded(e, false); draw(); } }, 'Inclure')))) : h('div', { class: 'small' }, 'Aucun'),
@@ -9721,7 +9722,7 @@ async function boot() {
   if (apk && apk.ready) {
     apk.onIndex = onIndexEvent;
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') takeStored(); });
-    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); todoTell(); facesWarm(); } });
+    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
   }
   // Start the engines early so the first folder opens faster (phone: after the photos of the index).
   const engines = () => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'));
@@ -9865,7 +9866,7 @@ function libDel(kind, key) {
 // --- Online backup (Google Apps Script web app)
 const LIB_KIND_LABELS = { tags: 'mots-clés', faces: 'personnes', authors: 'auteurs', renames: 'modèles de renommage', places: 'modèles de lieux',
   filters: 'filtres', nofaces: 'visages ignorés', autotags: 'mots-clés automatiques' };
-const sync = { busy: false, again: false, timer: null, error: '', at: Number(lsGet('pm.syncAt', '')) || 0, rev: -1, lastPull: 0 };
+const sync = { busy: false, again: false, timer: null, error: '', at: Number(lsGet('pm.syncAt', '')) || 0, rev: -1, lastPull: 0, stray: [] };
 function syncUrl() { return lsGet('pm.syncUrl', ''); }
 function syncKey() {
   let k = lsGet('pm.syncKey', '');
@@ -9875,6 +9876,23 @@ function syncKey() {
     lsSet('pm.syncKey', k);
   }
   return k;
+}
+// Yann's rule: on the computer he only opens folders. What only serves on the phone (duplicates and folder names put
+// aside, settings of the app) stays out of the online backup: it is in the phone's file only (fileBackup()).
+const phoneOnly = (k) => k.startsWith('ign|d|') || k.startsWith('dossier|');
+function libForSync() {
+  const l = lib(), a = {};
+  for (const [k, e] of Object.entries(l.autotags)) if (!phoneOnly(k)) a[k] = e;
+  for (const [k, t] of sync.stray) a[k] = { t: t + 1, del: 1 }; // sent by an earlier version: taken off the sheet
+  return { ...l, autotags: a };
+}
+// What comes back, without them
+function libFromSync(x) {
+  sync.stray = [];
+  if (!x || !x.autotags) return x;
+  const a = {}; for (const [k, e] of Object.entries(x.autotags)) if (!phoneOnly(k)) a[k] = e; else if (!e.del) sync.stray.push([k, e.t]);
+  if (sync.stray.length) sync.again = true;
+  return { ...x, autotags: a };
 }
 // While faces are named the backup waits for a pause (the whole library is sent each time), or for the page to be left.
 function scheduleSync(delay = facesDlg ? 15000 : 2500) {
@@ -9891,17 +9909,20 @@ async function syncNow({ quiet = false } = {}) {
   try {
     const res = await fetch(url, { method: 'POST', redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // no CORS preflight (Apps Script does not answer one)
-      body: JSON.stringify({ key: syncKey(), action: 'sync', lib: lib() }) });
+      body: JSON.stringify({ key: syncKey(), action: 'sync', lib: libForSync() }) });
     if (!res.ok) throw new Error(`le script répond ${res.status}`);
     let j; try { j = await res.json(); } catch { throw new Error('réponse illisible (vérifiez l\'URL et que l\'accès est « Tout le monde »)'); }
     if (!j.ok) throw new Error(j.error || 'refusé');
     const before = JSON.stringify(libData);
     // A script deployed before a collection existed drops it: that collection is then kept on this device only.
     sync.old = j.lib && typeof j.lib === 'object' ? LIB_KINDS.filter(k => !(k in j.lib)).map(k => LIB_KIND_LABELS[k] || k).join(', ') : '';
-    libData = libMerge(libData, j.lib);
+    const got = libFromSync(j.lib); libData = libMerge(libData, got);
     libStore();
     sync.at = Date.now(); lsSet('pm.syncAt', String(sync.at)); sync.error = ''; sync.rev = rev; sync.lastPull = sync.at;
     if (JSON.stringify(libData) !== before) { if (state.selected.size) renderPanel(); }
+    // Choices of both sides put together here: sent back
+    const there = j.lib && j.lib.autotags; if (there && Object.entries(libData.autotags).some(([k, e]) => k.startsWith('ign|') && !phoneOnly(k) && e.t !== (there[k] || {}).t)) libRev++;
+    settingsUp();
     if (!quiet) toast('Bibliothèque synchronisée.', 'ok');
     return true;
   } catch (e) {
@@ -9945,6 +9966,7 @@ function setupSync() {
   window.addEventListener('online', () => scheduleSync(500));
   // Pick up changes made on another device when coming back to the page.
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') settingsUp();
     if (document.visibilityState === 'hidden' && syncPending() && facesDlg) scheduleSync(0);
     if (document.visibilityState === 'visible' && Date.now() - sync.lastPull > 60000) scheduleSync(300);
   });
@@ -10554,6 +10576,9 @@ function joinLearned(from, to) {
 //   okapp|camera|author { c, a, d: [days] } photos of this author with this camera that are right (a = '': without author, left so)
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
+//   ign|c·t·d|nn  { m: { photo: [seconds, choice or 0] } } « Ignorer » of Vérifier, À traiter, Doublons (ignPut())
+//   reglages|pc   { v: { pm.key: text } } settings of the page on the computer (settingsUp())
+//   dossier| and ign|d| : phone only, never online (phoneOnly())
 const PLACE_F = ['sublocation', 'city', 'state', 'country'];
 const PLACE_L = { sublocation: 'Lieu', city: 'Ville', state: 'Région', country: 'Pays' };
 let autoMemo = null;
@@ -10587,6 +10612,186 @@ function fillPlaceOf(it, o) {
 function tagsMore(it, tags) {
   const has = cur(it, 'tags') || [], add = [...new Set(tags)].filter(t => t && !has.includes(t)); if (!add.length) return;
   putTags(it, [...has, ...add]); add.forEach(t => addKnownTag(t));
+}
+
+// --- Choices made photo by photo (« Ignorer »), in the library so that they are backed up and found on the other device.
+// A photo is known by its file name, the only thing the phone and the computer share. IGN_LOTS lots per kind (one entry
+// per photo would be too much); libMerge() takes the latest choice of each photo.
+// kind c: Vérifier, t: À traiter ({ problem or proposal: 'mark mark' }); d: Doublons (key « a|b », 1).
+const IGN_LOTS = 32, IGN_SAYS = { c: 'Vérifier : ignorés', t: 'À traiter : ignorés', d: 'Doublons : ignorés' };
+function tinyMark(s) { let n = 2166136261; for (let i = 0; i < s.length; i++) n = Math.imul(n ^ s.charCodeAt(i), 16777619); return (n >>> 0).toString(36); }
+const ignName = (it) => it.name.normalize('NFC').toLowerCase();
+const ignLot = (kind, key) => `ign|${kind}|${parseInt(tinyMark(key), 36) % IGN_LOTS}`;
+const ignLots = (kind) => Array.from({ length: IGN_LOTS }, (_, i) => lib().autotags[`ign|${kind}|${i}`]).filter(e => e && !e.del && e.m);
+const ignAny = (kind) => ignLots(kind).some(e => Object.values(e.m).some(x => x[1]));
+function ignGet(kind, key) { const e = lib().autotags[ignLot(kind, key)]; return e && !e.del && e.m && Object.hasOwn(e.m, key) ? e.m[key][1] || null : null; }
+function ignHas(kind, it, k, sig) { const v = ignGet(kind, ignName(it)); return !!v && !!v[k] && v[k].split(' ').includes(tinyMark(sig)); }
+function ignPut(kind, changes) { // Map(key → choice, 0: none)
+  if (!changes.size) return;
+  const c = lib().autotags, lots = new Map(), s = Math.floor(Date.now() / 1000), calm = autoMemo && autoMemo.L === lib() && autoMemo.rev === libRev;
+  for (const [key, v] of changes) { const id = ignLot(kind, key); let m = lots.get(id); if (!m) lots.set(id, m = { ...((c[id] || {}).m || {}) }); m[key] = [s, v]; }
+  for (const [id, m] of lots) c[id] = { t: libNow(), s: IGN_SAYS[kind], m };
+  libChanged(); if (calm) autoMemo.rev = libRev; // nothing autoMem() reads
+}
+function ignAdd(kind, list) { // [photo, problem or proposal, its signature]
+  const m = new Map();
+  for (const [it, k, sig] of list) {
+    const n = ignName(it), v = { ...(m.get(n) || ignGet(kind, n) || {}) }, has = v[k] ? v[k].split(' ') : [], x = tinyMark(sig);
+    if (!has.includes(x)) v[k] = [...has, x].slice(-4).join(' '); // several: photos of the same name
+    m.set(n, v);
+  }
+  ignPut(kind, m);
+}
+const ignBack = (kind, items) => ignPut(kind, new Map(items.map(ignName).filter(n => ignGet(kind, n)).map(n => [n, 0])));
+// A photo renamed keeps its choices (all the renames of a save at once), ignored faces too
+let ignRen = null;
+function ignFollow(from, to) {
+  if (from === to || !from) return;
+  if (!ignRen) { ignRen = new Map(); setTimeout(() => { const m = ignRen; ignRen = null; ignRenamed(m); }, 0); }
+  ignRen.set(from, to);
+}
+function ignRenamed(map) {
+  const low = new Map([...map].map(([a, b]) => [a.normalize('NFC').toLowerCase(), b.normalize('NFC').toLowerCase()]));
+  libBatch(() => {
+    for (const kind of ['c', 't']) ignPut(kind, new Map([...low].map(([a, b]) => [b, ignGet(kind, a)]).filter(([, v]) => v)));
+    const pairs = new Map();
+    for (const e of ignLots('d')) for (const [key, x] of Object.entries(e.m)) { if (!x[1]) continue; const l = key.split('|'); if (l.some(n => low.has(n))) pairs.set(l.map(n => low.get(n) || n).sort().join('|'), 1); }
+    ignPut('d', pairs);
+    const c = lib().nofaces; let n = 0;
+    for (const [k, e] of Object.entries(c)) { const i = k.lastIndexOf('#'), to = !e.del && map.get(k.slice(0, i)); if (to) { c[to + k.slice(i)] = { ...e, t: libNow() }; n++; } }
+    if (n) libChanged();
+  });
+}
+// Choices kept on the device before (kv checkOff, todoOff, dupOff): taken into the library as their photos are met
+let ignOld = null;
+async function ignTake() {
+  if (!ignOld) ignOld = { c: (await idbGet('checkOff')) || {}, t: (await idbGet('todoOff')) || {}, d: (await idbGet('dupOff')) || [] };
+  const o = ignOld; if (!state.items.length || (!Object.keys(o.c).length && !Object.keys(o.t).length && !o.d.length)) return;
+  const by = new Map(state.items.map(it => [ckKey(it), it])), gone = [];
+  libBatch(() => {
+    for (const kind of ['c', 't']) {
+      const l = []; let n = 0;
+      for (const [key, v] of Object.entries(o[kind])) { const it = by.get(key); if (!it) continue; for (const [k, sig] of Object.entries(v)) l.push([it, k, sig]); delete o[kind][key]; n++; }
+      if (n) { ignAdd(kind, l); gone.push([kind === 'c' ? 'checkOff' : 'todoOff', o[kind]]); }
+    }
+    const pairs = new Map(), left = o.d.filter(p => {
+      for (let i = p.indexOf('|'); i > 0; i = p.indexOf('|', i + 1)) { const a = by.get(p.slice(0, i)), b = by.get(p.slice(i + 1)); if (a && b) { pairs.set(dupKey(a, b), 1); return false; } }
+      return true;
+    });
+    if (pairs.size) { ignPut('d', pairs); o.d = left; gone.push(['dupOff', left]); }
+  });
+  if (gone.length) { await libStore(); for (const [k, v] of gone) await idbSet(k, v); }
+}
+
+// --- Settings of this device: those of the computer go online with the library, those of the app in its file only.
+// Left out: what is not a choice (states, last place seen) and the key of the online backup.
+const SET_ID = 'reglages|pc';
+const SET_SKIP = new Set(['lib', 'faceLib', 'tagApart', 'syncUrl', 'syncKey', 'syncAt', 'tfBackend', 'checkTry', 'dupReady', 'faceRev', 'todoTold', 'cachePrune', 'lastAuthor', 'phone.path', 'phone.album', 'setOwn', 'fileAt', 'fileMark', 'fileHold', 'fileError'].map(k => 'pm.' + k));
+const isSetting = (k) => k.startsWith('pm.') && !SET_SKIP.has(k);
+async function settingsNow() {
+  const v = {}; for (const k of Object.keys(localStorage).filter(isSetting).sort()) v[k] = lsGet(k, '');
+  if (!apkIndex()) return { v };
+  const [f, st] = await Promise.all([idx('idxFolders'), idx('idxStatus')]);
+  return { v, x: (f.excluded || []).map(e => String(e).replace(/\/$/, '')).sort(), bg: st.bg !== false };
+}
+const settingsOnline = () => { const e = !window.PhotosMetaApk && lib().autotags[SET_ID]; return e && !e.del && e.v ? e : null; };
+// Sent when they changed. A device that never took nor sent any does not write over those found online: the user chooses.
+async function settingsUp() {
+  if (window.PhotosMetaApk || isMobile() || !syncUrl() || !sync.lastPull) return;
+  const e = settingsOnline();
+  if (e && lsGet('pm.setOwn', '') !== '1') {
+    if (!sync.told) { sync.told = true; toast('Des réglages sont sauvegardés en ligne', '', { label: 'Voir', run: () => openLibrary('sync') }); }
+    return;
+  }
+  let s; try { s = await settingsNow(); } catch (x) { console.warn('settings', x); return; }
+  lsSet('pm.setOwn', '1');
+  libPut('autotags', SET_ID, { s: 'Réglages de l\'ordinateur', ...s });
+}
+// all = false: only what this device has not set
+async function settingsTake(s, all) {
+  if (!s || !s.v) return;
+  if (all) for (const k of Object.keys(localStorage)) if (isSetting(k) && !(k in s.v)) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(s.v)) if (isSetting(k) && typeof v === 'string' && (all || lsGet(k, null) == null)) lsSet(k, v);
+  lsSet('pm.setOwn', '1');
+  if (!apkIndex()) return;
+  const was = new Set(((await idx('idxFolders')).excluded || []).map(e => String(e).replace(/\/$/, '')));
+  for (const rel of s.x || []) if (!was.has(rel)) await idx('idxExclude', { rel, on: true });
+  if (all && s.x) for (const rel of was) if (!s.x.includes(rel)) await idx('idxExclude', { rel, on: false });
+  if (s.bg != null && all) await idx('idxBackground', { on: !!s.bg });
+}
+const busyForRestore = () => { if (!dirtyCount() && !state.saving) return false; toast('Enregistrez d\'abord les modifications en attente.', 'error'); return true; };
+async function pageAgain() { clearTimeout(libTimer); await libStore(); location.reload(); }
+
+// --- Backup in a folder of the phone (app): the library with every choice, and the settings, in one file written over
+// once a day, when the app is opened and something changed. Paramètres ▸ Téléphone.
+const FILE_NAME = 'Photos-meta sauvegarde.json', FILE_EVERY = 20 * 3600e3;
+async function fileDir() { const d = await idbGet('fileDir'), apk = window.PhotosMetaApk; return d && apk && apk.revive ? apk.revive(d) : null; }
+const fileText = async () => { const body = JSON.stringify({ lib: lib(), settings: await settingsNow() }); return { body, mark: tinyMark(body) + body.length }; };
+async function fileBackup({ asked = false } = {}) {
+  if (NIGHT || !apkIndex()) return false;
+  const dir = await fileDir(); if (!dir) return false;
+  if (!asked && (lsGet('pm.fileHold', '') || Date.now() - Number(lsGet('pm.fileAt', 0)) < FILE_EVERY)) return false;
+  try {
+    await ignTake();
+    const { body, mark } = await fileText();
+    if (asked || mark !== lsGet('pm.fileMark', '')) {
+      const blob = new Blob([`{"app":"Photos-meta","v":1,"at":${Date.now()},`, body.slice(1)], { type: 'application/json' });
+      const f = await dir.getFileHandle(FILE_NAME, { create: true }); await writeFile(f, blob);
+      if ((await f.getFile()).size !== blob.size) throw new Error('fichier incomplet');
+      lsSet('pm.fileMark', mark);
+    }
+    lsSet('pm.fileAt', String(Date.now())); localStorage.removeItem('pm.fileError'); localStorage.removeItem('pm.fileHold');
+    if (asked) toast('Sauvegarde enregistrée.', 'ok');
+    return true;
+  } catch (e) {
+    lsSet('pm.fileError', e.message || String(e)); toast('Sauvegarde dans le dossier impossible : ' + e.message, 'error');
+    return false;
+  }
+}
+async function fileRead(dir) {
+  let f; try { f = await (await dir.getFileHandle(FILE_NAME)).getFile(); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+  let j = null; try { j = JSON.parse(await f.text()); } catch { /* told below */ }
+  if (!j || j.app !== 'Photos-meta' || !j.lib) throw new Error('fichier illisible');
+  return j;
+}
+async function chooseFileDir() {
+  let dir; try { dir = await window.showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'error'); return; }
+  let j = null, bad = false; try { j = await fileRead(dir); } catch { bad = true; }
+  await idbSet('fileDir', dir); for (const k of ['fileAt', 'fileMark', 'fileError']) localStorage.removeItem('pm.' + k);
+  if (!j && !bad) { await fileBackup({ asked: true }); return; }
+  lsSet('pm.fileHold', '1'); // nothing is written over it before the user has chosen
+  if (bad) { if (await askReplace(`« ${FILE_NAME} », illisible`)) await fileBackup({ asked: true }); return; }
+  fileRestore(j, true);
+}
+function fileRestore(j, found) {
+  const n = LIB_KINDS.reduce((a, k) => a + libKeys(libNormalize(j.lib), k).length, 0);
+  const run = async (all) => {
+    if (busyForRestore()) return;
+    if (all && !await askSheet('Tout remplacer par la sauvegarde ?', `Ce qui a été ajouté depuis disparaît${syncUrl() ? ', aussi dans la sauvegarde en ligne et sur l\'ordinateur' : ''}. Les photos ne changent pas.`, { icon: 'undo', label: 'Tout remplacer', danger: true })) return;
+    try {
+      const from = libNormalize(j.lib);
+      if (all) for (const k of LIB_KINDS) {
+        const c = lib()[k];
+        for (const key of Object.keys(c)) if (!c[key].del && !from[k][key]) c[key] = { t: libNow(), del: 1 };
+        for (const [key, e] of Object.entries(from[k])) c[key] = { ...e, t: libNow() };
+      } else libData = libMerge(lib(), from);
+      await settingsTake(j.settings, all);
+      localStorage.removeItem('pm.fileHold'); await pageAgain();
+    } catch (e) { toast('Restauration impossible : ' + e.message, 'error'); }
+  };
+  actionSheet(found ? 'Une sauvegarde existe dans ce dossier' : 'Restaurer la sauvegarde', `${fmtStamp(j.at)} · ${plural(n, 'élément')} et les réglages`, [
+    { icon: 'plus', label: 'Compléter', note: 'ajoute ce qui manque ici', run: () => run(false) },
+    { icon: 'undo', label: 'Tout remplacer', note: 'comme ce jour-là', danger: true, run: () => run(true) },
+    found ? { icon: 'install', label: 'Garder les données d\'ici', note: 'fichier remplacé', run: () => fileBackup({ asked: true }) } : null]);
+}
+async function fileBox(redraw) {
+  const dir = await fileDir(), at = Number(lsGet('pm.fileAt', 0)), bad = lsGet('pm.fileError', '');
+  const says = !dir ? 'Un fichier avec la bibliothèque, vos choix et vos réglages, une fois par jour' : [`« ${dir.name} »`, bad ? `échec : ${bad}` : lsGet('pm.fileHold', '') ? 'en attente de votre choix' : at ? fmtStamp(at) : '—'].join(' · ');
+  const go = (run) => async () => { await run(); redraw(); };
+  return [h('div', { class: 'fsub' }, 'Sauvegarde dans un dossier'), h('div', { class: 'small muted', id: 'file-says' }, says),
+    h('div', { class: 'row one', id: 'file-row' }, h('button', { class: 'ghost', 'data-k': 'dir', onclick: go(chooseFileDir) }, dir ? null : icon('folder'), dir ? 'Dossier' : 'Choisir le dossier'),
+      dir ? h('button', { class: 'ghost', 'data-k': 'now', onclick: go(async () => { if (lsGet('pm.fileHold', '')) { const j = await fileRead(dir).catch(() => null); if (j) return fileRestore(j, true); } await fileBackup({ asked: true }); }) }, 'Sauvegarder') : null,
+      dir ? h('button', { class: 'ghost', 'data-k': 'back', onclick: go(async () => { try { const j = await fileRead(dir); j ? fileRestore(j) : toast('Aucune sauvegarde dans ce dossier.', 'error'); } catch (e) { toast('Sauvegarde illisible : ' + e.message, 'error'); } }) }, 'Restaurer') : null)];
 }
 
 // History of the place names. explicit = typed by the user (brings back a name taken off the list).
@@ -11247,7 +11452,7 @@ const TODO = {
     return [...m].map(([n, l]) => ({ key: n, label: n, items: [...new Set(l.map(f => f.it))], all: (its) => { const s = new Set(its); nameFaces(l.filter(f => s.has(f.it)), n); } }));
   } },
 };
-const todo = { dlg: null, faces: false, out: new Set(), off: null, more: new Map(), y: 0 }; // out: photos left out (tap), off: put aside (kv todoOff)
+const todo = { dlg: null, faces: false, out: new Set(), more: new Map(), y: 0 }; // out: photos left out (tap); put aside: ignAdd('t', …)
 const TODO_DAYS = [['7', '7 jours'], ['30', '30 jours'], ['365', '1 an'], ['all', 'Tout']];
 const todoDays = () => { const v = lsGet('pm.todoDays', state.phone ? '30' : 'all'); return TODO_DAYS.some(x => x[0] === v) ? v : '30'; };
 let todoMemo = { key: '', items: null, found: new Map() };
@@ -11258,10 +11463,10 @@ function todoScope() {
 }
 // What each kind finds in todoScope() is kept until a photo, the library or the faces change
 function todoFind(k, items) {
-  const off = todo.off || {}, any = Object.keys(off).length > 0, sig = k === 'face' ? `${todo.faces}|${facesVer}|${faceLibSig()}` : '';
+  const any = ignAny('t'), sig = k === 'face' ? `${todo.faces}|${facesVer}|${faceLibSig()}` : '';
   let m = items === todoMemo.items ? todoMemo.found.get(k) : null;
   if (!m || m.lib !== autoMem() || m.zones !== gpsZoneCache.size || m.sig !== sig) { m = { lib: autoMem(), zones: gpsZoneCache.size, sig, l: TODO[k].find(items) }; if (items === todoMemo.items) todoMemo.found.set(k, m); }
-  return m.l.map(g => ({ ...g, k, items: any ? g.items.filter(it => (off[ckKey(it)] || {})[k] !== g.key) : g.items })).filter(g => g.items.length).sort((a, b) => b.items.length - a.items.length);
+  return m.l.map(g => ({ ...g, k, items: any ? g.items.filter(it => !ignHas('t', it, k, g.key)) : g.items })).filter(g => g.items.length).sort((a, b) => b.items.length - a.items.length);
 }
 const todoKinds = () => Object.keys(TODO).filter(k => !autoMem().off.includes(k));
 const todoOut = (g, it) => todo.out.size > 0 && todo.out.has(`${g.k}|${g.key}|${it.id}`);
@@ -11325,7 +11530,6 @@ function todoSee(g, back) {
       leavePick(true); toast(l.length ? `${plural(l.length, 'photo')} complétée${l.length > 1 ? 's' : ''}. Reste à enregistrer.` : 'Rien à compléter sur ces photos.', l.length ? 'ok' : '');
     } } });
 }
-const todoOffReady = async () => { if (!todo.off) todo.off = (await idbGet('todoOff')) || {}; };
 async function openTodo(y0 = 0) {
   if (todo.dlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
@@ -11333,7 +11537,7 @@ async function openTodo(y0 = 0) {
   const d = todo.dlg = openSheet({ calm: true, cls: 'wide', id: 'tododlg', onClose: () => { todo.dlg = null; } });
   d.append(sheetHead('À traiter'), emptyBox(icon('apply', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
   let last = null;
-  await todoOffReady(); await sleep(30);
+  await ignTake(); await sleep(30);
   const zones = async () => { try { await loadGpsZones(todoScope()); } catch (e) { console.warn('zones', e); } };
   await zones(); draw(); if (y0) d.scrollTop = y0;
   facesReady().then(() => { todo.faces = true; whenIdleIn(d, draw); }).catch(e => console.warn('faces', e));
@@ -11346,9 +11550,9 @@ async function openTodo(y0 = 0) {
     const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { const back = todoBack(); d.close(); todoSee(g, back); })),
       photoStrip(g.items, (it) => todoOut(g, it), (it) => { flipIn(todo.out, `${g.k}|${g.key}|${it.id}`); draw(true); }),
       h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ok', disabled: !m || null, onclick: () => { let l = []; libBatch(() => { l = todoDo(g); }); if (!g.all) afterEdit(l); draw(); } }, icon('check'), `Accepter (${m})`),
-        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { for (const it of g.items) { const k = ckKey(it); (todo.off[k] || (todo.off[k] = {}))[g.k] = g.key; } idbSet('todoOff', todo.off); draw(); } }, 'Ignorer'))); };
+        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { ignAdd('t', g.items.map(it => [it, g.k, g.key])); draw(); } }, 'Ignorer'))); };
     const sec = (k) => { const l = groups.filter(g => g.k === k), max = todo.more.get(k) || 10; return !l.length ? null : sheetSec(TODO[k].label, ...l.slice(0, max).map(card), l.length > max ? h('button', { class: 'text', onclick: () => { todo.more.set(k, max + 30); draw(); } }, `Afficher la suite (${l.length - max})`) : null); };
-    const off = Object.keys(todo.off).length ? scope.filter(it => todo.off[ckKey(it)]).length : 0;
+    const off = ignAny('t') ? scope.filter(it => ignGet('t', ignName(it))).length : 0;
     d.replaceChildren(...[sheetHead('À traiter', n ? `${plural(n, 'photo')} sur ${scope.length}` : `Rien à compléter sur ${plural(scope.length, 'photo')}`),
       corners.length ? tagList('dl-corner') : null,
       segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); draw(); }, { id: 'todo-days' }),
@@ -11360,7 +11564,7 @@ async function openTodo(y0 = 0) {
       corners.length ? sheetSec('Lieux fréquents à nommer', ...corners.slice(0, 4).map(c => cornerCard(c, draw))) : null,
       ...on.map(sec),
       capChips('Proposer', 'todo-kinds', Object.entries(TODO).map(([k, x]) => [k, x.label]), on, (l) => { libPut('autotags', 'boite', { off: Object.keys(TODO).filter(k => !l.includes(k)), s: 'À traiter', p: 'propositions désactivées' }); draw(); }),
-      off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'back', onclick: () => { for (const it of scope) delete todo.off[ckKey(it)]; idbSet('todoOff', todo.off); draw(); } }, `Réafficher les ignorées (${off})`)) : null,
+      off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'back', onclick: () => { ignBack('t', scope); draw(); } }, `Réafficher les ignorées (${off})`)) : null,
       saveRow(d, dirty)].filter(Boolean));
     foldableSections(d, 'pm.todoFold', draw); d.scrollTop = y;
   }
@@ -11371,7 +11575,7 @@ function whenIdleIn(d, run) { if (!d.isConnected) return; const a = document.act
 async function todoTell(force) {
   const day = localDt(Date.now()).slice(0, 10);
   if (NIGHT || !state.phone || (!force && (navigator.webdriver || lsGet('pm.todoTold', '') === day)) || document.visibilityState !== 'visible') return;
-  await todoOffReady(); await geoLoad();
+  await ignTake(); await geoLoad();
   const l = todoScope(), its = new Set();
   for (const k of todoKinds()) if (k !== 'face') { await idle(); for (const g of todoFind(k, l)) for (const it of g.items) its.add(it); } // one at a time: the page stays free
   if (!its.size || $('dialog[open]')) return;
@@ -12021,9 +12225,13 @@ function libSync(body) {
       sync.old ? h('div', { class: 'syncbox', id: 'sync-old' },
         h('p', { class: 'small' }, `Le script en ligne ne connaît pas : ${sync.old}. Copiez le script, collez-le à la place de l'ancien dans Apps Script, puis `,
           h('b', {}, 'Déployer ▸ Gérer les déploiements ▸ ✎ ▸ Version : Nouvelle version ▸ Déployer'), ' (l\'URL ne change pas).'),
-        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, icon('copy'), 'Copier le script'))) : null,
+        h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => copyText(appsScriptCode(), 'Script') }, icon('copy'), 'Copier le script'))) : '',
       h('div', { class: 'syncbox' },
         big('sync', 'Synchroniser maintenant', () => syncNow()),
+        settingsOnline() ? big('undo', `Reprendre les réglages en ligne (${fmtStamp(settingsOnline().t)})`, async () => {
+          if (busyForRestore() || !await askSheet('Reprendre les réglages en ligne ?', 'Ils remplacent ceux de cet appareil.', { icon: 'undo', label: 'Reprendre' })) return;
+          try { await settingsTake(settingsOnline(), true); await pageAgain(); } catch (e) { toast(e.message, 'error'); } }) : null,
+        settingsOnline() && lsGet('pm.setOwn', '') !== '1' ? big('check', 'Garder les réglages de cet appareil', () => { lsSet('pm.setOwn', '1'); settingsUp(); renderLibrary(); }) : null,
         big('link', 'Copier le lien pour un autre appareil', () => copyText(syncLink(), 'Lien de configuration')),
         big('copy', 'Copier le script Apps Script', () => copyText(appsScriptCode(), 'Script')),
         big('logout', 'Déconnecter cet appareil', disconnect, 'danger')),
@@ -12071,4 +12279,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cur, viewFacePhotos, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

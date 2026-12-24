@@ -67,6 +67,20 @@ function sameFaces(x, y) {
   return p.length === q.length && String(x.x || '') === String(y.x || '') && p.every((d, i) => descKey(d) === descKey(q[i]));
 }
 
+// Lots of choices kept photo by photo (m: { photo: [seconds, choice or 0] }, autotags « ign|… »): the latest of each photo.
+// Neither side had them all: a later t, so that the result goes to the other one (a script deployed before keeps one lot).
+function mergeLots(x, y) {
+  const newer = x.t >= y.t ? x : y, older = newer === x ? y : x, m = {};
+  let more = 0;
+  for (const n of Object.keys(newer.m)) m[n] = newer.m[n];
+  for (const n of Object.keys(older.m)) {
+    const p = Object.prototype.hasOwnProperty.call(m, n) ? m[n] : null, q = older.m[n];
+    if (p && (p[0] > q[0] || (p[0] === q[0] && JSON.stringify(p) >= JSON.stringify(q)))) continue;
+    m[n] = q; more++;
+  }
+  return more ? Object.assign({}, newer, { t: newer.t + 1, m: m }) : newer;
+}
+
 export function libMerge(a, b) {
   a = libNormalize(a); b = libNormalize(b);
   const out = libEmpty();
@@ -85,7 +99,7 @@ export function libMerge(a, b) {
         if (gone.length) out[k][key].x = gone;
         continue;
       }
-      out[k][key] = x.t >= y.t ? x : y;
+      out[k][key] = x.m && y.m ? mergeLots(x, y) : x.t >= y.t ? x : y;
     }
   }
   return out;
