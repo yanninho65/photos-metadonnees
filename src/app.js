@@ -11597,17 +11597,21 @@ function dirClose(x, y) {
   const left = [...y.text];
   return x.text.every(w => { let i = left.indexOf(w); if (i < 0) i = left.findIndex(v => wordsClose(w, v)); if (i < 0) return false; left.splice(i, 1); return true; });
 }
+const dirLastOnly = () => lsGet('pm.dirLast', '1') === '1'; // option: only the last folders of the tree
 let folderAuditMemo = null;
 // → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group] }; group = { kind, k, l: [paths] }
 function folderAudit() {
-  const key = [dataVer, libRev].join('|');
+  const last = dirLastOnly(), key = [dataVer, libRev, last, ...phone.excluded].join('|');
   if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
   const own = new Map(), info = new Map();
   const more = (m, p, x) => { const e = m.get(p); if (!e) { m.set(p, { ...x }); return; } e.n += x.n; if (x.a && (!e.a || x.a < e.a)) e.a = x.a; if (x.b > e.b) e.b = x.b; };
   for (const it of state.items) if (it.rel) { const d = dateKey(it) || ''; more(own, it.rel, { n: 1, a: d, b: d }); }
   for (const [rel, x] of own) for (const p of levels(rel)) more(info, p, x);
   const off = dirOff(), byKey = new Map(), most = (a, b) => info.get(b).n - info.get(a).n || byFr(a, b);
+  // Folders that hold another one: left out by the option
+  const holds = new Set(last ? [...info.keys(), ...phone.excluded].map(parentOf) : []);
   for (const p of info.keys()) {
+    if (holds.has(p)) continue;
     const k = dirKey(leafOf(p)), up = parentOf(p);
     // « 07 » of 2019 and « 07 » of 2020: months, days
     if (!(/^\d{1,2}$/.test(k) && up && /\d/.test(leafOf(up)))) addTo(byKey, k, p);
@@ -11618,13 +11622,13 @@ function folderAudit() {
   for (let i = 0; i < keys.length; i++) for (let j = 0; j < i; j++) if (dirClose(shapes[i], shapes[j])) boss[top(i)] = top(j);
   const family = new Map(keys.map((k, i) => [k, top(i)])), familyOf = (p) => family.get(dirKey(leafOf(p))) ?? p;
   // In two folders that are themselves together: settled with them
-  const apart = (a, b) => { const p = parentOf(a), q = parentOf(b); return p && q && p !== q && familyOf(p) === familyOf(q); };
+  const apart = (a, b) => { const p = parentOf(a), q = parentOf(b); return !last && p && q && p !== q && familyOf(p) === familyOf(q); };
   const group = (kind, k, all) => {
     const l = all.filter(a => all.some(b => a !== b && !apart(a, b) && (kind === 'same' || dirKey(leafOf(a)) !== dirKey(leafOf(b))))).sort(most);
     return l.length < 2 || !l.some(canRenameFolder) || off.some(o => l.every(p => o.l.includes(p))) ? null : { kind, k, l };
   };
   const same = [], near = [], families = new Map();
-  for (const [k, all] of byKey) { addTo(families, family.get(k), k); const g = group('same', k, all); if (g) same.push(g); }
+  keys.forEach((k) => { addTo(families, family.get(k), k); const g = group('same', k, byKey.get(k)); if (g) same.push(g); });
   for (const ks of families.values()) { const g = ks.length > 1 && group('near', [...ks].sort().join(' / '), ks.flatMap(k => byKey.get(k))); if (g) near.push(g); }
   for (const l of [same, near]) l.sort((a, b) => byFr(leafOf(a.l[0]), leafOf(b.l[0])));
   return folderAuditMemo = { key, lib: lib(), info, same, near };
@@ -11664,7 +11668,10 @@ async function openFolderAudit() {
     const y = d.scrollTop, m = folderAudit(), off = dirOff();
     const sec = (label, l) => sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, 'Aucun'),
       ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null);
-    d.replaceChildren(...[sheetHead(title), sec('Même nom', m.same), sec('Noms proches', m.near),
+    d.replaceChildren(...[sheetHead(title),
+      h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Derniers sous-dossiers seulement'),
+        h('input', { type: 'checkbox', id: 'dir-last', checked: dirLastOnly() || null, onchange: (e) => { lsSet('pm.dirLast', e.target.checked ? '1' : '0'); draw(); } }))),
+      sec('Même nom', m.same), sec('Noms proches', m.near),
       off.length ? sheetSec('Ignorés', h('div', { class: 'xlist' }, ...off.map(o => h('div', { class: 'xrow' }, h('span', { class: 't' }, o.p),
         h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null,
       closeRow(d)].filter(Boolean));
