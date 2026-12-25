@@ -7658,20 +7658,44 @@ function viewerFoot() {
     btn('motion', 'play', 'Lire la photo animée', 'Lire la photo animée', playMotion),
     btn('info', 'info', 'Infos', 'Infos affichées sous le nom', openViewInfo)));
 }
-// Under the name, what the user chose among the rows of Simple (pm.viewInfo), in the order of Simple; an empty value is left out
-const viewInfo = () => { const l = lsJson('pm.viewInfo', null); return { on: lsGet('pm.viewInfoOn', '0') === '1', rows: Array.isArray(l) ? l : ['Date et heure', 'Titre', 'Mots-clés', 'Personnes'] }; };
+// Under the name, what the user chose among the rows of Simple, in his order: { on, rows: [{ k, t: with its title, br: on a new
+// line }] }, in the library (autotags.infos: online and in the phone's file); an empty value is left out
+const INFO_DEFAULT = ['Date et heure', 'Titre', 'Mots-clés', 'Personnes'];
+function viewInfo() {
+  const e = lib().autotags.infos;
+  return e && !e.del ? { on: !!e.on, rows: (e.rows || []).filter(r => SIMPLE_ROWS.includes(r.k)) } : { on: false, rows: INFO_DEFAULT.map(k => ({ k })) };
+}
+function setViewInfo(on, rows) {
+  libPut('autotags', 'infos', { on: on ? 1 : 0, rows: rows.map(({ k, t, br }) => ({ k, ...(t ? { t: 1 } : {}), ...(br ? { br: 1 } : {}) })), s: 'Agrandir', p: rows.map(r => r.k).join(' ; ') });
+}
+// Choices made before they were in the library
+function takeViewInfo() {
+  const l = lsJson('pm.viewInfo', null), on = lsGet('pm.viewInfoOn', null); if (l == null && on == null) return;
+  if (!lib().autotags.infos) setViewInfo(on === '1', userOrder('simple').filter(k => (Array.isArray(l) ? l : INFO_DEFAULT).includes(k)).map(k => ({ k })));
+  localStorage.removeItem('pm.viewInfo'); localStorage.removeItem('pm.viewInfoOn');
+}
 function viewerInfo(it) {
   const o = viewInfo(); if (!o.on || !it || !it.meta) return '';
-  const val = new Map(simpleRows(it).map(([k, v]) => [k, k === 'Mots-clés' ? keywordsOf(it).map(leafOf).join(', ') : [].concat(v).join(', ')]));
-  const l = userOrder('simple').filter(k => o.rows.includes(k) && val.get(k));
-  return l.length ? h('div', { class: 'vinfo' }, ...l.map(k => h('span', { title: k }, val.get(k)))) : '';
+  const val = new Map(simpleRows(it).map(([k, v]) => [k, k === 'Mots-clés' ? keywordsOf(it).map(leafOf).join(', ') : [].concat(v).join(', ')])), lines = [[]];
+  let br = false; // a line asked for by an empty value goes to the next one
+  for (const r of o.rows) {
+    br = br || !!r.br; if (!val.get(r.k)) continue;
+    if (br && lines.at(-1).length) lines.push([]);
+    br = false; lines.at(-1).push(h('span', { title: r.k }, r.t ? h('b', {}, `${r.k} : `) : null, val.get(r.k)));
+  }
+  return lines[0].length ? h('div', { class: 'vinfo' }, ...lines.map(l => h('div', {}, ...l))) : '';
 }
 function openViewInfo() {
-  const d = openSheet({ id: 'viewinfodlg' }), put = (on, rows) => { lsSet('pm.viewInfoOn', on ? '1' : '0'); if (rows) lsSet('pm.viewInfo', JSON.stringify(rows)); renderViewer(); draw(); };
+  const d = openSheet({ id: 'viewinfodlg' }), put = (on, rows) => { setViewInfo(on, rows); renderViewer(); draw(); };
   const draw = () => {
-    const o = viewInfo();
-    d.replaceChildren(sheetHead('Infos sous le nom'), h('div', { class: 'sheetsec' }, segBtns([['1', 'Afficher'], ['0', 'Masquer']], o.on ? '1' : '0', (v) => put(v === '1'), { id: 'viewinfo-seg', attr: 'n' })),
-      capChips('Infos', 'viewinfo-chips', userOrder('simple').filter(k => k !== 'Fichier').map(k => [k, k]), o.rows, (l) => put(true, l)), closeRow(d));
+    const o = viewInfo(), keep = d.scrollTop, set = (k, f) => put(true, o.rows.map(r => r.k === k ? { ...r, [f]: !r[f] } : r));
+    const list = h('div', { class: 'orderlist' }, ...o.rows.map((r, i) => h('div', { class: 'orderrow', 'data-t': r.k }, h('span', { class: 'grow' }, r.k),
+      fchip(!!r.t, 'Intitulé', () => set(r.k, 't'), { k: 'title' }), i ? fchip(!!r.br, 'À la ligne', () => set(r.k, 'br'), { k: 'line' }) : null)));
+    d.replaceChildren(sheetHead('Infos sous le nom'), h('div', { class: 'sheetsec' }, segBtns([['1', 'Afficher'], ['0', 'Masquer']], o.on ? '1' : '0', (v) => put(v === '1', o.rows), { id: 'viewinfo-seg', attr: 'n' })),
+      capChips('Infos', 'viewinfo-chips', userOrder('simple').filter(k => k !== 'Fichier').map(k => [k, k]), o.rows.map(r => r.k),
+        (l) => put(true, [...o.rows.filter(r => l.includes(r.k)), ...l.filter(k => !o.rows.some(r => r.k === k)).map(k => ({ k }))])),
+      ...(o.rows.length ? [sheetSec('Ordre et présentation', list)] : []), closeRow(d));
+    dragOrder(list, (rows) => put(true, rows.map(x => o.rows.find(r => r.k === x.dataset.t)))); d.scrollTop = keep;
   };
   draw(); d.showModal();
 }
@@ -10676,7 +10700,7 @@ async function boot() {
     $('#compat').classList.remove('hidden');
   }
   setupInstall();
-  await libReady(); setupSync();
+  await libReady(); takeViewInfo(); setupSync();
   if (NIGHT) { nightRun(); return; }
   cutReady = cutLoad();
   renderGrid(); renderPanel(); updateSaveButton();
@@ -11592,6 +11616,7 @@ function joinLearned(from, to) {
 //   okapp|camera|author { c, a, d: [days] } photos of this author with this camera that are right (a = '': without author, left so)
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
+//   infos         { on, rows: [{ k, t, br }] } infos under the name in the large view (viewInfo())
 //   ign|c·t·d|nn  { m: { photo: [seconds, choice or 0] } } « Ignorer » of Vérifier, À traiter, Doublons (ignPut())
 //   reglages|pc   { v: { pm.key: text } } settings of the page on the computer (settingsUp())
 //   dossier| and ign|d| : phone only, never online (phoneOnly())

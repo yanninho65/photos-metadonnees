@@ -44,6 +44,15 @@ async def main():
             await pg.click('#viewinfo-chips [data-k="Dimensions"]'); assert '4000 × 3000' in await pg.inner_text('.vinfo')
             await pg.wait_for_timeout(200); await pg.screenshot(path=f'tests/output/info_dlg_{w}.png'); await pg.evaluate("document.querySelector('#viewinfodlg').close()"); await pg.wait_for_timeout(200); await pg.screenshot(path=f'tests/output/info_{w}.png')
             assert await pg.evaluate("document.querySelector('.stage').getBoundingClientRect().top >= document.querySelector('.vinfo').getBoundingClientRect().bottom - 1")
+            # Order (dragged), title, new line; kept in the library (online, phone's file)
+            await pg.click('.vacts [data-k=info]'); row = lambda k: f'#viewinfodlg .orderrow[data-t="{k}"]'
+            await pg.click(row('Taille') + ' [data-k=title]'); await pg.click(row('Dossier') + ' [data-k=line]')
+            assert await pg.evaluate("[...document.querySelectorAll('.vinfo > div')].map(e => e.innerText)") == ['Taille : 1 Ko', 'DCIM/Camera4000 × 3000'], await pg.inner_text('.vinfo')
+            for _ in range(2): await pg.focus(row('Dimensions') + ' .grip'); await pg.keyboard.press('ArrowUp')
+            await pg.wait_for_timeout(200); await pg.screenshot(path=f'tests/output/info_order_{w}.png')
+            assert await pg.evaluate("[...document.querySelectorAll('.vinfo > div')].map(e => e.innerText)") == ['4000 × 3000Taille : 1 Ko', 'DCIM/Camera'], await pg.inner_text('.vinfo')
+            e = await pg.evaluate("__photoMeta.libForSync().autotags.infos"); assert e['on'] == 1 and [r['k'] for r in e['rows']][-3:] == ['Dimensions', 'Taille', 'Dossier'] and e['rows'][-2] == {'k': 'Taille', 't': 1}, e
+            await pg.evaluate("document.querySelector('#viewinfodlg').close()")
             await pg.click('.vacts [data-k=info]'); await pg.click('#viewinfodlg [data-n="0"]'); assert await pg.locator('.vinfo').count() == 0; await pg.evaluate("document.querySelector('#viewinfodlg').close()")
             # Every window centred, on a phone on the whole width
             for op, sel in (("document.querySelector('.vacts [data-k=simple]').click()", '#simpledlg'), ("document.querySelector('.vacts [data-k=raw]').click()", '#rawdlg'), ("__photoMeta.openRowEdit([__photoMeta.state.items[0]], 'Renommer')", '#editdlg'), ("__photoMeta.openPending()", '#pendlg')):
