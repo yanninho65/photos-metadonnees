@@ -44,12 +44,12 @@ async def main():
         await pg.wait_for_function(f'{P}.state.items.length === 4'); assert await shown() == ['btn-all', 'tab-edit']
         # edit view on one photo: open with, menu alone when dirty, trash → next photo
         await tick('P2.jpg'); await pg.click('#tab-edit')
-        assert await shown() == ['act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'], await shown()
+        assert await shown() == ['act-share', 'act-open', 'act-move', 'act-rename', 'act-trash', 'tab-edit'], await shown()
         await pg.screenshot(path='tests/output/files_edit.png')
-        await pg.click('#panel [data-k="openwith"]')
+        await pg.click('#act-open')
         await pg.wait_for_function("window.__mockOpen === 'mock:Photos/2019/Paris/P2.jpg'")
         await pg.evaluate(f"(() => {{ const it = {P}.state.items.find(i => i.name === 'P2.jpg'); {P}.setEdit(it, 'title', 'x'); {P}.afterEdit([it]); }})()")
-        assert await shown() == ['act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'] and await fits(), await shown()
+        assert await shown() == ['act-share', 'act-open', 'act-move', 'act-rename', 'act-trash', 'tab-edit'] and await fits(), await shown()
         await pg.screenshot(path='tests/output/files_dirty.png')
         await pg.evaluate(f"{P}.setMobileTab(false)"); assert await shown() == ['btn-all', 'act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'] and await fits()
         await pg.screenshot(path='tests/output/files_dirty_grid.png')
@@ -79,7 +79,7 @@ async def main():
         await pg.click('#editdlg button:has-text("Ne pas renommer")'); await pg.keyboard.press('Escape')
         await pg.evaluate(f"(() => {{ const m = {P}; m.state.selected.clear(); m.state.selected.add(m.state.items[0].id); m.renderPanel(); }})()")
         # large view: the photo shown
-        await pg.evaluate(f"{P}.setMobileTab(false); {P}.setView('big')"); assert await shown() == ['act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'], await shown()
+        await pg.evaluate(f"{P}.setMobileTab(false); {P}.setView('big')"); assert await shown() == ['act-share', 'act-open', 'act-move', 'act-rename', 'act-trash', 'tab-edit'], await shown()
         await pg.screenshot(path='tests/output/files_big.png'); await pg.evaluate(f"{P}.setView('grid')")
         # move: all-files access asked once, tree, then a new folder inside the chosen one
         await pg.evaluate(f"{P}.state.selected.clear(); {P}.renderPanel()")

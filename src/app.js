@@ -6,7 +6,7 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { REPAIRS } from './check.js';
-import { FP_SIDE, fingerprint, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
+import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
 // ---------------------------------------------------------------------------
@@ -1473,6 +1473,7 @@ async function bitmapToUrl(bmp, orientation = 1) {
 const ICONS = {
   raw: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+  open: '<path d="M13.5 4H20v6.5M20 4l-9 9"/><path d="M10 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V14"/>',
   share: '<circle cx="18" cy="5" r="2.7"/><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="19" r="2.7"/><path d="M8.4 10.7l7.2-4.3M8.4 13.3l7.2 4.3"/>',
   photos: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.8"/><path d="M21 15.5l-4.5-4.5L6 21"/>',
   edit: '<path d="M4 20h4.5L19.3 9.2a2.1 2.1 0 0 0 0-3l-1.5-1.5a2.1 2.1 0 0 0-3 0L4 15.5z"/><path d="M13.5 6l4.5 4.5"/>',
@@ -3375,7 +3376,7 @@ function picFrame(it, old) {
   const pic = was && was.getAttribute('src') === src ? was : it.bigSrc ? mediaEl(it, it.bigSrc) : src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…');
   const wrap = h('div', { class: 'fwrap' }, pic, faceLayer(it));
   if (r) { wrap.classList.add('fit'); wrap.style.setProperty('--r', r); if (m && m.width && m.height && !isVideo(it)) wrap.style.maxWidth = (dispOrient(it) >= 5 ? m.height : m.width) + 'px'; }
-  return h('div', { class: 'pimg', 'data-id': it.id }, wrap, faceBtnOf(it));
+  return h('div', { class: 'pimg', 'data-id': it.id }, wrap, faceBtnOf(it), checkBtnOf(it));
 }
 const PHONE_PIC = 2560;
 async function pictureOf(it) {
@@ -3588,7 +3589,6 @@ function sectionTools() {
     clip ? h('button', { class: 'text', 'data-k': 'paste', onclick: () => pasteMeta(sel()), title: `Choisir les données de ${clip.from} à coller (Ctrl+Maj+V)` }, icon('paste'), 'Coller') : null,
     items.length ? h('button', { class: 'text', 'data-k': 'simple', onclick: () => openSimple(items[0]), title: 'Toutes les données modifiables de la photo sur un seul écran (V)' }, icon('eye'), 'Simple') : null,
     items.length === 1 ? h('button', { class: 'text', 'data-k': 'raw', onclick: () => openRaw(items[0]), title: 'Toutes les métadonnées du fichier, onglet par onglet (EXIF, IPTC, XMP…), sans les modifier (I)' }, icon('raw'), 'Détail') : null,
-    items.length === 1 && inPlaceOf(items[0]) ? h('button', { class: 'text', 'data-k': 'openwith', title: 'Ouvrir avec une autre application', 'aria-label': 'Ouvrir avec', onclick: () => window.PhotosMetaApk.openWith(items[0].src.media).catch(e => toast(e.message, 'error')) }, icon('expand')) : null,
     h('span', { class: 'grow' }), h('span', { class: 'tfold' }));
 }
 function updateSectionTools() {
@@ -6230,15 +6230,17 @@ function findProblems(items) {
 }
 
 let checkDlg = null;
-const ck = { more: new Map(), run: null, zones: false };
+const ck = { more: new Map(), run: null, zones: false, one: null, face: null, dups: [] }; // one: photo checked alone; face: id of the chosen one; dups: [{ o, s }]
 const checkScope = () => { const l = sortedScope(); return l.length ? l : state.items; };
-async function openCheck(at) { // at: start of the kind to show first
+async function openCheck(at, one = null) { // at: start of the kind to show first; one: everything about this photo alone
   if (checkDlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
-  await ignTake();
-  ck.more.clear();
-  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; } });
+  await ignTake(); if (one) await photoReady(one);
+  if (checkDlg) return;
+  ck.more.clear(); Object.assign(ck, { one, face: null, dups: [] });
+  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', calm: !!one, onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; checkBtnSoon(); } });
+  if (one) { renderCheck(); checkDlg.showModal(); return dupsOfOne(one); }
   ck.zones = true; await checkLoad(); await faceErrsReady(); renderCheck(); checkDlg.showModal();
   if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
   try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
@@ -6246,13 +6248,14 @@ async function openCheck(at) { // at: start of the kind to show first
 }
 function renderCheck() {
   const d = checkDlg; if (!d) return;
-  const y = d.scrollTop, scope = checkScope(), { groups, off, minor } = findProblems(scope), n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
+  const one = ck.one; if (one && !state.byId.has(one.id)) return d.close();
+  const y = d.scrollTop, scope = one ? [one] : checkScope(), { groups, off, minor } = one ? runAll(photoChecks(one)) : findProblems(scope), faces = one ? facesToName(one) : [], n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
   const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
-  const ignore = (g, l) => { ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
+  const ignore = (g, l) => { if (g.off) l.forEach(g.off); else ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
   const row = (g, e) => {
-    const im = h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); } });
-    ckThumb(im, e.it);
-    return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(e.it)), e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
+    const im = one ? null : h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); } });
+    if (im) ckThumb(im, e.it);
+    return h('li', {}, im, h('div', { class: 'grow' }, one ? null : h('div', { class: 'ckname' }, itemLabel(e.it)), e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
       e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
         h('span', {}, t.text), t.hint ? h('small', {}, t.hint) : null))) : null,
       ...(e.texts || []).map(t => { const inp = h('input', { type: 'text', value: t.v, 'aria-label': FIELD_LABELS[t.f] }), ok = () => { if (inp.value.trim() === t.s) return; swapText(e.it, t.f, t.s, inp.value.trim()); done([e.it]); };
@@ -6264,12 +6267,13 @@ function renderCheck() {
   };
   // Shortcuts of every problem: the panel section of the field, every raw tag, the file's name to look for elsewhere
   const shortcuts = (g, e) => {
+    if (g.links) return g.links(e);
     const sec = g.k === 'chars' ? null : g.k === 'enc' ? FIELD_SEC(e.it.meta.lat[0]) : g.k === 'value' ? (e.raw.some(w => /GPS/.test(w)) ? 'Localisation' : /Date/.test(e.raw.join()) ? CK_SEC.date : null) : CK_SEC[g.k];
     const b = (k, ic, label, run) => h('button', { class: 'text small', 'data-k': k, onclick: run }, icon(ic), label);
     return [sec && !(sec === 'Personnes' && isVideo(e.it)) ? b('edit', 'edit', 'Modifier', () => openRowEdit(e.it, sec)) : null,
       g.tech && g.k !== 'cut' ? b('raw', 'raw', 'Détail', () => openRaw(e.it)) : null,
       g.k === 'cut' ? b('copy', 'copy', 'Copier le nom', () => navigator.clipboard.writeText(e.it.name).then(() => toast('Nom copié.', 'ok'), () => toast('Copie refusée par le navigateur.', 'error'))) : null,
-      b('show', 'eye', 'Voir la photo', () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); })].filter(Boolean);
+      one ? null : b('show', 'eye', 'Voir la photo', () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); })].filter(Boolean);
   };
   const info = (k) => CK_INFO[k] ? h('div', { class: 'ckinfo' }, ...['Erreur', 'Impact', 'Correction'].map((t, i) => h('p', {}, h('b', {}, t + ' : '), CK_INFO[k][i]))) : null;
   const section = (g) => {
@@ -6285,17 +6289,163 @@ function renderCheck() {
       g.list.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set(g.k, max + 100); renderCheck(); } }, `Afficher la suite (${g.list.length - max})`) : null);
   };
   const todo = scope.filter(it => it.meta && !it.fchk).length, dirty = dirtyCount(), run = ck.run;
-  d.replaceChildren(...[sheetHead('Vérifier', groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
+  const left = groups.length + faces.length + (one ? ck.dups.length : 0), pic = one && $('.preview .pimg', d);
+  d.replaceChildren(...[sheetHead('Vérifier', one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
+    one ? checkPic(one, faces, pic) : null,
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
       run ? h('button', { class: 'ghost', onclick: () => stopRun('checks') }, 'Arrêter')
-        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: () => checkFiles() }, icon('search'), `Contrôler les fichiers en entier (${todo})`) : null) : null,
-    ...groups.map(section),
+        : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: () => checkFiles(scope) }, icon('search'), one ? 'Contrôler le fichier en entier' : `Contrôler les fichiers en entier (${todo})`) : null) : null,
+    faces.length ? faceSec(one, faces, done) : null,
+    ...groups.map(section), one && ck.dups.length ? dupSecOf(one) : null,
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
-    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
+    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); if (one) ignBack('t', scope); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
     saveRow(d, dirty)].filter(Boolean));
-  foldableSections(d, 'pm.checkFold', renderCheck);
+  foldableSections(d, one ? 'pm.checkOneFold' : 'pm.checkFold', renderCheck);
   d.scrollTop = y;
+}
+// --- One photo alone (button « Vérifier » on its picture): its problems, what « À traiter » would complete, its author, its
+// faces to identify and, once the window is open, the photos that look like it. Same answers and same « Ignorer » as in
+// the windows of all the photos.
+// Photos needed to judge this one: for « Mots-clés en double » those with one of its keywords, written in any way; for
+// « Position improbable » those of the same camera within a day (further apart, no speed is impossible).
+const tagKeys = new Map();
+const tagKeyOf = (t) => { let k = tagKeys.get(t); if (k == null) tagKeys.set(t, k = t.normalize('NFC').split('/').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join('/').toLowerCase()); return k; };
+const CK_WITH = {
+  tags: (it) => { const own = new Set((cur(it, 'tags') || []).map(tagKeyOf)); return own.size ? state.items.filter(x => x.meta && (cur(x, 'tags') || []).some(t => own.has(tagKeyOf(t)))) : []; },
+  far: (it) => { const t = cur(it, 'gps') && timeOf(it), c = it.meta.camera || ''; return !t ? [] : state.items.filter(x => x.meta && (x.meta.camera || '') === c && cur(x, 'gps') && Math.abs(dtMs(cur(x, 'date')) - t.local) < 2 * 864e5); },
+};
+const facesToName = (it) => canScan(it) ? unknownFaces([it]).filter(f => !f.off) : [];
+// → { groups, off, minor }, as findProblems(); yields between two searches
+function* photoChecks(it) {
+  const groups = [], all = lsGet('pm.checkMinor', '0') === '1'; let off = 0, minor = 0;
+  if (!it.meta) return { groups, off, minor };
+  const said = new Set(); // automatic keywords already told as a problem
+  for (const c of CHECKS) {
+    let l = c.find(c.whole ? CK_WITH[c.k](it) : [it]).filter(e => e.it === it); if (c.end && l.length) l = c.end(l, state.items);
+    const list = l.filter(e => !ckIgnored(c.k, e)); off += l.length - list.length;
+    for (const e of l) for (const t of e.add || []) said.add(t);
+    if (c.minor) minor += list.length;
+    if (list.length && (all || !c.minor)) groups.push({ ...c, list });
+    yield;
+  }
+  for (const g of camScan().odd) if (g.items.includes(it)) groups.push({ k: 'odd', label: g.k === 'cam' ? 'Appareil d\'un autre auteur' : 'Plusieurs appareils le même jour',
+    off: () => camFine(g.c, g.a, [camDay(it)]), links: () => [h('button', { class: 'text small', 'data-k': 'own', onclick: () => { camOwn(g.c, [...new Set([...((camScan().by.get(g.c) || {}).own || []), ...(g.k === 'cam' && g.to ? [g.to] : []), g.a])]); renderCheck(); } }, icon('camera'), g.k === 'cam' ? 'C\'est aussi son appareil' : 'C\'est son appareil'),
+      h('button', { class: 'text small', 'data-k': 'edit', onclick: () => openRowEdit(it, 'Auteur et droits') }, icon('edit'), 'Modifier')],
+    list: [{ it, from: `${g.a} · ${g.c}`, to: g.to ? [{ k: 'fix', text: `Mettre « ${g.to} »`, hint: g.k === 'cam' ? 'auteur habituel de cet appareil' : null, run: () => camSet([it], g.a, g.to) }] : [] }] });
+  yield;
+  for (const k of todoKinds()) {
+    if (k === 'face') continue; // facesToName()
+    for (const g of TODO[k].find([it])) {
+      if (k === 'link' && said.has(g.key)) continue;
+      if (ignHas('t', it, k, g.key)) { off++; continue; }
+      groups.push({ k: 'todo-' + k, label: TODO[k].label, off: () => ignAdd('t', [[it, k, g.key]]), links: () => [],
+        list: [{ it, from: null, to: [{ k: 'fix', text: g.label, hint: k === 'date' ? fmtDate(dateFromName(it.name).date) : 'proposition à accepter', run: () => g.run(it) }] }] });
+    }
+    yield;
+  }
+  return { groups, off, minor };
+}
+// What is known of the photo, read on this device: its last file check, its faces, the zone of its position
+async function photoReady(it) {
+  if (!it.meta) return;
+  const b = faceBase(it);
+  if (b && !it.fchk) try { const v = await idbReq((await checkStore('readonly')).get(b)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r); } catch (e) { console.warn('check store', e); }
+  await faceErrsReady();
+  if (canScan(it) && !it.faceScanned) await faceLoad([it]).catch(() => {});
+  if (cur(it, 'gps')) try { await loadGpsZones([it]); } catch (e) { console.warn('zones', e); }
+}
+// The button is on the picture (panel, large view), only when something is to be seen; looked for when the page is idle,
+// kept until a photo, the library or the faces change (it.pk = { s, n }).
+const photoSig = (it) => [dataVer, it.v || 0, libRev, facesVer, gpsZoneCache.size, it.fchk ? 1 : 0, lsGet('pm.checkMinor', '0')].join('|');
+function checkBtnOf(it) {
+  checkBtnSoon();
+  const stop = (e) => e.stopPropagation(), b = h('button', { class: 'ckone', 'data-k': 'check', title: 'Vérifier cette photo', onpointerdown: stop, onpointerup: stop, onclick: (e) => { e.stopPropagation(); openCheck(null, it); } });
+  drawCheckBtn(b, it); return b;
+}
+function drawCheckBtn(b, it) {
+  const n = it.pk ? it.pk.n : 0;
+  b.classList.toggle('hidden', !n); if (n) b.replaceChildren(icon('search'), h('span', {}, 'Vérifier'), h('span', { class: 'n' }, String(n)));
+}
+let checkBtnTimer = null, checkBtnRun = 0;
+function checkBtnSoon() { clearTimeout(checkBtnTimer); checkBtnTimer = setTimeout(checkBtnFind, 350); }
+async function checkBtnFind() {
+  const it = state.view === 'big' ? viewerItem() : state.selected.size === 1 ? sel()[0] : null, run = ++checkBtnRun;
+  if (NIGHT || !it || !it.meta || checkDlg || state.saving || !$('.ckone')) return;
+  if (state.loading || (state.phone && phone.pulling)) return checkBtnSoon();
+  const on = () => run === checkBtnRun;
+  await idle(); if (!on()) return;
+  await ignTake(); await photoReady(it); if (!on()) return;
+  let s = photoSig(it);
+  if (!it.pk || it.pk.s !== s) {
+    const g = photoChecks(it); let r;
+    for (r = g.next(); !r.done; r = g.next()) { await breathe(); if (!on()) return; if (photoSig(it) !== s) return checkBtnSoon(); }
+    const n = r.value.groups.length + facesToName(it).length;
+    it.pk = { s: photoSig(it), n };
+  }
+  for (const b of $$('.pimg > .ckone, .stage > .ckone')) if (b.parentNode.dataset.id === String(it.id) || b.closest('.stage')) drawCheckBtn(b, it);
+}
+// The photo in the window, with the frames of its faces to identify (a tap chooses one)
+function checkPic(it, faces, old) {
+  const pic = picFrame(it, old), layer = $('.faces', pic); $('.ckone', pic).remove();
+  if (faces.length && !faces.some(f => f.id === ck.face)) ck.face = faces[0].id;
+  if (layer) for (const f of faces) layer.append(faceFrame(it, f.rect, f.id === ck.face ? 'cur' : 'todo', f.sugg ? f.sugg + ' ?' : '?', () => pickCheckFace(f.id)));
+  if (faces.length && !$('.fbtoggle', pic)) pic.append(faceBoxBtn());
+  const box = h('div', { class: 'preview' }, pic);
+  if (!it.bigSrc) bigPreviewUrl(it).then(u => { it.bigSrc = u; const p = checkDlg && ck.one === it && $('.fwrap', checkDlg), m = p && $('img, video, .ph', p); if (m) m.replaceWith(mediaEl(it, u)); }).catch(() => {});
+  return box;
+}
+function pickCheckFace(id) { ck.face = id; renderCheck(); const r = checkDlg && $('.ckface.sel', checkDlg); if (r) r.scrollIntoView({ block: 'nearest' }); }
+// Faces to identify: a line each (who it is, ignored, not a face)
+function faceSec(it, faces, done) {
+  const people = peopleOf(it), low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
+  const give = async (f, n) => {
+    n = String(n || '').trim(); if (!n) return;
+    if (people.some(p => low(p) === low(n)) && !await askSheet(`${n} est déjà sur cette photo`, null, { label: 'Nommer quand même' })) return;
+    nameFaces([f], n); done([it]);
+  };
+  return h('div', { class: 'sheetsec fsec', 'data-k': 'faces' }, h('div', { class: 'flabel' }, 'Visages à identifier'), h('datalist', { id: 'dl-ckfaces' }, knownPeople().map(n => h('option', { value: n }))),
+    ...faces.map(f => {
+      const inp = h('input', { type: 'text', list: 'dl-ckfaces', placeholder: 'Nom', 'aria-label': 'Nom', class: 'grow' }), put = (on) => () => { ignoreFaces([f], on); renderCheck(); };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(f, inp.value); } });
+      return h('div', { class: 'ckface' + (f.id === ck.face ? ' sel' : ''), 'data-f': f.id },
+        h('button', { class: 'ckthumb', title: 'Montrer ce visage sur la photo', onclick: () => pickCheckFace(f.id) }, faceImg(it, f.i)),
+        h('div', { class: 'grow' },
+          f.sugg ? h('div', { class: 'row one' }, h('button', { 'data-k': 'yes', onclick: () => give(f, f.sugg) }, icon('check'), h('span', {}, `C'est ${f.sugg}`)),
+            h('button', { class: 'ghost io', 'data-k': 'no', title: `Ce n'est pas ${f.sugg}`, 'aria-label': `Ce n'est pas ${f.sugg}`, onclick: () => { rejectFaces([f]); renderCheck(); } }, icon('close'))) : null,
+          h('div', { class: 'row offrow' }, inp, h('button', { class: 'ghost ico', 'data-k': 'name', title: 'Nommer', onclick: () => give(f, inp.value) }, icon('check'))),
+          h('div', { class: 'ckfix' }, faceBtn.ign(put('ign'), 'text small'), faceBtn.not(put('not'), 'text small'))));
+    }));
+}
+// Photos that look like this one, among those whose fingerprint is known (Doublons, night)
+async function dupsOfOne(it) {
+  await dupLoad(); if (!checkDlg || ck.one !== it || !dupKnown(it)) return;
+  const min = DUP_LEVELS[dupLevel()][1], len = (x) => (x.meta && x.meta.duration) || 0, l = []; let n = 0;
+  for (const o of [...state.items]) {
+    if (++n % 2000 === 0) { await breathe(); if (!checkDlg || ck.one !== it) return; }
+    if (o === it || !o.meta || isVideo(o) !== isVideo(it) || !dupKnown(o) || (isVideo(it) && Math.abs(len(o) - len(it)) > Math.max(1, 0.03 * len(it)))) continue;
+    const s = it.fp.x && it.fp.x === o.fp.x ? DUP_SAME : likeness(it.fp.d, o.fp.d); if (s >= min && !dupIsOff(it, o)) l.push({ o, s });
+  }
+  ck.dups = l.sort((a, b) => b.s - a.s).slice(0, 30); if (l.length) whenIdleIn(checkDlg, renderCheck);
+}
+function dupSecOf(it) {
+  const off = (o) => { ignPut('d', new Map([[dupKey(it, o), 1]])); ck.dups = ck.dups.filter(x => x.o !== o); renderCheck(); };
+  return h('div', { class: 'sheetsec fsec', 'data-k': 'dups' }, h('div', { class: 'flabel' }, 'Doublons'), h('ul', { class: 'flat' }, ...ck.dups.map(({ o, s }) => {
+    const im = h('button', { class: 'ckthumb', 'data-id': o.id, title: 'Comparer', onclick: () => dupCompare(it, o, s) }); ckThumb(im, o);
+    return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(o)), h('div', { class: 'pchg muted' }, dupPct(s)),
+      h('div', { class: 'ckfix' }, h('button', { class: 'ghost small', 'data-k': 'compare', onclick: () => dupCompare(it, o, s) }, 'Comparer'))),
+    h('button', { class: 'more', title: 'Ignorer', onclick: () => off(o) }, icon('close')));
+  })));
+}
+// The comparison of « Doublons » for these two alone; a search already made is put back after it
+function dupCompare(a, b, s) {
+  if (dup.run) return toast('Une recherche de doublons est en cours.');
+  const { items, pairs, groups, kept } = dup, picked = new Set(dup.sel);
+  Object.assign(dup, { items: [a, b], pairs: [[0, 1, s]] }); dupGroups(); openDupView(b);
+  dup.view.addEventListener('close', () => {
+    Object.assign(dup, { items, pairs, groups, kept, sel: picked });
+    ck.dups = ck.dups.filter(x => state.byId.has(x.o.id) && !dupIsOff(a, x.o)); renderCheck();
+  });
 }
 // back: the window it comes from ({ label, run }), found again when the photo is left
 function showOne(it, back = null) {
@@ -6713,8 +6863,8 @@ function openDups() {
 }
 const dupLevelSeg = (redraw) => segBtns(Object.entries(DUP_LEVELS).map(([k, [l, , t]]) => [k, l, t]), dupLevel(), (k) => { lsSet('pm.dup.level', k); redraw(); }, { id: 'duplevel', attr: 'level' });
 function renderDups() {
-  const d = dup.dlg; if (!d) return;
   if (dup.view) renderDupView();
+  const d = dup.dlg; if (!d) return;
   if (dup.run) {
     d.replaceChildren(sheetHead('Doublons'), h('div', { class: 'dupwait' }, h('div', { id: 'duprun' }, job.why ? `En pause : ${job.why}` : dup.run.text), h('progress', { id: 'dupbar', max: 1, value: dup.run.part })),
       h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => stopRun('dups') }, 'Arrêter')));
@@ -6898,6 +7048,7 @@ function updateTabs() {
   document.body.classList.toggle('hassel', n > 0);
   document.body.classList.toggle('files', fileItems().length > 0);
   $('#act-move').classList.toggle('hidden', !apkIndex());
+  $('#act-open').classList.toggle('hidden', fileItems().length !== 1 || !(edit || state.view === 'big'));
   placeActions(); placeToTop(); drawReview();
   const b = $('#tab-edit');
   b.title = edit ? back : 'Modifier les photos sélectionnées';
@@ -6966,7 +7117,7 @@ function renderViewer() {
     img.onload = fitViewer; img.onloadedmetadata = fitViewer;
   }
   const zin = h('div', { class: 'zin' }, h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)));
-  stage.append(zin, ...[faceBtnOf(it)].filter(Boolean),
+  stage.append(zin, ...[faceBtnOf(it), checkBtnOf(it)].filter(Boolean),
     h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
     h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
   onSwipe(stage, viewerStep, (d) => !!list[idx + d]);
@@ -8410,6 +8561,13 @@ function stepFaceViewer(k) {
   v.pos = pos; v.key = seq[pos].id; v.face = null; v.extra = null;
   renderFaceViewer(m);
 }
+// Frame of a face over a picture: named, to identify (todo), current (cur), ignored (off)
+const FCLS = { named: 'face', todo: 'face unnamed', cur: 'face sel', off: 'face unnamed off' };
+function faceFrame(it, r, cls, label, onclick) {
+  const q = mapRect(storedToDisp, dispOrient(it), r);
+  return h('div', { class: FCLS[cls], style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, title: label || null,
+    onclick: onclick ? (e) => { e.stopPropagation(); onclick(); } : null }, label ? h('span', {}, label) : null);
+}
 function renderFaceViewer(m) {
   const v = fui.v, d = faceViewDlg; if (!v || !d) return;
   const seq = v.mode === 'face' ? m.order : m.photos;
@@ -8452,12 +8610,7 @@ function renderFaceViewer(m) {
     const k = Math.min(8, Math.max(1.6, 0.45 / Math.max(zq.w, zq.h)));
     zoom1(k, 0.5 - (zq.x + zq.w / 2) * k, 0.5 - (zq.y + zq.h / 2) * k);
   };
-  const FCLS = { named: 'face', todo: 'face unnamed', cur: 'face sel', off: 'face unnamed off' };
-  const box = (r, cls, label, onclick) => {
-    const q = mapRect(storedToDisp, o, r);
-    layer.append(h('div', { class: FCLS[cls], style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, title: label || null,
-      onclick: onclick ? (e) => { e.stopPropagation(); onclick(); } : null }, label ? h('span', {}, label) : null));
-  };
+  const box = (r, cls, label, onclick) => layer.append(faceFrame(it, r, cls, label, onclick));
   const pickFace = (f) => () => {
     v.extra = null;
     if (v.mode === 'face') { const i = m.order.indexOf(f); if (i >= 0) { v.pos = i; v.key = f.id; } } else v.face = f.id;
@@ -9861,6 +10014,7 @@ async function boot() {
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
   $('#act-share').onclick = () => shareItems(fileItems());
+  $('#act-open').onclick = () => { const it = fileItems()[0]; if (it) window.PhotosMetaApk.openWith(it.src.media).catch(e => toast(e.message, 'error')); };
   $('#act-move').onclick = () => openMove(fileItems());
   $('#act-trash').onclick = () => trashItems(fileItems());
   $('#act-rename').onclick = () => { const l = fileItems(); if (l.length === 1) renameFile(l[0]); else openRowEdit(l, 'Renommer'); };
@@ -12493,4 +12647,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

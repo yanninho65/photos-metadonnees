@@ -54,7 +54,7 @@ async def main():
         await pg.fill('#editdlg section.tags input', 'Vacances/Plage')
         await pg.press('#editdlg section.tags input', 'Enter')
         await pg.wait_for_function("document.querySelector('#simpledlg .rawrow[data-row=\"Mots-clés\"]').textContent.includes('Plage')")
-        assert await pg.evaluate("document.activeElement && document.activeElement.closest('#editdlg') != null")
+        await pg.wait_for_function("document.activeElement && document.activeElement.closest('#editdlg') != null", timeout=1000)
         await pg.keyboard.press('Escape')
         await pg.wait_for_function("!document.querySelector('#editdlg')")
         assert await pg.locator('#simpledlg[open]').count() == 1
