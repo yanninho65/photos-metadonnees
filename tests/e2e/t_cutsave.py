@@ -71,10 +71,11 @@ async def main():
         w2 = await ctx2.new_page(); await w2.goto(PC); await w2.wait_for_function('window.__photoMeta'); await w2.wait_for_timeout(200); print('other tab', await w2.evaluate("__photoMeta.cut.left.size"), 'saving', await w.evaluate('__photoMeta.state.saving'))
         await w.close(run_before_unload=False); await w2.close()
         w = await ctx2.new_page(); w.on('pageerror', lambda e: errs.append(str(e))); await w.goto(PC); await w.wait_for_function('window.__photoMeta'); await w.evaluate(FOLDER, False)
+        await w.wait_for_timeout(500) # queue read on its own
         if await w.evaluate("__photoMeta.cut.left.size"):
             await w.wait_for_selector(Q); print(await w.inner_text(Q)); await w.click(Q + ' .sheetbtn:has-text("Reprendre")'); await done(w)
         else: print('folder: save was over')
-        assert await w.evaluate("__photoMeta.state.items.every(i => i.meta.title === 'dossier')")
+        await w.wait_for_function("!__photoMeta.state.saving && __photoMeta.state.items.every(i => i.meta.title === 'dossier' && !Object.keys(i.edits).length)", timeout=30000)
         assert not errs, errs
         await b.close(); print('t_cutsave OK')
 asyncio.run(main())

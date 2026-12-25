@@ -28,7 +28,7 @@ async def main():
         # Stopped from its own button
         await pg.click('#btn-save'); await pg.click('dialog.ask[open] .sheetbtn:not(.cancel)')
         await pg.wait_for_function("/^Arrêter · [3-9]/.test(document.querySelector('#btn-save').innerText)", timeout=60000, polling=5); print(await label())
-        assert await pg.locator('#btn-pending').is_hidden() and await pg.evaluate("__photoMeta.state.items.filter(i => i.meta.light).length") == N - 24
+        assert await pg.locator('#btn-pending').is_visible() and await pg.locator('#btn-revert').is_hidden() and await pg.evaluate("__photoMeta.state.items.filter(i => i.meta.light).length") == N - 24
         await pg.screenshot(path='tests/output/stop_save.png'); await pg.click('#btn-save')
         await pg.wait_for_function('!__photoMeta.state.saving', timeout=60000); n = await left(); j = await jobs(); print('left', n, j[-1]); assert 0 < n < N - 2 and j[-1]['done'] == N - n and j[-1]['state'] == 'end'
         assert await label() == f'Enregistrer ({n})' and await pg.is_visible('#btn-pending') and await pg.is_enabled('#btn-save')

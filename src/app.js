@@ -854,23 +854,70 @@ const emptyBox = (ic, text, ...more) => h('div', { class: 'empty' }, ic, h('div'
 // Search field with its icon; line of a picker: search and fold button
 const searchBox = (input) => h('label', { class: 'searchbox' }, icon('search'), input);
 const pickTools = (search, ...more) => h('div', { class: 'picktools' }, searchBox(search), ...more);
+// Foot of a window that shows a tree (.picktree): « Chercher », « Ajouter », fold button, then the buttons; the field comes above
+// them once asked. Preview (.picksum) under the title. What is added goes under the element chosen in the tree.
+// o: { find: label, search(): redraw with .q, fold, buttons, add: { label, at(): parent chosen, root(): none chosen any more,
+// clean(text) → path, make(path) → false when refused, any(): the search found something, preview(path), one: a single name } }
+function pickFoot(d, o) {
+  let mode = '';
+  const A = o.add, input = h('input', { type: 'search' }), box = searchBox(input), at = h('button', { class: 'fchip pickat', 'data-k': 'at', title: 'Mettre à la racine', onclick: () => { A.root(); input.focus(); } });
+  const ok = h('button', { class: 'io', title: 'Créer', 'aria-label': 'Créer', 'data-k': 'make', onclick: () => F.make() }, icon('check'));
+  const line = h('div', { class: 'findline hidden' }, at, box, ok);
+  const btn = (m, ic, label) => h('button', { class: 'ghost io findbtn', 'data-k': m, title: label, 'aria-label': label, onclick: () => F.set(mode === m ? '' : m) }, icon(ic));
+  const bs = [btn('find', 'search', o.find), A ? btn('add', 'plus', A.label) : null].filter(Boolean);
+  const F = {
+    el: h('div', { class: 'frow pickfoot' }, line, ...bs, o.fold || null, ...o.buttons), sum: h('div', { class: 'picksum' }),
+    get q() { return mode === 'find' ? input.value : ''; },
+    get adding() { return mode === 'add'; },
+    // Paths typed: under the element chosen, unless the whole path was typed
+    get paths() { return mode !== 'add' ? [] : (A.one ? [input.value] : input.value.split(';')).map(A.clean).filter(Boolean).map(t => { const p = A.at(); return !p || under(t, p) ? t : `${p}/${t}`; }); },
+    // Mode '' | 'find' | 'add'; a name searched and not found is the one to add
+    set(m, text = m === 'add' && mode === 'find' && !A.any() ? input.value : '') {
+      mode = m; input.value = text; input.placeholder = m === 'add' ? A.label : o.find; input.setAttribute('aria-label', input.placeholder);
+      line.classList.toggle('hidden', !m); box.firstElementChild.replaceWith(icon(m === 'add' ? 'plus' : 'search')); ok.classList.toggle('hidden', m !== 'add');
+      for (const b of bs) { b.classList.toggle('on', b.dataset.k === m); b.setAttribute('aria-expanded', String(b.dataset.k === m)); }
+      o.search(); if (m) input.focus();
+    },
+    // Tells where the name typed would go (after each redraw of the tree)
+    refresh() {
+      const p = mode === 'add' ? A.at() : ''; at.classList.toggle('hidden', !p); if (p) at.replaceChildren(h('span', {}, `dans « ${leafOf(p)} »`), icon('close'));
+      const l = F.paths; ok.disabled = !l.length; if (l.length) F.sum.textContent = l.map(A.preview || String).join(' ; ');
+    },
+    // → false when a name typed was refused
+    make() {
+      const l = F.paths; if (!l.length) return true;
+      for (const p of l) if (A.make(p) === false) return false;
+      F.set(''); const el = $('.fresh', d) || $('.picktree input:checked', d); if (el) el.scrollIntoView({ block: 'nearest' });
+      return true;
+    },
+  };
+  input.addEventListener('input', () => o.search(true));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); F.set(''); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (mode === 'add') F.make(); else if (A && input.value.trim() && !A.any()) F.set('add'); else input.blur(); }
+  });
+  d.goBack = () => !!mode && (F.set(''), true); // Back key: the field first
+  return F;
+}
+// The path known already under another case, else the path itself
+const knownPath = (paths, p) => { for (const x of paths) if (x.toLocaleLowerCase('fr') === p.toLocaleLowerCase('fr')) return x; return p; };
 // The whole list, by name, with a search: several values (Appliquer) or one (at once)
 function pickValues(opts, sel, onPick, o) {
   const want = new Set(sel), d = openSheet({ cls: 'tagpick', id: 'valuesdlg' });
-  const search = h('input', { type: 'search', placeholder: 'Rechercher', 'aria-label': 'Rechercher' }), box = h('div', { class: 'picktree' });
-  const list = [...opts].sort((a, b) => NAME_ORDER.compare(a[1], b[1])), sum = h('span', { class: 'picksum' });
+  const box = h('div', { class: 'picktree' });
+  const list = [...opts].sort((a, b) => NAME_ORDER.compare(a[1], b[1]));
   const done = (v) => { d.close(); onPick(v); };
   const render = () => {
-    const q = fold(search.value.trim()), hit = list.filter(x => fold(x[1]).includes(q));
+    const q = fold(foot.q.trim()), hit = list.filter(x => fold(x[1]).includes(q));
     box.replaceChildren(hit.length ? h('ul', { class: 'tree' }, hit.map(([v, l, n]) => h('li', {}, h('div', { class: 'node' }, h('label', { class: 'lbl', title: l },
       h('input', { type: o.one ? 'radio' : 'checkbox', name: 'pickvalue', checked: want.has(v) || null, onchange: (e) => { if (o.one) return done([v]); e.target.checked ? want.add(v) : want.delete(v); count(); } }),
       h('span', { class: 'nm' }, l), h('span', { class: 'cnt' }, String(n))))))) : h('p', { class: 'intro' }, 'Aucun résultat.'));
   };
-  const count = () => { sum.textContent = want.size ? plural(want.size, 'choix') : ''; };
-  search.addEventListener('input', () => { box.scrollTop = 0; render(); });
-  d.append(sheetHead(o.title), pickTools(search), box,
-    h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), o.one ? null : h('button', { onclick: () => done([...want].sort()) }, 'Appliquer')));
-  render(); count(); d.showModal();
+  const count = () => { foot.sum.textContent = want.size ? plural(want.size, 'choix') : ''; };
+  const foot = pickFoot(d, { find: 'Rechercher', search: () => { box.scrollTop = 0; render(); },
+    buttons: [h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), o.one ? null : h('button', { onclick: () => done([...want].sort()) }, 'Appliquer')] });
+  d.append(sheetHead(o.title), foot.sum, box, foot.el);
+  render(); count(); d.showModal(); if (!isMobile()) foot.set('find');
 }
 // A sheet section: title (.flabel) and content
 const sheetSec = (label, ...kids) => h('div', { class: 'sheetsec fsec' }, h('div', { class: 'flabel' }, label), ...kids);
@@ -1187,10 +1234,10 @@ async function saveShared(items, { here, copies, dest, replace }) {
     }
     try {
       const file = await snapshotOf(it);
-      const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
-      let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
+      const w = written(it), metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
+      let target = it.rename != null ? (planOf(plan, it).get(it.id) || it.name) : it.name;
       let data = file;
-      if (metaArgs.length) data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+      if (metaArgs.length) data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: w.edits.motion === false })).buf;
       const out = new File([data], target, { type: file.type, lastModified: Date.now() });
       if (dest === 'download') download(out, target);
       else {
@@ -1198,12 +1245,12 @@ async function saveShared(items, { here, copies, dest, replace }) {
         await writeFile(await dest.getFileHandle(target, { create: true }), out);
       }
       it.file = new File([out], target, { type: out.type });
-      setName(it, target); savedItem(it); ok++;
+      setName(it, target); savedItem(it, w); ok++;
     } catch (e) {
       errors.push(`${it.name} : ${e.message}`);
     }
   }
-  if (state.phone) await phoneAfterSave(here.filter(it => !isDirty(it)));
+  if (state.phone) await phoneAfterSave(here.filter(it => saveRun.wrote.has(it)));
   const where = !copies.length ? (backup ? ` (originaux copiés dans « ${BACKUP_DIR} »)` : ' sur les originaux')
     : dest === 'download' ? ' (copies téléchargées)' : ` dans « ${dest.name} »`;
   await endSave(items, ok, errors, `${ok} ${savedWord(items)}${where}.`);
@@ -1212,15 +1259,15 @@ async function saveShared(items, { here, copies, dest, replace }) {
 // One shared photo of the phone, written over its original (MediaStore), renamed in its folder if asked.
 async function saveInPlace(it, plan, backup) {
   const apk = window.PhotosMetaApk, media = it.src.media, cur = it.src.name || it.name;
-  const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
-  let target = it.rename != null ? (plan.get(it.id) || cur) : cur;
+  const w = written(it), metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
+  let target = it.rename != null ? (planOf(plan, it).get(it.id) || cur) : cur;
   if (target.toLowerCase() === cur.toLowerCase()) target = cur;
   if (!metaArgs.length && target === cur) { it.rename = null; return false; }
   const file = await snapshotOf(it);
   if (backup || keepsOriginal(it)) await apk.backupMedia(media, BACKUP_DIR);
   let data = null;
   if (metaArgs.length) {
-    data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false })).buf;
+    data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: w.edits.motion === false })).buf;
   }
   const kept = await undoSave(it, data ? file : null), sum = data && await sha(data);
   if (data) await cutNow(it, kept, file, sum);
@@ -1228,7 +1275,7 @@ async function saveInPlace(it, plan, backup) {
   if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
   writtenHere(it, it.src.name || cur, data && new Blob([data]));
   await undoKeep(it, kept, sum);
-  savedItem(it);
+  savedItem(it, w);
   return true;
 }
 const setName = (it, name) => { ignFollow(it.name, name); it.name = it.origName = name; it.ext = extOf(name).toLowerCase(); };
@@ -4159,7 +4206,7 @@ function sectionTags(items) {
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', chips, h('div', { class: 'row one' }, input, h('button', { onclick: add }, 'Ajouter'),
-      h('button', { class: 'ghost pickbtn', title: 'Choisir dans la liste des mots-clés (touche L)', 'aria-label': 'Choisir dans la liste', onclick: () => openTagPicker(items) }, icon('list'))), dl, tagProposals(items),
+      h('button', { class: 'ghost pickbtn', title: 'Choisir dans la liste des mots-clés (touche L)', 'aria-label': 'Choisir dans la liste', onclick: () => openTagPicker(items, input.value.trim()) }, icon('list'))), dl, tagProposals(items),
     h('div', { class: 'small muted' }, 'Hiérarchie : « / ». Plusieurs mots-clés : « ; ».'));
   sec.classList.add('tags');
   return sec;
@@ -4260,7 +4307,8 @@ function removeTag(items, t) {
 // staged in `want` and applied together by « Appliquer » (pending edits, like typed keywords). Folded state: pm.pickOpen.
 let pickOpen = null;
 const mots = (n) => n === 1 ? '1 mot-clé' : `${n} mots-clés`;
-function openTagPicker(items = sel()) {
+// text: name typed in the panel, to be put in the tree
+function openTagPicker(items = sel(), text = '') {
   if (!items.length) return toast('Sélectionnez d\'abord des photos.');
   if (!pickOpen) pickOpen = new Set(lsJson('pm.pickOpen', []));
   const savePickOpen = () => lsSet('pm.pickOpen', JSON.stringify([...pickOpen]));
@@ -4270,7 +4318,7 @@ function openTagPicker(items = sel()) {
   const addPath = (t) => addLevels(paths, t), openTo = (t) => addLevels(pickOpen, t, false);
   for (const t of has.keys()) { addPath(t); openTo(t); } // the selection's keywords are visible at once
   const want = new Map(); // keyword -> true (add to every photo) | false (remove from every photo)
-  let q = '', done = false;
+  let at = '', before = null, fresh = '', done = false; // at: keyword touched last, parent of the one added; before: its tick before that touch
   const look = (t) => want.has(t) ? (want.get(t) ? 'on' : 'off') : (has.get(t) || 0) === N ? 'on' : has.get(t) ? 'mixed' : 'off';
   // all: on → off → on · none: off → on → off · some: mixed → on → off → mixed
   const cycle = (t) => {
@@ -4293,13 +4341,11 @@ function openTagPicker(items = sel()) {
     toast([adds.length ? `${mots(adds.length)} ajouté${adds.length > 1 ? 's' : ''}` : '', dels.size ? `${mots(dels.size)} retiré${dels.size > 1 ? 's' : ''}` : '']
       .filter(Boolean).join(', ') + ` (${plural(N, 'photo')})`);
   };
-  const d = openSheet({ cls: 'tagpick', id: 'tagpickdlg', onClose: () => {
+  const d = openSheet({ calm: true, cls: 'tagpick', id: 'tagpickdlg', onClose: () => {
     if (!done && want.size) askSheet('Appliquer les changements cochés ?', mots(want.size), { label: 'Appliquer' }, 'Ne pas appliquer').then(ok => { if (ok) apply(); });
   } });
-  const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un mot-clé' });
   const treeBox = h('div', { class: 'picktree' });
-  const sum = h('span', { class: 'picksum' });
-  const okBtn = h('button', { onclick: () => { apply(); d.close(); } }, 'Appliquer');
+  const okBtn = h('button', { onclick: () => { foot.make(); apply(); d.close(); } }, 'Appliquer');
   const boxes = new Map(); // keyword -> its check box, updated in place when ticked
   const show = (t) => {
     const st = look(t), b = boxes.get(t); if (!b) return;
@@ -4307,51 +4353,47 @@ function openTagPicker(items = sel()) {
     b.parentNode.classList.toggle('add', want.get(t) === true); b.parentNode.classList.toggle('del', want.get(t) === false);
   };
   const updateSum = () => {
-    const a = [...want.values()].filter(Boolean).length, r = want.size - a;
-    sum.textContent = want.size ? [a ? `${a} à ajouter` : '', r ? `${r} à retirer` : ''].filter(Boolean).join(' · ') : `${plural(N, 'photo')}`;
-    okBtn.disabled = !want.size;
+    const l = (on) => [...want].filter(([, v]) => v === on).map(([t]) => t), a = l(true), r = l(false);
+    foot.sum.textContent = want.size ? [a.length ? `${a.length} à ajouter : ${a.join(', ')}` : '', r.length ? `${r.length} à retirer : ${r.join(', ')}` : ''].filter(Boolean).join(' · ') : 'Aucun changement';
+    foot.refresh(); okBtn.disabled = !want.size && !foot.paths.length;
   };
-  const create = (raw) => {
-    const t = cleanPath(raw); if (!t) return;
-    addPath(t); openTo(t); savePickOpen();
+  const create = (p) => {
+    const t = knownPath(paths, p);
+    // The parent was touched to say where: its tick is as before
+    if (at && t !== at && under(t, at) && before) { if (before.w === undefined) want.delete(at); else want.set(at, before.w); }
+    before = null; fresh = t; addPath(t); openTo(t); savePickOpen();
     if ((has.get(t) || 0) === N) want.delete(t); else want.set(t, true);
-    q = ''; search.value = ''; render(); updateSum();
-    const b = boxes.get(t); if (b) b.scrollIntoView({ block: 'nearest' });
   };
   const foldAll = treeFoldBtn(() => treeBranches(pathTree(paths)), pickOpen, () => { savePickOpen(); render(); });
   const render = () => {
     foldAll.refresh();
-    const top = treeBox.scrollTop;
+    const top = treeBox.scrollTop, q = foot.q;
     boxes.clear(); treeBox.textContent = '';
     const root = pathTree(paths), matches = treeMatcher(q);
     const draw = (m) => treeList(m, { matches, isOpen: (n) => !!q.trim() || pickOpen.has(n.path),
       onToggle: (n) => { flipIn(pickOpen, n.path); savePickOpen(); render(); },
       row: (n) => {
-        const box = h('input', { type: 'checkbox', onchange: () => { cycle(n.path); show(n.path); updateSum(); } });
+        const box = h('input', { type: 'checkbox', onchange: () => {
+          if (at !== n.path || !before) before = { w: want.get(n.path) };
+          at = n.path; cycle(at); show(at); for (const [p, b] of boxes) b.parentNode.classList.toggle('at', p === at); updateSum();
+        } });
         boxes.set(n.path, box);
         const k = has.get(n.path) || 0;
-        return [h('label', { class: 'lbl', title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null)];
+        return [h('label', { class: 'lbl' + (n.path === at ? ' at' : '') + (n.path === fresh ? ' fresh' : ''), title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null)];
       } });
-    const t = cleanPath(q);
-    if (t && ![...paths].some(p => p.toLocaleLowerCase('fr') === t.toLocaleLowerCase('fr')))
-      treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => create(t) }, icon('plus'), `Créer « ${t} »`));
-    if (!paths.size) treeBox.append(h('p', { class: 'intro' }, 'Aucun mot-clé connu pour l\'instant : tapez-en un dans la recherche pour le créer.'));
-    else if (root.size && [...root.values()].some(matches)) treeBox.append(draw(root));
-    else if (!t) treeBox.append(h('p', { class: 'intro' }, 'Aucun mot-clé ne correspond.'));
+    found = root.size > 0 && [...root.values()].some(matches);
+    if (found) treeBox.append(draw(root)); else treeBox.append(h('p', { class: 'intro' }, paths.size ? 'Aucun mot-clé ne correspond.' : 'Aucun mot-clé connu pour l\'instant.'));
     for (const p of boxes.keys()) show(p);
     treeBox.scrollTop = top;
   };
-  search.addEventListener('input', () => { q = search.value; treeBox.scrollTop = 0; render(); });
-  search.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); const b = $('.pickcreate', treeBox); if (b) b.click(); }
-  });
-  d.append(sheetHead('Choisir des mots-clés', `Cochez pour ajouter, décochez pour retirer · ${plural(N, 'photo')}`),
-    pickTools(search, foldAll),
-    treeBox,
-    h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => { done = true; d.close(); } }, 'Annuler'), okBtn));
+  let found = true;
+  const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: foldAll, search: (typed) => { if (typed) treeBox.scrollTop = 0; if (!typed || !foot.adding) render(); updateSum(); },
+    add: { label: 'Nouveau mot-clé', at: () => at, root: () => { at = ''; before = null; render(); updateSum(); }, clean: cleanPath, make: create, any: () => found },
+    buttons: [h('button', { class: 'ghost', onclick: () => { done = true; d.close(); } }, 'Annuler'), okBtn] });
+  d.append(sheetHead('Choisir des mots-clés', `Cochez pour ajouter, décochez pour retirer · ${plural(N, 'photo')}`), foot.sum, treeBox, foot.el);
   render(); updateSum(); savePickOpen();
   d.showModal();
-  if (!isMobile()) search.focus();
+  if (text) foot.set('add', text); else if (!isMobile()) foot.set('find');
   return d;
 }
 
@@ -4433,7 +4475,7 @@ function sectionPlace(items) {
     try {
       const r = await etGeo({ type: 'geoReverse', lat: gg.lat, lon: gg.lon });
       if (!r || !r.GeolocationCity) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
-      fillPlace({ city: r.GeolocationCity, state: r.GeolocationRegion, country: r.GeolocationCountry, countryCode: r.GeolocationCountryCode });
+      fillPlace({ city: frName(r.GeolocationCountryCode, r.GeolocationCity), state: frName(r.GeolocationCountryCode, r.GeolocationRegion), country: r.GeolocationCountry, countryCode: r.GeolocationCountryCode });
       toast(`Ville la plus proche : ${r.GeolocationCity} (${r.GeolocationDistance} km). Vérifiez puis cliquez sur « Appliquer ».`);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -5308,7 +5350,7 @@ function updateSaveButton() {
   $('span:not(.ic)', b).textContent = n ? `Enregistrer (${n})` : 'Enregistrer';
   $('#btn-revert').disabled = !n || state.saving; drawRuns();
   const pb = $('#btn-pending');
-  if (pb) { const t = n ? pendingTotal() : 0; pb.disabled = !n; $('span:not(.ic)', pb).textContent = t ? `Modifications (${t})` : 'Modifications'; pb.dataset.n = t || ''; }
+  if (pb) { const t = saveRun ? laterItems().length : n ? pendingTotal() : 0; pb.disabled = !n && !saveRun; $('span:not(.ic)', pb).textContent = (saveRun ? 'Ensuite' : 'Modifications') + (t ? ` (${t})` : ''); pb.dataset.n = t || ''; }
   if (pendDlg) renderPending();
   document.body.classList.toggle('dirty', n > 0); cutFollow();
 }
@@ -5340,23 +5382,43 @@ const typeOf = (it) => RULE_FIELDS.type.get(it);
 const formatOf = (it) => ({ JPEG: 'JPG', HEIF: 'HEIC', HIF: 'HEIC', TIFF: 'TIF' })[it.ext.toUpperCase()] || it.ext.toUpperCase();
 const sizeNote = (it) => isVideo(it) && it.size >= 20 * 1048576 ? ` (${fmtSize(it.size)}, vidéo)` : '';
 const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' : 'photo(s) enregistrée(s)';
-function saveStatus(items, i) { jobTell('saves', i, items.length); setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${sizeNote(items[i])}`); }
+function saveStatus(items, i) { if (i && saveRun) saveRun.left.delete(items[i - 1]); jobTell('saves', i, items.length); pendTick(); setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${sizeNote(items[i])}`); }
 // No pending edit left; the preview URL points at the old file contents: drop it.
-function savedItem(it) {
-  clearEdits(it); it.fchk = null;
-  dropBig(it);
+// w (written()): what was written; a change made meanwhile stays pending, on top of the new values.
+function savedItem(it, w = null) {
+  const now = it.edits, name = it.rename, n = it.renameN, old = it.meta;
+  clearEdits(it); it.fchk = null; dropBig(it);
+  if (!w) return;
+  const { fix, ...vals } = w.edits; if (old) it.meta = { ...old, ...vals };
+  for (const f of FIELDS) {
+    if (f === 'fix') { const l = (now.fix || []).filter(k => !(fix || []).includes(k)); if (l.length) it.edits.fix = l; }
+    else if (f in now) { if (!(f in vals) || !same(now[f], vals[f])) it.edits[f] = now[f]; }
+    else if (f in vals && f !== 'motion' && old && old[f] !== undefined) it.edits[f] = old[f]; // undone while it was being written
+  }
+  if (name != null && name !== w.rename) { it.rename = name; it.renameN = n; }
+  if (saveRun) { saveRun.wrote.add(it); saveRun.left.delete(it); }
+}
+// The save going on: left = photos still to write (a change made to one of them goes with it), wrote; the changes of other
+// photos wait for the next save. null: none.
+let saveRun = null;
+const written = (it) => ({ edits: JSON.parse(JSON.stringify(it.edits)), rename: it.rename });
+const laterItems = () => state.items.filter(it => isDirty(it) && !(saveRun && saveRun.left.has(it)));
+// Name planned at the start, or now when it was changed since
+function planOf(plan, it) {
+  if (it.rename != null && saveRun && saveRun.names.get(it) !== it.rename) { saveRun.names.set(it, it.rename); plan.set(it.id, plannedNames().get(it.id)); }
+  return plan;
 }
 // End of saveAll / saveShared: read back what was written (the display reflects the files on disk), then report.
 async function endSave(items, ok, errors, okMsg) {
   await undoEnd();
-  const saved = items.filter(it => !isDirty(it));
+  const saved = items.filter(it => !isDirty(it) || (saveRun && saveRun.wrote.has(it))), left = items.length - saved.length;
   if (saved.length) { jobTell('saves', saved.length, items.length, 'run', { step: 'Relecture' }); await readAllMeta(saved, { propose: false }); }
-  state.saving = false;
+  state.saving = false; saveRun = null;
   renderGrid(); renderPanel(); updateSaveButton();
   if (errors.length) {
     toast(`${ok} ${savedWord(items)}, ${errors.length} erreur(s). ${errors.slice(0, 3).join(' | ')}`, 'error');
     console.warn(errors);
-  } else if (state.saveStop && items.some(isDirty)) toast(`${ok} ${savedWord(items)}, ${items.length - saved.length} à enregistrer.`);
+  } else if (state.saveStop && left) toast(`${ok} ${savedWord(items)}, ${left} à enregistrer.`);
   else toast(okMsg, 'ok', ok && undo.last && undo.fresh ? { label: 'Annuler', run: undoLast } : null);
   undo.fresh = false;
 }
@@ -5403,8 +5465,8 @@ async function undoKeep(it, e, sum) {
 async function undoPut(e, it) {
   const u = undo.run, x = cut.kept.get(it);
   if (e) u.list.push(e);
-  await idb('readwrite', s => { if (e) s.put({ ...e, t: Date.now() }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); }).catch(err => console.warn('undo', err));
   if (x) cut.kept.delete(it);
+  await idb('readwrite', s => { if (e) s.put({ ...e, t: Date.now() }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); }).catch(err => console.warn('undo', err));
 }
 async function undoEnd() {
   const u = undo.run; undo.run = null; if (!u || !u.started) return;
@@ -5482,7 +5544,7 @@ async function cutNow(it, e, file, sum) {
   await idb('readwrite', s => { if (own) s.put(file, 'cut:file'); s.put({ k: cutKey(it), from: own ? 'cut:file' : e.k, sum }, 'cut:now'); }).catch(x => console.warn('cut', x));
 }
 function cutFollow() {
-  if (state.saving || !cut.kept.size) return;
+  if ((state.saving && !saveRun) || !cut.kept.size) return;
   const put = [], del = [];
   for (const [it, x] of cut.kept) {
     if (state.byId.get(it.id) !== it || !isDirty(it)) { del.push(x.k); cut.kept.delete(it); }
@@ -5579,9 +5641,9 @@ async function saveAll() {
 async function saveNow(items) {
   const to = await askSave(items); if (!to || !await cutRepair()) return; // cut.bad: its copy would be replaced
   // App: a notification follows the save, which goes on when the app is left; stopped there or here, the rest stays to be saved
-  saveStart(items.length);
+  saveStart(items.length); const run = saveRun = { left: new Set(items), wrote: new Set(), names: new Map(items.map(it => [it, it.rename])), total: items.length }; updateSaveButton();
   try { faceKeepScans(items); await cutStart(items); await (to.here ? saveShared(items, to) : saveFolder(items)); }
-  finally { jobTell('saves', items.filter(it => !isDirty(it)).length, items.length, 'end'); }
+  finally { saveRun = null; jobTell('saves', items.filter(it => !isDirty(it) || run.wrote.has(it)).length, items.length, 'end'); }
 }
 function saveStart(n) { state.saveStop = false; jobStart('saves', n, () => { state.saveStop = true; }, 3); }
 async function saveFolder(items) {
@@ -5594,8 +5656,8 @@ async function saveFolder(items) {
     if (state.saveStop) break;
     saveStatus(items, i);
     try {
-      const metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
-      let target = it.rename != null ? (plan.get(it.id) || it.name) : it.name;
+      const w = written(it), metaArgs = Object.keys(it.edits).length ? buildArgs(it) : [];
+      let target = it.rename != null ? (planOf(plan, it).get(it.id) || it.name) : it.name;
       if (target.toLowerCase() === it.name.toLowerCase()) target = it.name;
       if (!metaArgs.length && target === it.name) { it.rename = null; continue; }
       const file = await snapshotOf(it);
@@ -5608,7 +5670,7 @@ async function saveFolder(items) {
 
       let data = null;
       if (metaArgs.length) {
-        const res = await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false });
+        const res = await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: w.edits.motion === false });
         data = res.buf;
       }
 
@@ -5616,7 +5678,7 @@ async function saveFolder(items) {
       if (data) await cutNow(it, kept, file, sum);
       await putInFolder(it, target, data);
       await undoKeep(it, kept, sum);
-      savedItem(it); ok++;
+      savedItem(it, w); ok++;
     } catch (e) {
       errors.push(`${it.name} : ${e.message}`);
     }
@@ -5627,8 +5689,8 @@ async function saveFolder(items) {
 
 function clearEdits(it) { it.edits = {}; it.rename = null; it.renameN = null; touch(it); }
 async function revertAll() {
-  if (!await askLose('Les abandonner')) return;
-  for (const it of state.items) clearEdits(it);
+  if (!await askLose('Les abandonner', laterItems().length)) return;
+  for (const it of laterItems()) clearEdits(it); // those being saved go on
   renderGrid(); renderPanel(); updateSaveButton();
 }
 
@@ -5688,14 +5750,21 @@ let pendDlg = null, pendBy = 'photo'; const pendFold = new Set(); // folded grou
 function openPending() {
   if (pendDlg) { renderPending(); return; }
   const d = pendDlg = openSheet({ cls: 'wide', id: 'pendlg', onClose: () => { pendDlg = null; } });
-  pendFold.clear(); renderPending(); d.showModal();
+  pendFold.clear(); pendFold.add('run'); renderPending(); d.showModal();
 }
+// While a save runs: its progress in the window, whose list follows from time to time
+let pendDrawn = 0;
+function pendTick() {
+  if (!pendDlg || !saveRun) return;
+  const el = $('#pendrun', pendDlg); if (!el || (!pendFold.has('run') && Date.now() - pendDrawn > 4000)) renderPending(); else el.textContent = pendRunText();
+}
+const pendRunText = () => `En cours d'enregistrement · ${saveRun.total - saveRun.left.size} / ${saveRun.total}`;
 function renderPending() {
   const d = pendDlg; if (!d) return;
   const keep = d.scrollTop; d.textContent = '';
   const plan = plannedNames();
-  const items = state.items.filter(isDirty).sort((a, b) => itemLabel(a).localeCompare(itemLabel(b), 'fr', { numeric: true }));
-  const changes = items.map(it => [it, pendingOf(it, plan)]);
+  const byLabel = (l) => l.sort((a, b) => itemLabel(a).localeCompare(itemLabel(b), 'fr', { numeric: true })).map(it => [it, pendingOf(it, plan)]);
+  const items = laterItems(), changes = byLabel(items), run = saveRun; pendDrawn = Date.now();
   const total = changes.reduce((n, [, c]) => n + c.length, 0);
   const done = (affected) => { afterEdit(affected); renderPending(); };
   const undoBtn = (title, run) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); run(); } }, icon('undo'));
@@ -5705,7 +5774,7 @@ function renderPending() {
   const change = (it, ch) => ch.tag
     ? h('span', { class: 'pchg' }, h('span', { class: ch.add ? 'padd' : 'prem' }, ch.add ? `+ ${ch.tag}` : `− ${ch.tag}`))
     : h('span', { class: 'pchg' }, h('span', { class: 'pfrom' }, ch.from), ' → ', h('span', { class: 'pto' }, ch.to));
-  d.append(sheetHead('Modifications en attente',
+  d.append(sheetHead('Modifications en attente', run ? 'Une modification faite sur une photo en cours part avec elle ; celles des autres photos attendent le prochain « Enregistrer ».' :
     total ? `${items.length} fichier${items.length > 1 ? 's' : ''} · ${total} modification${total > 1 ? 's' : ''}. Rien n'est écrit dans les fichiers avant « Enregistrer » ; ↶ annule une modification.`
       : 'Aucune modification en attente.'));
   const keys = [];
@@ -5718,7 +5787,8 @@ function renderPending() {
         title, closed && n ? h('span', { class: 'cnt' }, String(n)) : null, act),
       closed ? null : h('ul', { class: 'flat' }, rows()));
   };
-  if (total) {
+  // List of these changes, as chosen (Par photo / Par type)
+  const list = (changes) => {
     const body = h('div', { class: 'pendbody' });
     if (pendBy === 'photo') {
       for (const [it, chs] of changes) {
@@ -5748,8 +5818,15 @@ function renderPending() {
             undoBtn('Annuler pour ce fichier', () => { undoChange(it, c); done([it]); })))));
       }
     }
-    d.append(body);
+    return body;
+  };
+  if (run) {
+    const closed = pendFold.has('run'), t = closed ? 'Déplier' : 'Replier', flip = () => { flipIn(pendFold, 'run'); renderPending(); };
+    d.append(h('div', { class: 'phead pendsec' }, h('button', { class: 'icon pfold' + (closed ? ' closed' : ''), title: t, 'aria-label': t, 'aria-expanded': String(!closed), onclick: flip }, icon('chevdown')), h('b', { id: 'pendrun', onclick: flip }, pendRunText())));
+    if (!closed) d.append(list(byLabel([...run.left].filter(isDirty))));
+    d.append(h('div', { class: 'phead pendsec' }, h('b', { id: 'pendnext' }, total ? `Ensuite · ${plural(items.length, 'fichier')}, ${plural(total, 'modification')}` : 'Ensuite · rien pour l\'instant')));
   }
+  if (total) d.append(list(changes));
   d.append(h('div', { class: 'frow' },
     total ? h('button', { class: 'ghost danger', onclick: () => { d.close(); revertAll(); } }, 'Tout annuler') : null,
     h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
@@ -6008,6 +6085,7 @@ const CK_INFO = {
   'c-place': ['Le lieu, la ville, la région ou le pays diffèrent entre le XMP et l\'IPTC.', 'Un regroupement par ville ou par pays change selon le logiciel.', CK_FIXALL],
   date: ['La date est dans le futur, avant 1990, ou loin de celle écrite dans le nom du fichier.', 'La photo est mal classée dans la chronologie et dans les regroupements par mois. L\'horloge de l\'appareil était peut-être déréglée.', 'La date choisie est écrite dans l\'EXIF, le XMP et l\'IPTC. La date du fichier est moins sûre : c\'est celle de sa dernière modification.'],
   zone: ['Le fuseau enregistré n\'est pas celui du lieu de la photo.', 'L\'heure peut être fausse de plusieurs heures dans les logiciels qui utilisent le fuseau, et la photo passer au jour précédent ou suivant.', '« Même heure » : l\'horloge était à l\'heure locale, seul le fuseau est corrigé. « Heure convertie » : l\'appareil était resté à l\'heure de départ, l\'heure est recalculée.'],
+  where: ['La ville, la région ou le pays écrits dans la photo ne correspondent pas à sa position GPS. En France, un département à la place de la région est aussi signalé. Un nom que la base ne connaît pas (petit village, ancienne région) n\'est pas signalé, et près d\'une limite les deux côtés sont acceptés.', 'La photo est rangée au mauvais endroit dans les regroupements et les recherches par lieu, alors que la carte la montre ailleurs.', 'Seuls les champs faux sont remplacés, d\'après la ville connue la plus proche ; le lieu précis ne change pas, et les mots-clés liés au lieu suivent. Si c\'est la position qui est fausse, « Modifier » permet de la changer.'],
   far: ['La photo est très loin de celles prises juste avant et juste après par le même appareil.', 'Elle apparaît au mauvais endroit sur la carte, et dans la mauvaise ville ou le mauvais pays.', 'La position (et le lieu) de la photo la plus proche dans le temps est reprise. Vérifiez-la si vous étiez en déplacement.'],
   tags: ['Le même mot-clé existe sous plusieurs écritures (majuscules, espaces).', 'Il apparaît plusieurs fois dans la liste, et une recherche ne trouve qu\'une partie des photos.', 'L\'écriture la plus utilisée remplace les autres.'],
   enc: ['Les accents sont écrits dans un ancien codage (Windows) au lieu d\'UTF-8. Les lettres sont intactes.', 'La page les lit correctement, mais d\'autres logiciels affichent « ? », « � » ou des signes étranges.', 'Le même texte est réécrit en UTF-8 dans tous les champs. Aucun mot ne change.'],
@@ -6018,7 +6096,7 @@ for (const [k, F] of Object.entries(AUTO_FIELDS)) CK_INFO['auto-' + k] = [`Le ch
   'Une recherche ou un regroupement par mot-clé ne donne pas les mêmes photos que par le champ.', '« Corriger le mot-clé » ajoute celui du champ et retire celui qui le contredit.' + (F.put ? ' « Garder le mot-clé » change au contraire le champ.' : '')];
 const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure de prise de vue', 'c-offset': 'Fuseau horaire', 'c-tags': 'Mots-clés', 'c-title': 'Titre et légende', 'c-desc': 'Titre et légende',
   'c-author': 'Auteur et droits', 'c-rights': 'Auteur et droits', 'c-rating': 'Titre et légende', 'c-gps': 'Localisation', 'c-place': 'Localisation', date: 'Date et heure de prise de vue', zone: 'Fuseau horaire',
-  far: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
+  far: 'Localisation', where: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
@@ -6079,6 +6157,7 @@ const CHECKS = [
       { k: 'keep', label: 'Garder l\'heure', text: `${fmtDate(a.date)} ${ckOffset(a.offset)}`, hint: 'même heure', run: put(a) },
       { k: 'conv', label: 'Convertir l\'heure', text: `${fmtDate(b.date)} ${ckOffset(b.offset)}`, hint: 'heure convertie', run: put(b) }] }];
   }) },
+  { k: 'where', label: 'Ville, région ou pays différent de la position', find: findBadPlaces },
   { k: 'far', label: 'Position improbable', whole: true, find: findFarPositions },
   { k: 'tags', label: 'Mots-clés en double', whole: true, find: findTagVariants },
   ...Object.entries(AUTO_FIELDS).map(([k, F]) => ({ k: 'auto-' + k, label: `${F.label} : mot-clé différent ou absent`, find: (l) => findAutoTags(k, l) })),
@@ -6216,8 +6295,8 @@ const ckIgnored = (k, e) => ignHas('c', e.it, k, ckSig(e));
 let ckSeen = null;
 function problemsOf(list) {
   let m = ckSeen;
-  if (!m || m.zones !== gpsZoneCache.size || m.auto !== autoSig() || m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i))
-    m = ckSeen = { zones: gpsZoneCache.size, auto: autoSig(), pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map(), whole: new Map() };
+  if (!m || m.zones !== gpsZoneCache.size + placeSeen.size || m.auto !== autoSig() || m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i))
+    m = ckSeen = { zones: gpsZoneCache.size + placeSeen.size, auto: autoSig(), pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map(), whole: new Map() };
   const stale = list.filter((it, i) => { const a = m.at[i], v = it.v || 0; if (a && a[0] === v && a[1] === it.fchk) return false; m.at[i] = [v, it.fchk]; return true; });
   if (stale.length || m.rev !== libRev || m.lib !== lib()) { m.whole.clear(); m.rev = libRev; m.lib = lib(); }
   for (const c of CHECKS) {
@@ -6253,7 +6332,7 @@ async function openCheck(at, one = null) { // at: start of the kind to show firs
   if (one) { renderCheck(); checkDlg.showModal(); return dupsOfOne(one); }
   ck.zones = true; await checkLoad(); await faceErrsReady(); renderCheck(); checkDlg.showModal();
   if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
-  try { await loadGpsZones(checkScope().filter(it => it.meta && cur(it, 'offset') && cur(it, 'date'))); } catch (e) { console.warn('zones', e); }
+  try { const l = checkScope().filter(it => it.meta && cur(it, 'gps')); await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
   ck.zones = false; renderCheck();
 }
 function renderCheck() {
@@ -6363,11 +6442,11 @@ async function photoReady(it) {
   if (b && !it.fchk) try { const v = await idbReq((await checkStore('readonly')).get(b)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r); } catch (e) { console.warn('check store', e); }
   await faceErrsReady();
   if (canScan(it) && !it.faceScanned) await faceLoad([it]).catch(() => {});
-  if (cur(it, 'gps')) try { await loadGpsZones([it]); } catch (e) { console.warn('zones', e); }
+  if (cur(it, 'gps')) try { await loadGpsZones([it]); await loadPlaces([it]); } catch (e) { console.warn('zones', e); }
 }
 // The button (#act-check, among the round ones) is there only when something is to be seen; looked for when the page is idle,
 // kept until a photo, the library or the faces change (it.pk = { s, n }).
-const photoSig = (it) => [dataVer, it.v || 0, libRev, facesVer, gpsZoneCache.size, it.fchk ? 1 : 0, lsGet('pm.checkMinor', '0')].join('|');
+const photoSig = (it) => [dataVer, it.v || 0, libRev, facesVer, gpsZoneCache.size + placeSeen.size, it.fchk ? 1 : 0, lsGet('pm.checkMinor', '0')].join('|');
 // Photo looked at: shown large, else the only one selected (phone: in the edit view)
 const checkBtnItem = () => state.view === 'big' ? viewerItem() : state.selected.size === 1 && (!isMobile() || editOpen()) ? sel()[0] : null;
 function drawCheckBtn() {
@@ -9864,55 +9943,39 @@ async function pickFolder(o) {
   let root = pathTree(paths); const openTo = (p) => addLevels(moveOpen, p, false);
   if (!moveOpen) moveOpen = new Set();
   for (const r of o.from) if (r) openTo(r);
-  let q = '', to = null, naming = false; // to: null = none, '' = the storage itself
-  const d = openSheet({ cls: 'tagpick', id: 'movedlg' });
-  const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un dossier', 'aria-label': 'Chercher ou créer un dossier' });
-  const treeBox = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' }), line = h('div', { class: 'picknew' });
-  const name = h('input', { type: 'text', placeholder: 'Nom du dossier', 'aria-label': 'Nom du dossier' });
+  let to = null, found = true; // to: null = none, '' = the storage itself
+  const d = openSheet({ calm: true, cls: 'tagpick', id: 'movedlg' });
+  const treeBox = h('div', { class: 'picktree' });
   const go = (p) => { d.close(); o.go(p); };
-  const okBtn = h('button', { onclick: () => { if (naming && name.value.trim() && !create()) return; if (to != null) go(to); } }, 'Déplacer');
+  const okBtn = h('button', { onclick: () => { if (foot.make() && to != null) go(to); } }, 'Déplacer');
   const foldAll = treeFoldBtn(() => treeBranches(root), moveOpen, () => render());
   const pick = (p) => { to = p; if (p) openTo(p); render(); };
-  const create = () => { // the folder joins the tree, chosen
-    const t = cleanFolder(name.value); if (!t) return false;
-    let full = to ? `${to}/${t}` : t;
-    if (system(full)) { toast('Dossier réservé à Android.', 'error'); return false; }
-    const known = paths.find(p => low(p) === low(full)); // already there
-    if (known) full = known; else { paths.push(full); fresh.add(full); root = pathTree(paths); }
+  const create = (p) => { // the folder joins the tree, chosen
+    if (system(p)) { toast('Dossier réservé à Android.', 'error'); return false; }
+    const full = knownPath(paths, p);
     if (o.off(full)) { toast('Ce dossier ne convient pas.', 'error'); return false; }
-    naming = false; name.value = ''; pick(full);
-    const el = $('input:checked', treeBox); if (el) el.scrollIntoView({ block: 'nearest' });
-    return true;
-  };
-  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } else if (e.key === 'Escape') { e.preventDefault(); naming = false; render(); } });
-  name.addEventListener('input', () => { okBtn.disabled = !to && !name.value.trim(); });
-  const where = () => to ? `dans « ${leafOf(to)} »` : 'à la racine';
-  const renderNew = () => {
-    const had = line.contains(name);
-    if (naming) { if (!had) line.replaceChildren(name, h('button', { onclick: create }, 'Créer')); name.title = `Nouveau dossier ${where()}`; if (!had) name.focus(); }
-    else line.replaceChildren(h('button', { class: 'ghost pickcreate', 'data-k': 'new', onclick: () => { naming = true; renderNew(); } }, icon('plus'), h('span', {}, `Nouveau dossier ${where()}`)));
+    if (!paths.includes(full)) { paths.push(full); fresh.add(full); root = pathTree(paths); }
+    pick(full);
   };
   const radio = (p, label) => h('label', { class: 'lbl' + (o.off(p) ? ' off' : ''), title: p || label },
     h('input', { type: 'radio', name: 'moveto', checked: to === p || null, disabled: o.off(p) || null, onchange: () => pick(p) }),
     h('span', { class: 'nm' }, label), counts.get(p) ? h('span', { class: 'cnt' }, String(counts.get(p))) : fresh.has(p) ? h('span', { class: 'cnt' }, 'nouveau') : null);
   const render = () => {
-    foldAll.refresh(); renderNew();
-    const top = treeBox.scrollTop, matches = treeMatcher(q), t = cleanFolder(q);
+    foldAll.refresh();
+    const top = treeBox.scrollTop, q = foot.q, matches = treeMatcher(q);
     treeBox.textContent = '';
-    if (t) {
-      const full = to && !low(to).endsWith(low(t)) ? `${to}/${t}` : t;
-      if (!paths.some(p => low(p) === low(full)) && !system(full) && !o.off(full))
-        treeBox.append(h('button', { class: 'ghost pickcreate', onclick: () => go(full) }, icon('plus'), `Créer « ${full} » et y déplacer`));
-    } else if (!o.off('')) treeBox.append(h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', folderLabel(''))))));
-    if ([...root.values()].some(matches)) treeBox.append(treeList(root, { matches, isOpen: (n) => !!q.trim() || moveOpen.has(n.path),
+    if (!q.trim() && !o.off('')) treeBox.append(h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', folderLabel(''))))));
+    found = [...root.values()].some(matches);
+    if (found) treeBox.append(treeList(root, { matches, isOpen: (n) => !!q.trim() || moveOpen.has(n.path),
       onToggle: (n) => { flipIn(moveOpen, n.path); render(); }, row: (n) => [radio(n.path, leafOf(n.path))] }));
-    else if (!t) treeBox.append(h('p', { class: 'intro' }, 'Aucun dossier.'));
-    treeBox.scrollTop = top;
-    sum.textContent = to || (to === '' ? folderLabel('') : ''); okBtn.disabled = to == null && !(naming && name.value.trim());
+    else treeBox.append(h('p', { class: 'intro' }, 'Aucun dossier.'));
+    treeBox.scrollTop = top; tell();
   };
-  search.addEventListener('input', () => { q = search.value; treeBox.scrollTop = 0; render(); });
-  d.append(sheetHead(o.title, o.sub), pickTools(search, foldAll), line, treeBox,
-    h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn));
+  const tell = () => { foot.sum.textContent = to || (to === '' ? folderLabel('') : 'Choisissez un dossier'); foot.refresh(); okBtn.disabled = to == null && !foot.paths.length; };
+  const foot = pickFoot(d, { find: 'Chercher un dossier', fold: foldAll, search: (typed) => { if (typed) treeBox.scrollTop = 0; typed && foot.adding ? tell() : render(); },
+    add: { label: 'Nouveau dossier', one: true, at: () => to || '', root: () => { to = null; render(); }, clean: cleanFolder, make: create, any: () => found },
+    buttons: [h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn] });
+  d.append(sheetHead(o.title, o.sub), foot.sum, treeBox, foot.el);
   render(); d.showModal();
 }
 function openMove(items) {
@@ -10588,7 +10651,7 @@ const askText = (title, o = {}) => new Promise(res => {
 const subTags = (n) => `${plural(n, 'sous-mot')}-clé${n > 1 ? 's' : ''}`;
 const askDelete = (title, sub, label = 'Supprimer') => askSheet(title, sub, { icon: 'trash', label, danger: true });
 const askReplace = (what) => askSheet(`Remplacer ${what} ?`, 'Il en existe déjà un du même nom.', { label: 'Remplacer' });
-const askLose = (label) => askSheet('Abandonner les modifications ?', `${plural(dirtyCount(), 'photo')} modifiée${dirtyCount() > 1 ? 's' : ''} et non enregistrée${dirtyCount() > 1 ? 's' : ''}.`, { icon: 'undo', label, danger: true }, 'Garder les modifications');
+const askLose = (label, n = dirtyCount()) => askSheet('Abandonner les modifications ?', `${plural(n, 'photo')} modifiée${n > 1 ? 's' : ''} et non enregistrée${n > 1 ? 's' : ''}.`, { icon: 'undo', label, danger: true }, 'Garder les modifications');
 // A change of the library that can also be made in the open photos
 const askPhotosToo = (title, n) => askSheet(title, `${plural(n, 'photo')} à enregistrer ensuite.`, { label: n > 1 ? 'Changer aussi les photos' : 'Changer aussi la photo' }, 'Seulement la bibliothèque');
 const moreBtn = (title, fn) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); fn(); } }, icon('more'));
@@ -10620,8 +10683,8 @@ const libUi = { open: new Set(), open2: new Set(), q2: '', edit: null, filter: '
 // Two lists of keywords side by side (computer)
 const libSplit = () => libTab === 'tags' && !isMobile() && innerWidth >= 900 && lsGet('pm.libSplit', '0') === '1';
 async function addTagsAsked() {
-  const r = await askText('Nouveau mot-clé', { hint: '« / » pour un sous-mot-clé, « ; » pour plusieurs', label: 'Ajouter', options: allKnownTags() }); if (!r) return;
-  libBatch(() => { for (const t of splitAuthors(r.v).map(cleanPath).filter(Boolean)) { addKnownTag(t); addLevels(libUi.open, t, false); } });
+  const ps = pickedTags(), l = await pickParent('Nouveau mot-clé', { sub: 'Choisissez où ranger.', at: ps.length === 1 ? ps[0] : '', id: 'addtagdlg', paths: treeTags(), names: true, ok: 'Ajouter' }); if (!l) return;
+  libBatch(() => { for (const t of l) { addKnownTag(t); addLevels(libUi.open, t, false); } });
 }
 // An inline text field that applies on Enter (or the OK button) and cancels on Escape.
 function inlineInput(value, onOk, { placeholder = '', list = null } = {}) {
@@ -11288,27 +11351,38 @@ function placeParent(f, it) {
 const placeLeaf = (v) => { const n = v.split(',')[0].trim().replace(/\//g, '-'); return STREET.test(fold(n)) ? '' : n; };
 // Place in the tree of the keywords → path of the parent ('' = first level), null when closed.
 // o: { sub, at: parent chosen first, paths: keywords offered, leaf: name put there, id, ok, no: labels of the buttons }
+// o.names: new keywords are typed there → list of their paths instead of the parent. o.scopes: [[value, label]], the one chosen in o.scope
 function pickParent(title, o) {
   return new Promise(res => {
-    const paths = o.paths, open = new Set(); let root = null, to = o.at, q = '', out = null;
+    const paths = o.paths, open = new Set(), fresh = []; let root = null, to = o.at, out = null, found = true;
     const grow = () => { root = pathTree(paths); }; if (to && !paths.includes(to)) paths.push(to); grow(); if (to) addLevels(open, to);
     const d = openSheet({ calm: true, cls: 'tagpick', id: o.id, onClose: () => res(out) });
-    const search = h('input', { type: 'search', placeholder: 'Chercher ou créer un parent', 'aria-label': 'Chercher ou créer un parent' });
-    const box = h('div', { class: 'picktree' }), sum = h('span', { class: 'picksum' });
-    const fold1 = treeFoldBtn(() => treeBranches(root), open, () => draw());
+    const box = h('div', { class: 'picktree' }), fold1 = treeFoldBtn(() => treeBranches(root), open, () => draw());
     const pick = (p) => { to = p; if (p) addLevels(open, p); draw(); };
-    const radio = (p, label) => h('label', { class: 'lbl', title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
-    const draw = () => {
-      fold1.refresh(); const y = box.scrollTop, matches = treeMatcher(q), t = cleanPath(q);
-      box.replaceChildren(...[t && !paths.some(p => fold(p) === fold(t)) ? h('button', { class: 'ghost pickcreate', 'data-k': 'parent', onclick: () => { paths.push(t); grow(); q = search.value = ''; pick(t); } }, icon('plus'), `Créer le parent « ${t} »`) : null,
-        q ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
-        treeList(root, { matches, isOpen: (n) => !!q.trim() || open.has(n.path), onToggle: (n) => { open.has(n.path) ? open.delete(n.path) : open.add(n.path); draw(); }, row: (n) => [radio(n.path, leafOf(n.path))] })].filter(Boolean));
-      box.scrollTop = y; sum.textContent = [to, o.leaf].filter(Boolean).join('/') || 'À la racine';
+    const radio = (p, label) => h('label', { class: 'lbl' + (fresh.includes(p) ? ' add fresh' : ''), title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
+    const okBtn = h('button', { 'data-k': 'ok', onclick: () => { foot.make(); out = o.names ? fresh : to; d.close(); } }, icon('check'), o.ok);
+    const tell = () => {
+      foot.sum.textContent = o.names ? fresh.join(' ; ') || to || 'À la racine' : [to, o.leaf].filter(Boolean).join('/') || 'À la racine';
+      foot.refresh(); okBtn.disabled = !!o.names && !fresh.length && !foot.paths.length;
     };
-    search.addEventListener('input', () => { q = search.value; box.scrollTop = 0; draw(); });
-    d.append(sheetHead(title, o.sub), pickTools(search, fold1), box,
-      h('div', { class: 'frow' }, sum, h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, o.no || 'Annuler'), h('button', { 'data-k': 'ok', onclick: () => { out = to; d.close(); } }, icon('check'), o.ok)));
-    draw(); d.showModal();
+    const draw = () => {
+      const q = foot.q, y = box.scrollTop, matches = treeMatcher(q); fold1.refresh(); found = [...root.values()].some(matches);
+      box.replaceChildren(...[q ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
+        found ? treeList(root, { matches, isOpen: (n) => !!q.trim() || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); }, row: (n) => [radio(n.path, leafOf(n.path))] })
+          : q ? h('p', { class: 'intro' }, 'Aucun mot-clé ne correspond.') : null].filter(Boolean));
+      box.scrollTop = y; tell();
+    };
+    const make = (p) => {
+      const t = knownPath(paths, p); if (!paths.includes(t)) { paths.push(t); grow(); }
+      if (o.names) { if (!fresh.includes(t)) fresh.push(t); addLevels(open, t, false); } else { to = t; addLevels(open, t); }
+    };
+    const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: fold1, search: (typed) => { if (typed) box.scrollTop = 0; typed && foot.adding ? tell() : draw(); },
+      add: { label: o.names ? 'Nouveau mot-clé' : 'Nouveau parent', one: !o.names, at: () => to || '', root: () => pick(''), clean: cleanPath, make, any: () => found, preview: (p) => o.leaf ? `${p}/${o.leaf}` : p },
+      buttons: [h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, o.no || 'Annuler'), okBtn] });
+    const seg = h('div', { class: 'pickscope' }), scope = (v) => { o.scope = v; seg.replaceChildren(segBtns(o.scopes, v, scope, { attr: 'data-scope' })); };
+    if (o.scopes) scope(o.scopes[0][0]);
+    d.append(...[sheetHead(title, o.sub), foot.sum, o.scopes ? seg : null, box, foot.el].filter(Boolean));
+    draw(); d.showModal(); if (o.names) foot.set('add');
     const el = $('input:checked', box); if (el) el.scrollIntoView({ block: 'center' });
   });
 }
@@ -11691,9 +11765,52 @@ function placeSpelling() {
   return spellMemo = { v: dataVer, n: gpsZoneCache.size, city: top(city), land: top(land) };
 }
 // French names of well-known cities and regions (the offline database has the English or local ones)
-const FR_NAMES = new Map('PT Lisbon=Lisbonne|GB London=Londres|GB Edinburgh=Édimbourg|GB Dover=Douvres|GB Canterbury=Cantorbéry|GB England=Angleterre|GB Scotland=Écosse|GB Wales=Pays de Galles|GB Northern Ireland=Irlande du Nord|ES Barcelona=Barcelone|ES Seville=Séville|ES Sevilla=Séville|ES Córdoba=Cordoue|ES Granada=Grenade|ES Zaragoza=Saragosse|ES Valencia=Valence|ES Andalusia=Andalousie|ES Catalonia=Catalogne|ES Balearic Islands=Îles Baléares|ES Canary Islands=Îles Canaries|IT Venice=Venise|IT Genoa=Gênes|IT Bologna=Bologne|IT Verona=Vérone|IT Padova=Padoue|IT Siena=Sienne|IT Pisa=Pise|IT Palermo=Palerme|IT Tuscany=Toscane|IT Sicily=Sicile|IT Sardinia=Sardaigne|IT Lombardy=Lombardie|IT Lazio=Latium|DE Hamburg=Hambourg|DE Köln=Cologne|DE Frankfurt am Main=Francfort-sur-le-Main|DE Nürnberg=Nuremberg|DE Dresden=Dresde|DE Aachen=Aix-la-Chapelle|DE Freiburg=Fribourg-en-Brisgau|DE Bavaria=Bavière|AT Vienna=Vienne|AT Salzburg=Salzbourg|CH Geneva=Genève|CH Basel=Bâle|CH Bern=Berne|CH Zürich=Zurich|CH Luzern=Lucerne|BE Brussels=Bruxelles|BE Antwerpen=Anvers|BE Gent=Gand|BE Brugge=Bruges|NL The Hague=La Haye|DK Copenhagen=Copenhague|GR Athens=Athènes|GR Thessaloníki=Thessalonique|PL Warsaw=Varsovie|PL Kraków=Cracovie|RO Bucharest=Bucarest|RU Moscow=Moscou|RU Saint Petersburg=Saint-Pétersbourg|MT Valletta=La Valette|EG Cairo=Le Caire|EG Alexandria=Alexandrie|DZ Algiers=Alger|MA Marrakesh=Marrakech|MA Tangier=Tanger|LB Beirut=Beyrouth|IL Jerusalem=Jérusalem|CN Beijing=Pékin|KR Seoul=Séoul|SG Singapore=Singapour|VN Hanoi=Hanoï|VN Ho Chi Minh City=Hô Chi Minh-Ville|CU Havana=La Havane|MX Mexico City=Mexico|CA Montreal=Montréal|CA Quebec=Québec|US New Orleans=La Nouvelle-Orléans|US Philadelphia=Philadelphie|US California=Californie|US Florida=Floride|US Virginia=Virginie|US West Virginia=Virginie-Occidentale|US Pennsylvania=Pennsylvanie|US Louisiana=Louisiane|US Georgia=Géorgie|US North Carolina=Caroline du Nord|US South Carolina=Caroline du Sud|US New Mexico=Nouveau-Mexique|US Hawaii=Hawaï'.split('|').map(x => x.split('=')));
+const FR_NAMES = new Map('FR Brittany=Bretagne|FR Corsica=Corse|FR New Aquitaine=Nouvelle-Aquitaine|FR Normandy=Normandie|PT Lisbon=Lisbonne|GB London=Londres|GB Edinburgh=Édimbourg|GB Dover=Douvres|GB Canterbury=Cantorbéry|GB England=Angleterre|GB Scotland=Écosse|GB Wales=Pays de Galles|GB Northern Ireland=Irlande du Nord|ES Barcelona=Barcelone|ES Seville=Séville|ES Sevilla=Séville|ES Córdoba=Cordoue|ES Granada=Grenade|ES Zaragoza=Saragosse|ES Valencia=Valence|ES Andalusia=Andalousie|ES Catalonia=Catalogne|ES Balearic Islands=Îles Baléares|ES Canary Islands=Îles Canaries|IT Venice=Venise|IT Genoa=Gênes|IT Bologna=Bologne|IT Verona=Vérone|IT Padova=Padoue|IT Siena=Sienne|IT Pisa=Pise|IT Palermo=Palerme|IT Tuscany=Toscane|IT Sicily=Sicile|IT Sardinia=Sardaigne|IT Lombardy=Lombardie|IT Lazio=Latium|DE Hamburg=Hambourg|DE Köln=Cologne|DE Frankfurt am Main=Francfort-sur-le-Main|DE Nürnberg=Nuremberg|DE Dresden=Dresde|DE Aachen=Aix-la-Chapelle|DE Freiburg=Fribourg-en-Brisgau|DE Bavaria=Bavière|AT Vienna=Vienne|AT Salzburg=Salzbourg|CH Geneva=Genève|CH Basel=Bâle|CH Bern=Berne|CH Zürich=Zurich|CH Luzern=Lucerne|BE Brussels=Bruxelles|BE Antwerpen=Anvers|BE Gent=Gand|BE Brugge=Bruges|NL The Hague=La Haye|DK Copenhagen=Copenhague|GR Athens=Athènes|GR Thessaloníki=Thessalonique|PL Warsaw=Varsovie|PL Kraków=Cracovie|RO Bucharest=Bucarest|RU Moscow=Moscou|RU Saint Petersburg=Saint-Pétersbourg|MT Valletta=La Valette|EG Cairo=Le Caire|EG Alexandria=Alexandrie|DZ Algiers=Alger|MA Marrakesh=Marrakech|MA Tangier=Tanger|LB Beirut=Beyrouth|IL Jerusalem=Jérusalem|CN Beijing=Pékin|KR Seoul=Séoul|SG Singapore=Singapour|VN Hanoi=Hanoï|VN Ho Chi Minh City=Hô Chi Minh-Ville|CU Havana=La Havane|MX Mexico City=Mexico|CA Montreal=Montréal|CA Quebec=Québec|US New Orleans=La Nouvelle-Orléans|US Philadelphia=Philadelphie|US California=Californie|US Florida=Floride|US Virginia=Virginie|US West Virginia=Virginie-Occidentale|US Pennsylvania=Pennsylvanie|US Louisiana=Louisiane|US Georgia=Géorgie|US North Carolina=Caroline du Nord|US South Carolina=Caroline du Sud|US New Mexico=Nouveau-Mexique|US Hawaii=Hawaï'.split('|').map(x => x.split('=')));
 const frName = (cc, x) => FR_NAMES.get(cc + ' ' + x) || x || '';
 const landNames = new Intl.DisplayNames('fr', { type: 'region' });
+// --- City, region and country of a photo against its position (« Vérifier »). Answers of the worker kept by position and names.
+const placeSeen = new Map();
+const placeKey = (it) => { const g = cur(it, 'gps'), p = cur(it, 'place'); return g && p && (p.city || p.state || p.country || p.countryCode) ? [gpsKey(g), p.city, p.state].join('|') : null; };
+let otherNames = null; // French name → those of the offline database
+const spellings = (x) => {
+  if (!x) return [];
+  if (!otherNames) { otherNames = new Map(); for (const [k, v] of FR_NAMES) addTo(otherNames, fold(v), k.slice(3)); }
+  return [x, ...(otherNames.get(fold(x)) || [])];
+};
+async function loadPlaces(items) {
+  const need = new Map();
+  for (const it of items) { const k = placeKey(it); if (k && !placeSeen.has(k) && !need.has(k)) { const p = cur(it, 'place'), [lat, lon] = gpsKey(cur(it, 'gps')).split(',').map(Number); need.set(k, { lat, lon, city: spellings(p.city), state: spellings(p.state) }); } }
+  if (!need.size) return;
+  const res = await etGeo({ type: 'placesAround', list: [...need.values()] });
+  [...need.keys()].forEach((k, i) => placeSeen.set(k, res[i]));
+}
+// Code of a country written in French or English; places apart that are written with the country they belong to
+let landCodes = null;
+function landCode(name) {
+  if (!landCodes) {
+    landCodes = new Map([['usa', 'US'], ['etats-unis d\'amerique', 'US'], ['united states of america', 'US'], ['uk', 'GB'], ['angleterre', 'GB'], ['ecosse', 'GB'], ['republique tcheque', 'CZ']]);
+    const en = new Intl.DisplayNames('en', { type: 'region' }), A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (const a of A) for (const b of A) for (const n of [landNames, en]) { const x = n.of(a + b); if (x && x !== a + b && !landCodes.has(fold(x)) && new Intl.Locale('und-' + a + b).region === a + b) landCodes.set(fold(x), a + b); }
+  }
+  return landCodes.get(fold(name)) || '';
+}
+const LAND_PARTS = Object.fromEntries(['FR GP MQ GF RE YT PM BL MF NC PF WF TF', 'US PR GU VI AS MP', 'GB GG JE IM GI BM KY VG FK', 'NL AW CW SX BQ', 'DK GL FO', 'NO SJ', 'FI AX', 'CN HK MO', 'AU NF CX CC'].flatMap(l => { const [a, ...r] = l.split(' '); return r.map(x => [x, a]); }));
+const landOf = (cc) => LAND_PARTS[cc] || cc;
+// Fields that do not agree with the position: those written again, the others as they are
+function findBadPlaces(list) {
+  return list.flatMap(it => {
+    const k = placeKey(it), a = k && placeSeen.get(k), z = a && gpsZoneOf(it); if (!z || !z.cc || z.km > 20 || !a.cc.length) return [];
+    const p = { ...EMPTY_PLACE, ...cur(it, 'place') }, near = a.cc.map(landOf), off = (cc) => !!cc && !near.includes(landOf(cc)), own = landCode(p.country);
+    const land = off(own) || (!own && off(p.countryCode.toUpperCase())), code = off(p.countryCode.toUpperCase()), city = a.city === 'away' || (land && !!p.city && a.city !== 'here'), state = a.state === 'away' || (a.state === 'sub' && z.cc === 'FR') || (land && !!p.state && a.state !== 'here');
+    if (!land && !code && !city && !state) return [];
+    const to = { ...p }, bad = [];
+    if (city) { to.city = frName(z.cc, z.city); bad.push(p.city); }
+    if (state) { to.state = frName(z.cc, z.region); bad.push(a.state === 'sub' ? `${p.state} (département)` : p.state); }
+    if (land) { try { to.country = landNames.of(z.cc); } catch { to.country = z.country; } bad.push(p.country); }
+    if (land || code) { to.countryCode = z.cc; if (!land || !p.country) bad.push(p.countryCode); }
+    return [{ it, from: `${bad.filter(Boolean).join(', ')} · position près de ${frName(z.cc, z.city)}`, to: [{ k: 'fix', label: 'Corriger le lieu', text: [to.city, to.state, to.country].filter(Boolean).join(', '), hint: 'd\'après la position', run: () => { setEdit(it, 'place', to); learnPlaces([it]); } }] }];
+  });
+}
 function namesOf(z) {
   if (!z || !z.cc) return null;
   const sp = placeSpelling(), own = sp.city.get(z.city + '|' + z.cc);
@@ -12599,10 +12716,11 @@ function groupMenu(kind, g) {
     if (to && to !== (E.sub ? g.key : name)) run(r.k !== 'here', to, all);
   };
   const move = async () => {
-    const all = E.all(g), r = await askText(`Déplacer « ${name} »`, { sub: label, hint: 'Ranger sous (vide = premier niveau)', value: E.sub(g), empty: true, label: 'Déplacer', options: E.options().filter(t => !under(t, g.key)), scopes: scopes(all) }); if (!r) return;
-    const to = [cleanPath(r.v), name].filter(Boolean).join('/'); if (to === g.key) return;
+    const all = E.all(g), o = { sub: 'Choisissez où ranger.', at: E.sub(g), id: 'movetagdlg', leaf: name, ok: 'Déplacer', paths: [...E.options()].filter(t => !under(t, g.key)), scopes: scopes(all) };
+    const p = await pickParent(`Déplacer « ${name} »`, o); if (p === null) return;
+    const to = [p, name].filter(Boolean).join('/'); if (to === g.key) return;
     if (under(to, g.key)) return toast('Impossible de ranger un mot-clé sous lui-même.', 'error');
-    run(r.k !== 'here', to, all);
+    run(o.scope !== 'here', to, all);
   };
   const remove = async () => {
     const all = E.exact ? E.all(g).filter(it => cur(it, 'tags').includes(g.key)) : E.all(g), title = `Retirer « ${name} » ?`;
@@ -12723,4 +12841,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

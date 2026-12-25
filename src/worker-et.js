@@ -108,6 +108,34 @@ async function geoZones(points) {
   });
 }
 
+// Names written on photos, against their positions. list: [{ lat, lon, city: [spellings], state: [spellings] }] →
+// [{ cc: countries around, city, state }], city / state: 'here' (city within 30 km, region within 20 km), 'sub' (name of a
+// department around), 'away' (known elsewhere; a city only when large: many villages share a name), '' (not known).
+const PLACE_KM = { city: 30, area: 20 }, CITY_KNOWN = 20000;
+let geoNames = null;
+const sameName = (a, b) => a === b || (a.length > 3 && b.length > 3 && (a.startsWith(b) ? /[\s,(]/.test(a[b.length]) : b.startsWith(a) && /[\s,(]/.test(b[a.length])));
+async function placesAround(list) {
+  const db = await loadGeoDB();
+  if (!geoNames) {
+    geoNames = { big: new Set(), area: new Set() };
+    for (const r of db) { r.rk = norm(r.region); r.sk = norm(r.subregion); if (r.population >= CITY_KNOWN) geoNames.big.add(r.key); geoNames.area.add(r.rk); geoNames.area.add(r.sk); }
+  }
+  return list.map(({ lat, lon, city, state }) => {
+    const c = Math.cos(lat * Math.PI / 180), max = PLACE_KM.city / 111.2, cc = new Set(), cs = city.map(norm).filter(Boolean), ss = state.map(norm).filter(Boolean);
+    let town = '', area = '';
+    for (const r of db) {
+      const dy = r.lat - lat; if (dy > max || dy < -max) continue;
+      let dx = Math.abs(r.lon - lon); if (dx > 180) dx = 360 - dx; dx *= c; if (dx > max) continue;
+      const km = Math.sqrt(dx * dx + dy * dy) * 111.2; if (km > PLACE_KM.city) continue;
+      if (cs.some(x => sameName(x, r.key))) town = 'here';
+      if (km > PLACE_KM.area) continue;
+      cc.add(r.countryCode);
+      if (ss.some(x => sameName(x, r.rk))) area = 'here'; else if (!area && ss.some(x => x === r.sk)) area = 'sub';
+    }
+    return { cc: [...cc], city: town || (cs.some(x => geoNames.big.has(x)) ? 'away' : ''), state: area || (ss.some(x => geoNames.area.has(x)) ? 'away' : '') };
+  });
+}
+
 let geoDB = null;
 function norm(s) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-'’]/g, ' ').replace(/\s+/g, ' ').trim(); }
 
@@ -166,6 +194,7 @@ const HANDLERS = {
   check: (m) => checkFiles(run, m.files),
   geoReverse: (m) => geoReverse(m.lat, m.lon),
   geoZones: (m) => geoZones(m.points),
+  placesAround: (m) => placesAround(m.list),
   geoSearch: (m) => geoSearch(m.query),
 };
 let chain = Promise.resolve();

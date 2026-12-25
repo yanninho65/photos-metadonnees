@@ -131,7 +131,7 @@ async def main():
         await pg.click('.asktext [data-scope="here"]'); await pg.fill('.asktext input', 'Tema'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_timeout(200)
         t = await vals(pg, 'tags'); assert 'Lieux/Tema' in t[0] and all('Accra' in x for x in t[1:4]), t
         await pg.evaluate(f"{P}.state.filter = ''; {P}.setFacet({{ group: 'tag' }})")
-        await pg.click('#grid .ghead:has-text("Accra"):not(:has-text("Plage"))', button='right', position={'x': 60, 'y': 15}); await item(pg, 'Déplacer sous'); await pg.fill('.asktext input', 'Afrique'); await pg.click('.asktext [data-k="ok"]')
+        await pg.click('#grid .ghead:has-text("Accra"):not(:has-text("Plage"))', button='right', position={'x': 60, 'y': 15}); await item(pg, 'Déplacer sous'); await pg.click('#movetagdlg [data-k=add]'); await pg.click('#movetagdlg [data-k=at]'); await pg.fill('#movetagdlg input[type=search]', 'Afrique'); await pg.screenshot(path='tests/output/groupmenu_move.png'); await pg.click('#movetagdlg [data-k="ok"]')
         await pg.wait_for_selector('dialog[open]:has-text("Enregistrer ce changement")'); await pg.keyboard.press('Escape')
         t = await vals(pg, 'tags'); assert 'Afrique/Accra/Plage' in t[3] and '"Afrique/Accra"' in t[1] and 'Lieux/Tema' in t[0], t
         await right('Tema'); await item(pg, 'Retirer des photos'); await item(pg, 'De cette photo'); await pg.wait_for_timeout(200)

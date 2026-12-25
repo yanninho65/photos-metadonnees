@@ -35,7 +35,7 @@ async def main():
         await pg.screenshot(path='tests/output/newtag.png'); await pg.click(D + ' [data-k=ok]')
         await pg.wait_for_selector(D + ':has-text("Ville « Porto »")'); assert await pg.inner_text(D + ' .picksum') == 'Lieux/Porto', await pg.inner_text(D + ' .picksum')
         # another parent, made on the spot
-        await pg.fill(D + ' input[type=search]', 'Lieux/Villes'); await pg.click(D + ' [data-k=parent]'); assert await pg.inner_text(D + ' .picksum') == 'Lieux/Villes/Porto'
+        await pg.click(D + ' [data-k=add]'); await pg.fill(D + ' input[type=search]', 'Villes'); assert await pg.inner_text(D + ' .picksum') == 'Lieux/Villes/Porto'; await pg.screenshot(path='tests/output/newtag_add.png'); await pg.click(D + ' [data-k=make]'); assert await pg.inner_text(D + ' .picksum') == 'Lieux/Villes/Porto'
         await pg.click(D + ' [data-k=ok]'); await pg.wait_for_function(f"!document.querySelector('{D}')"); assert await tags('rome.jpg') == ['Lieux/Portugal', 'Lieux/Villes/Porto'], await tags('rome.jpg')
         # followed afterwards without a question
         await place('nice.jpg', Pays='Portugal', Ville='Porto'); await pg.wait_for_timeout(500); assert not await pg.query_selector(D) and 'Lieux/Villes/Porto' in await tags('nice.jpg')

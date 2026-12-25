@@ -73,16 +73,22 @@ async def main():
         for want in ['on', 'off', 'mixed', 'on']:
             await pg.click(box('Animaux/Chat'))
             assert await state(pg, 'Animaux/Chat') == want, want
-        # Create a new keyword from the search (Enter)
+        # Searched and not found: Enter turns it into the keyword to add, under the one touched last unless put back at the root
         await pg.fill('#tagpickdlg input[type=search]', 'Fêtes / Noël')
-        assert await pg.locator('#tagpickdlg .pickcreate:has-text("Créer « Fêtes/Noël »")').count() == 1
+        await pg.press('#tagpickdlg input[type=search]', 'Enter')
+        assert await pg.inner_text('#tagpickdlg .picksum') == 'Animaux/Chat/Fêtes/Noël', await pg.inner_text('#tagpickdlg .picksum')
+        await pg.click('#tagpickdlg [data-k=at]'); assert await pg.inner_text('#tagpickdlg .picksum') == 'Fêtes/Noël'
         await pg.press('#tagpickdlg input[type=search]', 'Enter')
         assert await state(pg, 'Fêtes/Noël') == 'on'
         assert await pg.input_value('#tagpickdlg input[type=search]') == ''
-        # No « Créer » for an existing keyword (case ignored)
-        await pg.fill('#tagpickdlg input[type=search]', 'lieux/france/paris')
-        assert await pg.locator('#tagpickdlg .pickcreate').count() == 0
-        await pg.fill('#tagpickdlg input[type=search]', '')
+        # An existing keyword (case ignored) is not made twice
+        await pg.click('#tagpickdlg [data-k=add]'); await pg.fill('#tagpickdlg input[type=search]', 'lieux/france/paris'); await pg.press('#tagpickdlg input[type=search]', 'Enter')
+        # Under the keyword touched: the touch only says where, its own tick does not change
+        await pg.click(box('Lieux/France')); assert await state(pg, 'Lieux/France') == 'on'
+        await pg.click('#tagpickdlg [data-k=add]'); await pg.fill('#tagpickdlg input[type=search]', 'Nantes'); assert await pg.inner_text('#tagpickdlg .picksum') == 'Lieux/France/Nantes'
+        await pg.screenshot(path='tests/output/tagpick_add.png'); await pg.click('#tagpickdlg [data-k=make]')
+        assert await state(pg, 'Lieux/France/Nantes') == 'on' and await state(pg, 'Lieux/France') == 'off'
+        await pg.click(box('Lieux/France/Nantes'))
         assert '3 à ajouter' in await pg.inner_text('#tagpickdlg .picksum')
         # Nothing applied yet
         assert await pg.evaluate("__photoMeta.state.items[1].edits.tags === undefined")

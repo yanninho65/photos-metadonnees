@@ -198,11 +198,13 @@ async def main():
             node = lambda name: f'#libdlg .tree .node:has(> .lbl:text-matches("^{name}( [0-9]+)?$"))'
             await lib_go(a, 'Mots-clés')
             for t in ['Animaux/Tigre', 'Lion']:
-                await a.click('#libdlg .dock [data-k=add]'); await a.fill('.asktext input', t); await a.press('.asktext input', 'Enter')
+                await a.click('#libdlg .dock [data-k=add]'); await a.fill('#addtagdlg input[type=search]', t); await a.screenshot(path='tests/output/addtag.png'); await a.click('#addtagdlg [data-k=ok]')
             # Group: put Lion under Animaux with the move button
+            await a.evaluate("__photoMeta.libPut('autotags', 'lien|state|savane', { tag: 'Lion', s: 'Région → mot-clé', p: 'Savane → Lion' })") # a place that gives this keyword follows it
             await sheet_do(a, node('Lion'), 'Déplacer')
             await a.click('#movetagdlg label[title="Animaux"]'); await a.click('#movetagdlg [data-k=ok]')
             await answer_save(a, False)
+            link = await a.evaluate("__photoMeta.lib().autotags['lien|state|savane']"); print('link', link); assert link['tag'] == 'Animaux/Lion' and link['p'] == 'Savane → Animaux/Lion', link
             assert await a.evaluate("!!__photoMeta.lib().tags['Animaux/Lion'] && __photoMeta.lib().tags['Lion'].del === 1")
             await unfold(a)
             await a.screenshot(path='tests/output/library_editor.png')

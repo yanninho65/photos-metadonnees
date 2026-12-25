@@ -27,6 +27,10 @@ make('conf_title.jpg', '-XMP-dc:Title=Bon titre', '-IPTC:ObjectName=Vieux titre'
 make('conf_author.jpg', '-XMP-dc:Creator=Yann', '-EXIF:Artist=Marine')
 make('IMG_20260503_102000.jpg', date='2062:01:01 00:00:00')
 make('gps0.jpg', *gps(0, 0))
+def spot(name, la, lo, city, state, country, cc): make(name, *gps(la, lo), f'-XMP-photoshop:City={city}', f'-XMP-photoshop:State={state}', f'-XMP-photoshop:Country={country}', f'-XMP-iptcCore:CountryCode={cc}', f'-EXIF:Model={name}', off=None, date='2026:08:01 10:00:00')
+spot('w_ok.jpg', 47.218, -1.553, 'Nantes', 'Pays de la Loire', 'France', 'FR'); spot('w_bzh.jpg', 48.39, -4.48, 'Brest', 'Bretagne', 'France', 'FR'); spot('w_mq.jpg', 14.604, -61.07, 'Fort-de-France', 'Martinique', 'France', 'FR')
+spot('w_village.jpg', 47.30, -1.75, 'Beaulieu', 'Loire inférieure', 'France', 'FR'); spot('w_border.jpg', 48.573, 7.80, 'Kehl', 'Baden-Württemberg', 'Allemagne', 'DE'); spot('w_us.jpg', 38.90, -77.04, 'Washington', 'District of Columbia', 'États-Unis', 'US')
+spot('w_dep.jpg', 47.218, -1.553, 'Nantes', 'Loire-Atlantique', 'France', 'FR'); spot('w_reg.jpg', 48.39, -4.48, 'Brest', 'Normandie', 'France', 'FR'); spot('w_city.jpg', 43.70, 7.26, 'Lyon', "Provence-Alpes-Côte d'Azur", 'France', 'FR'); spot('w_land.jpg', 38.72, -9.14, 'Lisbonne', 'Lisbon', 'Espagne', 'ES')
 make('zone.jpg', *gps(48.8566, 2.3522), date='2026:07:14 10:00:00')
 for i, (la, lo) in enumerate([(38.9, -77.0), (-33.4, -70.6), (38.91, -77.01)]): make(f'far{i}.jpg', *gps(la, lo), date=f'2026:06:01 10:0{i}:00')
 for i, t in enumerate(['Vacances', 'Vacances', 'vacances']): make(f'tag{i}.jpg', f'-XMP-digiKam:TagsList={t}')
@@ -70,10 +74,11 @@ async def main():
         got = await pg.evaluate(PROBS); print(json.dumps(got, indent=1))
         assert got == {'cut': ['cut.jpg'], 'exif': ['damaged.jpg'], 'ext': ['wrong.png'], 'gps0': ['gps0.jpg'], 'c-date': ['conf_date.jpg'], 'c-offset': ['conf_zone.jpg'],
             'c-tags': ['conf_tags.jpg'], 'c-title': ['conf_title.jpg'], 'c-author': ['conf_author.jpg'], 'date': ['IMG_20260503_102000.jpg'], 'zone': ['zone.jpg'],
-            'far': ['far1.jpg'], 'tags': ['tag2.jpg'], 'people': ['face.jpg'], 'chars': ['chars.jpg', 'lost.jpg', 'unknown.jpg'], 'enc': ['latin.jpg'], 'digest': ['digest.jpg']}, got
+            'far': ['far1.jpg'], 'where': ['w_city.jpg', 'w_dep.jpg', 'w_land.jpg', 'w_reg.jpg'], 'tags': ['tag2.jpg'], 'people': ['face.jpg'], 'chars': ['chars.jpg', 'lost.jpg', 'unknown.jpg'], 'enc': ['latin.jpg'], 'digest': ['digest.jpg']}, got
         await pg.evaluate("document.querySelector('#checkdlg').scrollTop = 0"); await pg.screenshot(path='tests/output/check_desktop.png')
         # Every problem is explained and has a correction or a shortcut
         assert await pg.evaluate("[...document.querySelectorAll('#checkdlg .fsec')].every(s => s.querySelector('.ckinfo p:nth-child(3)') && [...s.querySelectorAll('ul.flat > li')].every(l => l.querySelectorAll('.ckfix button, .ckedit input').length >= 2))")
+        print(await pg.inner_text('#checkdlg [data-k="where"] ul')); await pg.evaluate("document.querySelector('#checkdlg [data-k=where]').scrollIntoView()"); await pg.screenshot(path='tests/output/check_where.png')
         await pg.click('#btn-ckminor'); assert 'required' in await pg.evaluate(PROBS)
         await pg.click('#checkdlg [data-k="required"] button[data-all="fix"]'); assert 'required' not in await pg.evaluate(PROBS)
         await pg.click('#checkdlg [data-k="c-title"] button[data-k="edit"]'); await pg.wait_for_selector('#editdlg[open]'); await pg.keyboard.press('Escape')
@@ -86,9 +91,12 @@ async def main():
         async def fix(k, c): await pg.click(f'#checkdlg [data-k="{k}"] .ckfix button[data-k="{c}"]')
         await pg.fill('#checkdlg [data-k="chars"] li:has-text("unknown.jpg") .ckedit input', 'Zgârp'); await pg.keyboard.press('Enter')
         await fix('chars', 'guess'); await fix('enc', 'fix'); await fix('digest', 'fix')
+        await pg.click('#checkdlg [data-k="where"] button[data-all="fix"]')
+        pl = await pg.evaluate("Object.fromEntries(__photoMeta.state.items.filter(i => i.edits.place).map(i => [i.name, Object.values(i.edits.place).slice(1).join('|')]))"); print(pl)
+        assert pl == {'w_dep.jpg': 'Nantes|Pays de la Loire|France|FR', 'w_reg.jpg': 'Brest|Bretagne|France|FR', 'w_city.jpg': pl['w_city.jpg'], 'w_land.jpg': 'Lisbonne|Lisbon|Portugal|PT'} and 'Lyon' not in pl['w_city.jpg'], pl
         for k, c in [('exif', 'fix'), ('ext', 'fix'), ('gps0', 'fix'), ('c-date', 'keep'), ('c-offset', 'keep'), ('c-tags', 'all'), ('c-title', 'IPTC'), ('c-author', 'keep'), ('date', 'name'),
                      ('zone', 'keep'), ('far', 'near'), ('tags', 'fix'), ('people', 'fix'), ('chars', 'fix')]: await fix(k, c)
-        assert await pg.evaluate(PROBS) == {'cut': ['cut.jpg']}
+        left = await pg.evaluate(PROBS); assert left == {'cut': ['cut.jpg']}, left
         await pg.keyboard.press('Escape')
         await pg.click('#btn-pending'); txt = await pg.inner_text('#pendlg'); assert 'Structure EXIF' in txt and 'partout la valeur affichée' in txt and 'wrong.jpg' in txt, txt
         await pg.click('#pendlg .seg button >> nth=1'); assert '(correction)' in await pg.inner_text('#pendlg')
@@ -109,7 +117,7 @@ async def main():
         await pg.keyboard.press('Escape')
         await pg.evaluate("""async () => { const m = __photoMeta, its = m.state.items.filter(i => /^(ok|far|tag)/.test(i.name)), long = 'Éléphant à la rivière '.repeat(8).trim();
           for (const it of its) { m.setEdit(it, 'title', long); m.setEdit(it, 'desc', 'a\\nb é'); m.setEdit(it, 'author', ['Yann Blanché', 'Un très très long nom d’auteur éééé']); m.setEdit(it, 'rights', '© 2026'); m.setEdit(it, 'rating', 4);
-            m.setEdit(it, 'tags', ['Lieux/France/Paris', 'Personnes/Jean Dupont', 'Un mot-clé très très très très très long avec des accents éééééééé']); m.setEdit(it, 'place', { sublocation: 'Un lieu avec un nom vraiment très long é', city: 'Paris', state: 'Île-de-France', country: 'France', countryCode: 'FR' }); }
+            m.setEdit(it, 'tags', ['Lieux/France/Paris', 'Personnes/Jean Dupont', 'Un mot-clé très très très très très long avec des accents éééééééé']); if (!m.cur(it, 'gps')) m.setEdit(it, 'place', { sublocation: 'Un lieu avec un nom vraiment très long é', city: 'Paris', state: 'Île-de-France', country: 'France', countryCode: 'FR' }); }
           m.afterEdit(its); await m.saveAll(); }""")
         await pg.wait_for_function("__photoMeta.state.items.every(i => !Object.keys(i.edits).length) && !__photoMeta.state.loading", timeout=120000)
         clean = await pg.evaluate(PROBS); print('after full edit:', clean); assert clean == {'cut': ['cut.jpg']}, clean
