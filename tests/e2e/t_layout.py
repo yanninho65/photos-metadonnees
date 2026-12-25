@@ -69,7 +69,7 @@ async def main():
         await pg.click('#btn-view'); await pg.click('#layout-seg button[data-layout="big"]')
         await pg.wait_for_timeout(300)
         assert 'sélectionnées' in await pg.inner_text('#viewer .vbar')
-        await pg.click('#viewer .navbtn.nxt')
+        await pg.dispatch_event('#viewer .navbtn.nxt', 'click')
         assert await pg.evaluate('__photoMeta.state.selected.size') == 3
         await pg.screenshot(path='tests/output/layout_desktop_batch.png')
         print('desktop errors', errs); assert not errs

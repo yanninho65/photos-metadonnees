@@ -1,4 +1,4 @@
-"""« Vérifier » on the picture of one photo (phone, mock bridge): shown only when there is something to see; problems, proposals,
+"""« Vérifier » (round button) of one photo (phone, mock bridge): shown only when there is something to see; problems, proposals,
 faces to identify and look-alikes of that photo alone, corrected, named, ignored; « Ouvrir avec » among the round buttons.
 Usage: python3 tests/e2e/t_photocheck.py http://localhost:8765/apk.html"""
 import asyncio, json, os, sys
@@ -7,7 +7,7 @@ from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
 D = {'IFD0:Model': 'Galaxy S26', 'ExifIFD:DateTimeOriginal': '2026:05:03 10:20:00', 'ExifIFD:OffsetTimeOriginal': '-04:00', 'XMP-dc:Creator': ['Yann']}
-METAS = {'BAD.jpg': {**D, 'XMP-digiKam:TagsList': ['vacances'], 'XMP-dc:Title': 'Bon titre', 'IPTC:ObjectName': 'Vieux titre'}, 'T1.jpg': {**D, 'XMP-digiKam:TagsList': ['Vacances']},
+METAS = {'BAD.jpg': {**D, 'XMP-digiKam:TagsList': ['vacances'], 'XMP-dc:Subject': ['vacances'], 'IPTC:Keywords': ['Rome'], 'IFD0:XPKeywords': 'vacances;Plage', 'XMP-dc:Title': 'Bon titre', 'IPTC:ObjectName': 'Vieux titre'}, 'T1.jpg': {**D, 'XMP-digiKam:TagsList': ['Vacances']},
     'T2.jpg': {**D, 'XMP-digiKam:TagsList': ['Vacances']}, 'FACE.jpg': {**D}, 'IMG_20260503_102000.jpg': {'IFD0:Model': 'Galaxy S26', 'XMP-dc:Creator': ['Yann']}, 'OK.jpg': {**D}}
 rows = [[i + 1, 'mock:DCIM/Camera/' + n, 'DCIM/Camera/', n, 'image/jpeg', 5631, 1777818000 + i, 0, 64, 48, 0, i + 1, m] for i, (n, m) in enumerate(METAS.items())]
 INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ';'
@@ -35,26 +35,32 @@ async def main():
         cur = lambda n, f: pg.evaluate("([n, f]) => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n), f)", [n, f])
         async def pick(n):
             await pg.evaluate("(n) => { const m = __photoMeta; m.state.selected.clear(); m.state.selected.add(m.state.items.find(i => i.name === n).id); m.setMobileTab(true); m.renderPanel(); }", n)
-        BTN, W = '#panel .preview .ckone:not(.hidden)', '#checkdlg'
+        BTN, W = '#act-check:not(.hidden)', '#checkdlg'
         count = lambda: pg.inner_text(BTN + ' .n')
         secs = lambda: pg.evaluate("[...document.querySelectorAll('#checkdlg .fsec')].map(s => s.dataset.k)")
         async def open_(n):
             await pick(n); await pg.wait_for_selector(BTN); await pg.click(BTN); await pg.wait_for_selector(W + '[open]')
+        # Large view on a phone: no arrows
+        await pick('OK.jpg'); await pg.evaluate("__photoMeta.setMobileTab(false); __photoMeta.setView('big')"); assert await pg.locator('#viewer .navbtn').count() == 2 and not await pg.locator('#viewer .navbtn:visible').count(); await pg.evaluate("__photoMeta.setView('grid')")
         # Nothing to see: no button
         await pick('OK.jpg'); await pg.wait_for_function("__photoMeta.state.items.find(i => i.name === 'OK.jpg').pk"); assert not await pg.locator(BTN).count()
         # Open with: round button, one photo in the edit view only
         assert await pg.is_visible('#act-open'); await pg.click('#act-open'); await pg.wait_for_function("window.__mockOpen === 'mock:DCIM/Camera/OK.jpg'")
         # Problems of this photo alone, the keyword compared with the other photos
-        await pick('BAD.jpg'); await pg.wait_for_selector(BTN); n = await count(); await shot('button')
+        await pick('BAD.jpg'); await pg.wait_for_selector(BTN); n = await count(); assert await pg.evaluate("[...document.querySelectorAll('#actions > button')].filter(b => b.offsetParent).every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })"); await shot('button')
         await pg.click(BTN); await pg.wait_for_selector(W + '[open]'); await shot('problems'); print(await secs())
-        assert await secs() == ['c-title', 'tags'] and n == '2', (await secs(), n)
-        assert await pg.locator(W + ' .ckinfo').count() == 2 and not await pg.locator(W + ' [data-k="show"]').count()
+        assert await secs() == ['c-tags', 'c-title', 'tags'] and n == '3', (await secs(), n)
+        assert await pg.locator(W + ' .ckinfo').count() == 3 and not await pg.locator(W + ' [data-k="show"]').count()
+        diff = await pg.evaluate("[...document.querySelectorAll('#checkdlg .ckdiff > div')].map(x => x.textContent)"); print(diff)
+        assert diff == ['Affichés dans la page : vacances', 'IPTC : il manque vacances · en trop Rome', 'Windows (XPKeywords) : en trop Plage'], diff
+        assert [x.replace('\n', ' ') for x in await pg.locator(W + ' [data-k="c-tags"] .ckfix button.ghost').all_inner_texts()] == ['Garder les affichés restera partout : vacances', 'Tout réunir restera partout : vacances, Rome, Plage']
+        await pg.click(W + ' [data-k="c-tags"] [data-k="keep"]'); assert await secs() == ['c-title', 'tags']
         await pg.click(W + ' [data-k="tags"] [data-k="fix"]'); assert await cur('BAD.jpg', 'tags') == ['Vacances'] and await secs() == ['c-title']
         await pg.click(W + ' [data-k="c-title"] button[title="Ignorer"]'); assert await secs() == [] and 'rien à revoir' in await pg.inner_text(W + ' .sheethead')
         await pg.click(W + ' button:has-text("Réafficher les ignorés (1)")'); assert await secs() == ['c-title']
         await pg.click(W + ' [data-k="c-title"] [data-k="edit"]'); await pg.wait_for_selector('#editdlg[open]'); await pg.click('#editdlg button:has-text("Fermer")')
         await pg.click(W + ' [data-k="c-title"] button[title="Ignorer"]'); await pg.click(W + ' .frow button:has-text("Fermer")')
-        await pg.wait_for_function("!document.querySelector('#panel .preview .ckone:not(.hidden)')")
+        await pg.wait_for_function("!document.querySelector('#act-check:not(.hidden)')")
         # Same answers as the window of all the photos
         assert 'c-title' not in await pg.evaluate("__photoMeta.findProblems(__photoMeta.state.items).groups.map(g => g.k)")
         # What « À traiter » proposes

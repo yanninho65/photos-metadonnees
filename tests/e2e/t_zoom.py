@@ -25,6 +25,6 @@ async def main():
         await pg.evaluate("document.querySelector('#viewer .stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 200, clientY: 450 }))"); assert (await z())[0] == 1
         await touch(*[[(300 - d, 450)] for d in range(0, 160, 15)]); n = await name(); print('swipe', n); assert n != '1.jpg' and (await z())[0] == 1
         await pg.evaluate("document.querySelector('#viewer .stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 200, clientY: 450 }))"); assert (await z())[0] == 3
-        await pg.click('#viewer .navbtn:not([disabled])'); assert (await z())[0] == 1
+        await pg.dispatch_event('#viewer .navbtn:not([disabled])', 'click'); assert (await z())[0] == 1
         assert not errs, errs; await b.close(); print('OK zoom')
 asyncio.run(main())

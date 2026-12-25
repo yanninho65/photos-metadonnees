@@ -1255,7 +1255,7 @@ function countText() {
 // Metadata already read, kept per file in IndexedDB ('photos-meta-cache'): a folder opened again is read with ExifTool
 // only for the files added or changed since (same path in the folder, size and date). Folders only (not the phone
 // index, which has its own, nor shared photos). The key of every entry changes with READ_TAGS.
-const META_CACHE_V = (() => { let x = 7; for (const c of READ_TAGS.join(',')) x = (Math.imul(x, 31) + c.charCodeAt(0)) | 0; return 'm2.' + (x >>> 0).toString(36); })();
+const META_CACHE_V = (() => { let x = 7; for (const c of READ_TAGS.join(',')) x = (Math.imul(x, 31) + c.charCodeAt(0)) | 0; return 'm3.' + (x >>> 0).toString(36); })();
 const metaDb = deviceDb('photos-meta-cache', 1, 'meta');
 const metaStore = async (mode) => (await metaDb(mode)).objectStore('meta');
 const cacheKeyOf = (it) => `${state.root.name}/${it.rel ? it.rel + '/' : ''}${it.name}`;
@@ -3376,7 +3376,7 @@ function picFrame(it, old) {
   const pic = was && was.getAttribute('src') === src ? was : it.bigSrc ? mediaEl(it, it.bigSrc) : src ? h('img', { src, alt: '' }) : h('div', { class: 'ph' }, '…');
   const wrap = h('div', { class: 'fwrap' }, pic, faceLayer(it));
   if (r) { wrap.classList.add('fit'); wrap.style.setProperty('--r', r); if (m && m.width && m.height && !isVideo(it)) wrap.style.maxWidth = (dispOrient(it) >= 5 ? m.height : m.width) + 'px'; }
-  return h('div', { class: 'pimg', 'data-id': it.id }, wrap, faceBtnOf(it), checkBtnOf(it));
+  return h('div', { class: 'pimg', 'data-id': it.id }, wrap, faceBtnOf(it));
 }
 const PHONE_PIC = 2560;
 async function pictureOf(it) {
@@ -5804,27 +5804,29 @@ function conflictsOf(o, m) {
   }
   // Keywords: every flat keyword is a level of a full path (Lightroom also lists the parents), and every path ends in the flat lists
   if (m.tags.length) {
-    const key = (s) => ckNorm(s).toLowerCase(), paths = m.tags.map(key), levels = new Set(paths.flatMap(t => [t, ...t.split('/')])), extra = [];
-    const flat = (l, max) => {
+    const key = (s) => ckNorm(s).toLowerCase(), paths = m.tags.map(key), levels = new Set(paths.flatMap(t => [t, ...t.split('/')])), extra = [], diff = [];
+    const flat = (src, l, max) => {
       const got = l.map(key);
       const more = l.filter((x, i) => !levels.has(got[i]) && !(max && ckBytes(x) >= max - 3 && [...levels].some(v => v.startsWith(got[i]))));
-      const lost = paths.some(t => { const leaf = t.slice(t.lastIndexOf('/') + 1); return !got.some(g => g === t || ckSame(leaf, g, max)); });
+      const lost = m.tags.filter((_, i) => { const t = paths[i], leaf = t.slice(t.lastIndexOf('/') + 1); return !got.some(g => g === t || ckSame(leaf, g, max)); });
       if (more.length) extra.push(...more.map(ckNorm));
-      return more.length > 0 || lost;
+      if (more.length || lost.length) diff.push({ src, more: more.map(ckNorm), lost });
+      return more.length > 0 || lost.length > 0;
     };
     let bad = [];
     for (const [src, v, max] of [['XMP', arr(o['XMP-dc:Subject'])], ['IPTC', arr(o['IPTC:Keywords']), CK_IPTC.tags], ['Windows', arr(o['IFD0:XPKeywords']).flatMap(s => s.split(';')).map(s => s.trim()).filter(Boolean)]])
-      if (v.length && flat(v, max)) bad.push(src);
+      if (v.length && flat(src, v, max)) bad.push(src);
     for (const [src, v] of [['Lightroom', arr(o['XMP-lr:HierarchicalSubject']).map(t => t.split('|').join('/'))]]) {
       if (!v.length) continue;
       const got = v.map(key), more = v.filter((x, i) => !paths.some(t => t === got[i] || t.startsWith(got[i] + '/')));
-      if (more.length || paths.some(t => !got.includes(t))) { bad.push(src); extra.push(...more.map(ckNorm)); }
+      const lost = m.tags.filter((_, i) => !got.includes(paths[i]));
+      if (more.length || lost.length) { bad.push(src); extra.push(...more.map(ckNorm)); diff.push({ src, more: more.map(ckNorm), lost }); }
     }
     if (bad.length) {
       // A flat keyword that is the end of an added full path is not added twice
       const seen = new Set(), all = [...new Set(extra)].sort((a, b) => b.split('/').length - a.split('/').length)
         .filter(x => { const k = key(x); if (seen.has(k)) return false; for (const p of [k, ...k.split('/')]) seen.add(p); return true; });
-      out.tags = [{ src: bad.join(', '), v: all.length ? [...m.tags, ...all] : null }];
+      out.tags = [{ src: bad.join(', '), v: all.length ? [...m.tags, ...all] : null, diff }];
     }
   }
   const place = {};
@@ -5996,7 +5998,7 @@ const CK_INFO = {
   gps0: ['La position enregistrée est 0, 0 : un point au large de l\'Afrique, écrit quand l\'appareil n\'avait pas de GPS.', 'Les cartes de Google Photos, digiKam ou Lightroom placent la photo dans l\'océan.', '« Effacer » retire la fausse position ; « Modifier » permet de choisir la vraie.'],
   'c-date': ['La date n\'est pas la même dans l\'EXIF, le XMP et l\'IPTC.', CK_READ + 'la photo peut être classée à deux dates.', CK_FIXALL],
   'c-offset': ['L\'heure est la même partout, mais le fuseau diffère entre l\'EXIF et le XMP.', 'L\'heure peut être décalée dans les logiciels qui utilisent le fuseau (Google Photos, Lightroom), et l\'ordre des photos changer.', 'Le fuseau choisi est écrit partout. L\'heure affichée ne change pas.'],
-  'c-tags': ['Les listes de mots-clés (digiKam, Lightroom, XMP, IPTC, Windows) ne contiennent pas les mêmes mots.', 'Une recherche peut trouver la photo dans un logiciel et pas dans un autre. Un mot-clé supprimé peut réapparaître.', '« Garder » retire partout les mots-clés non affichés ; « Tout réunir » les ajoute aux vôtres.'],
+  'c-tags': ['Les listes de mots-clés (digiKam, Lightroom, XMP, IPTC, Windows) ne contiennent pas les mêmes mots.', 'Une recherche peut trouver la photo dans un logiciel et pas dans un autre. Un mot-clé supprimé peut réapparaître.', '« Compléter partout » écrit les mots-clés affichés dans toutes les listes, aucun n\'est perdu. S\'il y a des mots en trop : « Garder les affichés » les supprime partout, « Tout réunir » les ajoute aux vôtres. L\'ancienne liste Windows (XPKeywords) est vidée : Windows lit alors la liste XMP.'],
   'c-title': ['Le titre n\'est pas le même partout.', CK_READ + 'l\'Explorateur Windows, digiKam et Lightroom peuvent montrer un titre différent.', CK_FIXALL],
   'c-desc': ['La légende n\'est pas la même partout.', CK_READ + 'une ancienne légende peut réapparaître ailleurs.', CK_FIXALL],
   'c-author': ['L\'auteur n\'est pas le même partout.', CK_READ + 'la photo peut être créditée à la mauvaise personne.', CK_FIXALL],
@@ -6039,6 +6041,14 @@ function faceAgain(it) {
   if (!faceAgainL) { faceAgainL = []; Promise.resolve().then(() => { const l = faceAgainL; faceAgainL = null; if (faceRun.on) return toast('Une analyse est déjà en cours.'); faceRetry(l); }); }
   faceAgainL.push(it);
 }
+// Keywords that differ: the ones shown, then what each list lacks (+) or has too much (−); what is left at the end is on the buttons.
+const leafList = (l) => [...new Set(l.map(leafOf))].join(', ');
+const leftText = (l) => `restera partout : ${leafList(l)}`;
+const TAG_LISTS = { XMP: 'XMP', IPTC: 'IPTC', Windows: 'Windows (XPKeywords)', Lightroom: 'Lightroom' };
+const tagDiff = (shown, diff) => () => h('div', { class: 'ckdiff' }, h('div', {}, h('b', {}, 'Affichés dans la page : '), leafList(shown)),
+  ...diff.map(({ src, more, lost }) => h('div', { 'data-src': src }, h('b', {}, `${TAG_LISTS[src]} : `),
+    lost.length ? [h('span', { class: 'muted' }, 'il manque '), h('span', { class: 'padd' }, leafList(lost))] : null, lost.length && more.length ? ' · ' : null,
+    more.length ? [h('span', { class: 'muted' }, 'en trop '), h('span', { class: 'pmore' }, more.join(', '))] : null)));
 const CHECKS = [
   { k: 'cut', label: 'Fichier incomplet', tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: null, to: [] })) },
   { k: 'face', label: 'Visages non analysés', tech: true, find: (l) => l.filter(faceErrOf).map(it => ({ it, from: null, raw: [faceErrOf(it).m], to: [{ k: 'fix', label: 'Réessayer', text: 'Réessayer', hint: 'analyser de nouveau', run: () => faceAgain(it) }] })) },
@@ -6053,8 +6063,8 @@ const CHECKS = [
   { k: 'gps0', label: 'Position 0,0', find: (l) => l.filter(it => it.meta.gps0 && !cur(it, 'gps') && !hasFix(it, 'gps')).map(it => ({ it, from: null, to: [{ k: 'fix', label: 'Effacer', text: 'Effacer', hint: 'sans position', run: () => setFix(it, 'gps') }] })) },
   ...CK_FIELDS.map(f => ({ k: 'c-' + f, label: CK_CONFLICT[f], find: (l) => l.filter(it => it.meta.alt && it.meta.alt[f] && !(f in it.edits) && !hasFix(it, f)).map(it => {
     const v = cur(it, f), alts = it.meta.alt[f];
-    if (f === 'tags') return { it, from: `différents dans ${alts[0].src}`, to: [{ k: 'keep', label: 'Garder les affichés', text: showVal2(f, v, it), hint: 'garder seulement ceux-ci', run: () => setFix(it, f) },
-      ...(alts[0].v ? [{ k: 'all', label: 'Tout réunir', text: '+ ' + alts[0].v.slice(v.length).join(', '), hint: 'tout réunir', run: () => setEdit(it, f, alts[0].v) }] : [])] };
+    if (f === 'tags') return { it, from: `différents dans ${alts[0].src}`, diff: tagDiff(v, alts[0].diff || []), to: [{ k: 'keep', label: 'Garder les affichés', text: showVal2(f, v, it), show: alts[0].v ? 'Garder les affichés' : 'Compléter partout', hint: leftText(v), run: () => setFix(it, f) },
+      ...(alts[0].v ? [{ k: 'all', label: 'Tout réunir', text: '+ ' + alts[0].v.slice(v.length).join(', '), show: 'Tout réunir', hint: leftText(alts[0].v), run: () => setEdit(it, f, alts[0].v) }] : [])] };
     return { it, from: null, to: [{ k: 'keep', label: 'Garder les affichées', text: showVal2(f, v, it), hint: 'affichée dans la page', run: () => setFix(it, f) },
       ...alts.map(a => ({ k: a.src, label: `Prendre ${a.src}`, text: showVal2(f, a.v, it), hint: `lue dans ${a.src}`, run: () => setEdit(it, f, a.v) }))] };
   }) })),
@@ -6255,9 +6265,9 @@ function renderCheck() {
   const row = (g, e) => {
     const im = one ? null : h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); } });
     if (im) ckThumb(im, e.it);
-    return h('li', {}, im, h('div', { class: 'grow' }, one ? null : h('div', { class: 'ckname' }, itemLabel(e.it)), e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
+    return h('li', {}, im, h('div', { class: 'grow' }, one ? null : h('div', { class: 'ckname' }, itemLabel(e.it)), e.diff ? e.diff() : e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
       e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
-        h('span', {}, t.text), t.hint ? h('small', {}, t.hint) : null))) : null,
+        h('span', {}, t.show || t.text), t.hint ? h('small', {}, t.hint) : null))) : null,
       ...(e.texts || []).map(t => { const inp = h('input', { type: 'text', value: t.v, 'aria-label': FIELD_LABELS[t.f] }), ok = () => { if (inp.value.trim() === t.s) return; swapText(e.it, t.f, t.s, inp.value.trim()); done([e.it]); };
         inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
         return h('div', { class: 'ckedit' }, inp, h('button', { class: 'ghost small', onclick: ok }, icon('check'), 'OK')); }),
@@ -6304,7 +6314,7 @@ function renderCheck() {
   foldableSections(d, one ? 'pm.checkOneFold' : 'pm.checkFold', renderCheck);
   d.scrollTop = y;
 }
-// --- One photo alone (button « Vérifier » on its picture): its problems, what « À traiter » would complete, its author, its
+// --- One photo alone (round button « Vérifier »): its problems, what « À traiter » would complete, its author, its
 // faces to identify and, once the window is open, the photos that look like it. Same answers and same « Ignorer » as in
 // the windows of all the photos.
 // Photos needed to judge this one: for « Mots-clés en double » those with one of its keywords, written in any way; for
@@ -6355,23 +6365,21 @@ async function photoReady(it) {
   if (canScan(it) && !it.faceScanned) await faceLoad([it]).catch(() => {});
   if (cur(it, 'gps')) try { await loadGpsZones([it]); } catch (e) { console.warn('zones', e); }
 }
-// The button is on the picture (panel, large view), only when something is to be seen; looked for when the page is idle,
+// The button (#act-check, among the round ones) is there only when something is to be seen; looked for when the page is idle,
 // kept until a photo, the library or the faces change (it.pk = { s, n }).
 const photoSig = (it) => [dataVer, it.v || 0, libRev, facesVer, gpsZoneCache.size, it.fchk ? 1 : 0, lsGet('pm.checkMinor', '0')].join('|');
-function checkBtnOf(it) {
-  checkBtnSoon();
-  const stop = (e) => e.stopPropagation(), b = h('button', { class: 'ckone', 'data-k': 'check', title: 'Vérifier cette photo', onpointerdown: stop, onpointerup: stop, onclick: (e) => { e.stopPropagation(); openCheck(null, it); } });
-  drawCheckBtn(b, it); return b;
-}
-function drawCheckBtn(b, it) {
-  const n = it.pk ? it.pk.n : 0;
-  b.classList.toggle('hidden', !n); if (n) b.replaceChildren(icon('search'), h('span', {}, 'Vérifier'), h('span', { class: 'n' }, String(n)));
+// Photo looked at: shown large, else the only one selected (phone: in the edit view)
+const checkBtnItem = () => state.view === 'big' ? viewerItem() : state.selected.size === 1 && (!isMobile() || editOpen()) ? sel()[0] : null;
+function drawCheckBtn() {
+  const it = checkBtnItem(), n = it && it.pk ? it.pk.n : 0, b = $('#act-check'), t = n ? `Vérifier cette photo (${plural(n, 'point')} à revoir)` : '';
+  b.classList.toggle('hidden', !n); document.body.classList.toggle('tocheck', !!n);
+  if (n) { b.title = t; b.setAttribute('aria-label', t); $('.n', b).textContent = n; }
 }
 let checkBtnTimer = null, checkBtnRun = 0;
 function checkBtnSoon() { clearTimeout(checkBtnTimer); checkBtnTimer = setTimeout(checkBtnFind, 350); }
 async function checkBtnFind() {
-  const it = state.view === 'big' ? viewerItem() : state.selected.size === 1 ? sel()[0] : null, run = ++checkBtnRun;
-  if (NIGHT || !it || !it.meta || checkDlg || state.saving || !$('.ckone')) return;
+  const it = checkBtnItem(), run = ++checkBtnRun;
+  if (NIGHT || !it || !it.meta || checkDlg || state.saving) return;
   if (state.loading || (state.phone && phone.pulling)) return checkBtnSoon();
   const on = () => run === checkBtnRun;
   await idle(); if (!on()) return;
@@ -6383,11 +6391,11 @@ async function checkBtnFind() {
     const n = r.value.groups.length + facesToName(it).length;
     it.pk = { s: photoSig(it), n };
   }
-  for (const b of $$('.pimg > .ckone, .stage > .ckone')) if (b.parentNode.dataset.id === String(it.id) || b.closest('.stage')) drawCheckBtn(b, it);
+  drawCheckBtn();
 }
 // The photo in the window, with the frames of its faces to identify (a tap chooses one)
 function checkPic(it, faces, old) {
-  const pic = picFrame(it, old), layer = $('.faces', pic); $('.ckone', pic).remove();
+  const pic = picFrame(it, old), layer = $('.faces', pic);
   if (faces.length && !faces.some(f => f.id === ck.face)) ck.face = faces[0].id;
   if (layer) for (const f of faces) layer.append(faceFrame(it, f.rect, f.id === ck.face ? 'cur' : 'todo', f.sugg ? f.sugg + ' ?' : '?', () => pickCheckFace(f.id)));
   if (faces.length && !$('.fbtoggle', pic)) pic.append(faceBoxBtn());
@@ -7049,6 +7057,7 @@ function updateTabs() {
   document.body.classList.toggle('files', fileItems().length > 0);
   $('#act-move').classList.toggle('hidden', !apkIndex());
   $('#act-open').classList.toggle('hidden', fileItems().length !== 1 || !(edit || state.view === 'big'));
+  drawCheckBtn(); checkBtnSoon();
   placeActions(); placeToTop(); drawReview();
   const b = $('#tab-edit');
   b.title = edit ? back : 'Modifier les photos sélectionnées';
@@ -7117,7 +7126,7 @@ function renderViewer() {
     img.onload = fitViewer; img.onloadedmetadata = fitViewer;
   }
   const zin = h('div', { class: 'zin' }, h('div', { class: 'fwrap' }, img || h('div', { class: 'ph' }, 'Chargement…'), faceLayer(it)));
-  stage.append(zin, ...[faceBtnOf(it), checkBtnOf(it)].filter(Boolean),
+  stage.append(zin, ...[faceBtnOf(it)].filter(Boolean),
     h('button', { class: 'navbtn prv', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => viewerStep(-1) }, '‹'),
     h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
   onSwipe(stage, viewerStep, (d) => !!list[idx + d]);
@@ -10013,6 +10022,7 @@ async function boot() {
     const t = e.target;
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
+  $('#act-check').onclick = () => { const it = checkBtnItem(); if (it) openCheck(null, it); };
   $('#act-share').onclick = () => shareItems(fileItems());
   $('#act-open').onclick = () => { const it = fileItems()[0]; if (it) window.PhotosMetaApk.openWith(it.src.media).catch(e => toast(e.message, 'error')); };
   $('#act-move').onclick = () => openMove(fileItems());
