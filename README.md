@@ -376,6 +376,7 @@ Tests: `t_nightsave`, `tests/android/night.py` (`background=night`).
 
 ## Android app
 
+- Computer: `#actions` stays within the panel's width (430 px; « Modifications » is cut first, « Annuler tout » = icon): never over `#fbar`. Test `t_savebar`.
 - **Large view layout** (`renderViewer()`): header hidden (`body.big`, back only while `#btn-stop` is shown), `.vbar` = name + « x / y », `.vinfo` = infos chosen (`openViewInfo()`, `pm.viewInfo` rows of Simple, `pm.viewInfoOn`), stage, `.vfoot` (`viewerFoot()`, kept between two draws): `strip` (`.vstrip`, only thumbnails in sight exist; tap, slide or wheel → `viewerGo(it)`) + `.vacts` (Vignettes, Simple, Détail, Infos). `footRoom()` = room left for `#actions` / `#reviewbar`. Test `t_strip`.
 - `MediaFiles.kt`: `/fs/read`, `/fs/thumb` (`intercept()`), `entry()`, `openOriginal()`, `hasOriginal()`; used by both WebViews.
 - **Done by the phone itself** (`MediaFiles.kt`; `hello` → `apk.native` = `{faces, picture, check, hdr}`, page side `nat()`, `natUri(it)`, `apk.faces/picture/forCheck` in the shim; any failure → the page's way):
@@ -403,7 +404,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_savequeue t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore; do python3 tests/e2e/$t.py; done
+for t in t_savebar t_savequeue t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
