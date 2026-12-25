@@ -162,6 +162,7 @@ class AnalysisService : Service() {
     }
 
     private fun stopAll() {
+        if (hidden && synchronized(jobs) { SAVES in jobs && SAVES !in ofPage }) PhotoIndex.get(this).holdSaves()
         stopped = true
         command("stop", "")
         synchronized(jobs) { jobs.clear(); ofPage.clear() }
@@ -303,7 +304,7 @@ class AnalysisService : Service() {
             if (appPage !== page) return
             appPage = null; appFree = null
             val s = inst
-            val cut = synchronized(jobs) { ofPage.remove(SAVES); jobs.remove(SAVES) }
+            val cut = synchronized(jobs) { if (ofPage.remove(SAVES)) jobs.remove(SAVES) else null } // the night's page may be saving too
             if (cut != null) s?.tellCut(cut)
             if (hidden) { synchronized(jobs) { jobs.keys.removeAll(ofPage); ofPage.clear() }; return }
             val kinds = synchronized(jobs) { val k = jobs.keys.toList(); jobs.clear(); ofPage.clear(); k }

@@ -20,9 +20,9 @@
         const p = j.uri ? path(j.uri) : '';
         log.push(j.op + ' ' + (j.uri || '') + ' ' + (j.name || ''));
         switch (j.op) {
-          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex, native: window.__mockNative || {} }; break;
+          case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex, nightSave: !!window.__mockNightSave, native: window.__mockNative || {} }; break;
           // Phone index (window.__mockIndex = { rows: [[id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta]], gone: [[id, seq]], excl: [], seq })
-          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, bg: I.bg !== false, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
+          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, media: I.media || 'v1', bg: I.bg !== false, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
           case 'idxRows': {
             const I = window.__mockIndex;
             const all = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]), rows = all.slice(0, j.limit), more = all.length > rows.length;
@@ -50,6 +50,10 @@
           case 'job': (window.__mockJobs = window.__mockJobs || []).push(j); res = true; break;
           case 'jobResume': res = window.__mockResume || []; window.__mockResume = []; break;
           case 'askBattery': case 'askNotif': res = true; break;
+          // Saves put off to the night (window.__mockNightSave): when the app plans them, files as MediaStore has them now
+          case 'nightSaves': window.__mockSavesAt = j.at; res = true; break;
+          case 'idxFind': { const all = window.__mockIndex.rows.concat(window.__mockIndex.hidden || []), row = (r) => [...r.slice(0, 11), 0, {}];
+            res = { rows: (j.ids ? all.filter(r => j.ids.includes(r[0])) : all.filter(r => j.paths.some(([d, n]) => r[2] === d.replace(/\/?$/, '/') && r[3] === n))).map(row) }; break; }
           case 'night': window.__mockNight = j; res = true; break;
           case 'pickDir': res = ent(''); break;
           case 'list': res = kids(p).map(ent); break;

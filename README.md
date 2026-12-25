@@ -280,7 +280,7 @@ confirms when `IS_ANDROID` and not the app).
 | `scripts/zeroperl-patch.mjs` | esbuild plugin replacing zeroperl `fd_read` (read-ahead cache `node.__c`) and `fd_write` (buffer sized by `globalThis.__etOutHint`), and handing stdout over as bytes (decoded in one stream by `etcore.mjs`); build fails if source not found |
 | `scripts/apk-assets.mjs` | built page + `android/shim.js` → `android/app/src/main/assets/index.html`; large binaries out of the page into `assets/parts/` (`data-src`, read by `partBytes()`) so that the app opens faster |
 | `scripts/face-onnx.py` | face-api's three networks → `assets/faces/*.onnx` (CI and tests; not committed) |
-| `android/` | `MainActivity.kt`, `MediaFiles.kt`, `FaceEngine.kt`, `FaceMath.kt`, `JpegScan.kt`, `PhotoIndex.kt`, `MetaReader.kt`, `Xmp.kt` + `shim.js` (see Android) |
+| `android/` | `MainActivity.kt`, `MediaFiles.kt`, `FaceEngine.kt`, `FaceMath.kt`, `JpegScan.kt`, `MediaWriter.kt`, `PhotoIndex.kt`, `MetaReader.kt`, `Xmp.kt` + `shim.js` (see Android) |
 | `tests/kotlin/` | `run.sh`: compiles the reader on the JVM (kotlinc from GitHub) and `compare.mjs` checks it against ExifTool |
 
 Key choices: File System Access API (`showDirectoryPicker` readwrite, `createWritable` in place); ExifTool not a JS lib;
@@ -332,6 +332,15 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 ## Changes made while a save runs
 
 `saveRun = { left, wrote, names, total }` (null: none). A photo still in `left` takes its new changes along (`planOf()` for a name changed since). `written(it)` = what is being written; `savedItem(it, w)` puts it in `it.meta` at once and keeps as pending what changed meanwhile (never on the old values: a keyword list would lose the one just saved). `laterItems()` = pending for the next save: `#btn-pending` « Ensuite (n) » during a save, `#pendlg` in two parts (`pendTick()`), « Tout annuler » for these only. Test `t_savequeue`.
+
+## Saves put off to the night (app)
+
+`saveAll()` → `nqAsk()` (now / tonight; `nqCan()`: photos of the phone, `apk.nightSave`) → `nqLater()` (needs « Accès à tous les fichiers »: nothing can be asked at night) → `nqPut()`: kv `night:<MediaStore id>`, format above `const NQ`; due from 22:00. The changes stay in `it.edits` with `it.nq`: `hasEdits()` = any change, `isDirty()` = still to be validated (not those waiting); `dropEdits()` = back to the waiting ones. `nqFollow()` (every `updateSaveButton()`) drops emptied entries, follows names and folders; `nqLoad()` reads the list again (opening, back in the app, restored photo) and `nqReport()` tells the night's result (kv `nightdone`).
+List: `#pendlg` part « Cette nuit », opened by `#act-night` or Vue ▸ Cette nuit; changed there = kept without validating again.
+Night: `nightRun()` → `nqNight()` first, then the analyses. `idxFind` = files as MediaStore has them; photo gone = passed over (entry kept 30 days, back if restored), failure = `err` and next night, keywords added / removed on those of the file (`nqEdits()`), new MediaStore = found by folder + name (`nqIs()`). Undo of the whole night (`undo.last.night`).
+Stopped by the user: rest of a save `nqRest()`; analysis `stopAsk()` → `pm.nightPlan` (`nightWants()`: over the night settings, both ways).
+Native: op `nightSaves {at}` → `PhotoIndex.scheduleSaves()` (one-time work, charging + idle, again 15 min later while something is due, whatever « Mise à jour des photos » is; `holdSaves()` after Arrêter in the notification); `MediaWriter.kt` = writes shared by `MainActivity` and `NightFaces`. App opened in the middle: the photo being written is finished, the page waits for the lock `pm-save` (`saveOver()`).
+Tests: `t_nightsave`, `tests/android/night.py` (`background=night`).
 
 ## Data model
 
@@ -401,7 +410,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_photocheck t_cutsave t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_nightsave t_photocheck t_cutsave t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/merge.sh               # DirMerge.kt on real files (after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
