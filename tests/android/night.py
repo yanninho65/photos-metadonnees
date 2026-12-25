@@ -1,0 +1,76 @@
+"""Real Android (emulator): photos put off to the night are written without the app on screen, one deleted meanwhile is passed over, the app killed and
+updated in between; the app opened in the middle of it stops it cleanly, the rest is kept.
+Usage: python3 tests/android/night.py app.apk   (adb device ready). Started by .github/workflows/android-test.yml."""
+import json, os, random, re, subprocess, sys, tempfile, time, urllib.request
+import websocket
+from PIL import Image
+APK, PKG, N = sys.argv[1], 'com.yann.photosmeta', 60
+def sh(*a, check=False): return subprocess.run(['adb', *a], capture_output=True, text=True, check=check).stdout
+def page(js):
+    sh('forward', 'tcp:9333', 'localabstract:webview_devtools_remote_' + sh('shell', 'pidof', PKG).strip())
+    t = json.load(urllib.request.urlopen('http://localhost:9333/json', timeout=20))
+    ws = websocket.create_connection([x for x in t if 'index.html' in x['url'] and 'nuit' not in x['url']][0]['webSocketDebuggerUrl'], suppress_origin=True, timeout=60)
+    ws.send(json.dumps({'id': 1, 'method': 'Runtime.evaluate', 'params': {'expression': js, 'awaitPromise': True, 'returnByValue': True}}))
+    while True:
+        r = json.loads(ws.recv())
+        if r.get('id') == 1: ws.close(); return r['result'].get('result', {}).get('value', r)
+def until(js, want, n=60):
+    v = None
+    for _ in range(n):
+        try: v = page(js)
+        except Exception as e: v = repr(e)
+        if v == want: return v
+        time.sleep(3)
+    print(sh('logcat', '-d', '-t', '300')[-6000:], flush=True); raise AssertionError((js, v, want))
+def start(): sh('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
+def written(): return int(sh('shell', 'grep -l Essai-nuit /sdcard/DCIM/Night/*.jpg | wc -l').strip() or 0)
+def night():
+    """Phone charging and idle: the works WorkManager has planned are started"""
+    sh('shell', 'dumpsys', 'battery', 'set', 'ac', '1'); ids = sorted(set(re.findall(r'JOB #u0a\d+/(\d+):[^\n]*' + PKG, sh('shell', 'dumpsys', 'jobscheduler'))), key=int)
+    print('jobs', ids, [sh('shell', 'cmd', 'jobscheduler', 'run', '-f', PKG, i).strip()[:60] for i in ids], flush=True); return ids
+sh('root'); time.sleep(3); sh('wait-for-device')
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, 'Night'); os.mkdir(p)
+    for i in range(N):
+        im = Image.new('RGB', (8, 6)); im.putdata([tuple(random.randrange(256) for _ in range(3)) for _ in range(48)]); im.resize((1600, 1200)).save(f'{p}/NIGHT_{i:03}.jpg', quality=90)
+    sh('push', p, '/sdcard/DCIM/', check=True)
+sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
+sh('install', '-r', '-g', APK); sh('shell', 'appops', 'set', '--uid', PKG, 'MANAGE_EXTERNAL_STORAGE', 'allow'); start()
+mine = "__photoMeta.state.items.filter(i => i.name.startsWith('NIGHT_'))"
+until(f'window.__photoMeta ? {mine}.length : 0', N)
+page("['faceAuto', 'checkAuto', 'dupAuto'].forEach(k => localStorage.setItem('pm.' + k, '0'))")
+# Put off by the real buttons, then due at once
+def queue(n):
+    page(f"(() => {{ const l = {mine}.slice(0, {n}); for (const it of l) __photoMeta.setEdit(it, 'title', 'Essai-nuit'); __photoMeta.afterEdit(l); document.querySelector('#btn-save').click(); }})()")
+    until("(() => { const b = [...document.querySelectorAll('dialog.ask[open] .sheetbtn')].find(b => b.textContent.includes('Cette nuit')); if (b) b.click(); return !!b; })()", True)
+    until('__photoMeta.nq.items.size', n)
+queue(N); time.sleep(2); print('planned works', len(night())); time.sleep(5); assert written() == 0, 'not before the evening'
+due = """(async () => { const l = await __photoMeta.nqAll(); const db = await new Promise(r => { const q = indexedDB.open('photos-meta'); q.onsuccess = () => r(q.result); });
+  await new Promise(r => { const t = db.transaction('kv', 'readwrite'); for (const e of l) t.objectStore('kv').put({ ...e, due: 1 }, 'night:' + e.k); t.oncomplete = r; }); await window.PhotosMetaApk.idx('nightSaves', { at: 1 }); return l.length; })()"""
+assert page(due) == N
+sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
+# Updated meanwhile (the app is ended), one photo deleted
+print(sh('install', '-r', APK).strip()); sh('shell', 'rm', '/sdcard/DCIM/Night/NIGHT_007.jpg'); sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
+time.sleep(5); assert night()
+# The app opened in the middle: it ends the photo being written, the rest waits
+for _ in range(120):
+    n = written()
+    if n >= 3: break
+    time.sleep(1)
+print('written', n, flush=True)
+if n < 3: print(sh('logcat', '-d', '-t', '500')[-8000:], flush=True)
+assert n >= 3; start()
+until('window.__photoMeta ? __photoMeta.state.items.length > 0 : 0', True); time.sleep(20)
+a = written(); left = page('__photoMeta.nq.items.size'); cut = page("!!document.querySelector('dialog.sheet[open]')"); print('opened: written', a, 'left', left, 'question', cut, flush=True); assert a + left == N - 1 and not cut, (a, left, cut)
+if left:
+    page('window.PhotosMetaApk.idx("nightSaves", { at: 1 })'); sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
+    for i in range(80):
+        if i % 20 == 0: night()
+        if written() == N - 1: break
+        time.sleep(3)
+print('written', written(), flush=True)
+if written() != N - 1: print(sh('logcat', '-d', '-t', '500')[-8000:], flush=True)
+assert written() == N - 1; time.sleep(8); start(); until('__photoMeta.nq.items.size', 0)
+bad = [f for f in sh('shell', 'ls -l /sdcard/DCIM/Night').splitlines() if re.search(r'\s0\s\d{4}-', f)]; assert not bad, bad
+assert until(f"{mine}.length + '/' + {mine}.filter(i => i.meta.title === 'Essai-nuit').length", f'{N - 1}/{N - 1}')
+print('OK night')

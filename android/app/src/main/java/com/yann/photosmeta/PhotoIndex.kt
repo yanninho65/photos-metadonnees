@@ -106,11 +106,29 @@ class PhotoIndex private constructor(ctx: Context) {
                 .setInputData(workDataOf("session" to session, "t0" to t0)).addTag(NEXT).build())
     }
 
+    /** Saves put off to the night by the page: not before when (ms), 0 = none. */
+    fun saves(): Long = kv("savesAt")?.toLongOrNull() ?: 0
+    fun setSaves(at: Long) { setKv("savesAt", at.toString()) }
+    /** Stopped by the user in the middle of the night: not again before the next one. */
+    fun holdSaves() { setKv("savesHold", (System.currentTimeMillis() + 12 * 3600_000L).toString()) }
+
+    /** Plans them, whatever the night analyses' setting is. after: pause before trying again. Never replaces the work that calls it (slot). */
+    fun scheduleSaves(after: Long = 0) {
+        val wm = WorkManager.getInstance(app)
+        val at = saves()
+        val hold = kv("savesHold")?.toLongOrNull() ?: 0
+        if (at <= 0) { for (s in 0..1) wm.cancelUniqueWork("$SAVES-$s"); return }
+        val s = 1 - slot
+        wm.enqueueUniqueWork("$SAVES-$s", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(nightOnly()).setInitialDelay(maxOf(maxOf(at, hold) - System.currentTimeMillis(), after, 0L), TimeUnit.MILLISECONDS)
+                .setInputData(workDataOf("slot" to s)).build())
+    }
+
     fun status(): JSONObject {
         val count = db.rawQuery("SELECT COUNT(*) FROM media", null).use { if (it.moveToFirst()) it.getLong(0) else 0 }
         return JSONObject().put("count", count).put("running", running).put("done", done).put("total", total)
             .put("last", kv("last")?.toLongOrNull() ?: 0).put("bg", background()).put("perm", canRead())
-            .put("seq", kv("seq")?.toLongOrNull() ?: 0)
+            .put("seq", kv("seq")?.toLongOrNull() ?: 0).put("media", try { MediaStore.getVersion(app) } catch (e: Exception) { "" })
             .put("facesAt", kv("facesAt")?.toLongOrNull() ?: 0).put("facesN", kv("facesN")?.toLongOrNull() ?: 0)
             .put("checksAt", kv("checksAt")?.toLongOrNull() ?: 0).put("checksN", kv("checksN")?.toLongOrNull() ?: 0)
             .put("dupsAt", kv("dupsAt")?.toLongOrNull() ?: 0).put("dupsN", kv("dupsN")?.toLongOrNull() ?: 0)
@@ -264,7 +282,8 @@ class PhotoIndex private constructor(ctx: Context) {
         return app.contentResolver.openFileDescriptor(u, "r") ?: throw java.io.FileNotFoundException(u.toString())
     }
 
-    private fun listMedia(where: String? = null, args: Array<String>? = null): List<Row> {
+    // all: excluded and hidden folders too
+    private fun listMedia(where: String? = null, args: Array<String>? = null, all: Boolean = false): List<Row> {
         val cols = mutableListOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE,
             MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_TAKEN,
@@ -280,7 +299,7 @@ class PhotoIndex private constructor(ctx: Context) {
             while (c.moveToNext()) {
                 val name = c.getString(4) ?: continue
                 val rel = normRel(c.getString(3) ?: "")
-                if (!indexable(name, rel, excl)) continue
+                if (!all && !indexable(name, rel, excl)) continue
                 val id = c.getLong(0)
                 val vol = c.getString(11) ?: MediaStore.VOLUME_EXTERNAL
                 val video = c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
@@ -340,6 +359,22 @@ class PhotoIndex private constructor(ctx: Context) {
         return b.toString()
     }
 
+    /** Files as MediaStore has them now, trash left out: { ids: [id] } or { paths: [[folder, name]] } → rows as rows(), without metadata. */
+    fun find(j: JSONObject): String {
+        val ids = j.optJSONArray("ids")
+        val paths = j.optJSONArray("paths")
+        val found = ArrayList<Row>()
+        if (ids != null && ids.length() > 0) found.addAll(listMedia("${MediaStore.Files.FileColumns._ID} IN (${(0 until ids.length()).joinToString(",") { ids.getLong(it).toString() }})", null, true))
+        if (paths != null) for (i in 0 until paths.length()) {
+            val p = paths.getJSONArray(i)
+            found.addAll(listMedia("${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(normRel(p.getString(0)).ifEmpty { "/" }, p.getString(1)), true))
+        }
+        val out = org.json.JSONArray()
+        for (r in found) out.put(org.json.JSONArray().put(r.id).put(r.uri.toString()).put(r.rel).put(r.name).put(r.mime).put(r.size).put(r.mtime)
+            .put(r.taken).put(r.w).put(r.h).put(r.dur).put(0).put(JSONObject()))
+        return JSONObject().put("rows", out).toString()
+    }
+
     /** Reads again some files now (after the page saved them); returns the new sequence number. */
     fun reindex(uris: List<Uri>): Long {
         val ids = uris.mapNotNull { try { ContentUris.parseId(it) } catch (e: Exception) { null } }
@@ -396,6 +431,9 @@ class PhotoIndex private constructor(ctx: Context) {
         const val TAG = "PhotosMetaIndex"
         private const val WORK = "photos-index"
         private const val NEXT = "photos-index-next"
+        private const val SAVES = "photos-saves"
+        /** Slot of the saves' work now running: the next one takes the other. */
+        @Volatile var slot = 0
         @Volatile private var inst: PhotoIndex? = null
         fun get(ctx: Context): PhotoIndex = inst ?: synchronized(this) { inst ?: PhotoIndex(ctx).also { inst = it } }
 
@@ -426,9 +464,12 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
         val session = inputData.getInt("session", 1)
         val night = inputData.getLong("t0", t0)
         if (session > 1 && t0 - night > NIGHT_MS) return Result.success() // left over from another night
-        if (!busy.compareAndSet(false, true)) return Result.success()
+        val index = PhotoIndex.get(applicationContext)
+        val mine = inputData.getInt("slot", -1) // ≥ 0: saves put off to the night
+        if (mine >= 0) { PhotoIndex.slot = mine; if (index.saves() <= 0) return Result.success() }
+        if (!busy.compareAndSet(false, true)) { if (mine >= 0) index.scheduleSaves(AGAIN_MS); return Result.success() }
         try {
-            val index = PhotoIndex.get(applicationContext)
+            if (mine >= 0 && AnalysisService.running) return Result.success()
             index.sync()
             if (AnalysisService.running) return Result.success() // an analysis is already going on
             // Allowed by the user (battery without restriction): one long analysis with a notification
@@ -440,11 +481,16 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                 try { more = NightFaces.run(applicationContext, left, session > 1, stop) } catch (e: Exception) { Log.w(PhotoIndex.TAG, "night", e) }
             }
             if (more && session < SESSIONS && !stop()) index.scheduleNext(session + 1, night)
-        } finally { busy.set(false) }
+        } finally {
+            busy.set(false)
+            // What was not written (app opened, phone unplugged) or not due yet; also looked at again after AnalysisService
+            if (index.saves() > 0) index.scheduleSaves(AGAIN_MS)
+        }
         return Result.success()
     }
     companion object {
         private const val SESSIONS = 6
+        private const val AGAIN_MS = 15 * 60_000L
         private const val NIGHT_MS = 10 * 3600_000L
         private val busy = AtomicBoolean(false)
     }

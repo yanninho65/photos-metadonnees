@@ -144,7 +144,9 @@ let nextId = 1;
 
 const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces', 'motion', 'fix'];
 function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
-function isDirty(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
+function hasEdits(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
+// Changes still to be validated: those waiting for the night (item.nq, see « Cette nuit ») are not
+function isDirty(item) { return hasEdits(item) && !(item.nq && nqSame(item)); }
 function dirtyCount() { return state.items.filter(isDirty).length; }
 // The selected photos, in the order of state.items (ids grow with it): from the ids when they are few
 function sel() {
@@ -1091,7 +1093,7 @@ function loadShared(files) {
   // The panel is drawn before the metadata are read (a single photo is selected): a drawing error must not stop the reading.
   try { renderGrid(); renderPanel(); updateSaveButton(); } catch (e) { console.error(e); }
   if (!state.items.length) { setStatus('Aucune photo prise en charge parmi les fichiers partagés.'); return; }
-  readAllMeta(state.items);
+  readAllMeta(state.items).then(nqLoad);
 }
 
 async function receiveShare() {
@@ -1181,7 +1183,7 @@ function download(blob, name) {
 // All that has to be asked before a save, so that nothing waits for an answer once it runs (the app may be left).
 // → null (nothing saved), or where shared photos go: over the originals in the Android app (photos of the phone),
 // otherwise new files in the copies folder (the originals in the gallery are not touched).
-async function askSave(items) {
+async function askSave(items, sure = false) { // sure: already confirmed here
   if (osHidesPosition()) {
     const lost = items.filter(it => it.meta && it.meta.gpsBlank && !cur(it, 'gps') && Object.keys(it.edits).length);
     if (lost.length && !await askSheet('Enregistrer sans position ?', `${plural(lost.length, 'photo')} sans position : Android la retire des fichiers transmis au navigateur. Si l'original en avait une, elle sera perdue.`,
@@ -1195,7 +1197,7 @@ async function askSave(items) {
   if (here.length) {
     let allowed = false;
     try {
-      if (!await confirmHere('Enregistrer les modifications ?', here, { label: 'Enregistrer', icon: 'check' })) return null;
+      if (!sure && !await confirmHere('Enregistrer les modifications ?', here, { label: 'Enregistrer', icon: 'check' })) return null;
       allowed = await askWrite(here.map(it => it.src.media));
     } catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return null; }
     if (!allowed) { toast('Android n\'a pas autorisé la modification des photos : rien n\'a été enregistré.', 'error'); return null; }
@@ -3231,7 +3233,7 @@ function captionSecs(redraw) {
 function fillCard(card, it, plan) {
   card.textContent = '';
   card.classList.toggle('sel', isTicked(it.id));
-  card.classList.toggle('dirty', isDirty(it));
+  card.classList.toggle('dirty', hasEdits(it));
   // Phone index: Android's thumbnail; if the app cannot give one, the page makes it from the file
   const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', onerror: () => {
     if (it.mid == null || !String(it.thumbUrl).startsWith('/fs/thumb')) return;
@@ -3242,7 +3244,8 @@ function fillCard(card, it, plan) {
   card.append(
     h('div', { class: 'thumb' }, img,
       h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, isTicked(it.id) ? '✓' : ''),
-      isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●') : null,
+      isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●')
+        : hasEdits(it) ? h('span', { class: 'badge', title: 'À enregistrer cette nuit' }, icon('moon')) : null,
       cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null,
       it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
         title: cur(it, 'motion') === false ? 'Photo animée : le mouvement sera supprimé à l\'enregistrement' : 'Photo animée' }, '◉ Animée') : null,
@@ -3404,10 +3407,10 @@ function renderPanel() {
   updateSectionTools();
   panel.dataset.sel = items.map(i => i.id).join(',');
 
-  if (items.some(isDirty)) {
+  if (items.some(hasEdits)) {
     panel.append(h('div', { class: 'row one end' },
       h('button', { class: 'ghost', title: multi ? 'Annuler les modifications de la sélection' : 'Annuler les modifications de cette photo',
-        onclick: () => { items.forEach(clearEdits); afterEdit(items); } }, 'Annuler les modifications'),
+        onclick: () => { const l = items.some(isDirty) ? items.filter(isDirty) : items; l.forEach(dropEdits); afterEdit(l); } }, 'Annuler les modifications'),
       h('button', { class: 'ghost', onclick: openPending, title: 'Liste de toutes les modifications en attente, pour en annuler certaines' }, 'Détail')));
   }
   panel.scrollTop = sameSel || stepped ? keepScroll : 0;
@@ -5352,7 +5355,7 @@ function updateSaveButton() {
   const pb = $('#btn-pending');
   if (pb) { const t = saveRun ? laterItems().length : n ? pendingTotal() : 0; pb.disabled = !n && !saveRun; $('span:not(.ic)', pb).textContent = (saveRun ? 'Ensuite' : 'Modifications') + (t ? ` (${t})` : ''); pb.dataset.n = t || ''; }
   if (pendDlg) renderPending();
-  document.body.classList.toggle('dirty', n > 0); cutFollow();
+  document.body.classList.toggle('dirty', n > 0); cutFollow(); nqFollow();
 }
 
 async function uniqueIn(dir, name, exclude) {
@@ -5411,7 +5414,7 @@ function planOf(plan, it) {
 // End of saveAll / saveShared: read back what was written (the display reflects the files on disk), then report.
 async function endSave(items, ok, errors, okMsg) {
   await undoEnd();
-  const saved = items.filter(it => !isDirty(it) || (saveRun && saveRun.wrote.has(it))), left = items.length - saved.length;
+  const saved = items.filter(it => !hasEdits(it) || (saveRun && saveRun.wrote.has(it))), left = items.length - saved.length;
   if (saved.length) { jobTell('saves', saved.length, items.length, 'run', { step: 'Relecture' }); await readAllMeta(saved, { propose: false }); }
   state.saving = false; saveRun = null;
   renderGrid(); renderPanel(); updateSaveButton();
@@ -5421,6 +5424,7 @@ async function endSave(items, ok, errors, okMsg) {
   } else if (state.saveStop && left) toast(`${ok} ${savedWord(items)}, ${left} à enregistrer.`);
   else toast(okMsg, 'ok', ok && undo.last && undo.fresh ? { label: 'Annuler', run: undoLast } : null);
   undo.fresh = false;
+  if (state.saveStop && left) setTimeout(() => nqRest(items.filter(isDirty)), 0);
 }
 
 // Undo of the last save: the files as they were are kept on this device (IndexedDB 'photos-meta', 'undo:<n>'; list in
@@ -5434,7 +5438,7 @@ const undoPath = (it) => state.root && !state.shared && !state.phone ? cacheKeyO
 // List of a save cut short: its entries, kept one by one
 async function undoCut() {
   const l = await idb('readonly', s => s.getAll(IDBKeyRange.bound('undo:e', 'undo:e\uffff'))).catch(() => null);
-  return l && l.length ? { t: Math.max(...l.map(e => e.t)), list: l } : null;
+  return l && l.length ? { t: Math.max(...l.map(e => e.t)), night: l.every(e => e.night), list: l } : null;
 }
 async function undoLoad() {
   const u = await idbGet('undo') || await undoCut();
@@ -5466,11 +5470,12 @@ async function undoPut(e, it) {
   const u = undo.run, x = cut.kept.get(it);
   if (e) u.list.push(e);
   if (x) cut.kept.delete(it);
-  await idb('readwrite', s => { if (e) s.put({ ...e, t: Date.now() }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); }).catch(err => console.warn('undo', err));
+  const q = it && it.nq; if (q) nqOff(it); // written: no longer for the night
+  await idb('readwrite', s => { if (q) s.delete(NQ + q.e.k); if (e) s.put({ ...e, t: Date.now(), night: u.night }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); }).catch(err => console.warn('undo', err));
 }
 async function undoEnd() {
   const u = undo.run; undo.run = null; if (!u || !u.started) return;
-  undo.last = u.list.length ? { t: Date.now(), list: u.list } : null; undo.fresh = !!undo.last;
+  undo.last = u.list.length ? { t: Date.now(), night: u.night, list: u.list } : null; undo.fresh = !!undo.last;
   if (undo.last) await idbSet('undo', undo.last);
 }
 const undoGone = () => undo.last.list.some(e => e.gone);
@@ -5482,7 +5487,7 @@ async function undoLast() { // → true when done
   const open = (e) => e.gone && state.root && !state.shared && !state.phone && String(e.path).startsWith(state.root.name + '/'); // deleted from this folder
   const jobs = undo.last.list.map(e => ({ e, it: e.gone ? null : byKey.get(e.media || e.path) })), here = jobs.filter(j => j.it || open(j.e)), items = here.map(j => j.it).filter(Boolean);
   if (!here.length) return toast('Ouvrez d\'abord le dossier de ces photos.');
-  if (items.some(isDirty)) return toast('Ces photos ont de nouvelles modifications : enregistrez-les ou annulez-les d\'abord.', 'error');
+  if (items.some(hasEdits)) return toast('Ces photos ont de nouvelles modifications : enregistrez-les ou annulez-les d\'abord.', 'error');
   if (!await askSheet(undoGone() ? 'Annuler la dernière suppression ?' : 'Annuler le dernier enregistrement ?', undoText(), { label: undoGone() ? 'Remettre les fichiers' : 'Remettre les fichiers d\'avant', icon: 'undo' })) return;
   const apk = window.PhotosMetaApk, media = here.filter(j => j.e.media).map(j => j.e.media);
   try { if (media.length && !await askWrite(media)) return toast('Android n\'a pas autorisé la modification des photos.', 'error'); }
@@ -5533,6 +5538,7 @@ const cutOk = () => { cut.now = cut.bad = null; return cutDrop([], 'cut:now', 'c
 const SAVE_LOCK = 'pm-save';
 const saveLocked = (run) => navigator.locks ? navigator.locks.request(SAVE_LOCK, { ifAvailable: true }, run) : run();
 const saveElsewhere = async () => !!navigator.locks && (await navigator.locks.query()).held.some(l => l.name === SAVE_LOCK);
+const saveOver = () => navigator.locks ? navigator.locks.request(SAVE_LOCK, { mode: 'shared' }, () => {}) : null;
 async function cutStart(items) {
   const l = items.map(it => [it, cutKey(it)]).filter(x => x[1]);
   try { await idb('readwrite', s => { for (const [it, k] of l) s.put(cutOf(it, k), CUT + k); }); } catch (e) { console.warn('cut', e); return; }
@@ -5556,7 +5562,7 @@ function cutFollow() {
 // At start, before the copies of the last save are sorted out
 async function cutLoad() {
   try {
-    if (await saveElsewhere()) return;
+    if (await saveElsewhere()) { if (NIGHT || !window.PhotosMetaApk) return; await saveOver(); } // the app opened while the night's page ends its save
     const now = await idbGet('cut:now'), old = now && await idbGet(now.from);
     if (old) { cut.now = { ...now, from: 'cut:file' }; if (now.from !== 'cut:file') await idb('readwrite', s => { s.put(old, 'cut:file'); s.put(cut.now, 'cut:now'); }); }
     const all = await idb('readonly', s => s.getAll(IDBKeyRange.bound(CUT, CUT + '\uffff'))), late = all.filter(e => Date.now() - e.t > CUT_DAYS * 864e5);
@@ -5565,17 +5571,21 @@ async function cutLoad() {
   } catch (e) { console.warn('cut', e); }
   await undoLoad();
 }
+// The photo that was being written (by: photos by their key): written whole, untouched, or cut in the middle (cut.bad)
+async function cutCheck(by) {
+  const it = cut.now && by.get(cut.now.k); if (!it) return;
+  try {
+    const sum = await sha(await snapshotOf(it)), old = await idbGet('cut:file'), e = cut.left.get(cut.now.k);
+    if (sum === cut.now.sum) { if (e && e.rename == null) await cutDrop([e.k]); await nqWritten(cut.now.k); await cutOk(); }
+    else if (old && sum !== await sha(old)) cut.bad = { it, old };
+    else await cutOk();
+  } catch (e) { console.warn('cut', e); }
+}
 let cutReady = null;
 async function cutOffer() {
   await cutReady;
   if (state.saving || cut.dlg || (!cut.left.size && !cut.now)) return;
-  const by = new Map(state.items.map(it => [cutKey(it), it])), it = cut.now && by.get(cut.now.k);
-  if (it) try {
-    const sum = await sha(await snapshotOf(it)), old = await idbGet('cut:file'), e = cut.left.get(cut.now.k);
-    if (sum === cut.now.sum) { if (e && e.rename == null) await cutDrop([e.k]); await cutOk(); }
-    else if (old && sum !== await sha(old)) cut.bad = { it, old };
-    else await cutOk();
-  } catch (e) { console.warn('cut', e); }
+  const by = new Map(state.items.map(it => [cutKey(it), it])); await cutCheck(by);
   const l = [...cut.left.values()].filter(e => by.has(e.k)), bad = cut.bad;
   if (state.saving || cut.dlg || (!l.length && !bad)) return;
   cut.dlg = actionSheet('Enregistrement interrompu', [l.length ? `${plural(l.length, 'photo')} à enregistrer` : '', bad ? `${bad.it.name} coupée pendant l'écriture : elle sera remise comme avant` : ''].filter(Boolean).join(' · '), [
@@ -5632,20 +5642,24 @@ async function putInFolder(it, target, data) {
   } else if (data) await writeFile(it.fileHandle, data);
 }
 
-async function saveAll() {
-  const items = state.items.filter(isDirty);
+// only: these photos of the night's list, at once
+async function saveAll(only = null) {
+  const items = only || state.items.filter(isDirty);
   if (!items.length || state.saving) return;
   state.saving = true; updateSaveButton();
-  try { await saveLocked(() => saveNow(items)); } finally { state.saving = false; updateSaveButton(); }
+  try {
+    const when = only ? 'now' : nqCan(items) ? await nqAsk(items) : ''; // '': askSave() asks to confirm
+    if (when === 'night') await nqLater(items); else if (when != null) await saveLocked(() => saveNow(items, !!when));
+  } finally { state.saving = false; updateSaveButton(); }
 }
-async function saveNow(items) {
-  const to = await askSave(items); if (!to || !await cutRepair()) return; // cut.bad: its copy would be replaced
+async function saveNow(items, sure) {
+  const to = await askSave(items, sure); if (!to || !await cutRepair()) return; // cut.bad: its copy would be replaced
   // App: a notification follows the save, which goes on when the app is left; stopped there or here, the rest stays to be saved
   saveStart(items.length); const run = saveRun = { left: new Set(items), wrote: new Set(), names: new Map(items.map(it => [it, it.rename])), total: items.length }; updateSaveButton();
   try { faceKeepScans(items); await cutStart(items); await (to.here ? saveShared(items, to) : saveFolder(items)); }
-  finally { saveRun = null; jobTell('saves', items.filter(it => !isDirty(it) || run.wrote.has(it)).length, items.length, 'end'); }
+  finally { saveRun = null; jobTell('saves', items.filter(it => !hasEdits(it) || run.wrote.has(it)).length, items.length, 'end'); }
 }
-function saveStart(n) { state.saveStop = false; jobStart('saves', n, () => { state.saveStop = true; }, 3); }
+function saveStart(n, min = 3) { state.saveStop = false; jobStart('saves', n, () => { state.saveStop = true; }, min); }
 async function saveFolder(items) {
   undoBegin();
   const backup = $('#opt-backup').checked;
@@ -5688,10 +5702,245 @@ async function saveFolder(items) {
 }
 
 function clearEdits(it) { it.edits = {}; it.rename = null; it.renameN = null; touch(it); }
+// Given up: back to what waits for the night, if anything does
+function dropEdits(it) { if (it.nq && isDirty(it)) nqAttach(it, it.nq.e); else clearEdits(it); }
 async function revertAll() {
   if (!await askLose('Les abandonner', laterItems().length)) return;
-  for (const it of laterItems()) clearEdits(it); // those being saved go on
+  for (const it of laterItems()) dropEdits(it); // those being saved go on
   renderGrid(); renderPanel(); updateSaveButton();
+}
+
+// ---------------------------------------------------------------------------
+// « Cette nuit »: changes validated by the user but written at night, phone charging (Android app)
+// ---------------------------------------------------------------------------
+// kv 'night:<MediaStore id>' = { k: id, t, due: not before (ms), edits, rename, n, base: keywords the edits started from, chk: it.fchk for
+// the repairs, ver: MediaStore version (another one: the ids may have changed), uri, name, rel, size, day, err: why it failed the last time,
+// gone: photo not found since (ms) }. The photo keeps the same changes in it.edits, with it.nq = { e, v, ok }: not « dirty » as long as they
+// are those of the entry; changed again, it is to be validated again, and the entry waits as it was. Written by nqNight() (page of the night).
+const NQ = 'night:', NQ_HOUR = 22, NQ_END = 6, NQ_KEEP = 30 * 864e5;
+const nq = { items: new Set(), io: Promise.resolve(), loose: false, timer: 0 }; // loose: entries whose photo is not in the page
+const nqId = (it) => it.mid != null ? it.mid : it.src && it.src.media ? Number(it.src.media.split('/').pop()) || null : null;
+const nqAll = () => idb('readonly', s => s.getAll(IDBKeyRange.bound(NQ, NQ + '\uffff')));
+const nqWrite = (put, del = []) => nq.io = nq.io.catch(() => {}).then(() => idb('readwrite', s => { for (const k of del) s.delete(NQ + k); for (const e of put) s.put(e, NQ + e.k); }));
+// Tonight from NQ_HOUR on; validated during the night: at once
+function nqDue(now = Date.now(), next = false) {
+  const d = new Date(now), h = d.getHours(); if (!next && (h >= NQ_HOUR || h < NQ_END)) return now;
+  if (next && h >= NQ_HOUR) d.setDate(d.getDate() + 1);
+  return d.setHours(NQ_HOUR, 0, 0, 0);
+}
+const nqSig = (edits, rename, n) => JSON.stringify([FIELDS.filter(f => f in edits).map(f => [f, edits[f]]), rename ?? null, n ?? null]);
+function nqSame(it) {
+  const q = it.nq; if (q.v !== it.v) { q.v = it.v; q.ok = nqSig(it.edits, it.rename, it.renameN) === q.sig; }
+  return q.ok;
+}
+// Changes of an entry for the photo as it is now: keywords added / removed, on those the file has today
+function nqEdits(e, it) {
+  const edits = JSON.parse(JSON.stringify(e.edits)), has = it.meta && it.meta.tags;
+  if (edits.tags && e.base && has && !same(has, e.base)) {
+    edits.tags = [...new Set([...has.filter(t => !e.base.includes(t) || edits.tags.includes(t)), ...edits.tags.filter(t => !e.base.includes(t))])];
+    if (same(edits.tags, has)) delete edits.tags;
+  }
+  return edits;
+}
+function nqAttach(it, e, keep = null) { // keep: changes made since, not validated yet
+  const edits = nqEdits(e, it);
+  it.nq = { e, sig: nqSig(edits, e.rename, e.n) }; nq.items.add(it);
+  it.edits = { ...edits, ...(keep ? keep.edits : {}) };
+  if (keep && keep.rename != null) { it.rename = keep.rename; it.renameN = keep.n; } else { it.rename = e.rename; it.renameN = e.n; }
+  if (e.chk && !it.fchk) it.fchk = e.chk;
+  touch(it);
+}
+const nqOff = (it) => { it.nq = null; nq.items.delete(it); nqTell(); };
+const nqWhere = (it) => ({ uri: it.src.media, name: (!state.phone && it.src.name) || it.name, rel: it.rel, size: it.size || 0, day: it.fileDate || '' });
+// These photos, as they are changed now, wait for the night
+async function nqPut(items) {
+  const st = phone.status && phone.status.media ? phone.status : await idx('idxStatus').catch(() => ({})), t = Date.now(), put = [];
+  for (const it of items) {
+    const old = it.nq && it.nq.e, tags = it.edits.tags && it.meta ? { base: it.meta.tags } : {};
+    const e = { k: nqId(it), t, due: nqDue(t), edits: JSON.parse(JSON.stringify(it.edits)), rename: it.rename, n: it.renameN, bak: $('#opt-backup').checked, ver: st.media, ...tags,
+      ...(it.edits.fix && it.fchk ? { chk: it.fchk } : {}), ...(state.phone || !old ? nqWhere(it) : { uri: old.uri, name: old.name, rel: old.rel, size: old.size, day: old.day }) };
+    it.nq = { e, sig: nqSig(e.edits, e.rename, e.n) }; nq.items.add(it); put.push(e);
+  }
+  await nqWrite(put); nqTell();
+}
+// After every change: a photo without any change left leaves the list; renamed or moved on the phone, its entry follows
+function nqFollow() {
+  if (NIGHT) return;
+  const put = [], del = [];
+  for (const it of [...nq.items]) {
+    if (state.byId.get(it.id) !== it) { nq.items.delete(it); nq.loose = true; nqTell(); continue; } // deleted: found again if it comes back (trash)
+    if (saveRun && saveRun.left.has(it)) continue;
+    const e = it.nq.e;
+    if (!hasEdits(it)) { del.push(e.k); it.nq = null; nq.items.delete(it); }
+    else if (state.phone && (e.name !== it.name || e.rel !== it.rel || e.uri !== it.src.media || e.gone)) { Object.assign(e, nqWhere(it), { gone: 0 }); put.push(e); }
+  }
+  if (put.length || del.length) nqWrite(put, del).catch(x => console.warn('night', x));
+  if (del.length || put.length) nqTell();
+  const b = $('#act-night'), n = nq.items.size, t = `Enregistrement de nuit : ${plural(n, 'photo')}`;
+  b.classList.toggle('hidden', !n); if (n) { $('.n', b).textContent = n; b.title = t; b.setAttribute('aria-label', t); }
+}
+// The app plans the night's save: not before « at » (0: nothing to do)
+function nqTell() {
+  clearTimeout(nq.timer); if (NIGHT || !apkIndex()) return;
+  nq.timer = setTimeout(async () => {
+    try {
+      await nq.io; const here = new Set([...nq.items].map(it => it.nq && it.nq.e.k));
+      await idx('nightSaves', { at: nqNext((await nqAll()).filter(e => !state.phone || here.has(e.k))) });
+    } catch (e) { console.warn('night', e); }
+  }, 300);
+}
+// Next time there is something to do at night, saves and analyses kept for it (0: never)
+const nqNext = (l) => { const t = [...l.filter(e => !e.gone), ...Object.values(nightPlan()).filter(p => p.on)].map(e => e.due); return t.length ? t.reduce((a, b) => Math.min(a, b)) : 0; };
+// Is this the photo of the entry? Same id in the same MediaStore, else the same file
+const nqIs = (e, it, ver) => (e.ver && e.ver === ver) || (it.name === e.name && it.rel === e.rel && (it.fileDate === e.day || it.size === e.size));
+// The list read again: at the opening, back in the app (written meanwhile by the night's page), photos added to the index
+async function nqLoad() {
+  if (NIGHT || !apkIndex()) return;
+  await cutReady; await saveOver();
+  const st = phone.status && phone.status.media ? phone.status : await idx('idxStatus').catch(() => ({}));
+  await nq.io.catch(() => {});
+  if (state.saving) return;
+  let l; try { l = await nqAll(); } catch (e) { console.warn('night', e); return; }
+  const left = new Map(l.map(e => [e.k, e])), changed = [], put = [], del = [];
+  for (const it of nq.items) {
+    const e = left.get(it.nq.e.k), was = it.nq.e; if (e) { it.nq.e = e; left.delete(e.k); continue; }
+    for (const [f, v] of JSON.parse(it.nq.sig)[0]) if (same(it.edits[f], v)) delete it.edits[f]; // written, or given up
+    if (it.rename === was.rename) { it.rename = null; it.renameN = null; }
+    it.nq = null; nq.items.delete(it); touch(it); changed.push(it);
+  }
+  nq.loose = false;
+  if (left.size) {
+    const byId = state.phone ? phone.byMid : new Map(state.items.filter(inPlaceOf).map(it => [nqId(it), it])); let paths = null;
+    for (const e of left.values()) {
+      let it = byId.get(e.k); if (it && !(state.phone ? nqIs(e, it, st.media) : e.ver === st.media || it.name === e.name)) it = null;
+      if (!it && state.phone) {
+        paths = paths || new Map(state.items.map(x => [`${x.rel}/${x.name}`, x]));
+        it = paths.get(`${e.rel}/${e.name}`); if (it && !nqIs({ ...e, ver: null }, it)) it = null;
+      }
+      if (!it || it.nq) { if (e.gone && Date.now() - e.gone > NQ_KEEP) del.push(e.k); else nq.loose = true; continue; }
+      const id = nqId(it); if (id !== e.k || (e.ver !== st.media && state.phone)) { if (id !== e.k) del.push(e.k); e.k = id; e.ver = st.media; put.push(e); }
+      nqAttach(it, e, hasEdits(it) ? { edits: it.edits, rename: it.rename, n: it.renameN } : null); changed.push(it);
+    }
+  }
+  if (put.length || del.length) nqWrite(put, del).catch(x => console.warn('night', x));
+  if (changed.length) afterEdit(changed); else if (pendDlg) renderPending();
+  nqTell(); nqReport();
+}
+// What the last night did, told once
+async function nqReport() {
+  const r = await idbGet('nightdone'); if (!r || document.visibilityState !== 'visible') return;
+  await idb('readwrite', s => s.delete('nightdone')).catch(() => {});
+  if (r.access) return toast('Enregistrement de nuit impossible : « Accès à tous les fichiers » n\'est plus autorisé.', 'error', { label: 'Autoriser', run: () => allFilesAccess(NQ_WHY).catch(e => toast(e.message, 'error')) });
+  if (r.ok) await undoLoad();
+  const s = (n) => n > 1 ? 's' : '', t = [`${plural(r.ok, 'photo')} enregistrée${s(r.ok)}`, r.gone ? `${plural(r.gone, 'photo')} introuvable${s(r.gone)} (supprimée${s(r.gone)})` : '', r.bad ? `${r.bad} en erreur` : ''].filter(Boolean).join(' · ');
+  toast(`Cette nuit : ${t}`, r.bad ? 'error' : 'ok', r.bad ? { label: 'Voir', run: openPending } : r.ok && undo.last ? { label: 'Annuler', run: undoLast } : null);
+}
+// Now or tonight → 'now', 'night' or null
+const NQ_WHY = 'pour enregistrer vos photos la nuit, sans vous';
+const nqCan = (items) => apkIndex() && !!window.PhotosMetaApk.nightSave && items.every(it => inPlaceOf(it) && nqId(it));
+// Question with the night among its answers → the value chosen, null when closed. opts: [icon, label, value]
+const nqChoose = (title, sub, opts) => new Promise(res => {
+  let r = null;
+  const d = actionSheet(title, sub, opts.map(([icon, label, v]) => ({ icon, label, run: () => { r = v; res(v); } })));
+  d.classList.add('ask'); d.addEventListener('close', () => setTimeout(() => { if (!r) res(null); }, 50));
+});
+const TONIGHT = ['moon', 'Cette nuit, en charge', 'night'];
+const nqAsk = (items) => nqChoose('Enregistrer les modifications ?', filesLabel(items), [['check', 'Enregistrer maintenant', 'now'], TONIGHT]);
+// A save stopped by the user: its rest for tonight?
+async function nqRest(items) {
+  if (!items.length || !nqCan(items)) return;
+  if (await nqChoose('Garder le reste pour cette nuit ?', filesLabel(items), [TONIGHT, ['close', 'Non, laisser en attente', 'no']]) !== 'night') return;
+  const l = items.filter(it => state.byId.get(it.id) === it && isDirty(it)); if (l.length && !state.saving) await nqLater(l);
+}
+// An analysis stopped by the user: tonight or not, whatever the settings of the night say. pm.nightPlan = { kind: { on, due } }
+const PLAN_NO = 10 * 3600e3, PLAN_YES = 3 * 864e5; // how long the answer holds
+const nightPlan = () => Object.fromEntries(Object.entries(lsJson('pm.nightPlan', {})).filter(([, p]) => Date.now() < p.due + (p.on ? PLAN_YES : PLAN_NO)));
+const planPut = (m) => lsSet('pm.nightPlan', JSON.stringify(m));
+const nightWants = (kind, auto) => { const p = nightPlan()[kind]; return p && Date.now() >= p.due ? p.on : auto; };
+let stopped = new Map();
+function stopAsk(kind, r) {
+  if (NIGHT || !state.phone || !window.PhotosMetaApk.nightSave || r.done >= r.total) return;
+  if (!stopped.size) setTimeout(async () => {
+    const l = [...stopped]; stopped = new Map();
+    const v = await nqChoose('Garder le reste pour cette nuit ?', l.map(([k, x]) => `${JOBS[k]} ${x.done} / ${x.total}`).join(' · '), [TONIGHT, ['close', 'Non, arrêter seulement', 'no']]); if (!v) return;
+    planPut({ ...nightPlan(), ...Object.fromEntries(l.map(([k]) => [k, { on: v === 'night', due: nqDue() }])) }); nqTell();
+  }, 0);
+  stopped.set(kind, { done: r.done, total: r.total });
+}
+async function nqLater(items) {
+  try {
+    if (!await allFilesAccess(NQ_WHY)) return toast('Sans cet accès, l\'enregistrement de nuit n\'est pas possible.', 'error');
+    await nqPut(items);
+  } catch (e) { return toast('Impossible de garder ces modifications pour la nuit : ' + e.message, 'error'); }
+  afterEdit(items);
+  toast(`${plural(items.length, 'photo')} à enregistrer cette nuit, en charge`, 'ok', { label: 'Voir', run: openPending });
+}
+// Entry of a photo written, whose name was not to change
+async function nqWritten(uri) {
+  const it = [...nq.items].find(x => x.src.media === uri), k = Number(String(uri).split('/').pop()), e = it ? it.nq.e : await idbGet(NQ + k);
+  if (!e || e.rename != null || e.uri !== uri) return;
+  await nqWrite([], [e.k]).catch(() => {}); if (it) { clearEdits(it); nqOff(it); }
+}
+// The night's page: writes what is due, oldest first → { s: photos written, left }. A photo deleted since is passed over, one that fails
+// waits for the next night with its error.
+async function nqNight(until) {
+  const apk = window.PhotosMetaApk; let s = 0, all = [];
+  const tell = async () => { all = await nqAll(); const at = nqNext(all); await idx('nightSaves', { at }); return { s, left: all.some(e => !e.gone && e.due <= Date.now()) }; };
+  all = await nqAll(); if (!all.some(e => e.due <= Date.now())) return tell();
+  await cutLoad();
+  const st = await idx('idxStatus').catch(() => ({})), done = { ...(await idbGet('nightdone') || { ok: 0, gone: 0 }), t: Date.now(), access: 0 };
+  await saveLocked(async (lock) => {
+    if (navigator.locks && !lock) return;
+    const due = all.filter(e => e.due <= Date.now()).sort((a, b) => a.t - b.t);
+    if (!await apk.allFiles()) { done.access = 1; await nqWrite(due.map(e => ({ ...e, due: nqDue(Date.now(), true) }))); return; }
+    const add = (r) => { const p = phoneProps(r); return state.items.find(x => x.mid === p.mid) || addItem(p); };
+    const find = async (l, how) => { const out = []; for (let i = 0; i < l.length; i += 400) out.push(...(await idx('idxFind', { [how]: l.slice(i, i + 400) })).rows.map(add)); return out; };
+    const cutId = cut.now ? [Number(String(cut.now.k).split('/').pop())] : [], byId = new Map((await find([...due.map(e => e.k), ...cutId], 'ids')).map(it => [it.mid, it]));
+    if (cut.now) { await cutCheck(new Map(state.items.map(it => [it.src.media, it]))); if (cut.bad && !await cutRepair()) return; if (cut.now && !byId.has(cutId[0])) await cutOk(); }
+    let items = [], lost = [];
+    for (const e of due) { const it = byId.get(e.k); if (it && nqIs(e, it, st.media)) items.push([it, e]); else lost.push(e); }
+    if (lost.length) { // the same file under another id (MediaStore made anew), else deleted
+      const l = lost, at = new Map((await find(l.map(e => [e.rel, e.name]), 'paths')).map(it => [`${it.rel}/${it.name}`, it]));
+      for (const e of l) { const it = at.get(`${e.rel}/${e.name}`); if (it && nqIs({ ...e, ver: null }, it)) { items.push([it, e]); lost = lost.filter(x => x !== e); } }
+      done.gone += lost.filter(e => !e.gone).length;
+      const old = lost.filter(e => e.gone && Date.now() - e.gone > NQ_KEEP).map(e => e.k);
+      await nqWrite(lost.filter(e => !old.includes(e.k)).map(e => ({ ...e, gone: e.gone || Date.now() })), old);
+    }
+    // Written by another save meanwhile: no entry any more
+    const still = new Set((await nqAll()).map(e => e.k)); items = items.filter(([, e]) => still.has(e.k));
+    if (!items.length) return;
+    const list = items.map(x => x[0]), entry = new Map(items), take = (it) => { const e = entry.get(it); nqAttach(it, e); };
+    state.saving = true; saveStart(list.length, 1);
+    try {
+      await faceStamps(); faceKeepScans(list);
+      list.forEach(take);
+      if (list.some(it => it.rename != null)) { await hydrate(list, { quiet: true }); list.forEach(take); }
+      saveRun = { left: new Set(list), wrote: new Set(), names: new Map(list.map(it => [it, it.rename])), total: list.length };
+      undo.more = !!(undo.last && undo.last.night && Date.now() - undo.last.t < 12 * 3600e3); undoBegin(); undo.run.night = 1;
+      const plan = plannedNames(); let wrote = [];
+      const reindex = async () => { if (wrote.length) await idx('idxReindex', { uris: wrote }).catch(e => console.warn('reindex', e)); wrote = []; };
+      for (const [i, it] of list.entries()) {
+        if (state.saveStop || Date.now() > until) break;
+        if (it.meta.light) { const lot = list.slice(i, i + READ_MAX); await hydrate(lot, { quiet: true }); lot.forEach(take); }
+        jobTell('saves', i, list.length); const e = entry.get(it);
+        try {
+          if (hasEdits(it)) await saveInPlace(it, plan, e.bak);
+          wrote.push(it.src.media); s++; done.ok++; await nqWrite([], [e.k]);
+        } catch (x) {
+          console.warn('night', it.name, x);
+          const here = await idx('idxFind', { ids: [it.mid] }).then(r => r.rows.length, () => 1);
+          if (here) await nqWrite([{ ...e, err: String(x.message || x), due: nqDue(Date.now(), true) }]); else { done.gone++; await nqWrite([{ ...e, gone: Date.now() }]); }
+        }
+        saveRun && saveRun.left.delete(it);
+        if (wrote.length >= 100) await reindex();
+      }
+      await reindex(); await undoEnd();
+    } finally { saveRun = null; state.saving = false; jobTell('saves', s, list.length, 'end'); }
+  });
+  done.bad = (await nqAll()).filter(e => e.err && !e.gone).length;
+  if (done.ok || done.gone || done.bad || done.access) await idbSet('nightdone', done);
+  state.items = []; state.byId.clear(); nq.items.clear(); touch(); // the analyses read the index again
+  return tell();
 }
 
 // ---------------------------------------------------------------------------
@@ -5750,7 +5999,7 @@ let pendDlg = null, pendBy = 'photo'; const pendFold = new Set(); // folded grou
 function openPending() {
   if (pendDlg) { renderPending(); return; }
   const d = pendDlg = openSheet({ cls: 'wide', id: 'pendlg', onClose: () => { pendDlg = null; } });
-  pendFold.clear(); pendFold.add('run'); renderPending(); d.showModal();
+  pendFold.clear(); pendFold.add('run'); if (laterItems().length) pendFold.add('night'); renderPending(); d.showModal();
 }
 // While a save runs: its progress in the window, whose list follows from time to time
 let pendDrawn = 0;
@@ -5765,8 +6014,11 @@ function renderPending() {
   const plan = plannedNames();
   const byLabel = (l) => l.sort((a, b) => itemLabel(a).localeCompare(itemLabel(b), 'fr', { numeric: true })).map(it => [it, pendingOf(it, plan)]);
   const items = laterItems(), changes = byLabel(items), run = saveRun; pendDrawn = Date.now();
+  const waits = [...nq.items].filter(it => !isDirty(it) && !(run && run.left.has(it))); // for the night
   const total = changes.reduce((n, [, c]) => n + c.length, 0);
-  const done = (affected) => { afterEdit(affected); renderPending(); };
+  const done = async (affected) => { // a change to the night's list needs no new « Enregistrer »
+    const l = affected.filter(it => waits.includes(it) && hasEdits(it)); if (l.length) await nqPut(l).catch(e => toast(e.message, 'error'));
+    afterEdit(affected); renderPending(); };
   const undoBtn = (title, run) => h('button', { class: 'more', title, onclick: (e) => { e.stopPropagation(); run(); } }, icon('undo'));
   const nameBtn = (it) => h('button', { class: 'text pname', title: 'Afficher cette photo', onclick: () => {
     const back = backTo(d, 'Modifications', openPending); d.close(); showOne(it, back);
@@ -5776,24 +6028,27 @@ function renderPending() {
     : h('span', { class: 'pchg' }, h('span', { class: 'pfrom' }, ch.from), ' → ', h('span', { class: 'pto' }, ch.to));
   d.append(sheetHead('Modifications en attente', run ? 'Une modification faite sur une photo en cours part avec elle ; celles des autres photos attendent le prochain « Enregistrer ».' :
     total ? `${items.length} fichier${items.length > 1 ? 's' : ''} · ${total} modification${total > 1 ? 's' : ''}. Rien n'est écrit dans les fichiers avant « Enregistrer » ; ↶ annule une modification.`
-      : 'Aucune modification en attente.'));
+      : waits.length ? '' : 'Aucune modification en attente.'));
   const keys = [];
   // One group: its title folds it
   const group = (key, title, n, act, rows) => {
-    key = pendBy + '|' + key; keys.push(key);
+    key = part + pendBy + '|' + key; keys.push(key);
     const closed = pendFold.has(key), t = closed ? 'Déplier' : 'Replier';
     return h('div', { class: 'card2' + (closed ? ' closed' : '') },
       h('div', { class: 'phead' }, h('button', { class: 'icon pfold', title: t, 'aria-label': t, 'aria-expanded': String(!closed), onclick: () => { flipIn(pendFold, key); renderPending(); } }, icon('chevdown')),
         title, closed && n ? h('span', { class: 'cnt' }, String(n)) : null, act),
       closed ? null : h('ul', { class: 'flat' }, rows()));
   };
-  // List of these changes, as chosen (Par photo / Par type)
-  const list = (changes) => {
+  // List of these changes, as chosen (Par photo / Par type); night: those of the night's list
+  let part = '';
+  const list = (changes, night = false) => {
+    part = night ? 'n|' : '';
     const body = h('div', { class: 'pendbody' });
     if (pendBy === 'photo') {
       for (const [it, chs] of changes) {
-        body.append(group(it.id, nameBtn(it), chs.length,
-            h('button', { class: 'ghost small', title: 'Tout annuler pour ce fichier', onclick: () => { clearEdits(it); done([it]); } }, 'Tout annuler'),
+        body.append(group(it.id, h('div', { class: 'grow' }, nameBtn(it), night && it.nq.e.err ? h('div', { class: 'small perr' }, 'Échec la nuit dernière : ' + it.nq.e.err) : null), chs.length,
+            [night ? h('button', { class: 'more', title: 'Enregistrer cette photo maintenant', 'aria-label': 'Enregistrer cette photo maintenant', disabled: state.saving || null, onclick: () => saveAll([it]) }, icon('check')) : null,
+              h('button', { class: 'ghost small', title: 'Tout annuler pour ce fichier', onclick: () => { dropEdits(it); done([it]); } }, 'Tout annuler')],
           () => chs.map(ch => h('li', {},
             h('div', { class: 'grow' }, h('div', { class: 'plbl' }, ch.f === 'fix' ? fixLabel(ch.k) : FIELD_LABELS[ch.f]), change(it, ch)),
             undoBtn('Annuler cette modification', () => { undoChange(it, ch); done([it]); })))));
@@ -5820,18 +6075,28 @@ function renderPending() {
     }
     return body;
   };
+  const pendPart = (key, id, title, ...acts) => { // a part of the window: its title folds it → folded?
+    const closed = pendFold.has(key), t = closed ? 'Déplier' : 'Replier', flip = () => { flipIn(pendFold, key); renderPending(); };
+    d.append(h('div', { class: 'phead pendsec' }, h('button', { class: 'icon pfold' + (closed ? ' closed' : ''), title: t, 'aria-label': t, 'aria-expanded': String(!closed), onclick: flip }, icon('chevdown')), h('b', { id, onclick: flip }, title), ...acts));
+    return closed;
+  };
   if (run) {
-    const closed = pendFold.has('run'), t = closed ? 'Déplier' : 'Replier', flip = () => { flipIn(pendFold, 'run'); renderPending(); };
-    d.append(h('div', { class: 'phead pendsec' }, h('button', { class: 'icon pfold' + (closed ? ' closed' : ''), title: t, 'aria-label': t, 'aria-expanded': String(!closed), onclick: flip }, icon('chevdown')), h('b', { id: 'pendrun', onclick: flip }, pendRunText())));
+    const closed = pendPart('run', 'pendrun', pendRunText());
     if (!closed) d.append(list(byLabel([...run.left].filter(isDirty))));
     d.append(h('div', { class: 'phead pendsec' }, h('b', { id: 'pendnext' }, total ? `Ensuite · ${plural(items.length, 'fichier')}, ${plural(total, 'modification')}` : 'Ensuite · rien pour l\'instant')));
   }
   if (total) d.append(list(changes));
+  if (waits.length) {
+    const closed = pendPart('night', 'pendnight', `Cette nuit · ${plural(waits.length, 'fichier')}`,
+      h('button', { class: 'more', title: 'Retirer toute la liste', 'aria-label': 'Retirer toute la liste', onclick: async () => { if (await askSheet('Abandonner les enregistrements de cette nuit ?', plural(waits.length, 'photo'), { icon: 'undo', label: 'Les abandonner', danger: true })) { waits.forEach(clearEdits); done(waits); } } }, icon('undo')),
+      h('button', { class: 'ghost small', disabled: state.saving || null, onclick: () => { d.close(); saveAll(waits); } }, 'Maintenant'));
+    if (!closed) d.append(list(byLabel(waits), true));
+  }
   d.append(h('div', { class: 'frow' },
     total ? h('button', { class: 'ghost danger', onclick: () => { d.close(); revertAll(); } }, 'Tout annuler') : null,
     h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
     total ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${items.length})`) : null));
-  if (total) footTools(d, segBtns([['photo', 'Par photo'], ['field', 'Par type', 'Par type de modification']], pendBy, (v) => { pendBy = v; d.scrollTop = 0; renderPending(); }), foldAllBtn(keys, pendFold, renderPending));
+  if (total || waits.length) footTools(d, segBtns([['photo', 'Par photo'], ['field', 'Par type', 'Par type de modification']], pendBy, (v) => { pendBy = v; d.scrollTop = 0; renderPending(); }), foldAllBtn(keys, pendFold, renderPending));
   d.scrollTop = keep;
 }
 
@@ -7284,7 +7549,7 @@ function placeSecs(d) {
   const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
   const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['todo', 'À traiter'], ['events', 'Voyages'], ['cams', 'Auteurs et appareils'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(ph && window.PhotosMetaApk.mergeDir ? [['dirs', 'Noms de dossiers']] : []), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['todo', 'À traiter'], ['events', 'Voyages'], ['cams', 'Auteurs et appareils'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(nq.items.size ? [['night', `Cette nuit (${nq.items.size})`]] : []), ...(ph && window.PhotosMetaApk.mergeDir ? [['dirs', 'Noms de dossiers']] : []), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
@@ -7293,6 +7558,7 @@ function placeSecs(d) {
 function goPlace(k) {
   if (k === 'check') { openCheck(); return; }
   if (k === 'todo') { openTodo(); return; }
+  if (k === 'night') { openPending(); return; }
   if (k === 'events') { openEvents(); return; }
   if (k === 'trash') { openTrash(); return; }
   if (k === 'dups') { openDups(); return; }
@@ -7636,6 +7902,7 @@ function jobTell(kind, done, total, state = 'run', more = {}) {
 }
 function stopRun(kind) {
   const r = job.runs.get(kind); if (!r) return;
+  if (kind !== 'saves' && !r.ending) stopAsk(kind, r);
   r.ending = true; r.stop();
   if (job.gate) { const open = job.open; job.gate = new Promise(res => { job.open = res; }); open(); } // paused: it ends, the others wait again
   drawRuns();
@@ -8964,7 +9231,7 @@ function exportCsv() {
     ['Largeur', it => (it.meta && it.meta.width) || ''], ['Hauteur', it => (it.meta && it.meta.height) || ''],
     ['Durée (s)', it => (it.meta && it.meta.duration) ? Math.round(it.meta.duration) : ''], ['Photo animée', it => it.meta && it.meta.motion ? 'oui' : ''],
     ['Type', it => typeOf(it)], ['Taille (octets)', it => it.size || ''],
-    ['Non enregistré', it => isDirty(it) ? 'oui' : '']];
+    ['Non enregistré', it => hasEdits(it) ? 'oui' : '']];
   const cell = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = [cols.map(c => c[0]).join(';'), ...items.map(it => cols.map(c => cell(it.meta ? c[1](it) : (c[0] === 'Fichier' || c[0] === 'Dossier' ? c[1](it) : ''))).join(';'))];
   const folder = (state.root ? state.root.name : 'photos').normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'photos';
@@ -9061,7 +9328,7 @@ function renderRaw() {
     h('button', { class: 'more', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => rawStep(-1) }, '‹'),
     h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => rawStep(1) }, '›'),
     h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))));
-  if (it && isDirty(it)) d.append(h('div', { class: 'warn rawnote' }, 'Valeurs actuellement dans le fichier : les modifications en attente n\'y seront écrites qu\'avec « Enregistrer ».'));
+  if (it && hasEdits(it)) d.append(h('div', { class: 'warn rawnote' }, `Valeurs actuellement dans le fichier : les modifications en attente n'y seront écrites ${isDirty(it) ? 'qu\'avec « Enregistrer »' : 'que cette nuit'}.`));
   const search = h('input', { type: 'search', class: 'grow', value: rawUi.q, placeholder: 'Chercher', 'aria-label': 'Chercher dans les métadonnées' });
   search.addEventListener('input', () => {
     const was = rawUi.q.trim();
@@ -9354,8 +9621,9 @@ function phoneUpsert(r) {
   // Changed on the phone (or just saved here): pending edits are kept
   dropBig(it);
   const was = faceStampOf(it);
+  const waits = it.nq && !isDirty(it);
   Object.assign(it, p); if (faceStampOf(it) !== was) it.fchk = null;
-  touch(it);
+  if (waits) nqAttach(it, it.nq.e); else touch(it);
   return it;
 }
 function phoneRemove(mids) {
@@ -9387,7 +9655,7 @@ async function phoneOpen(view) {
   await phonePull();
   setStatus(phoneCount());
   if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
-  takeStored(); resumeJobs(); cutOffer();
+  takeStored(); resumeJobs(); cutOffer().then(nqLoad);
 }
 function phoneSetView(v) {
   phone.view = v; lsSet('pm.phone.view', v);
@@ -9427,6 +9695,7 @@ async function phonePull() {
         if (more) setStatus(`Lecture de l'index… ${plural(state.items.length, 'photo')}`);
       }
       if (fresh.length || removed) phoneUpdated(fresh);
+      if (nq.loose && fresh.length) nqLoad();
     } while (phone.again);
   } catch (e) { toast('Index du téléphone illisible : ' + e.message, 'error'); }
   finally { phone.pulling = false; }
@@ -9819,7 +10088,7 @@ async function phoneAfterSave(items) {
   const uris = items.map(it => it.src && it.src.media).filter(Boolean);
   if (!uris.length) return;
   try { await idx('idxReindex', { uris }); } catch (e) { console.warn('reindex', e); }
-  phonePull();
+  if (!NIGHT) phonePull();
 }
 // --- Files of the phone (Android app): share, open with another app, trash, rename, move, rename a folder.
 // Photos concerned: the one shown large, else the selection.
@@ -9832,7 +10101,7 @@ const filesLabel = (items) => items.length === 1 ? items[0].name : plural(items.
 function shareItems(items) {
   if (!items.length) return;
   if (items.length > 500) return toast('500 photos au plus par partage.', 'error');
-  if (items.some(isDirty)) toast('Les modifications non enregistrées ne sont pas partagées.');
+  if (items.some(hasEdits)) toast('Les modifications non enregistrées ne sont pas partagées.');
   window.PhotosMetaApk.share(mediaOf(items)).catch(e => toast(e.message, 'error'));
 }
 // Before changing or trashing originals: with « Accès à tous les fichiers » Android no longer asks, so the page does.
@@ -9923,6 +10192,7 @@ async function renameFile(it) {
   } catch (x) { toast('Renommage impossible : ' + x.message, 'error'); return; }
   const name = (e && e.name) || base;
   it.name = it.origName = it.src.name = name; it.rename = null; it.renameN = null;
+  if (it.nq) { const e = { ...it.nq.e, rename: null, n: null }; it.nq = { e, sig: nqSig(nqEdits(e, it), null, null) }; nqWrite([e]).catch(x => console.warn('night', x)); }
   if (it.fileHandle && it.fileHandle._e) { it.fileHandle._e.name = name; it.fileHandle.name = name; }
   if (it.file) it.file = new File([it.file], name, { type: it.file.type, lastModified: it.file.lastModified });
   touch(it); renderGrid(); renderPanel(); queueViewer(); updateSaveButton();
@@ -10118,6 +10388,7 @@ async function boot() {
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
   $('#act-check').onclick = () => { const it = checkBtnItem(); if (it) openCheck(null, it); };
+  $('#act-night').onclick = openPending;
   $('#act-share').onclick = () => shareItems(fileItems());
   $('#act-open').onclick = () => { const it = fileItems()[0]; if (it) window.PhotosMetaApk.openWith(it.src.media).catch(e => toast(e.message, 'error')); };
   $('#act-move').onclick = () => openMove(fileItems());
@@ -10175,7 +10446,7 @@ async function boot() {
   const apk = window.PhotosMetaApk;
   if (apk && apk.ready) {
     apk.onIndex = onIndexEvent; apk.onNotif = () => toast('Notifications bloquées par Android.', '', { label: 'Autoriser', run: askNotif });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') takeStored(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { takeStored(); nqLoad(); } });
     apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
   }
   // Start the engines early so the first folder opens faster (phone: after the photos of the index).
@@ -10195,17 +10466,25 @@ function openSettings() {
 // the app (op 'night').
 async function nightRun() {
   const apk = window.PhotosMetaApk;
-  let n = 0, c = 0, d = 0, left = 0, why = 'ok';
+  let s = 0, n = 0, c = 0, d = 0, left = 0, why = 'ok';
   try {
     if (!apk) throw new Error('hors de l\'application');
     await apk.ready;
     // quoi=faces|checks|dups: analysis started by the user, taken over because the app was closed
     const asked = (/[?&]quoi=([\w|]+)/.exec(decodeURIComponent(location.search)) || [])[1];
-    const faces = asked ? asked.includes('faces') : faceAutoOn(), checks = asked ? asked.includes('checks') : checkAutoOn(), dups = asked ? asked.includes('dups') : dupAutoOn();
-    if (!faces && !checks && !dups) why = 'off';
+    const fin = Number((/[?&]fin=(\d+)/.exec(location.search) || [])[1]) || Date.now() + 8 * 60000;
+    // First what the user validated for the night; the analyses then see the photos as written
+    let bg = true, saves = null;
+    if (!asked && apkIndex()) {
+      state.phone = true; bg = (await idx('idxStatus')).bg !== false;
+      if (apk.nightSave) { saves = await nqNight(fin - 40000); s = saves.s; }
+      if (saves && saves.left) left = 1;
+    }
+    const on = (kind, auto) => asked ? asked.includes(kind) : nightWants(kind, bg && auto()), faces = on('faces', faceAutoOn), checks = on('checks', checkAutoOn), dups = on('dups', dupAutoOn);
+    if (saves && job.stopped) left = 0;
+    else if (!faces && !checks && !dups) why = 'off';
     else if (!apkIndex()) why = 'index';
     else {
-      const fin = Number((/[?&]fin=(\d+)/.exec(location.search) || [])[1]) || Date.now() + 8 * 60000;
       state.phone = true;
       let seq = 0, more = true;
       while (more) {
@@ -10229,10 +10508,12 @@ async function nightRun() {
       let dupLeft = false; // last: the duplicates
       if (dups && !job.stopped) { const x = await dupNight(fin - 40000, !!asked); d = x.d; dupLeft = x.left; }
       // Work left: the app opens another session of the same night
-      left = job.stopped ? 0 : (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0) + (dupLeft ? 1 : 0);
+      left = job.stopped ? 0 : left + (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0) + (dupLeft ? 1 : 0);
     }
   } catch (e) { why = String((e && e.message) || e); console.warn('night', e); }
-  try { await idx('night', { n, c, d, more: left > 0, why }); } catch { /* the app stopped waiting */ }
+  // Analyses kept for tonight: done (what is left goes on with the next session)
+  if (!left && !job.stopped && (why === 'ok' || why === 'off')) { const m = nightPlan(), l = Object.keys(m).filter(k => m[k].on && m[k].due <= Date.now()); if (l.length) { for (const k of l) delete m[k]; planPut(m); await idx('nightSaves', { at: nqNext(await nqAll().catch(() => [])) }).catch(() => {}); } }
+  try { await idx('night', { s, n, c, d, more: left > 0, why }); } catch { /* the app stopped waiting */ }
 }
 
 // Back in the app: what an analysis without the page (night, or app closed) has stored since.
@@ -11181,7 +11462,7 @@ async function ignTake() {
 // --- Settings of this device: those of the computer go online with the library, those of the app in its file only.
 // Left out: what is not a choice (states, last place seen) and the key of the online backup.
 const SET_ID = 'reglages|pc';
-const SET_SKIP = new Set(['lib', 'faceLib', 'tagApart', 'syncUrl', 'syncKey', 'syncAt', 'tfBackend', 'checkTry', 'dupReady', 'faceRev', 'todoTold', 'cachePrune', 'lastAuthor', 'phone.path', 'phone.album', 'setOwn', 'fileAt', 'fileMark', 'fileHold', 'fileError'].map(k => 'pm.' + k));
+const SET_SKIP = new Set(['lib', 'faceLib', 'tagApart', 'syncUrl', 'syncKey', 'syncAt', 'tfBackend', 'checkTry', 'dupReady', 'nightPlan', 'faceRev', 'todoTold', 'cachePrune', 'lastAuthor', 'phone.path', 'phone.album', 'setOwn', 'fileAt', 'fileMark', 'fileHold', 'fileError'].map(k => 'pm.' + k));
 const isSetting = (k) => k.startsWith('pm.') && !SET_SKIP.has(k);
 async function settingsNow() {
   const v = {}; for (const k of Object.keys(localStorage).filter(isSetting).sort()) v[k] = lsGet(k, '');
@@ -12847,4 +13128,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { askWrite, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

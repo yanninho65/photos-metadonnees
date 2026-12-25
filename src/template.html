@@ -198,10 +198,11 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 :is(#actions, .dock) > .fb { width: 48px; height: 48px; min-height: 0; padding: 0; flex: none; border-radius: 50%; background: var(--raised); color: var(--ink); box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
 :is(#actions, .dock) > .fb.on { color: var(--accent); }
 :is(#actions, .dock) > .fb span:not(.ic) { display: none; }
-body:not(.files) #actions > .act, body.over #actions > :is(.act, #act-check) { display: none; }
+body:not(.files) #actions > .act, body.over #actions > :is(.act, #act-check), body:is(.over, .dirty, .saving, .files, .m-edit, .big, .review, .ufpick) #act-night { display: none; }
+#actions > #act-night { position: relative; }
 /* « Vérifier » (drawCheckBtn()): something to see on this photo, how many */
 #actions > #act-check { background: var(--accent); color: var(--accent-ink); position: relative; }
-#act-check .n { display: block !important; position: absolute; top: -4px; right: -2px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--raised); color: var(--accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 1px var(--line); }
+:is(#act-check, #act-night) .n { display: block !important; position: absolute; top: -4px; right: -2px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--raised); color: var(--accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 1px var(--line); }
 body.tocheck:not(.dirty) #panel { padding-bottom: 72px; }
 body.saving #savegroup > :not(#btn-save, #btn-pending), body:not(.dirty, .saving) #savegroup, body.ufpick #savegroup, #tab-edit { display: none; }
 body.dirty #panel { padding-bottom: 90px; }
@@ -275,6 +276,7 @@ body.mapv #mapview { margin-bottom: 84px; }
 .thumb { position: relative; aspect-ratio: 1 / 1; background: var(--thumb); display: flex; align-items: center; justify-content: center; border-radius: 17px; overflow: hidden; }
 .thumb img { width: 100%; height: 100%; object-fit: contain; }
 .ph { color: var(--muted); font-size: 12px; padding: 8px; text-align: center; }
+.badge .ic { width: 16px; height: 16px; }
 .badge { position: absolute; top: 6px; right: 8px; color: var(--dirty); font-size: 16px; text-shadow: 0 0 3px rgba(0,0,0,.3); }
 .chk { position: absolute; left: 8px; top: 8px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff;
   background: rgba(0,0,0,.28); color: #fff; font-size: 14px; font-weight: 700; line-height: 22px; text-align: center;
@@ -600,7 +602,7 @@ dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hi
 .pickfoot { flex-wrap: wrap; } .pickfoot > .findbtn { margin-right: 0 !important; } .pickfoot .gfold { margin-right: auto; width: 40px; padding: 0; } .pickfoot .gfold span:not(.ic) { display: none; }
 .pickfoot > .findline { gap: 6px; align-items: center; flex-wrap: wrap; } .pickfoot > .findline.hidden, .pickfoot .hidden { display: none; }
 .pickfoot .searchbox { flex: 1 1 calc(100% - 50px); } .pickfoot .findline .io { flex: none; width: 42px; min-height: 40px; padding: 0; } .pickat { max-width: 100%; }
-.pendsec { margin: 10px 6px 4px; } .pendsec b { flex: 1; } #pendrun { cursor: pointer; } .pfold.closed .ic { transform: rotate(-90deg); }
+.pendsec { margin: 10px 6px 4px; } .pendsec b { flex: 1; } :is(#pendrun, #pendnight) { cursor: pointer; } .perr { color: var(--danger); } .pfold.closed .ic { transform: rotate(-90deg); }
 .pickbtn { gap: 6px; }
 .pickbtn .ic { width: 18px; height: 18px; }
 /* Pending changes list */
@@ -1092,6 +1094,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
     <button id="btn-save" class="save" title="Enregistrer les modifications dans les fichiers (Ctrl+S)"><i data-ic="check"></i><span>Enregistrer</span></button>
   </div>
   <button id="act-check" class="fb hidden" data-k="check"><i data-ic="search"></i><span class="n"></span></button>
+  <button id="act-night" class="fb hidden" data-k="night"><i data-ic="moon"></i><span class="n"></span></button>
   <button id="act-share" class="fb act" title="Partager"><i data-ic="share"></i></button>
   <button id="act-open" class="fb act" title="Ouvrir avec une autre application" aria-label="Ouvrir avec"><i data-ic="open"></i></button>
   <button id="act-move" class="fb act" title="Déplacer"><i data-ic="move"></i></button>

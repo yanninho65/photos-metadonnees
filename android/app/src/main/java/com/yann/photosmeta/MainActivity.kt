@@ -8,7 +8,6 @@ import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -52,7 +51,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.concurrent.Executors
 
@@ -73,12 +71,10 @@ class MainActivity : Activity() {
     private var writeLeft: List<List<Uri>> = emptyList() // asked one after the other, Android takes a limited number at a time
     private var allFilesId = 0
     private val shared = mutableListOf<Uri>()
-    private var writeTmp: File? = null
-    private var writeOut: FileOutputStream? = null
-    private var writeUri: Uri? = null
 
     private val index by lazy { PhotoIndex.get(this) }
     private val files by lazy { MediaFiles(this) }
+    private val writer by lazy { MediaWriter(this, files) }
     private val onIndex: (JSONObject) -> Unit = { o -> event(o) }
     // Photos added, changed or deleted while the app is open (camera, gallery, another app): the index follows.
     private val mediaObserver by lazy {
@@ -263,14 +259,14 @@ class MainActivity : Activity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
             && message.type == WebMessageCompat.TYPE_ARRAY_BUFFER) {
             val bytes = message.arrayBuffer
-            io.execute { writeChunk(bytes) }
+            io.execute { writer.chunk(bytes) }
             return
         }
         val j = try { JSONObject(message.data ?: return) } catch (e: Exception) { return }
         val op = j.optString("op")
         if (op == "chunk") {
             val bytes = Base64.decode(j.getString("b64"), Base64.DEFAULT)
-            io.execute { writeChunk(bytes) }
+            io.execute { writer.chunk(bytes) }
             return
         }
         val id = j.optInt("id")
@@ -296,7 +292,7 @@ class MainActivity : Activity() {
                 .put("version", BuildConfig.VERSION_NAME).put("native", MediaFiles.native())
                 .put("inPlace", Build.VERSION.SDK_INT >= 30)
                 .put("index", true)
-                .put("job", true)
+                .put("job", true).put("nightSave", Build.VERSION.SDK_INT >= 30)
             "list" -> JSONArray(children(uri!!))
             "child" -> findChild(uri!!, j.getString("name")) ?: throw FsError(j.getString("name") + " introuvable", "NotFoundError")
             "create" -> entry(DocumentsContract.createDocument(contentResolver, uri!!, "application/octet-stream", j.getString("name"))
@@ -305,13 +301,8 @@ class MainActivity : Activity() {
                 ?: throw FsError("Impossible de créer le dossier " + j.getString("name"), "NotAllowedError"))
             "remove" -> { if (!DocumentsContract.deleteDocument(contentResolver, uri!!)) throw FsError("Suppression impossible", "NotAllowedError"); true }
             "rename" -> entry(DocumentsContract.renameDocument(contentResolver, uri!!, j.getString("name")) ?: uri)
-            "writeBegin" -> {
-                closeWrite()
-                val f = File.createTempFile("write", ".tmp", cacheDir)
-                writeTmp = f; writeOut = FileOutputStream(f); writeUri = uri
-                true
-            }
-            "writeEnd" -> finishWrite(uri!!)
+            "writeBegin" -> writer.begin(uri!!)
+            "writeEnd" -> writer.end(uri!!)
             "shared" -> {
                 val list = synchronized(shared) { val l = shared.toList(); shared.clear(); l }
                 JSONArray(list.mapNotNull { u ->
@@ -319,7 +310,7 @@ class MainActivity : Activity() {
                     catch (e: Exception) { Log.w(TAG, "shared", e); null }
                 })
             }
-            "renameMedia" -> renameMedia(uri!!, j.getString("name"))
+            "renameMedia" -> writer.rename(uri!!, j.getString("name"))
             // Files of the phone: share menu, another app, move, folder name
             "share" -> { val l = uriList(j); main.post { share(l) }; true }
             "openWith" -> { main.post { openWith(uri!!) }; true }
@@ -329,7 +320,7 @@ class MainActivity : Activity() {
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
             "moveDir" -> moveDir(j.getString("rel"), j.getString("to"))
             "mergeDir" -> mergeDir(j.getString("rel"), j.getString("to"))
-            "backupMedia" -> backupMedia(uri!!, j.optString("dir", "_originaux"))
+            "backupMedia" -> writer.backup(uri!!, j.optString("dir", "_originaux"))
             // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
             "askPerm" -> { main.post { askPermissions() }; true }
             "appSettings" -> {
@@ -352,6 +343,9 @@ class MainActivity : Activity() {
             "idxBackground" -> { index.setBackground(j.optBoolean("on", true)); true }
             "idxReset" -> { index.reset(); true }
             "idxReindex" -> index.reindex(uriList(j))
+            "idxFind" -> RawJson(index.find(j))
+            // The page keeps photos to save tonight (0: none any more)
+            "nightSaves" -> { index.setSaves(j.optLong("at")); index.scheduleSaves(); true }
             else -> throw FsError("Opération inconnue : $op", "NotSupportedError")
         }
     }
@@ -425,33 +419,6 @@ class MainActivity : Activity() {
 
     /** Name, type, size and date of a document or of a shared file (MediaStore or another app's provider). */
     private fun entry(u: Uri) = files.entry(u)
-
-    // --- Writing: chunks into a temporary file, then copied over the document
-
-    private fun writeChunk(bytes: ByteArray) {
-        try { writeOut?.write(bytes) } catch (e: Exception) { Log.w(TAG, "chunk", e); closeWrite() }
-    }
-
-    private fun closeWrite() {
-        try { writeOut?.close() } catch (_: Exception) {}
-        writeTmp?.delete()
-        writeOut = null; writeTmp = null; writeUri = null
-    }
-
-    private fun finishWrite(u: Uri): JSONObject {
-        val tmp = writeTmp
-        val out = writeOut
-        if (tmp == null || out == null || writeUri != u) { closeWrite(); throw FsError("Écriture interrompue", "InvalidStateError") }
-        try {
-            out.close()
-            contentResolver.openOutputStream(u, "wt")?.use { dst -> tmp.inputStream().use { it.copyTo(dst, 1 shl 20) } }
-                ?: throw FsError("Écriture impossible", "NotAllowedError")
-        } finally {
-            tmp.delete(); writeOut = null; writeTmp = null; writeUri = null
-        }
-        if (u.authority == MediaStore.AUTHORITY) rescan(u)
-        return entry(u)
-    }
 
     // --- Saving a shared photo over the original (Gallery Share menu / Open with)
 
@@ -604,7 +571,7 @@ class MainActivity : Activity() {
 
     // --- Move, rename a folder: direct file access, for which Android wants « Accès à tous les fichiers »
 
-    private fun allFiles() = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+    private fun allFiles() = writer.allFiles()
 
     /** Android's settings screen; the page gets the state when the user comes back. */
     private fun askAllFiles(id: Int) {
@@ -616,7 +583,7 @@ class MainActivity : Activity() {
         } catch (e: Exception) { sendError(id, "Réglage introuvable : ${e.message}", "NotSupportedError") }
     }
 
-    private fun needAllFiles() { if (!allFiles()) throw FsError("Accès à tous les fichiers non autorisé", NEED_ALL) }
+    private fun needAllFiles() = writer.needAllFiles()
 
     /** A folder of the phone from its path under the storage ("DCIM/Vacances"); never outside it nor in Android/. */
     private fun cleanRel(rel: String): String {
@@ -634,7 +601,7 @@ class MainActivity : Activity() {
         val errors = JSONArray()
         val paths = mutableListOf<String>()
         for (u in uris) {
-            val info = mediaInfo(u)
+            val info = writer.info(u)
             val src = info?.data?.let { File(it) }
             if (info == null || src == null || info.rel == null) { errors.put("${info?.name ?: u} : introuvable"); continue }
             val root = src.parentFile?.path?.removeSuffix("/" + info.rel.trim('/')) ?: continue
@@ -700,75 +667,6 @@ class MainActivity : Activity() {
         index.folderRenamed(rel, to)
         index.requestSync()
         return to
-    }
-
-    private class MediaInfo(val name: String, val mime: String, val rel: String?, val data: String?)
-
-    private fun mediaInfo(u: Uri): MediaInfo? = contentResolver.query(u, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,
-        MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATA), null, null, null)
-        ?.use { c -> if (c.moveToFirst()) MediaInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2), c.getString(3)) else null }
-
-    /** Lets the Gallery see the new contents (date, place…) at once. */
-    private fun rescan(u: Uri) {
-        try { mediaInfo(u)?.data?.let { MediaScannerConnection.scanFile(this, arrayOf(it), null, null) } }
-        catch (e: Exception) { Log.w(TAG, "scan", e) }
-    }
-
-    /** Renames a photo of the phone in its folder; a name already taken there gets _1, _2… */
-    private fun renameMedia(u: Uri, wanted: String): JSONObject {
-        val info = mediaInfo(u) ?: throw FsError("Photo introuvable", "NotFoundError")
-        if (wanted.equals(info.name, ignoreCase = true)) return entry(u)
-        val taken = mutableSetOf<String>()
-        if (info.rel != null) {
-            val vol = MediaStore.getVolumeName(u)
-            contentResolver.query(MediaStore.Files.getContentUri(vol), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
-                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(info.rel), null)?.use { c ->
-                while (c.moveToNext()) c.getString(0)?.let { taken.add(it.lowercase()) }
-            }
-        }
-        val dot = wanted.lastIndexOf('.')
-        val base = if (dot > 0) wanted.substring(0, dot) else wanted
-        val ext = if (dot > 0) wanted.substring(dot) else ""
-        var name = wanted
-        var n = 1
-        while (name.lowercase() in taken && !name.equals(info.name, ignoreCase = true)) name = "${base}_${n++}$ext"
-        val cv = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
-        try {
-            if (contentResolver.update(u, cv, null, null) < 1) throw FsError("Impossible de renommer ${info.name}", "NotAllowedError")
-        } catch (e: IllegalArgumentException) {
-            // MediaStore refuses some folders (outside DCIM, Pictures…): direct file access
-            Log.w(TAG, "rename", e); needAllFiles()
-            val src = File(info.data ?: throw FsError("Photo introuvable", "NotFoundError"))
-            if (!src.renameTo(File(src.parentFile, name))) throw FsError("Impossible de renommer ${info.name}", "NotAllowedError")
-        }
-        rescan(u)
-        return entry(u)
-    }
-
-    /** Copy of the original (GPS included) into the _originaux subfolder of its folder, before it is replaced. */
-    private fun backupMedia(u: Uri, dir: String): JSONObject {
-        val info = mediaInfo(u) ?: throw FsError("Photo introuvable", "NotFoundError")
-        val rel = info.rel ?: throw FsError("Dossier de ${info.name} inconnu", "NotFoundError")
-        val vol = MediaStore.getVolumeName(u)
-        val coll = if (info.mime.startsWith("video/")) MediaStore.Video.Media.getContentUri(vol) else MediaStore.Images.Media.getContentUri(vol)
-        val cv = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, info.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, info.mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, rel.trimEnd('/') + "/" + dir + "/")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val dst = contentResolver.insert(coll, cv) ?: throw FsError("Copie de ${info.name} impossible", "NotAllowedError")
-        try {
-            files.openOriginal(u).use { inp ->
-                (contentResolver.openOutputStream(dst, "w") ?: throw FsError("Copie de ${info.name} impossible", "NotAllowedError"))
-                    .use { inp.copyTo(it, 1 shl 20) }
-            }
-            contentResolver.update(dst, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            try { contentResolver.delete(dst, null, null) } catch (_: Exception) {}
-            throw e
-        }
-        return entry(dst)
     }
 
     companion object {

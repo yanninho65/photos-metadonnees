@@ -23,12 +23,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Analysis without the app on screen (IndexWorker, AnalysisService): faces, the check of the files (« Vérifier »), then the duplicates made ready (« Doublons »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
+ * Work without the app on screen (IndexWorker, AnalysisService): the saves the user put off to the night, faces, the check of the files (« Vérifier »), then the duplicates made ready (« Doublons »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
  * what it needs of the bridge (index rows, original files). It takes the photos not done yet, newest first,
  * keeps the results in its own storage (shared with the app's WebView) and answers op 'night' when done.
  */
 object NightFaces {
     private const val TAG = "PhotosMetaNight"
+    private fun uri(j: JSONObject) = android.net.Uri.parse(j.getString("uri"))
+    private fun uris(j: JSONObject): List<android.net.Uri> { val l = j.getJSONArray("uris"); return (0 until l.length()).map { android.net.Uri.parse(l.getString(it)) } }
 
     /**
      * Blocking (worker thread): true when the page made progress and has work left. add: counts added to those of the
@@ -48,6 +50,8 @@ object NightFaces {
         val alive = AtomicLong(System.currentTimeMillis())
         val index = PhotoIndex.get(app)
         val files = MediaFiles(app)
+        val writer = MediaWriter(app, files)
+        val wrote = AtomicBoolean(false) // the page is saving photos
         val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app)).build()
         var web: WebView? = null
         val end = System.currentTimeMillis() + budgetMs - 15_000L
@@ -61,21 +65,32 @@ object NightFaces {
             try {
                 val r: Any? = when (op) {
                     "hello" -> JSONObject().put("original", files.hasOriginal()).put("arrayBuffer", false)
-                        .put("version", BuildConfig.VERSION_NAME).put("native", MediaFiles.native()).put("inPlace", false).put("index", true).put("night", true).put("job", AnalysisService.running)
+                        .put("version", BuildConfig.VERSION_NAME).put("native", MediaFiles.native()).put("inPlace", android.os.Build.VERSION.SDK_INT >= 30).put("nightSave", android.os.Build.VERSION.SDK_INT >= 30).put("index", true).put("night", true).put("job", AnalysisService.running)
                     "shared" -> JSONArray()
                     "idxStatus" -> index.status()
                     "idxFolders" -> index.folders()
                     "idxRows" -> MainActivity.RawJson(index.rows(j.optLong("after"), j.optInt("limit", 1000).coerceIn(1, 5000)))
                     "job" -> { AnalysisService.report(app, j, true); true }
+                    // Saves the user put off to the night (page: nqNight())
+                    "nightSaves" -> { index.setSaves(j.optLong("at")); wrote.set(false); true }
+                    "idxFind" -> MainActivity.RawJson(index.find(j))
+                    "idxReindex" -> index.reindex(uris(j))
+                    "allFiles", "writeAccess" -> writer.allFiles()
+                    "writeBegin" -> { wrote.set(true); writer.begin(uri(j)) }
+                    "chunk" -> { writer.chunk(android.util.Base64.decode(j.getString("b64"), android.util.Base64.DEFAULT)); return }
+                    "writeEnd" -> writer.end(uri(j))
+                    "renameMedia" -> writer.rename(uri(j), j.getString("name"))
+                    "backupMedia" -> writer.backup(uri(j), j.optString("dir", "_originaux"))
                     "night" -> {
                         val n = j.optInt("n", 0)
                         val c = j.optInt("c", 0)
                         val d = j.optInt("d", 0)
-                        Log.i(TAG, "done: $n photos, $c files checked, $d ready for the duplicates, ${j.optString("why")}")
+                        val s = j.optInt("s", 0)
+                        Log.i(TAG, "done: $s saved, $n photos, $c files checked, $d ready for the duplicates, ${j.optString("why")}")
                         if (night || n > 0) index.noteFaces(n, add)
                         if (c > 0) index.noteChecks(c, add)
                         if (d > 0) index.noteDups(d, add)
-                        more.set(j.optBoolean("more") && n + c + d > 0); answered.set(true); done.countDown()
+                        more.set(j.optBoolean("more") && s + n + c + d > 0); answered.set(true); done.countDown()
                         true
                     }
                     else -> throw IllegalStateException("Opération indisponible la nuit : $op")
@@ -83,7 +98,8 @@ object NightFaces {
                 if (r is MainActivity.RawJson) reply(proxy, "{\"id\":$id,\"ok\":true,\"result\":${r.text}}")
                 else reply(proxy, JSONObject().put("id", id).put("ok", true).put("result", r ?: JSONObject.NULL).toString())
             } catch (e: Exception) {
-                reply(proxy, JSONObject().put("id", id).put("ok", false).put("error", e.message ?: e.toString()).put("errName", "NotSupportedError").toString())
+                reply(proxy, JSONObject().put("id", id).put("ok", false).put("error", e.message ?: e.toString())
+                    .put("errName", when (e) { is MainActivity.FsError -> e.domName; is java.io.FileNotFoundException -> "NotFoundError"; else -> "NotSupportedError" }).toString())
             }
         }
 
@@ -123,7 +139,11 @@ object NightFaces {
         try { while (!done.await(2, TimeUnit.SECONDS)) {
             val now = System.currentTimeMillis()
             if (paused()) alive.set(now)
-            if (stop() || now > limit) break
+            if (stop() || now > limit) {
+                // Not in the middle of a photo: the page ends the one it is writing
+                if (wrote.get()) { AnalysisService.hiddenPage?.invoke("window.__photoMetaJob && __photoMetaJob('stop')"); done.await(15, TimeUnit.SECONDS) }
+                break
+            }
             if (now - alive.get() > 10 * 60_000L) { Log.w(TAG, "no answer"); more.set(true); break }
         } } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
         val closed = CountDownLatch(1)
@@ -133,6 +153,7 @@ object NightFaces {
             closed.countDown()
         }
         try { closed.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+        io.execute { writer.close() }
         io.shutdown()
         if (!answered.get() && night) index.noteFaces(0, add)
         return more.get()
