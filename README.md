@@ -325,6 +325,10 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `phoneGridTop()`, `albumData()`, `drawAlbums()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `drawPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
 | Boot | `boot()` (`NIGHT` → `nightRun()` only; phone: engines after the index is shown, or at the first need `startEngines()`, `etGeo()`), `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
 
+## Leave to write thousands of photos
+
+`askWrite(uris)` before every write over originals of many photos: above `WRITE_LOT` (2000) proposes « Accès à tous les fichiers » (`allFilesAccess(why, no)`); native `writeAccess` asks nothing with it, else one system request per `WRITE_MAX` photos, one after the other (`writeLeft`). A single request for ~8,000 photos is refused by Android. Test `tests/android/save.py`.
+
 ## Changes made while a save runs
 
 `saveRun = { left, wrote, names, total }` (null: none). A photo still in `left` takes its new changes along (`planOf()` for a name changed since). `written(it)` = what is being written; `savedItem(it, w)` puts it in `it.meta` at once and keeps as pending what changed meanwhile (never on the old values: a keyword list would lose the one just saved). `laterItems()` = pending for the next save: `#btn-pending` « Ensuite (n) » during a save, `#pendlg` in two parts (`pendTick()`), « Tout annuler » for these only. Test `t_savequeue`.
