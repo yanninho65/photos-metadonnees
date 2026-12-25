@@ -40,7 +40,8 @@ async def main():
             # Infos under the name, chosen by the user, kept
             assert await pg.locator('.vinfo').count() == 0
             await pg.click('.vacts [data-k=info]'); await pg.click('#viewinfodlg [data-n="1"]'); await pg.click('#viewinfo-chips [data-k="Taille"]'); await pg.click('#viewinfo-chips [data-k="Dossier"]')
-            v = await pg.inner_text('.vinfo'); print(v); assert 'DCIM/Camera' in v and '4000 × 3000' in v
+            v = await pg.inner_text('.vinfo'); print(v); assert 'DCIM/Camera' in v and '1 Ko' in v and '×' not in v # Taille = room taken, Dimensions apart
+            await pg.click('#viewinfo-chips [data-k="Dimensions"]'); assert '4000 × 3000' in await pg.inner_text('.vinfo')
             await pg.wait_for_timeout(200); await pg.screenshot(path=f'tests/output/info_dlg_{w}.png'); await pg.evaluate("document.querySelector('#viewinfodlg').close()"); await pg.wait_for_timeout(200); await pg.screenshot(path=f'tests/output/info_{w}.png')
             assert await pg.evaluate("document.querySelector('.stage').getBoundingClientRect().top >= document.querySelector('.vinfo').getBoundingClientRect().bottom - 1")
             await pg.click('.vacts [data-k=info]'); await pg.click('#viewinfodlg [data-n="0"]'); assert await pg.locator('.vinfo').count() == 0; await pg.evaluate("document.querySelector('#viewinfodlg').close()")

@@ -9612,7 +9612,8 @@ function simpleRows(it) {
     ['Marque', brandOf(it)],
     ['Appareil', camOf(it)],
     ['Type', type, pend('motion')],
-    ['Taille', [fmtSize(it.size), it.meta && it.meta.width ? `${it.meta.width} × ${it.meta.height}` : ''].filter(Boolean).join(' · ')],
+    ['Taille', fmtSize(it.size)],
+    ['Dimensions', it.meta && it.meta.width ? `${it.meta.width} × ${it.meta.height}` : ''],
     ['Note', r ? '★'.repeat(r) + '☆'.repeat(5 - r) : '', pend('rating')],
     ['Titre', cur(it, 'title') || '', pend('title')],
     ['Légende', cur(it, 'desc') || '', pend('desc')],
@@ -9627,7 +9628,7 @@ function simpleRows(it) {
     ['Position GPS', g ? `${g.lat}, ${g.lon}${g.alt != null ? ` · ${g.alt} m` : ''}` : '', pend('gps')],
   ];
 }
-const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Marque', 'Appareil', 'Type', 'Taille', 'Note', 'Titre', 'Légende',
+const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Marque', 'Appareil', 'Type', 'Taille', 'Dimensions', 'Note', 'Titre', 'Légende',
   'Auteur', 'Copyright', 'Mots-clés', 'Personnes', 'Lieu', 'Ville', 'Région', 'Pays', 'Position GPS'];
 // Simple-view row -> panel section that edits it (rows without one are not editable).
 const SIMPLE_EDIT = { 'Fichier': 'Renommer', 'Date et heure': 'Date et heure de prise de vue', 'Fuseau horaire': 'Fuseau horaire',
