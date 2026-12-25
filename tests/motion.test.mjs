@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { stripMotionJpeg, stripMotionHeicSef, jpegEnd } from '../src/motion.js';
+import { motionVideo, stripMotionJpeg, stripMotionHeicSef, jpegEnd } from '../src/motion.js';
 
 const JPEG = new Uint8Array(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDz+iiigD//2Q==', 'base64'));
 
@@ -65,6 +65,10 @@ const UTC = [0x0a01, 'Image_UTC_Data', enc('1764600030000')];
   assert.equal(stripMotionJpeg(cat(JPEG, idx)), null, 'index alone: nothing to cut');
   assert.deepEqual(stripMotionJpeg(cat(JPEG, sef([VER, UTC]))), cat(JPEG, sef([UTC])), 'other motion block alone');
   assert.equal(stripMotionJpeg(cat(JPEG, sef([UTC]))), null);
+  for (const f of ['MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'MOTION_0008.heic']) if (existsSync('tests/fixtures/' + f)) {
+    const v = motionVideo(new Uint8Array(readFileSync('tests/fixtures/' + f))); assert.ok(v && String.fromCharCode(...v.slice(4, 8)) === 'ftyp' && v.length > 1000, 'video of ' + f);
+  }
+  assert.equal(motionVideo(JPEG), null);
   console.log('motion: byte-level checks ok');
 }
 

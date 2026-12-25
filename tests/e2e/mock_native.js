@@ -77,7 +77,7 @@
           }
           // Files: share menu, other app, trash (system confirmation), all-files access, move, folder name
           // Large view in HDR (native.hdr; window.__mockHdr = names worth it): places asked for in __mockPlaces
-          case 'hdrLoad': res = (window.__mockHdr || []).includes(name(p)); break;
+          case 'hdrLoad': (window.__mockHdrAsks = window.__mockHdrAsks || []).push([name(p), j.full, j.keep.length]); res = (window.__mockHdr || []).includes(name(p)) ? { w: 1200, h: 900, whole: false } : null; break;
           case 'hdrPlace': (window.__mockPlaces = window.__mockPlaces || []).push(j); res = true; break;
           case 'hdrHide': window.__mockHdrHides = (window.__mockHdrHides || 0) + 1; res = true; break;
           case 'share': window.__mockShare = j.uris; res = true; break;

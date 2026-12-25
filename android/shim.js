@@ -133,8 +133,9 @@
   // fails when the phone cannot: the page then does it as in a browser.
   const get = async (what, uri, s) => { const r = await fetch(`/fs/${what}?u=${encodeURIComponent(uri)}${s ? '&s=' + s : ''}&t=${Date.now()}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
   apk.picture = async (uri, max) => (await get('picture', uri, max)).blob();  // upright JPEG, max pixels on its long side
-  // The photo of the large view drawn by the phone under the page, in HDR (HdrView.kt); hdrLoad → true when it is worth it
-  apk.hdrLoad = (uri, key) => call('hdrLoad', { uri, key });
+  // The photo of the large view drawn by the phone under the page, in HDR (HdrView.kt). hdrLoad → { w, h, whole } or null; keep: keys
+  // of the photos still wanted; full: the whole picture of one already read (zoom)
+  apk.hdrLoad = (uri, key, keep, full) => call('hdrLoad', { uri, key, keep, full: !!full });
   apk.hdrPlace = (o) => N.postMessage(JSON.stringify({ op: 'hdrPlace', ...o }));
   apk.hdrHide = () => N.postMessage(JSON.stringify({ op: 'hdrHide' }));
   apk.faces = async (uri, max) => {                                          // as src/worker-face.js

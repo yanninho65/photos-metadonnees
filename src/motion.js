@@ -146,6 +146,24 @@ function orphanMotion(b, eoi) {
   return -1;
 }
 
+// Video of a Samsung block: [start, end), away: kept elsewhere in the file (newer files: the block holds its offset and size)
+function sefVideo(b, e) {
+  const r = mp4At(b, e.dataPos, e.pos + e.size);
+  if (r) return { range: r, away: false };
+  if (ascii(b, e.dataPos, 4) !== 'mpv2') return null;
+  const off = u32be(b, e.dataPos + 4), size = u32be(b, e.dataPos + 8);
+  return mp4At(b, off, Math.min(off + size, b.length)) ? { range: [off, off + size], away: true } : null;
+}
+
+// Bytes of the video of a motion photo (JPEG or HEIC), to play it; null without one.
+export function motionVideo(b) {
+  const sef = parseSef(b, b.length), e = sef && sef.entries.find(x => x.type === SEF_VIDEO), s = e && sefVideo(b, e);
+  let r = s && s.range;
+  if (!r && b[0] === 0xff && b[1] === 0xd8) { const eoi = jpegEnd(b); r = eoi > 0 ? findMp4(b, eoi, b.length) : null; }
+  if (!r) { const x = b[0] === 0xff ? null : topBoxes(b).find(x => x.type === 'mpvd'); r = x ? findMp4(b, x.pos + 8, x.pos + x.size) : null; }
+  return r ? b.slice(r[0], r[1]) : null;
+}
+
 // JPEG motion photo → still JPEG. Returns null when the file holds nothing to cut (no video, no Samsung motion
 // block): only the XMP flags, removed by ExifTool, may still announce a motion.
 export function stripMotionJpeg(b) {
@@ -159,14 +177,8 @@ export function stripMotionJpeg(b) {
   for (const e of samsung) {
     cut.push([e.pos, e.pos + e.size]);
     if (e.type !== SEF_VIDEO) continue;
-    const r = mp4At(b, e.dataPos, e.pos + e.size);
-    if (r) video = r;
-    else if (ascii(b, e.dataPos, 4) === 'mpv2') {
-      // Newer Samsung files: the block only holds the offset and size of the video stored elsewhere
-      const off = u32be(b, e.dataPos + 4), size = u32be(b, e.dataPos + 8);
-      const r2 = mp4At(b, off, Math.min(off + size, b.length));
-      if (r2) { video = [off, off + size]; cut.push(video); }
-    }
+    const v = sefVideo(b, e);
+    if (v) { video = v.range; if (v.away) cut.push(video); }
   }
   if (!video) {
     video = findMp4(b, eoi, sef ? sef.start : b.length);

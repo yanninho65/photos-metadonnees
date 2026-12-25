@@ -275,7 +275,8 @@ class MainActivity : Activity() {
         val id = j.optInt("id")
         if (op == "hdrLoad") {
             web.setBackgroundColor(android.graphics.Color.TRANSPARENT) // the page itself is opaque but where it leaves the photo's place
-            hdr.load(Uri.parse(j.getString("uri")), j.getInt("key")) { r -> send(id, r) }
+            val keep = j.getJSONArray("keep")
+            hdr.load(Uri.parse(j.getString("uri")), j.getInt("key"), (0 until keep.length()).map { keep.getInt(it) }.toSet(), j.optBoolean("full")) { r -> send(id, r) }
             return
         }
         if (op == "hdrPlace") { hdr.place(j); return }

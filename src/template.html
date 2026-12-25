@@ -456,6 +456,7 @@ body.big #viewer { display: flex; }
 body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 .vbar { display: flex; gap: 12px; align-items: center; padding: 10px 16px; color: #f1f1f3; }
 body.big header#appbar:not(:has(#btn-stop:not(.hidden))) { display: none; } /* back while an analysis can be stopped */
+#viewer .motionv { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: contain; background: #000; pointer-events: none; z-index: 2; }
 /* Under the picture (viewerFoot()): strip of the photos around, buttons of the view */
 .vfoot { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
 .vacts { display: flex; gap: 6px; flex: none; }

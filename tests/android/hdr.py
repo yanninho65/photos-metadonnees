@@ -42,7 +42,11 @@ page("document.documentElement.classList.remove('hdr')"); time.sleep(2); b = sho
 want('same place and picture', max(ImageStat.Stat(ImageChops.difference(a, b)).mean) < 12); print(ImageStat.Stat(ImageChops.difference(a, b)).mean)
 r = page(RECT); top = (a.height - page('innerHeight * devicePixelRatio')) / 2; print('picture', r, a.size)
 want('picture seen', max(ImageStat.Stat(a.crop((int(r[0]) + 20, int(r[1] + top) + 60, int(r[2]) - 20, int(r[3] + top) - 60))).stddev) > 10)
-want('ordinary photo left to the page', page(SHOW % 'plain.jpg') is False); shot('plain')
+want('ordinary photo too', page(SHOW % 'plain.jpg') is True); shot('plain')
+STEP = """(async () => { const on = () => document.documentElement.classList.contains('hdr'), l = __photoMeta.visibleItems().map(i => i.name), at = () => document.querySelector('.vname').textContent, r = [];
+  for (let n = 0; n < 4; n++) { const k = at() === l[0] ? 'ArrowRight' : 'ArrowLeft', was = at(); document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); r.push([was, at(), on()]); await new Promise(r => setTimeout(r, 1500)); } return r; })()"""
+r = page(STEP); print(r); want('next photo at once', all(x[0] != x[1] and x[2] for x in r))
+page("document.querySelector('.stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 150, clientY: 300 }))"); time.sleep(5); shot('zoom')
 page("__photoMeta.setView('grid')"); time.sleep(3); shot('grid'); print(mode())
-log = sh('logcat', '-d', '-s', 'PhotosMeta', 'AndroidRuntime'); print(log[-2500:]); want('no crash', 'FATAL' not in log)
+log = sh('logcat', '-d', '-s', 'PhotosMeta', 'AndroidRuntime'); print(log[-3500:]); want('no crash', 'FATAL' not in log)
 print('FAILED: ' + ', '.join(bad) if bad else 'OK hdr'); sys.exit(bool(bad))

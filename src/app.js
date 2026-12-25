@@ -5,6 +5,7 @@
 import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors, descDist, descKey, FACE_X_MAX } from './library.js';
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
+import { motionVideo } from './motion.js';
 import { REPAIRS } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
@@ -1594,7 +1595,7 @@ function applyTheme(t = lsGet('pm.theme', 'auto')) {
   const meta = $('meta[name=theme-color]');
   if (meta) meta.content = dark ? '#000000' : '#f3f3f5';
   for (const b of $$('#theme-seg button')) b.classList.toggle('on', b.dataset.theme === t);
-  hdrTone();
+  if (hdr.paper) { hdrTone(); hdrPlace(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -7502,7 +7503,7 @@ function queueViewer() {
 const viewerZoom = { id: null, z: null }; // of the photo shown; a redraw keeps it
 function renderViewer() {
   const v = $('#viewer');
-  if (state.view !== 'big') { v.textContent = ''; viewerZoom.id = null; hdrShow(null); return; }
+  if (state.view !== 'big') { v.textContent = ''; viewerZoom.id = null; hdrShow(null); stopMotion(); return; }
   const it = viewerItem();
   // With several photos selected, the arrows browse the selection; otherwise the whole (filtered) folder.
   const multi = state.selected.size > 1;
@@ -7520,7 +7521,7 @@ function renderViewer() {
   strip.show(list, idx);
   const stage = h('div', { class: 'stage' });
   foot.before(stage);
-  if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); hdrShow(null); return; }
+  if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); hdrShow(null, [], -1); stopMotion(); return; }
   const src = it.bigSrc || it.thumbUrl;
   let img = null;
   if (src) {
@@ -7536,51 +7537,105 @@ function renderViewer() {
   if (viewerZoom.id !== it.id) Object.assign(viewerZoom, { id: it.id, z: { k: 1, x: 0, y: 0 } });
   if (!isVideo(it)) zoomPic(stage, zin, viewerZoom.z, hdrSoon);
   for (const t of ['pointermove', 'pointerup', 'pointercancel']) stage.addEventListener(t, hdrSoon); // dragged by onSwipe()
+  if (motionPlay.it && motionPlay.it !== it) stopMotion();
+  else if (motionPlay.el) { $('.fwrap', stage).append(motionPlay.el); motionPlay.el.play().catch(() => {}); } // drawn again meanwhile
+  motionBtn();
+  const own = hdrShow(it, list, idx); // drawn by the phone: the page need not read it
   fitViewer();
-  if (!it.bigSrc) {
+  if (!it.bigSrc && !(own && own.size !== false)) {
     bigPreviewUrl(it).then(u => { it.bigSrc = u; if (state.view === 'big' && viewerItem() === it) renderViewer(); }).catch(() => {});
   }
-  hdrShow(it);
 }
 
-// App: a WebView shows neither HDR nor (P3) wide colours. A photo that has them is drawn by the phone itself under the page
-// (HdrView.kt), exactly where its picture stands; the page's own picture goes transparent (:root.hdr) and keeps the face
-// frames, the buttons, zoom and swipe. of: picture asked for (it.bigUrl: another one after a save).
-const hdr = { key: 0, of: null, ready: false, last: '', paper: null, raf: 0 };
-function hdrShow(it) {
-  if (!nat().hdr) return;
-  const apk = window.PhotosMetaApk, of = it && natUri(it) && !isVideo(it) && it.ext !== 'dng' ? it.bigUrl : null;
-  if (of && hdr.of === of) return hdrPlace();
-  const was = hdr.of;
-  Object.assign(hdr, { of, ready: false, last: '' }); hdrPlace();
-  const key = ++hdr.key;
-  if (of) apk.hdrLoad(natUri(it), key).then(r => { if (r && key === hdr.key) { hdr.ready = true; hdrTone(); } }).catch(() => {});
-  else if (was) apk.hdrHide();
+// App: the photo of the large view is drawn by the phone itself under the page (HdrView.kt), with its HDR and wide colours that a
+// WebView does not show, exactly where its picture stands; the page's own picture goes transparent (:root.hdr) and keeps the
+// face frames, the buttons, zoom and swipe. The photos around are read ahead, at the size of the screen: shown at once when
+// their turn comes; the full picture is read when zoomed. map: photos read or being read, now: the one shown.
+const HDR_EXTS = ['jpg', 'jpeg', ...HEIF_EXTS];
+const hdr = { seq: 0, map: new Map(), now: null, idx: -1, dir: 1, last: '', paper: null, raf: 0 };
+const hdrId = (it) => nat().hdr && it && natUri(it) && HDR_EXTS.includes(it.ext) ? `${natUri(it)}|${(it.fileHandle && it.fileHandle._e && it.fileHandle._e.mtime) || ''}` : null;
+const hdrLoad = (e, full) => window.PhotosMetaApk.hdrLoad(e.uri, e.key, [...hdr.map.values()].map(x => x.key), full);
+// → { key, size: { w, h, whole } once read, false: left to the page }
+function hdrGet(it) {
+  const id = hdrId(it); if (!id) return null;
+  let e = hdr.map.get(id);
+  if (!e) {
+    e = { key: ++hdr.seq, uri: natUri(it), size: null }; hdr.map.set(id, e);
+    e.p = hdrLoad(e, false).catch(() => false).then(r => { e.size = r || false; });
+  }
+  return e;
 }
-const hdrSoon = () => { if (hdr.ready && !hdr.raf) hdr.raf = requestAnimationFrame(() => { hdr.raf = 0; hdrPlace(); }); };
+function hdrShow(it, list, idx) {
+  if (!nat().hdr) return null;
+  if (state.view !== 'big') { if (hdr.map.size) window.PhotosMetaApk.hdrHide(); hdr.map.clear(); hdr.now = null; hdr.idx = -1; hdrPlace(); return null; }
+  const e = hdrGet(it); if (e && e === hdr.now) return e;
+  if (hdr.idx >= 0 && idx !== hdr.idx) hdr.dir = idx < hdr.idx ? -1 : 1;
+  Object.assign(hdr, { now: e, idx, last: '' });
+  if (!e) { hdrPlace(); return null; }
+  const known = !!e.size, d = hdr.dir;
+  e.p.then(() => {
+    if (hdr.now !== e) return;
+    if (!known) e.size ? fitViewer() : renderViewer();
+    const near = [idx, idx + d, idx + 2 * d, idx - d].map(i => list[i]).filter(Boolean), ids = new Set(near.map(hdrId));
+    for (const k of hdr.map.keys()) if (!ids.has(k)) hdr.map.delete(k);
+    for (const x of near) hdrGet(x);
+  });
+  return e;
+}
+const hdrSoon = () => { if (hdr.now && !hdr.raf) hdr.raf = requestAnimationFrame(() => { hdr.raf = 0; hdrPlace(); }); };
 function hdrPlace() {
-  const root = document.documentElement, v = $('#viewer'), stage = $('.stage', v), img = $('.fwrap img', v);
-  if (!hdr.ready || !stage || !img || !stage.clientWidth || !img.clientWidth) { root.classList.remove('hdr'); return; }
+  const root = document.documentElement, v = $('#viewer'), stage = $('.stage', v), img = $('.fwrap img', v), e = hdr.now;
+  if (!e || !e.size || !stage || !img || !stage.clientWidth || !img.clientWidth) { root.classList.remove('hdr'); return; }
+  if (!hdr.paper) hdrTone();
   const r = (el) => { const b = el.getBoundingClientRect(), k = devicePixelRatio; return [b.left * k, b.top * k, b.right * k, b.bottom * k].map(x => Math.round(x * 10) / 10); };
-  const o = { key: hdr.key, pic: r(img), clip: r(stage), box: r(v), r: (parseFloat(getComputedStyle(v).borderTopLeftRadius) || 0) * devicePixelRatio, paper: hdr.paper };
+  const o = { key: e.key, pic: r(img), clip: r(stage), box: r(v), r: (parseFloat(getComputedStyle(v).borderTopLeftRadius) || 0) * devicePixelRatio, paper: hdr.paper };
   const s = JSON.stringify(o);
   if (s !== hdr.last) { hdr.last = s; window.PhotosMetaApk.hdrPlace(o); }
+  if (viewerZoom.z && viewerZoom.z.k > 1.05 && !e.size.whole && !e.full) { e.full = true; hdrLoad(e, true).catch(() => {}); }
   // Transparent once the phone has drawn it (no blink)
-  if (!root.classList.contains('hdr')) requestAnimationFrame(() => requestAnimationFrame(() => { if (hdr.ready && hdr.key === o.key && stage.isConnected && stage.clientWidth) root.classList.add('hdr'); }));
+  if (!root.classList.contains('hdr')) requestAnimationFrame(() => requestAnimationFrame(() => { if (hdr.now === e && stage.isConnected && stage.clientWidth) root.classList.add('hdr'); }));
 }
-// Colour of the page around the photo, now painted by the phone
+// Colour of the page around the photo, painted by the phone
 function hdrTone() {
-  if (!hdr.ready) return;
+  if (!nat().hdr || !document.body) return;
   const p = h('i', { style: 'background:var(--bg)' }); document.body.append(p);
   hdr.paper = getComputedStyle(p).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(x => Math.round(x)); p.remove();
-  hdrPlace();
+}
+
+// Motion photo in the large view: its short video plays over the picture, then the photo comes back. A second press stops it.
+const motionPlay = { it: null, el: null };
+function stopMotion() {
+  const { el } = motionPlay; Object.assign(motionPlay, { it: null, el: null });
+  if (el) { el.pause(); el.remove(); URL.revokeObjectURL(el.src); }
+  motionBtn();
+}
+function motionBtn() {
+  const b = $('#viewer .vacts [data-k=motion]'); if (!b) return;
+  const it = viewerItem(), on = !!motionPlay.it;
+  b.classList.toggle('hidden', !(it && !isVideo(it) && it.meta && it.meta.motion)); b.classList.toggle('on', on);
+  b.title = on ? 'Arrêter' : 'Lire la photo animée'; b.setAttribute('aria-label', b.title); b.replaceChildren(icon(on ? 'close' : 'play'));
+}
+async function playMotion() {
+  if (motionPlay.it) return stopMotion();
+  const it = viewerItem(), no = (t) => { if (motionPlay.it === it) { stopMotion(); toast(t, 'error'); } };
+  motionPlay.it = it; motionBtn();
+  try {
+    const file = await fileOf(it), b = motionVideo(new Uint8Array(await file.arrayBuffer()));
+    if (motionPlay.it !== it) return;
+    if (!b) return no('Aucune vidéo trouvée dans cette photo.');
+    const el = motionPlay.el = h('video', { class: 'motionv', src: URL.createObjectURL(new Blob([b], { type: 'video/mp4' })), playsinline: true });
+    el.addEventListener('ended', stopMotion); el.addEventListener('error', () => no('Cet appareil ne peut pas lire cette vidéo.'));
+    const w = $('#viewer .stage .fwrap'); if (!w) return stopMotion();
+    w.append(el); await el.play().catch(() => { el.muted = true; return el.play(); });
+  } catch (e) { no('Lecture impossible : ' + e.message); }
 }
 
 // Size the image (and the face layer over it) to fit the stage, keeping its proportions.
 function fitViewer() {
   if (state.view === 'big') footRoom();
   const stage = $('#viewer .stage'), img = $('#viewer .stage .fwrap img, #viewer .stage .fwrap video');
-  const nw = img && (img.naturalWidth || img.videoWidth), nh = img && (img.naturalHeight || img.videoHeight);
+  const own = hdr.now && hdr.now.size;
+  const nw = img && ((own && own.w) || img.naturalWidth || img.videoWidth), nh = img && ((own && own.h) || img.naturalHeight || img.videoHeight);
   if (!stage || !img || !nw) return;
   const pad = isMobile() ? 0 : 16;
   const W = stage.clientWidth - pad * 2, H = stage.clientHeight - pad * 2;
@@ -7599,6 +7654,7 @@ function viewerFoot() {
     btn('grid', 'grid', 'Vignettes', 'Revenir aux vignettes (Échap)', () => setView('grid')),
     btn('simple', 'eye', 'Simple', 'Toutes les données modifiables de la photo (V)', () => openSimple(viewerItem())),
     btn('raw', 'raw', 'Détail', 'Toutes les métadonnées du fichier, onglet par onglet (I)', () => openRaw(viewerItem())),
+    btn('motion', 'play', 'Lire la photo animée', 'Lire la photo animée', playMotion),
     btn('info', 'info', 'Infos', 'Infos affichées sous le nom', openViewInfo)));
 }
 // Under the name, what the user chose among the rows of Simple (pm.viewInfo), in the order of Simple; an empty value is left out
