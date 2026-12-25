@@ -377,10 +377,11 @@ Tests: `t_nightsave`, `tests/android/night.py` (`background=night`).
 ## Android app
 
 - `MediaFiles.kt`: `/fs/read`, `/fs/thumb` (`intercept()`), `entry()`, `openOriginal()`, `hasOriginal()`; used by both WebViews.
-- **Done by the phone itself** (`MediaFiles.kt`; `hello` → `apk.native` = `{faces, picture, check}`, page side `nat()`, `natUri(it)`, `apk.faces/picture/forCheck` in the shim; any failure → the page's way):
+- **Done by the phone itself** (`MediaFiles.kt`; `hello` → `apk.native` = `{faces, picture, check, hdr}`, page side `nat()`, `natUri(it)`, `apk.faces/picture/forCheck` in the shim; any failure → the page's way):
   `/fs/faces` (`ImageDecoder` ≤ 1280 px → `FaceMath.find()`, a step-by-step port of face-api: descriptors compatible with those of browsers → `FaceEngine` = ONNX Runtime, `LANES` photos at once, XNNPACK or plain processor whichever is faster on this phone, freed after a minute),
   `/fs/picture` (HEIC, DNG upright, partial files accepted), `/fs/check` (JPEG without its picture data + `cut`, `old` = text not UTF-8).
   `intercept()` is called for one address at a time: anything slow goes through `answer()` (own threads, `LaterStream`). Only arm64 in the APK (`APK_ABIS`, emulator x86_64).
+- **Large view in HDR / P3** (`HdrView.kt`, `apk.native.hdr`; browsers unchanged): a WebView brings HDR down to standard, so a phone photo with a gain map or wide colours (not DNG, ≤ `MAX` 4608 px) is drawn by Android in a view **under** the page. `renderViewer()` → `hdrShow(it)` → op `hdrLoad {uri, key}` (true = worth it) → `hdrPlace()` (op `hdrPlace`, screen pixels, sent after every zoom / swipe / resize: `hdrSoon()`), then `:root.hdr` = body, `#viewer` transparent and page's `<img>` at opacity 0; `hdrTone()` = page colour painted by the phone; op `hdrHide` when left. Window colour mode set only while shown. **Never give a background to `main`, `#left`, `.stage`** (it would hide the photo). Tests `t_hdr`, `tests/android/hdr.py`.
 - `NightFaces.kt`: `IndexWorker` after `sync()` (≤ 9 min in all, app not on screen: `MainActivity.visible`) loads
   `index.html?nuit=1&fin=<ms>` in an off-screen WebView with ops `hello`, `shared`, `idx*` and `night` (`{n, c, d, why}` →
   `PhotoIndex.noteFaces()` / `noteChecks()` / `noteDups()`, status `facesAt`/`facesN`, `checks…`, `dups…` shown in Analyses de nuit). `nightRun()` order: faces, file check, duplicates, with the time left; answer `more` (work left) and progress made → `IndexWorker` schedules another session 3 min later (`scheduleNext()`, same constraints, ≤ 6 a night, dropped after 10 h; counts added up); stops when unplugged or the app is opened.
@@ -410,7 +411,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_nightsave t_photocheck t_checksel t_dirwhen t_cutsave t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_hdr t_nightsave t_photocheck t_checksel t_dirwhen t_cutsave t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/merge.sh               # DirMerge.kt on real files (after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
@@ -420,6 +421,7 @@ python3 tests/e2e/t_faceperf.py http://localhost:8765/apk.html # Personnes with 
 ```
 
 - `tests/android/native.py`: real Android (`android-test.yml`, input `background=false` for this one alone, 8 min, on any branch, publishes nothing): native faces, pictures and check = the page's, time per photo of both. To run after any change to the native side.
+- `tests/android/hdr.py` (`background=hdr` for this one alone, 6 min): HDR photo drawn under the page, colour mode. To run after any change to `HdrView` or the large view.
 - `tests/android/save.py` (same workflow, `background=save` for this one alone, 6 min): notification of a save (permission asked then), app left from its very start.
 - `tests/android/dups.py` (`background=dups` for this one alone, 16 min): search of the duplicates, app left, screen off.
 - `tests/android/background.py`: same workflow, about 25 min more: analysis with the app left, screen off, page then app ended by the system. To run after any change to `AnalysisService`, `PageView`, `NightFaces`.
