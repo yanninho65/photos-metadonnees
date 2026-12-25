@@ -29,6 +29,22 @@ async def main():
         assert 'Prive' in await pg.inner_text(D)
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
         await pg.screenshot(path='tests/output/tagaudit.png')
+        # Search: every section, without case or accents; the field keeps the focus; only what is seen is ticked
+        S = D + ' .picktools input'; heads = lambda: pg.evaluate(f"[...document.querySelectorAll('{D} .fsec > .flabel')].map(e => e.textContent)")
+        names = lambda: pg.evaluate(f"[...document.querySelectorAll('{D} .tagdup')].map(e => e.dataset.n)")
+        await pg.click(S); await pg.keyboard.type('NOEL'); assert await heads() == ['Même nom'] and len(await names()) == 1 and await pg.evaluate(f"document.activeElement === document.querySelector('{S}')")
+        await pg.screenshot(path='tests/output/tagaudit_find.png')
+        await pg.fill(S, 'ville'); assert await heads() == ['Sans photo', 'Même nom'] and await names() == ['Paris'], [await heads(), await names()]
+        await pg.fill(S, 'deux'); assert await pg.locator(D + ' .node input').count() == 1
+        await pg.click(D + ' [data-k="all"]'); assert '(1)' in await pg.inner_text(D + ' [data-k="delpicked"]')
+        await pg.fill(S, 'vide'); await pg.click(D + ' [data-k="all"]'); assert '(2)' in await pg.inner_text(D + ' [data-k="delpicked"]')
+        await pg.click(D + ' [data-k="all"]'); await pg.fill(S, 'deux'); await pg.click(D + ' [data-k="all"]'); assert not await pg.locator(D + ' [data-k="delpicked"]').count()
+        await pg.fill(S, 'zzz'); assert 'Aucun résultat' in await pg.inner_text(D) and not await heads(); await pg.screenshot(path='tests/output/tagaudit_none.png')
+        await pg.fill(S, 'noel'); await pg.click(D + ' .tagdup .use >> nth=0'); await pg.wait_for_selector(D, state='detached'); await pg.click('#pickbar button >> nth=0'); await pg.wait_for_selector(D + '[open]')
+        assert await pg.input_value(S) == 'noel' and await heads() == ['Même nom']
+        await pg.click(D + ' .frow button:has-text("Fermer")'); await pg.evaluate("__photoMeta.openLibrary('tags')"); await pg.click('#btn-tagaudit'); await pg.wait_for_selector(D + '[open]')
+        assert await pg.input_value(S) == '' and len(await heads()) == 4
+        await pg.evaluate(f"document.querySelector('{D}').scrollTop = 300"); await pg.screenshot(path='tests/output/tagaudit_stick.png')
         # Without photo: a parent takes its sub-keywords, one kept frees the parent
         await pg.check(D + ' .node:has-text("Brouillon") input'); assert '(3)' in await pg.inner_text(D + ' [data-k="delpicked"]')
         await pg.uncheck(D + ' .node .lbl[title="Brouillon/Un"] input'); assert '(1)' in await pg.inner_text(D + ' [data-k="delpicked"]')

@@ -10092,7 +10092,7 @@ const LIB_BAR = {
   tags: () => [libAddBtn('Nouveau mot-clé', () => addTagsAsked()),
     FB.pick('Sélectionner plusieurs mots-clés', { lg: 'Sélectionner', sh: 'Choisir', on: !!libUi.pick, onclick: () => { libUi.pick = libUi.pick ? null : new Set(); libUi.edit = null; renderLibrary(); } }),
     libFoldBtn(), { k: 'split', cls: 'd-only', icon: 'grid', lg: 'Deux listes', title: 'Deuxième liste à droite, pour glisser les mots-clés de l\'une à l\'autre', on: libSplit(), onclick: () => { lsSet('pm.libSplit', libSplit() ? '0' : '1'); renderLibrary(); } },
-    { id: 'btn-tagaudit', k: 'audit', icon: 'target', lg: 'Analyser', title: 'Analyser les mots-clés', onclick: openTagAudit }],
+    { id: 'btn-tagaudit', k: 'audit', icon: 'target', lg: 'Analyser', title: 'Analyser les mots-clés', onclick: () => openTagAudit() }],
   faces: () => [libAddBtn('Nouvelle personne', async () => {
     const r = await askText('Nouvelle personne', { hint: 'Nom (« ; » pour plusieurs)', label: 'Ajouter' }); if (!r) return;
     libBatch(() => { for (const x of splitAuthors(r.v)) { const n = x.replace(/\//g, '-'), e = lib().faces[n]; if (!e || e.del) libPut('faces', n, { d: [] }); addKnownTag(personTag(n)); } });
@@ -11703,7 +11703,8 @@ function auditWaits(d, title, ic) {
   d.replaceChildren(sheetHead(title), emptyBox(icon(ic, 'hero'), busy ? 'Lecture des photos en cours…' : 'Aucune photo dans l\'index'), closeRow(d));
   return true;
 }
-async function openTagAudit() {
+// q: search kept when coming back from the photos
+async function openTagAudit(q = '') {
   const old = lsJson('pm.tagApart', null); // kept on the device before
   if (Array.isArray(old)) { setTagApart([...tagApart(), ...old]); localStorage.removeItem('pm.tagApart'); }
   const where = state.phone ? '' : ' du dossier ouvert';
@@ -11712,9 +11713,13 @@ async function openTagAudit() {
   if (state.phone) await refreshFolders(true);
   if (!d.isConnected) return;
   const say = (p) => `« ${p} »`, pairText = ([a, b]) => a === b ? `À l'intérieur de ${say(a)}` : `${say(a)} et ${say(b)}`;
-  const see = (path) => { const back = backTo(d, 'Analyse', openTagAudit); d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`, { back }); };
-  const tree = () => pathTree(tagAudit().unused);
-  for (const p of treeBranches(tree())) open.add(p);
+  const see = (path) => { const back = backTo(d, 'Analyse', () => openTagAudit(q)); d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`, { back }); };
+  for (const p of treeBranches(pathTree(tagAudit().unused))) open.add(p);
+  // Search over every section: a card stays whole as soon as one of its keywords matches
+  const hit = (...l) => { const k = fold(q.trim()); return !k || l.some(p => p && fold(p).includes(k)); };
+  const search = h('input', { type: 'search', placeholder: 'Chercher un mot-clé', 'aria-label': 'Chercher un mot-clé', value: q,
+    oninput: () => { q = search.value; more = 30; draw(); d.scrollTop = 0; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); search.blur(); } } });
+  const head = sheetHead('Analyser les mots-clés'), tools = pickTools(search);
 
   const merge = async (to, from) => {
     const n = new Set(from.flatMap(p => [...(tagAudit().usage.get(p) || [])])).size;
@@ -11759,22 +11764,23 @@ async function openTagAudit() {
         old.size > 1 ? h('button', { class: 'ghost small', 'data-k': 'oldall', onclick: () => apply(old.keys()) }, 'Tout appliquer') : null) : h('p', { class: 'small muted' }, 'Aucun'),
       ...[...old].sort((a, b) => byFr(a[0], b[0])).map(([root, g]) => h('div', { class: 'tagdup', 'data-old': root },
         h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, ruleText(root, g.rule)),
-          useChip(g.photos.size, () => { const back = backTo(d, 'Analyse', openTagAudit); d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`, { back }); })),
+          useChip(g.photos.size, () => { const back = backTo(d, 'Analyse', () => openTagAudit(q)); d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`, { back }); })),
         rulePairs(root, g),
         h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'oldok', onclick: () => apply([root]) }, icon('check'), `Appliquer (${g.photos.size})`),
           h('button', { class: 'ghost', 'data-k': 'oldno', title: 'Ne plus proposer ce changement', onclick: () => { forgetTagRule(root); draw(); } }, 'Oublier')))));
   };
-  const unusedSec = ({ unused }) => {
-    const root = tree(), roots = [...unused].filter(p => !levels(p, false).some(x => unused.has(x)));
-    const all = roots.length && roots.every(p => picked.has(p));
-    const flip = (p, on) => { if (on) for (const t of unused) { if (under(t, p)) picked.add(t); } else { for (const t of unused) if (under(t, p) || under(p, t)) picked.delete(t); } draw(); };
+  const unusedSec = ({ unused: every }) => {
+    // While searching, only what is seen can be ticked
+    const unused = new Set([...every].filter(p => hit(p))), root = pathTree(unused), finding = !!q.trim();
+    const all = unused.size && [...unused].every(p => picked.has(p));
+    const flip = (p, on) => { if (on) for (const t of unused) { if (under(t, p)) picked.add(t); } else { for (const t of every) if (under(t, p) || under(p, t)) picked.delete(t); } draw(); };
     return sheetSec('Sans photo',
       phone.excluded.length ? h('p', { class: 'small muted' }, `Dossiers exclus de l'index non comptés : ${phone.excluded.join(', ')}`) : null,
       !unused.size ? h('p', { class: 'small muted' }, 'Aucun') : null,
       unused.size ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(unused.size, 'mot') + (unused.size > 1 ? '-clés' : '-clé')),
-        h('button', { class: 'ghost small', 'data-k': 'all', onclick: () => { picked.clear(); if (!all) for (const t of unused) picked.add(t); draw(); } }, all ? 'Tout désélectionner' : 'Tout sélectionner'),
-        treeFoldBtn(() => treeBranches(root), open, draw)) : null,
-      unused.size ? treeList(root, { matches: () => true, isOpen: (n) => open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); },
+        h('button', { class: 'ghost small', 'data-k': 'all', onclick: () => { if (all) for (const p of unused) for (const t of levels(p)) picked.delete(t); else for (const t of unused) picked.add(t); draw(); } }, all ? 'Tout désélectionner' : 'Tout sélectionner'),
+        finding ? null : treeFoldBtn(() => treeBranches(root), open, draw)) : null,
+      unused.size ? treeList(root, { matches: () => true, isOpen: (n) => finding || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); },
         row: (n) => [unused.has(n.path) ? h('label', { class: 'lbl pk', title: n.path }, h('input', { type: 'checkbox', checked: picked.has(n.path) || null, onchange: (e) => flip(n.path, e.target.checked) }), h('span', { class: 'nm' }, leafOf(n.path)))
           : h('span', { class: 'lbl group' }, leafOf(n.path))] }) : null);
   };
@@ -11791,10 +11797,10 @@ async function openTagAudit() {
     }), h('button', { class: 'text small', 'data-k': 'apart', onclick: () => separate(g) }, 'Ne pas comparer…'))),
     dups.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${dups.length - more})`) : null);
   const apartSec = () => {
-    const list = tagApart(), inp = (k, label) => h('input', { type: 'text', class: 'grow', list: 'dl-apart', 'data-k': k, 'aria-label': label, placeholder: label });
+    const list = tagApart(), shown = list.filter(x => hit(...x)), inp = (k, label) => h('input', { type: 'text', class: 'grow', list: 'dl-apart', 'data-k': k, 'aria-label': label, placeholder: label });
     const a = inp('a', 'Mot-clé'), b = inp('b', 'Autre mot-clé');
     const add = () => { const p = cleanPath(a.value), q = cleanPath(b.value); if (!p || !q) return (p ? b : a).focus(); setTagApart([...list, [p, q]]); draw(); };
-    return sheetSec('Ne pas comparer', list.length ? h('div', { class: 'xlist' }, ...list.map(x => h('div', { class: 'xrow' }, h('span', { class: 't' }, pairText(x)),
+    return sheetSec('Ne pas comparer', shown.length ? h('div', { class: 'xlist' }, ...shown.map(x => h('div', { class: 'xrow' }, h('span', { class: 't' }, pairText(x)),
       h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${pairText(x)}`, onclick: () => { setTagApart(list.filter(y => y !== x)); draw(); } }, icon('close'))))) : null,
     tagList('dl-apart'),
     h('div', { class: 'row one apartadd' }, a, b, h('button', { class: 'io', title: 'Ajouter', 'data-k': 'add', onclick: add }, icon('plus'))));
@@ -11803,12 +11809,19 @@ async function openTagAudit() {
     if (!d.isConnected) return;
     clearTimeout(wait);
     if (auditWaits(d, 'Analyser les mots-clés', 'tag')) { wait = setTimeout(draw, 700); return; }
-    const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount();
+    const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount(), finding = !!q.trim();
     for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
     const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
-    d.replaceChildren(...[sheetHead('Analyser les mots-clés'), oldSec(m), state.phone ? unusedSec(m) : null, dupSec(m), apartSec(),
-      saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null)].filter(Boolean));
-    foldableSections(d, 'pm.tagAuditFold', draw);
+    const old = new Map([...m.old].filter(([root, g]) => hit(root, g.rule.to, ...[...g.pairs].flat()))), dups = m.dups.filter(g => hit(...g));
+    // While searching: only the sections with a result, all unfolded
+    const secs = [(!finding || old.size) && oldSec({ old }), state.phone && (!finding || [...m.unused].some(p => hit(p))) && unusedSec(m),
+      (!finding || dups.length) && dupSec({ dups, usage: m.usage }), (!finding || tagApart().some(x => hit(...x))) && apartSec()].filter(Boolean);
+    // The search field is never taken out of the window: it keeps the keyboard
+    if (tools.parentNode !== d) d.replaceChildren(head, tools); else while (tools.nextSibling) tools.nextSibling.remove();
+    d.classList.toggle('finding', finding);
+    d.append(...(secs.length ? secs : [emptyBox(icon('search', 'hero'), 'Aucun résultat')]),
+      saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null));
+    if (!finding) foldableSections(d, 'pm.tagAuditFold', draw);
     d.scrollTop = y;
   };
   draw(); d.showModal();

@@ -590,6 +590,11 @@ dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hi
 .pickbtn .ic { width: 18px; height: 18px; }
 /* Pending changes list */
 dialog.sheet.wide { width: min(760px, 96vw); }
+/* Search of a window that scrolls whole: always in sight; the window keeps its height while searching */
+dialog.sheet.wide > .picktools { position: sticky; top: -10px; z-index: 3; background: var(--raised); padding-top: 8px; }
+dialog.sheet.finding[open] { height: var(--sheet-max); display: flex; flex-direction: column; }
+dialog.sheet.finding > * { flex: none; }
+dialog.sheet.finding > .frow:last-child { margin-top: auto; }
 dialog.sheet.raw { width: min(860px, 96vw); height: min(var(--sheet-max), 960px); padding-bottom: 8px; }
 dialog.sheet.raw.simple { width: min(620px, 96vw); height: auto; max-height: var(--sheet-max); }
 .simplelist .rawgrp { padding-top: 6px; }
