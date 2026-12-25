@@ -233,7 +233,7 @@ class MediaFiles(private val ctx: Context) {
         private val FACES = pool(FaceEngine.LANES, "faces")
         private val CHECKS = pool(3, "checks")
         /** What the page may ask of the phone itself (op 'hello'): faces = photos at the same time. */
-        fun native(): JSONObject = JSONObject().put("faces", FaceEngine.LANES).put("picture", true).put("check", true)
+        fun native(): JSONObject = JSONObject().put("faces", FaceEngine.LANES).put("picture", true).put("check", true).put("hdr", true)
         val COLS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
             Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
     }

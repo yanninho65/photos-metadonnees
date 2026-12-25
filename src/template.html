@@ -444,6 +444,8 @@ a.mapcenter .ic { width: 20px; height: 20px; }
 /* Large photo view (replaces the thumbnails on the left, the panel stays on the right) */
 #viewer { flex: 1; min-height: 0; display: none; flex-direction: column; background: #000; border-radius: var(--r-card); margin: 0 6px 12px 22px; overflow: hidden; }
 body.big #viewer { display: flex; }
+/* App: the photo is drawn by the phone under the page (hdrPlace()) */
+:root.hdr :is(body, #viewer) { background: transparent; } :root.hdr #viewer .fwrap img { opacity: 0; }
 body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
 .vbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: rgba(20,20,22,.9); color: #f1f1f3; }
 .vbar button.ghost { background: rgba(255,255,255,.12); color: #fff; }

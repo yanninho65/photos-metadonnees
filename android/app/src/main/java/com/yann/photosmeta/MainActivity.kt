@@ -62,6 +62,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
 
     private lateinit var web: PageView
+    private lateinit var hdr: HdrView
     private var reply: JavaScriptReplyProxy? = null
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -101,6 +102,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = FrameLayout(this)
         web = PageView(this)
+        hdr = HdrView(this)
+        root.addView(hdr, FrameLayout.LayoutParams(-1, -1))
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         // Edge to edge (target SDK 35): keep the page clear of the status, navigation and keyboard areas.
@@ -270,6 +273,13 @@ class MainActivity : Activity() {
             return
         }
         val id = j.optInt("id")
+        if (op == "hdrLoad") {
+            web.setBackgroundColor(android.graphics.Color.TRANSPARENT) // the page itself is opaque but where it leaves the photo's place
+            hdr.load(Uri.parse(j.getString("uri")), j.getInt("key")) { r -> send(id, r) }
+            return
+        }
+        if (op == "hdrPlace") { hdr.place(j); return }
+        if (op == "hdrHide") { hdr.hide(); return }
         if (op == "pickDir") { pickDir(id); return }
         if (op == "writeAccess") { writeAccess(id, uriList(j)); return }
         if (op == "trash") { trash(id, uriList(j), true); return }

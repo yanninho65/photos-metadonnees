@@ -1593,6 +1593,7 @@ function applyTheme(t = lsGet('pm.theme', 'auto')) {
   const meta = $('meta[name=theme-color]');
   if (meta) meta.content = dark ? '#000000' : '#f3f3f5';
   for (const b of $$('#theme-seg button')) b.classList.toggle('on', b.dataset.theme === t);
+  hdrTone();
 }
 
 // ---------------------------------------------------------------------------
@@ -7497,7 +7498,7 @@ function queueViewer() {
 const viewerZoom = { id: null, z: null }; // of the photo shown; a redraw keeps it
 function renderViewer() {
   const v = $('#viewer');
-  if (state.view !== 'big') { v.textContent = ''; viewerZoom.id = null; return; }
+  if (state.view !== 'big') { v.textContent = ''; viewerZoom.id = null; hdrShow(null); return; }
   const it = viewerItem();
   // With several photos selected, the arrows browse the selection; otherwise the whole (filtered) folder.
   const multi = state.selected.size > 1;
@@ -7513,7 +7514,7 @@ function renderViewer() {
     it ? h('button', { class: 'ghost', 'data-k': 'raw', onclick: () => openRaw(it), title: 'Toutes les métadonnées du fichier, onglet par onglet (I)' }, icon('raw'), h('span', { class: 'rawlbl' }, 'Détail')) : null));
   const stage = h('div', { class: 'stage' });
   v.append(stage);
-  if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); return; }
+  if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); hdrShow(null); return; }
   const src = it.bigSrc || it.thumbUrl;
   let img = null;
   if (src) {
@@ -7527,11 +7528,46 @@ function renderViewer() {
     h('button', { class: 'navbtn nxt', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => viewerStep(1) }, '›'));
   onSwipe(stage, viewerStep, (d) => !!list[idx + d]);
   if (viewerZoom.id !== it.id) Object.assign(viewerZoom, { id: it.id, z: { k: 1, x: 0, y: 0 } });
-  if (!isVideo(it)) zoomPic(stage, zin, viewerZoom.z);
+  if (!isVideo(it)) zoomPic(stage, zin, viewerZoom.z, hdrSoon);
+  for (const t of ['pointermove', 'pointerup', 'pointercancel']) stage.addEventListener(t, hdrSoon); // dragged by onSwipe()
   fitViewer();
   if (!it.bigSrc) {
     bigPreviewUrl(it).then(u => { it.bigSrc = u; if (state.view === 'big' && viewerItem() === it) renderViewer(); }).catch(() => {});
   }
+  hdrShow(it);
+}
+
+// App: a WebView shows neither HDR nor (P3) wide colours. A photo that has them is drawn by the phone itself under the page
+// (HdrView.kt), exactly where its picture stands; the page's own picture goes transparent (:root.hdr) and keeps the face
+// frames, the buttons, zoom and swipe. of: picture asked for (it.bigUrl: another one after a save).
+const hdr = { key: 0, of: null, ready: false, last: '', paper: null, raf: 0 };
+function hdrShow(it) {
+  if (!nat().hdr) return;
+  const apk = window.PhotosMetaApk, of = it && natUri(it) && !isVideo(it) && it.ext !== 'dng' ? it.bigUrl : null;
+  if (of && hdr.of === of) return hdrPlace();
+  const was = hdr.of;
+  Object.assign(hdr, { of, ready: false, last: '' }); hdrPlace();
+  const key = ++hdr.key;
+  if (of) apk.hdrLoad(natUri(it), key).then(r => { if (r && key === hdr.key) { hdr.ready = true; hdrTone(); } }).catch(() => {});
+  else if (was) apk.hdrHide();
+}
+const hdrSoon = () => { if (hdr.ready && !hdr.raf) hdr.raf = requestAnimationFrame(() => { hdr.raf = 0; hdrPlace(); }); };
+function hdrPlace() {
+  const root = document.documentElement, v = $('#viewer'), stage = $('.stage', v), img = $('.fwrap img', v);
+  if (!hdr.ready || !stage || !img || !stage.clientWidth || !img.clientWidth) { root.classList.remove('hdr'); return; }
+  const r = (el) => { const b = el.getBoundingClientRect(), k = devicePixelRatio; return [b.left * k, b.top * k, b.right * k, b.bottom * k].map(x => Math.round(x * 10) / 10); };
+  const o = { key: hdr.key, pic: r(img), clip: r(stage), box: r(v), r: (parseFloat(getComputedStyle(v).borderTopLeftRadius) || 0) * devicePixelRatio, paper: hdr.paper };
+  const s = JSON.stringify(o);
+  if (s !== hdr.last) { hdr.last = s; window.PhotosMetaApk.hdrPlace(o); }
+  // Transparent once the phone has drawn it (no blink)
+  if (!root.classList.contains('hdr')) requestAnimationFrame(() => requestAnimationFrame(() => { if (hdr.ready && hdr.key === o.key && stage.isConnected && stage.clientWidth) root.classList.add('hdr'); }));
+}
+// Colour of the page around the photo, now painted by the phone
+function hdrTone() {
+  if (!hdr.ready) return;
+  const p = h('i', { style: 'background:var(--bg)' }); document.body.append(p);
+  hdr.paper = getComputedStyle(p).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(x => Math.round(x)); p.remove();
+  hdrPlace();
 }
 
 // Size the image (and the face layer over it) to fit the stage, keeping its proportions.
@@ -7545,6 +7581,7 @@ function fitViewer() {
   const s = Math.min(W / nw, H / nh);
   img.style.width = Math.max(1, Math.floor(nw * s)) + 'px';
   img.style.height = Math.max(1, Math.floor(nh * s)) + 'px';
+  hdrPlace();
 }
 
 function viewerStep(d) {
@@ -10447,7 +10484,7 @@ async function boot() {
   $('#act-trash').onclick = () => trashItems(fileItems());
   $('#act-rename').onclick = () => { const l = fileItems(); if (l.length === 1) renameFile(l[0]); else openRowEdit(l, 'Renommer'); };
   $('#tab-edit').onclick = () => setMobileTab(!editOpen());
-  new ResizeObserver(fitViewer).observe($('#viewer'));
+  new ResizeObserver(() => { fitViewer(); hdrPlace(); }).observe($('#viewer'));
   for (const q of [mobileMq, wideMq]) q.addEventListener('change', onScreenChange);
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
