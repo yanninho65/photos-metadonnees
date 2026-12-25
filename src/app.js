@@ -7522,7 +7522,8 @@ function renderViewer() {
   const stage = h('div', { class: 'stage' });
   foot.before(stage);
   if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); hdrShow(null, [], -1); stopMotion(); return; }
-  const src = it.bigSrc || it.thumbUrl;
+  const own = hdrShow(it, list, idx); // drawn by the phone: the page need not read it
+  const src = it.bigSrc || it.thumbUrl || (own && own.size ? NO_PIC : null);
   let img = null;
   if (src) {
     // Re-use the element when the picture is the same, so a re-render does not flicker (nor stop a video).
@@ -7540,7 +7541,6 @@ function renderViewer() {
   if (motionPlay.it && motionPlay.it !== it) stopMotion();
   else if (motionPlay.el) { $('.fwrap', stage).append(motionPlay.el); motionPlay.el.play().catch(() => {}); } // drawn again meanwhile
   motionBtn();
-  const own = hdrShow(it, list, idx); // drawn by the phone: the page need not read it
   fitViewer();
   if (!it.bigSrc && !(own && own.size !== false)) {
     bigPreviewUrl(it).then(u => { it.bigSrc = u; if (state.view === 'big' && viewerItem() === it) renderViewer(); }).catch(() => {});
@@ -7551,6 +7551,7 @@ function renderViewer() {
 // WebView does not show, exactly where its picture stands; the page's own picture goes transparent (:root.hdr) and keeps the
 // face frames, the buttons, zoom and swipe. The photos around are read ahead, at the size of the screen: shown at once when
 // their turn comes; the full picture is read when zoomed. map: photos read or being read, now: the one shown.
+const NO_PIC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; // no thumbnail: holds the place
 const HDR_EXTS = ['jpg', 'jpeg', ...HEIF_EXTS];
 const hdr = { seq: 0, map: new Map(), now: null, idx: -1, dir: 1, last: '', paper: null, raf: 0 };
 const hdrId = (it) => nat().hdr && it && natUri(it) && HDR_EXTS.includes(it.ext) ? `${natUri(it)}|${(it.fileHandle && it.fileHandle._e && it.fileHandle._e.mtime) || ''}` : null;
@@ -7575,7 +7576,7 @@ function hdrShow(it, list, idx) {
   const known = !!e.size, d = hdr.dir;
   e.p.then(() => {
     if (hdr.now !== e) return;
-    if (!known) e.size ? fitViewer() : renderViewer();
+    if (!known) e.size && $('#viewer .fwrap img') ? fitViewer() : renderViewer();
     const near = [idx, idx + d, idx + 2 * d, idx - d].map(i => list[i]).filter(Boolean), ids = new Set(near.map(hdrId));
     for (const k of hdr.map.keys()) if (!ids.has(k)) hdr.map.delete(k);
     for (const x of near) hdrGet(x);

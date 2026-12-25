@@ -30,8 +30,8 @@ async def main():
             await pg.wait_for_timeout(300); await pg.screenshot(path=f'tests/output/hdr_{w}.png')
             # Read ahead: the next photo is shown at once, never through the page's own picture
             await pg.wait_for_function("__mockHdrAsks.length === 3"); assert await pg.evaluate("__photoMeta.state.items.every(i => !i.bigUrl)") or w > 600
-            r = await pg.evaluate('''async () => { const seen = [], k = (key) => { document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); seen.push(document.documentElement.classList.contains('hdr'), __mockPlaces.at(-1).key); };
-              const a = __mockPlaces.at(-1).key; k('ArrowRight'); await new Promise(r => setTimeout(r, 200)); k('ArrowLeft'); return [a, ...seen]; }'''); print(w, r)
+            r = await pg.evaluate('''async () => { const seen = [], k = async (key) => { document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); await null; await null; seen.push(document.documentElement.classList.contains('hdr'), __mockPlaces.at(-1).key); };
+              const a = __mockPlaces.at(-1).key; await k('ArrowRight'); await new Promise(r => setTimeout(r, 200)); await k('ArrowLeft'); return [a, ...seen]; }'''); print(w, r)
             assert r[1] and r[3] and r[2] != r[0] and r[4] == r[0], r
             assert not await pg.evaluate("__mockHdrAsks.some(a => a[1])")
             # Zoom, then drag sideways: followed

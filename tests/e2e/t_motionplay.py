@@ -19,7 +19,7 @@ async def main():
                 await pg.evaluate(show, n); await pg.wait_for_timeout(800); await pg.click(btn); await pg.wait_for_function("(() => { const v = document.querySelector('#viewer .motionv'); return v && v.currentTime > 0; })()", timeout=15000)
                 if n == NAMES[1]: await pg.screenshot(path=f'tests/output/motion_{w}.png')
                 await pg.wait_for_selector(vid, state='detached', timeout=15000); assert not await pg.evaluate("document.querySelector('.vacts [data-k=motion]').classList.contains('on')"); print(w, n, 'played')
-            await pg.evaluate("Object.defineProperty(HTMLMediaElement.prototype, 'loop', { get: () => true }); const p = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { this.setAttribute('loop', ''); return p.call(this); }")
+            await pg.evaluate("() => { const p = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { this.setAttribute('loop', ''); return p.call(this); }; }")
             await pg.click(btn); await pg.wait_for_selector(vid); await pg.click(btn); assert await pg.locator(vid).count() == 0
             await pg.click(btn); await pg.wait_for_selector(vid); await pg.evaluate(show, NAMES[1]); assert await pg.locator(vid).count() == 0; await pg.close()
         assert not errs, errs; await b.close()
