@@ -10511,8 +10511,8 @@ async function nightRun() {
       left = job.stopped ? 0 : left + (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0) + (dupLeft ? 1 : 0);
     }
   } catch (e) { why = String((e && e.message) || e); console.warn('night', e); }
-  // Analyses kept for tonight: done (what is left goes on with the next session)
-  if (!left && !job.stopped && (why === 'ok' || why === 'off')) { const m = nightPlan(), l = Object.keys(m).filter(k => m[k].on && m[k].due <= Date.now()); if (l.length) { for (const k of l) delete m[k]; planPut(m); await idx('nightSaves', { at: nqNext(await nqAll().catch(() => [])) }).catch(() => {}); } }
+  // Analyses kept for tonight: done, or nothing more can be (else what is left goes on with the next session)
+  if ((!left || !(s + n + c + d)) && !job.stopped) { const m = nightPlan(), l = Object.keys(m).filter(k => m[k].on && m[k].due <= Date.now()); if (l.length) { for (const k of l) delete m[k]; planPut(m); await idx('nightSaves', { at: nqNext(await nqAll().catch(() => [])) }).catch(() => {}); } }
   try { await idx('night', { s, n, c, d, more: left > 0, why }); } catch { /* the app stopped waiting */ }
 }
 

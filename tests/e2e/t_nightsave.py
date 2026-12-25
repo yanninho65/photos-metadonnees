@@ -91,8 +91,8 @@ async def main():
         r = await night('window.__mockAll = false;', 0); assert r['s'] == 0 and r['at'] > 0, r
         pg = await opened(9); assert 'impossible' in await pg.inner_text('.toast.error'); assert await pg.evaluate('__photoMeta.nq.items.size') == 1
         # Trash, then restored: its changes come back
-        await pg.evaluate("window.__row = __mockIndex.rows.find(r => r[0] === 106); __photoMeta.trashItems(__photoMeta.state.items.filter(i => i.mid === 106), true)"); await pg.wait_for_function('!__photoMeta.nq.items.size'); await pg.wait_for_timeout(500); assert await pg.evaluate('__mockSavesAt') == 0
-        await pg.evaluate("__row[11] = ++__mockIndex.seq; __mockIndex.gone = []; __mockIndex.rows.push(__row); window.PhotosMetaApk.onIndex({ running: false })"); await pg.wait_for_function('__photoMeta.nq.items.size === 1')
+        await pg.evaluate("window.__row = __mockIndex.rows.find(r => r[0] === 106); window.__file = __mockFs.get('DCIM/106'); __photoMeta.trashItems(__photoMeta.state.items.filter(i => i.mid === 106), true)"); await pg.wait_for_function('!__photoMeta.nq.items.size'); await pg.wait_for_timeout(500); assert await pg.evaluate('__mockSavesAt') == 0
+        await pg.evaluate("__mockFs.set('DCIM/106', __file); __row[11] = ++__mockIndex.seq; __mockIndex.gone = []; __mockIndex.rows.push(__row); window.PhotosMetaApk.onIndex({ running: false })"); await pg.wait_for_function('__photoMeta.nq.items.size === 1')
         # A save stopped in the middle: its rest asked for tonight; « Non » leaves it pending
         await edit(pg, [101, 102, 103, 105, 107, 108, 109, 110], 'title', 'arret')
         for how in ('Non', 'Cette nuit'):
@@ -103,12 +103,12 @@ async def main():
         # An analysis stopped: tonight although the setting is off, or not at all
         plan = lambda: pg.evaluate("JSON.parse(localStorage.getItem('pm.nightPlan') || '{}')")
         async def stop(how):
-            await pg.evaluate("const w = window.fetch; window.fetch = async (u, o) => { if (String(u).includes('/fs/read')) await new Promise(r => setTimeout(r, 1500)); return w(u, o); }; void __photoMeta.checkRunAll()")
+            await pg.evaluate("{ const w = window.fetch; window.fetch = async (u, o) => { if (String(u).includes('/fs/read')) await new Promise(r => setTimeout(r, 1500)); return w(u, o); }; for (const it of __photoMeta.state.items) it.fchk = null; void __photoMeta.checkRunAll(); }")
             await pg.wait_for_selector('#btn-stop:not(.hidden)'); await pg.click('#btn-stop'); await pg.click(ASK % how); await pg.wait_for_timeout(500); return await plan()
         m = await stop('Non'); print(m); assert m['checks']['on'] is False
         await pg.wait_for_selector('#btn-stop.hidden', state='attached', timeout=60000)
         m = await stop('Cette nuit'); assert m['checks']['on'] is True and await pg.evaluate('__mockSavesAt') > 0
-        await closed(pg); r = await night('', 0); print('kept for tonight', r); assert r['c'] > 0 and r['s'] > 0 and r['at'] == 0 and not r['more'], r
+        await closed(pg); r = await night('', 0); print('kept for tonight', r); pg = await opened(9); assert not await plan(); await closed(pg); assert r['why'] == 'ok' and r['s'] == 4 and not r['more'], r
         r = await night('', 0); assert r['why'] == 'off', r
         assert not errs, errs
         await b.close(); print('t_nightsave OK')
