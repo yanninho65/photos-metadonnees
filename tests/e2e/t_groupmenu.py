@@ -71,6 +71,24 @@ async def main():
         await pg.keyboard.press('Escape'); assert not errs, errs
         await pg.context.close()
 
+        # date of an album: chosen by hand, shown, sorts and groups; follows its folder; in the phone's file; taken off
+        pg, errs = await open_(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True); await pg.evaluate(f"{P}.phoneGo({{ view: 'albums', album: null }})")
+        first = lambda: pg.evaluate("[...document.querySelectorAll('.album')].map(e => [e.querySelector('.an').textContent, e.querySelector('.ac').lastChild.textContent])")
+        kept = lambda: pg.evaluate("JSON.parse(localStorage.getItem('pm.alb.dates') || '{}')")
+        assert [x[0] for x in await first()] == ['Été', 'Noël'], await first()
+        await hold(pg, '.card.album:has-text("Noël")'); await pg.screenshot(path='tests/output/album_menu.png'); await item(pg, 'Modifier la date'); await pg.wait_for_selector('.asktext input[type=date]')
+        assert await pg.input_value('.asktext input') == '2025-12-23'; await pg.screenshot(path='tests/output/album_date.png')
+        await pg.fill('.asktext input', '2026-03-05'); await pg.tap('.asktext [data-k="ok"]'); await pg.wait_for_timeout(200)
+        assert await first() == [['Noël', '5 mars 2026'], ['Été', 'déc. 2025']], await first()
+        await pg.screenshot(path='tests/output/album_dated.png')
+        assert (await pg.evaluate(f"{P}.settingsNow()"))['v']['pm.alb.dates'] == '{"Photos/2025/Noël":"2026-03-05"}'
+        await pg.reload(); await pg.wait_for_function(f'window.__photoMeta && {P}.state.items.length === 6'); await pg.wait_for_selector('.album:has-text("Noël")'); await pg.wait_for_timeout(300); assert (await first())[0] == ['Noël', '5 mars 2026']
+        await hold(pg, '.card.album:has-text("Noël")'); await item(pg, 'Renommer le dossier'); await pg.wait_for_selector('.asktext'); await pg.fill('.asktext input', 'Hiver'); await pg.tap('.asktext [data-k="ok"]')
+        await pg.wait_for_selector('.album:has-text("Hiver")'); assert await kept() == {'Photos/2025/Hiver': '2026-03-05'}, await kept()
+        await hold(pg, '.card.album:has-text("Hiver")'); await item(pg, 'Reprendre la date des photos'); await pg.wait_for_timeout(200)
+        assert [x[0] for x in await first()] == ['Été', 'Hiver'] and await kept() == {}
+        assert not errs, errs; await pg.context.close()
+
         # edit view: nothing moves while the pictures come, nor from one photo to the next once a tall one was seen
         pg, errs = await open_(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True)
         await pg.evaluate(f"{P}.setFacet({{ group: '' }}); {P}.state.selected.clear(); {P}.state.selected.add({P}.state.items.find(i => i.name === 'P1.jpg').id); {P}.setMobileTab(true); {P}.renderPanel()")

@@ -9393,7 +9393,7 @@ function phoneScope() {
 // Top of the grid in phone mode: title of an album or of checked folders, folder path and sub-folders,
 // (the list of albums is drawAlbums()).
 function phoneGridTop(grid) {
-  if (phone.view === 'albums') grid.append(phoneTitle(folderLabel(phone.album), () => phoneGo({ album: null }), 'Albums', () => folderMenu(phone.album, isExcluded(phone.album))));
+  if (phone.view === 'albums') grid.append(phoneTitle(folderLabel(phone.album), () => phoneGo({ album: null }), 'Albums', () => albumMenu(phone.album)));
   if (phone.view === 'checked') grid.append(phoneTitle(`Dossiers cochés (${phone.checked.size})`, () => phoneGo({ view: 'folders' }), 'Dossiers'));
   if (phone.view === 'folders') grid.append(folderBlock());
 }
@@ -9421,13 +9421,35 @@ function periodText(a, b) {
   const m = (x) => MONTH_SHORT[x[1] - 1];
   return p[0] !== q[0] ? `${p[0]} – ${q[0]}` : p[1] !== q[1] ? `${m(p)} – ${m(q)} ${q[0]}` : `${m(q)} ${q[0]}`;
 }
+const albumDay = (d) => { const p = dtParts(d); return p ? `${p[2]} ${MONTH_SHORT[p[1] - 1]} ${p[0]}` : ''; };
 // Albums: one per folder holding photos that pass the filters, with the latest of them as cover; grouped by day, month or
 // year of that photo, sorted, drawn by the list engine of the photos. Settings: pm.alb.group / sort / caps.
 const albumList = () => !!(state.phone && !state.pick && phone.view === 'albums' && phone.album == null);
 const ALB_GROUPS = { day: 'Jour', month: 'Mois', year: 'Année' };
 const ALB_CAPS = { n: 'Nombre', dates: 'Dates', size: 'Taille', folder: 'Dossier' };
 const alb = { group: ALB_GROUPS[lsGet('pm.alb.group', '')] ? lsGet('pm.alb.group', '') : '', sort: SORTS.includes(lsGet('pm.alb.sort', '')) ? lsGet('pm.alb.sort', '') : 'recent',
-  caps: lsJson('pm.alb.caps', ['n', 'dates']), folded: new Set(), memo: null };
+  caps: lsJson('pm.alb.caps', ['n', 'dates']), dates: lsJson('pm.alb.dates', {}), folded: new Set(), memo: null };
+// Date chosen for an album (pm.alb.dates: folder → YYYY-MM-DD, in the phone's file like every setting): it takes the place of
+// those of its photos to show, sort, group and search it. day = '': back to the photos.
+function setAlbumDate(rel, day) {
+  if (day) alb.dates[rel] = day; else delete alb.dates[rel];
+  albumDatesKept();
+  if (albumList()) phoneStay({}); else toast(day ? `Date de l'album : ${albumDay(day.replace(/-/g, ':') + ' 00:00:00')}` : 'Date des photos reprise', 'ok');
+}
+function albumDatesKept() { lsSet('pm.alb.dates', JSON.stringify(alb.dates)); alb.memo = null; }
+async function askAlbumDate(rel) {
+  const r = await askText('Date de l\'album', { sub: folderLabel(rel), type: 'date', value: alb.dates[rel] || (folderDates().get(rel) || '').slice(0, 10).replace(/:/g, '-'), label: 'Appliquer' });
+  if (r) setAlbumDate(rel, r.v);
+}
+// Folders renamed, moved or merged: the date follows (the one of the folder merged into wins)
+function albumDatesFollow(re) {
+  const l = Object.entries(alb.dates).filter(([rel]) => re(rel) !== rel); if (!l.length) return;
+  for (const [rel] of l) delete alb.dates[rel];
+  for (const [rel, day] of l) if (!alb.dates[re(rel)]) alb.dates[re(rel)] = day;
+  albumDatesKept();
+}
+const albumMenu = (rel) => folderMenu(rel, isExcluded(rel), [{ label: 'Modifier la date', icon: 'calendar', run: () => askAlbumDate(rel) },
+  alb.dates[rel] ? { label: 'Reprendre la date des photos', icon: 'undo', run: () => setAlbumDate(rel, '') } : null]);
 const albKey = (g) => alb.group + '\u0001' + g.key;
 // → { list, groups (null: not grouped), photos (number), all (number of albums before search and filters) }
 function albumData() {
@@ -9443,6 +9465,10 @@ function albumData() {
     if (d > a.last) { a.last = d; a.cover = it; }
     if (!a.first || d < a.first) a.first = d;
     if (q) a.days.add(d.slice(0, 10));
+  }
+  for (const a of by.values()) {
+    const day = alb.dates[a.rel]; if (!day) continue;
+    a.day = day.replace(/-/g, ':'); a.first = a.last = a.day + ' 00:00:00'; a.days.add(a.day);
   }
   // Search: name or path, or a day of its photos (« déc 2026 », « 25/12 », « 2019 »)
   const hit = (a) => fold(a.name).includes(q) || fold(a.rel).includes(q) || [...a.days].some(d => { const t = fold(dayWords(d)); return words.every(w => t.includes(w)); });
@@ -9470,12 +9496,12 @@ function drawAlbums(grid, keepY) {
   if (!list.length) { grid.append(emptyBox(icon('search', 'hero'), 'Aucun album ne correspond.')); return; }
   // Opening an album leaves the album search (it would filter the photos); the filters stay
   const open = (a) => { if (state.filter || searchOpen) { state.filter = ''; $('#filter').value = ''; searchOpen = false; } phoneGo({ album: a.rel }); };
-  const info = { n: a => plural(a.n, 'élément'), dates: a => periodText(a.first, a.last), size: a => fmtSize(a.size), folder: a => a.rel };
+  const info = { n: a => plural(a.n, 'élément'), dates: a => a.day ? albumDay(a.last) : periodText(a.first, a.last), size: a => fmtSize(a.size), folder: a => a.rel };
   const card = (a) => withMenu(h('div', { class: 'card album', tabindex: 0, role: 'button', title: a.rel || folderLabel(''), onclick: () => open(a),
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); open(a); } } },
     h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
     h('div', { class: 'cap' }, h('div', { class: 'an' }, a.name),
-      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t))))), a.rel ? () => folderMenu(a.rel, isExcluded(a.rel)) : null);
+      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t))))), a.rel ? () => albumMenu(a.rel) : null);
   if (groups) listGroups(gridList, groups, { folded: alb.folded, fkey: albKey, icon: 'calendar', isSel: () => false, card, redraw: renderGrid });
   else for (const a of list) listCard(gridList, a, card);
   listFinish(gridList, keepY);
@@ -9484,7 +9510,7 @@ const albumFoldAll = () => { const { groups } = albumData(); return groups ? fol
 function openAlbumGroups() {
   const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
   const put = (k, v) => { alb[k] = v; lsSet('pm.alb.' + k, v); alb.folded.clear(); renderGrid(); draw(); };
-  const draw = () => d.replaceChildren(...groupSheetBody({ count: `${plural(albumData().list.length, 'album')} · date de la photo la plus récente`, groups: Object.entries(ALB_GROUPS), group: alb.group,
+  const draw = () => d.replaceChildren(...groupSheetBody({ count: `${plural(albumData().list.length, 'album')} · date choisie, sinon photo la plus récente`, groups: Object.entries(ALB_GROUPS), group: alb.group,
     onGroup: (k) => put('group', k), sort: alb.sort, onSort: (v) => put('sort', v), close: () => d.close() }));
   draw(); d.showModal();
 }
@@ -9571,10 +9597,10 @@ function renderCheckedBar() {
     h('button', { onclick: () => phoneGo({ view: 'checked' }) }, icon('eye'), 'Afficher'),
     h('button', { class: 'ghost', onclick: () => { phone.checked.clear(); lsSet('pm.phone.checked', '[]'); phoneGo({}); } }, 'Décocher'));
 }
-function folderMenu(rel, ex) {
+function folderMenu(rel, ex, more = []) {
   if (!state.phone) return actionSheet(folderLabel(rel), rel, [ // a browser cannot rename or move a folder of the computer
     { label: 'Renommer le dossier', icon: 'rename', note: 'dans l\'Explorateur', disabled: true }, { label: 'Déplacer le dossier', icon: 'move', note: 'dans l\'Explorateur', disabled: true }]);
-  actionSheet(folderLabel(rel), rel, [
+  actionSheet(folderLabel(rel), rel, [...more,
     canRenameFolder(rel) ? { label: 'Renommer le dossier', icon: 'rename', run: () => renameFolder(rel) } : null,
     canRenameFolder(rel) && window.PhotosMetaApk.moveDir ? { label: 'Déplacer le dossier', icon: 'move', run: () => openMoveFolder(rel) } : null,
     ex ? { label: 'Inclure dans l\'index', icon: 'plus', run: () => setExcluded(phone.excluded.find(e => rel === e || rel.startsWith(e + '/')) || rel, false) }
@@ -9955,7 +9981,7 @@ function dirtyIn(rel) {
 const folderIsNow = (rel, to) => foldersAreNow([[rel, to]]);
 async function foldersAreNow(moves) {
   const re = (p) => moves.reduce((q, [rel, to]) => q != null && under(q, rel) ? to + q.slice(rel.length) : q, p);
-  dirKept(re);
+  dirKept(re); albumDatesFollow(re);
   phone.checked = new Set([...phone.checked].map(re)); lsSet('pm.phone.checked', JSON.stringify([...phone.checked]));
   refold('folder', re);
   await phonePull(); await refreshFolders(true);
@@ -10507,10 +10533,10 @@ const askSheet = (title, sub, action, no) => new Promise(res => {
   d.addEventListener('close', () => setTimeout(() => { if (!yes) res(false); }, 50));
 });
 // A text to type → { v: text, k: scope chosen }, null when closed. o: { sub, value, label of the button, hint, options: values
-// proposed, empty: may be empty, scopes: [[key, label]] (the first one chosen) }
+// proposed, type: 'date' for a day, empty: may be empty, scopes: [[key, label]] (the first one chosen) }
 const askText = (title, o = {}) => new Promise(res => {
   const d = openSheet({ cls: 'asktext' }); let out = null, k = o.scopes && o.scopes[0][0];
-  const input = h('input', { type: 'text', value: o.value || '', 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
+  const input = h('input', { type: o.type || 'text', value: o.value || '', 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
   const go = () => { const v = input.value.trim(); if (!v && !o.empty) return input.focus(); out = { v, k }; d.close(); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   const seg = () => segBtns(o.scopes, k, (v) => { k = v; const s = $('.seg', d); s.replaceWith(seg()); }, { attr: 'scope' });
@@ -11073,6 +11099,7 @@ async function settingsTake(s, all) {
   if (!s || !s.v) return;
   if (all) for (const k of Object.keys(localStorage)) if (isSetting(k) && !(k in s.v)) localStorage.removeItem(k);
   for (const [k, v] of Object.entries(s.v)) if (isSetting(k) && typeof v === 'string' && (all || lsGet(k, null) == null)) lsSet(k, v);
+  if (!all && s.v['pm.alb.dates']) try { lsSet('pm.alb.dates', JSON.stringify({ ...JSON.parse(s.v['pm.alb.dates']), ...lsJson('pm.alb.dates', {}) })); } catch { /* left as here */ } // a list: completed too
   lsSet('pm.setOwn', '1');
   if (!apkIndex()) return;
   const was = new Set(((await idx('idxFolders')).excluded || []).map(e => String(e).replace(/\/$/, '')));

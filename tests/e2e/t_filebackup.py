@@ -35,7 +35,7 @@ async def main():
             await pg.evaluate("(() => { const m = __photoMeta, f = (n) => m.state.items.find(i => i.name === n); m.setName(f('P1.jpg'), 'Rome.jpg'); m.setName(f('P3.jpg'), 'Lyon.jpg'); })()"); await pg.wait_for_timeout(100)
             assert await has(pg, 'c', 'Rome.jpg', 'tags', 'a|b') and await pg.evaluate("__photoMeta.ignGet('d', 'lyon.jpg|p4.jpg')") == 1
             # folder chosen: written at once; settings and excluded folders in it, not the key of the online backup
-            await pg.evaluate("""() => { localStorage.setItem('pm.syncKey', 'SECRET'); localStorage.setItem('pm.theme', 'dark'); __mockIndex.excl.push('DCIM/Prive/');
+            await pg.evaluate("""() => { localStorage.setItem('pm.syncKey', 'SECRET'); localStorage.setItem('pm.theme', 'dark'); localStorage.setItem('pm.alb.dates', '{"DCIM/A":"2020-01-02","DCIM/B":"2021-01-02"}'); __mockIndex.excl.push('DCIM/Prive/');
               const m = __photoMeta; m.libPut('autotags', 'dossier|same|x', { k: 'x', l: ['a', 'b'] }); m.libPut('tags', 'Lieu/Rome'); }""")
             await pg.click('#btn-more'); await pg.click('#file-row [data-k="dir"]'); await pg.wait_for_selector('.toast.ok:has-text("Sauvegarde enregistrée")')
             await pg.wait_for_selector('#file-row [data-k="back"]'); await pg.locator('#file-row').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/filebackup.png')
@@ -75,9 +75,10 @@ async def main():
             async def again():
                 x = await phone(); await x.evaluate("(t) => __mockFs.set('Photos-meta sauvegarde.json', { data: new TextEncoder().encode(t), mtime: 1 })", text)
                 await x.click('#btn-more'); await x.click('#file-row [data-k="dir"]'); await x.wait_for_selector('dialog[open]:has-text("Une sauvegarde existe")'); await x.evaluate('window.__old = 1'); return x
-            r = await again(); await r.screenshot(path='tests/output/filebackup_found.png')
+            r = await again(); await r.evaluate("localStorage.setItem('pm.alb.dates', '{\"DCIM/B\":\"2022-01-02\"}')"); await r.screenshot(path='tests/output/filebackup_found.png')
             assert await r.evaluate(FILE) == text and await r.evaluate('__photoMeta.fileBackup()') is False
             await r.click('dialog[open] .sheetbtn:has-text("Compléter")'); await r.wait_for_function("!window.__old && window.__photoMeta"); assert await r.evaluate("localStorage.getItem('pm.theme')") == 'dark'; await opened(r)
+            assert json.loads(await r.evaluate("localStorage.getItem('pm.alb.dates')")) == {'DCIM/A': '2020-01-02', 'DCIM/B': '2022-01-02'}
             assert await has(r, 'c', 'rome.jpg', 'tags', 'a|b') and await r.evaluate("[!!__photoMeta.lib().tags['Lieu/Oslo'], __photoMeta.ignGet('d', 'lyon.jpg|p4.jpg'), __photoMeta.lib().autotags['dossier|same|x'].k]") == [True, 1, 'x']
             # all replaced: what was added since goes
             r = await again(); await r.evaluate("__photoMeta.libPut('tags', 'Lieu/Nouveau'); localStorage.setItem('pm.theme', 'light')")
