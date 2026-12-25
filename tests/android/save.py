@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as d:
         im = Image.new('RGB', (8, 6)); im.putdata([tuple(random.randrange(256) for _ in range(3)) for _ in range(48)]); im.resize((1600, 1200)).save(f'{p}/SAVE_{i:03}.jpg', quality=90)
     sh('push', p, '/sdcard/DCIM/', check=True)
 sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
-sh('install', '-r', '-g', APK); sh('shell', 'appops', 'set', PKG, 'MANAGE_EXTERNAL_STORAGE', 'allow')
+sh('install', '-r', '-g', APK); sh('shell', 'appops', 'set', '--uid', PKG, 'MANAGE_EXTERNAL_STORAGE', 'allow')
 N13 = 'android.permission.POST_NOTIFICATIONS'; sh('shell', 'pm', 'revoke', PKG, N13); sh('shell', 'pm', 'clear-permission-flags', PKG, N13, 'user-set', 'user-fixed')
 sh('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 mine = "__photoMeta.state.items.filter(i => i.name.startsWith('SAVE_'))"
@@ -33,8 +33,20 @@ for _ in range(60):
     except Exception as e: n = repr(e)
     if n == N: break
 print('photos', n, flush=True); assert n == N
-# Thousands of photos at once: no limit of Android's in the way
-r = page(f"(async () => {{ const u = {mine}.map(i => i.src.media); return window.PhotosMetaApk.writeAccess(Array.from({{ length: 8000 }}, (_, i) => u[i % u.length])); }})()"); print('8000 at once', r, flush=True); assert r is True, r
+# Thousands of photos at once: nothing asked with all-files access; without it, one question of Android's per lot
+def many(n):
+    page(f"(() => {{ window.__r = null; const u = {mine}.map(i => i.src.media); window.PhotosMetaApk.writeAccess(Array.from({{ length: {n} }}, (_, i) => u[i % u.length])).then(r => {{ window.__r = r; }}, e => {{ window.__r = String(e); }}); }})()")
+    asked = 0
+    for _ in range(40):
+        time.sleep(1.5); r = page('window.__r')
+        if r is not None: break
+        x = sh('exec-out', 'uiautomator', 'dump', '/dev/tty'); m = re.search(r'text="(?:Allow|Autoriser)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        print('screen', [w for w in re.findall(r' text="([^"]+)"', x)][:8], flush=True)
+        if m: asked += 1; l, t0, r0, b0 = map(int, m.groups()); sh('shell', 'input', 'tap', str((l + r0) // 2), str((t0 + b0) // 2))
+    print(n, 'photos: all files', page('window.PhotosMetaApk.allFiles()'), 'result', r, 'asked', asked, flush=True)
+    if r is not True: print(sh('logcat', '-d', '-t', '400')[-6000:], flush=True)
+    return r, asked
+assert many(8000) == (True, 0)
 left = lambda: page(f"{mine}.filter(i => Object.keys(i.edits).length).length")
 page(f"(() => {{ const l = {mine}; for (const it of l) __photoMeta.setEdit(it, 'title', 'Essai'); __photoMeta.afterEdit(l); void __photoMeta.saveAll(); }})()")
 seen, allowed = [], False
