@@ -42,6 +42,15 @@ async def main():
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
         await pg.screenshot(path='tests/output/diraudit.png')
         g = lambda k: f'{D} [data-g="{k}"]'; r = lambda k, q: f'{g(k)} [data-p="{q}"]'
+        # search: every section, kept on return from the photos
+        S = D + ' .frow .findline input'; ids = lambda: pg.evaluate("[...document.querySelectorAll('#dirauditdlg [data-g]')].map(x => x.dataset.g)"); every = await ids()
+        await pg.click(D + ' [data-k="find"]'); await pg.keyboard.type('NAPLES'); assert await pg.evaluate(f"document.activeElement === document.querySelector('{S}')")
+        assert all('J/19-08-1' in str(x) for x in await pg.evaluate("[...document.querySelectorAll('#dirauditdlg [data-g]')].map(x => [...x.querySelectorAll('[data-p]')].map(y => y.dataset.p).join())")) and len(await ids()) == 2, await ids()
+        assert not await pg.locator('#dir-last').count() and not await pg.locator(D + ' .frow .gfold').count(); await pg.screenshot(path='tests/output/diraudit_find.png')
+        await pg.click(D + ' .use >> nth=0'); await pg.wait_for_selector(D, state='detached'); await pg.evaluate('__photoMeta.back()'); await pg.wait_for_selector(D + '[open]'); assert await pg.input_value(S) == 'NAPLES' and len(await ids()) == 2
+        await pg.fill(S, 'zzz'); assert 'Aucun résultat' in await pg.inner_text(D)
+        await pg.evaluate('__photoMeta.back()'); assert await ids() == every and not await pg.is_visible(S) and await pg.locator(D + ' .frow .gfold').count() == 1
+        await pg.click(D + ' [data-k="find"]'); await pg.keyboard.type('zzz'); await pg.keyboard.press('Escape'); assert await ids() == every and not await pg.is_visible(S)
         # only a part in common, more than two folders: nothing ticked
         assert await pg.locator(g('near|rome 1…') + ' input:checked').count() == 0 and await pg.locator(g(N) + ' input:checked').count() == 2
         # option off: every folder; what is in two folders already together is settled with them

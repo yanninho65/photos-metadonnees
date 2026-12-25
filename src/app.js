@@ -2874,6 +2874,32 @@ function footTools(d, pages, fold) {
   if (pages) foot.prepend(h('div', { class: 'pages' }, pages));
   if (fold) { const line = $('.pages', foot); line ? line.append(fold) : foot.prepend(fold); }
 }
+// Search of a window redrawn whole by draw(), in its last row: round button beside the fold button, field on a line of its
+// own above the buttons. show(head, sections, row, key) puts everything in the window: while searching, only the
+// sections with a result are given, all unfolded (key: their folds otherwise). start: search kept from the last time.
+function sheetFind(d, label, start, draw) {
+  let q = start, open = !!q;
+  const input = h('input', { type: 'search', placeholder: label, 'aria-label': label, value: q, oninput: () => { q = input.value; draw(); d.scrollTop = 0; },
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); set(false); } } });
+  const line = h('div', { class: 'findline' }, searchBox(input)), foot = h('div', { class: 'frow' }, line);
+  const set = (on) => { open = on; if (!on) q = input.value = ''; draw(); if (on) input.focus(); };
+  d.goBack = () => open && (set(false), true); // Back key: the search first
+  return {
+    get q() { return q; },
+    get on() { return !!q.trim(); },
+    hit: (...l) => { const k = fold(q.trim()); return !k || l.some(p => p && fold(p).includes(k)); },
+    show(head, secs, row, key) {
+      // The field is never taken out of the window: it keeps the keyboard
+      if (foot.parentNode !== d) d.replaceChildren(foot); else while (foot.previousSibling) foot.previousSibling.remove();
+      for (const x of [...foot.children]) if (x !== line) x.remove();
+      line.classList.toggle('hidden', !open); d.classList.toggle('finding', open);
+      foot.before(head, ...(secs.length ? secs : [emptyBox(icon('search', 'hero'), 'Aucun résultat')]));
+      const t = open ? 'Fermer la recherche' : label;
+      foot.append(h('button', { class: 'ghost io findbtn' + (open ? ' on' : ''), 'data-k': 'find', title: t, 'aria-label': t, 'aria-expanded': String(open), onclick: () => set(!open) }, icon('search')), ...row.childNodes);
+      if (!q.trim()) foldableSections(d, key, draw);
+    },
+  };
+}
 // "Remonter" arrow: shown at the bottom right of any list scrolled down by more than its height (grid, sheets,
 // library, panel…); goes back to the top. Inside an open dialog it is put in the dialog (top layer).
 let placeToTop = () => {};
@@ -6728,6 +6754,7 @@ function appBack() {
   const dlg = $$('dialog[open]').pop();
   if (dlg && dlg === facesDlg && fui.picking) { endFacesPicking(); return true; }
   if (dlg && dlg === facesDlg && fui.searchOpen) { fui.searchOpen = false; renderFaces(); return true; }
+  if (dlg && dlg.goBack && dlg.goBack()) return true;
   if (dlg) { if (dlg !== libDialog) dlg.close(); else if (!libEnd()) closeLibrary(); return true; }
   if (state.view === 'big' || state.view === 'map') { setView('grid'); return true; }
   if (editOpen()) { setMobileTab(false); return true; }
@@ -11713,13 +11740,10 @@ async function openTagAudit(q = '') {
   if (state.phone) await refreshFolders(true);
   if (!d.isConnected) return;
   const say = (p) => `« ${p} »`, pairText = ([a, b]) => a === b ? `À l'intérieur de ${say(a)}` : `${say(a)} et ${say(b)}`;
-  const see = (path) => { const back = backTo(d, 'Analyse', () => openTagAudit(q)); d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`, { back }); };
+  const see = (path) => { const back = backTo(d, 'Analyse', () => openTagAudit(find.q)); d.close(); showPhotos(photosWithTag(path), `Mot-clé « ${path} »`, { back }); };
   for (const p of treeBranches(pathTree(tagAudit().unused))) open.add(p);
   // Search over every section: a card stays whole as soon as one of its keywords matches
-  const hit = (...l) => { const k = fold(q.trim()); return !k || l.some(p => p && fold(p).includes(k)); };
-  const search = h('input', { type: 'search', placeholder: 'Chercher un mot-clé', 'aria-label': 'Chercher un mot-clé', value: q,
-    oninput: () => { q = search.value; more = 30; draw(); d.scrollTop = 0; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); search.blur(); } } });
-  const head = sheetHead('Analyser les mots-clés'), tools = pickTools(search);
+  const find = sheetFind(d, 'Chercher un mot-clé', q, () => { more = 30; draw(); }), hit = find.hit;
 
   const merge = async (to, from) => {
     const n = new Set(from.flatMap(p => [...(tagAudit().usage.get(p) || [])])).size;
@@ -11764,14 +11788,14 @@ async function openTagAudit(q = '') {
         old.size > 1 ? h('button', { class: 'ghost small', 'data-k': 'oldall', onclick: () => apply(old.keys()) }, 'Tout appliquer') : null) : h('p', { class: 'small muted' }, 'Aucun'),
       ...[...old].sort((a, b) => byFr(a[0], b[0])).map(([root, g]) => h('div', { class: 'tagdup', 'data-old': root },
         h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, ruleText(root, g.rule)),
-          useChip(g.photos.size, () => { const back = backTo(d, 'Analyse', () => openTagAudit(q)); d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`, { back }); })),
+          useChip(g.photos.size, () => { const back = backTo(d, 'Analyse', () => openTagAudit(find.q)); d.close(); showPhotos([...g.photos], `Mot-clé « ${root} »`, { back }); })),
         rulePairs(root, g),
         h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'oldok', onclick: () => apply([root]) }, icon('check'), `Appliquer (${g.photos.size})`),
           h('button', { class: 'ghost', 'data-k': 'oldno', title: 'Ne plus proposer ce changement', onclick: () => { forgetTagRule(root); draw(); } }, 'Oublier')))));
   };
   const unusedSec = ({ unused: every }) => {
     // While searching, only what is seen can be ticked
-    const unused = new Set([...every].filter(p => hit(p))), root = pathTree(unused), finding = !!q.trim();
+    const unused = new Set([...every].filter(p => hit(p))), root = pathTree(unused), finding = find.on;
     const all = unused.size && [...unused].every(p => picked.has(p));
     const flip = (p, on) => { if (on) for (const t of unused) { if (under(t, p)) picked.add(t); } else { for (const t of every) if (under(t, p) || under(p, t)) picked.delete(t); } draw(); };
     return sheetSec('Sans photo',
@@ -11809,19 +11833,15 @@ async function openTagAudit(q = '') {
     if (!d.isConnected) return;
     clearTimeout(wait);
     if (auditWaits(d, 'Analyser les mots-clés', 'tag')) { wait = setTimeout(draw, 700); return; }
-    const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount(), finding = !!q.trim();
+    const y = d.scrollTop, m = tagAudit(), dirty = dirtyCount(), finding = find.on;
     for (const p of picked) if (!m.unused.has(p)) picked.delete(p);
     const roots = [...picked].filter(p => !levels(p, false).some(x => picked.has(x)));
     const old = new Map([...m.old].filter(([root, g]) => hit(root, g.rule.to, ...[...g.pairs].flat()))), dups = m.dups.filter(g => hit(...g));
     // While searching: only the sections with a result, all unfolded
     const secs = [(!finding || old.size) && oldSec({ old }), state.phone && (!finding || [...m.unused].some(p => hit(p))) && unusedSec(m),
       (!finding || dups.length) && dupSec({ dups, usage: m.usage }), (!finding || tagApart().some(x => hit(...x))) && apartSec()].filter(Boolean);
-    // The search field is never taken out of the window: it keeps the keyboard
-    if (tools.parentNode !== d) d.replaceChildren(head, tools); else while (tools.nextSibling) tools.nextSibling.remove();
-    d.classList.toggle('finding', finding);
-    d.append(...(secs.length ? secs : [emptyBox(icon('search', 'hero'), 'Aucun résultat')]),
-      saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null));
-    if (!finding) foldableSections(d, 'pm.tagAuditFold', draw);
+    find.show(sheetHead('Analyser les mots-clés'), secs,
+      saveRow(d, dirty, picked.size ? h('button', { class: 'danger', 'data-k': 'delpicked', onclick: () => remove(roots) }, icon('trash'), `Supprimer (${picked.size})`) : null), 'pm.tagAuditFold');
     d.scrollTop = y;
   };
   draw(); d.showModal();
@@ -11971,13 +11991,14 @@ function folderAudit() {
   return folderAuditMemo = { key, lib: lib(), info, same, near, dated };
 }
 const DIR_ROWS = 8; // folders of a card shown at first
-async function openFolderAudit() {
+async function openFolderAudit(q = '') {
   const d = openSheet({ calm: true, cls: 'wide', id: 'dirauditdlg' }), title = 'Noms de dossiers', picked = new Map(), long = new Set(); let more = 30, wait = 0, busy = false;
   d.addEventListener('close', () => clearTimeout(wait));
   await refreshFolders(true);
   if (!d.isConnected) return;
   const idOf = (g) => g.kind + '|' + g.k;
-  const see = (p) => { const back = backTo(d, title, openFolderAudit); d.close(); showPhotos(state.items.filter(it => under(it.rel, p)), `Dossier « ${folderLabel(p)} »`, { back }); };
+  const find = sheetFind(d, 'Chercher un dossier', q, () => { more = 30; draw(); });
+  const see = (p) => { const back = backTo(d, title, () => openFolderAudit(find.q)); d.close(); showPhotos(state.items.filter(it => under(it.rel, p)), `Dossier « ${folderLabel(p)} »`, { back }); };
   const act = async (run) => { if (busy) return; busy = true; try { await run(); } finally { busy = false; draw(); } };
   const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: 'Dossiers à ne pas comparer', p: g.l.join(' ; '), l: g.l }); draw(); };
   const card = (info) => (g) => {
@@ -12003,17 +12024,15 @@ async function openFolderAudit() {
     if (!d.isConnected) return;
     clearTimeout(wait);
     if (auditWaits(d, title, 'folder')) { wait = setTimeout(draw, 700); return; }
-    const y = d.scrollTop, m = folderAudit(), off = dirOff();
-    const sec = (label, l) => sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, dirLastOnly() ? 'Aucun parmi les derniers sous-dossiers' : 'Aucun'),
-      ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null);
-    d.replaceChildren(...[sheetHead(title),
-      h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Derniers sous-dossiers seulement'),
+    const y = d.scrollTop, m = folderAudit(), finding = find.on, off = dirOff().filter(o => find.hit(...o.l));
+    const sec = (label, all) => { const l = all.filter(g => find.hit(...g.l)); return finding && !l.length ? null : sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, dirLastOnly() ? 'Aucun parmi les derniers sous-dossiers' : 'Aucun'),
+      ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null); };
+    find.show(sheetHead(title), [
+      finding ? null : h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Derniers sous-dossiers seulement'),
         h('input', { type: 'checkbox', id: 'dir-last', checked: dirLastOnly() || null, onchange: (e) => { lsSet('pm.dirLast', e.target.checked ? '1' : '0'); draw(); } }))),
       sec('Même nom', m.same), sec('Même date', m.dated), sec('Noms proches', m.near),
       off.length ? sheetSec('Ignorés', h('div', { class: 'xlist' }, ...off.map(o => h('div', { class: 'xrow' }, h('span', { class: 't' }, o.p),
-        h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null,
-      closeRow(d)].filter(Boolean));
-    foldableSections(d, 'pm.dirAuditFold', draw);
+        h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null].filter(Boolean), closeRow(d), 'pm.dirAuditFold');
     d.scrollTop = y;
   };
   draw(); d.showModal();

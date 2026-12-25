@@ -145,6 +145,11 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 .frow > .pages { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .pages { display: flex; align-items: center; gap: 8px; }
 .pages > .seg { flex: 1; min-width: 0; margin: 0; }
+.frow > .findline { flex: 1 1 100%; min-width: 0; order: -1; display: flex; }
+.frow > .findline.hidden { display: none; }
+.frow > .findbtn { flex: none; width: 40px; min-height: 40px; padding: 0; order: -1; }
+.frow > .findbtn.on { background: var(--accent); color: #fff; }
+.frow:not(:has(> .gfold)) > .findbtn { margin-right: auto; }
 .frow > .gfold { margin-right: auto; flex: none; width: 40px; padding: 0; }
 .frow > .gfold span:not(.ic) { display: none; }
 :is(.frow, .pages) .gfold { min-height: 40px; }
@@ -590,8 +595,7 @@ dialog.sheet.tagpick[open] { display: flex; flex-direction: column; overflow: hi
 .pickbtn .ic { width: 18px; height: 18px; }
 /* Pending changes list */
 dialog.sheet.wide { width: min(760px, 96vw); }
-/* Search of a window that scrolls whole: always in sight; the window keeps its height while searching */
-dialog.sheet.wide > .picktools { position: sticky; top: -10px; z-index: 3; background: var(--raised); padding-top: 8px; }
+/* Search in the last row of a window (sheetFind): it keeps its height while searching */
 dialog.sheet.finding[open] { height: var(--sheet-max); display: flex; flex-direction: column; }
 dialog.sheet.finding > * { flex: none; }
 dialog.sheet.finding > .frow:last-child { margin-top: auto; }
