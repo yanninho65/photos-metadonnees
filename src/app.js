@@ -972,7 +972,7 @@ async function loadFolder(dir) {
   renderGrid(); renderPanel(); updateSaveButton();
   if (!state.items.length) { setStatus('Aucune photo ni vidéo dans ce dossier.'); return; }
   await readAllMeta(state.items);
-  ignTake();
+  ignTake(); cutOffer();
 }
 
 // The file of an item: a folder item reads its handle, a shared item holds a File.
@@ -1222,11 +1222,12 @@ async function saveInPlace(it, plan, backup) {
   if (metaArgs.length) {
     data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: it.edits.motion === false })).buf;
   }
-  const kept = await undoSave(it, data ? file : null);
+  const kept = await undoSave(it, data ? file : null), sum = data && await sha(data);
+  if (data) await cutNow(it, kept, file, sum);
   if (data) await apk.writeMedia(media, new Blob([data]));
   if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
   writtenHere(it, it.src.name || cur, data && new Blob([data]));
-  await undoKeep(it, kept, data);
+  await undoKeep(it, kept, sum);
   savedItem(it);
   return true;
 }
@@ -5309,7 +5310,7 @@ function updateSaveButton() {
   const pb = $('#btn-pending');
   if (pb) { const t = n ? pendingTotal() : 0; pb.disabled = !n; $('span:not(.ic)', pb).textContent = t ? `Modifications (${t})` : 'Modifications'; pb.dataset.n = t || ''; }
   if (pendDlg) renderPending();
-  document.body.classList.toggle('dirty', n > 0);
+  document.body.classList.toggle('dirty', n > 0); cutFollow();
 }
 
 async function uniqueIn(dir, name, exclude) {
@@ -5368,12 +5369,22 @@ const undo = { run: null, last: null, fresh: false };
 const sha = async (data) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await new Blob([data]).arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
 const undoClear = () => idb('readwrite', s => s.delete(IDBKeyRange.bound('undo', 'undo:\uffff'))).catch(() => {});
 const undoPath = (it) => state.root && !state.shared && !state.phone ? cacheKeyOf(it) : null;
+// List of a save cut short: its entries, kept one by one
+async function undoCut() {
+  const l = await idb('readonly', s => s.getAll(IDBKeyRange.bound('undo:e', 'undo:e\uffff'))).catch(() => null);
+  return l && l.length ? { t: Math.max(...l.map(e => e.t)), list: l } : null;
+}
 async function undoLoad() {
-  const u = await idbGet('undo');
+  const u = await idbGet('undo') || await undoCut();
   undo.last = u && Date.now() - u.t < UNDO_DAYS * 864e5 ? u : null;
   if (!undo.last) undoClear();
 }
-function undoBegin() { undo.run = { n: 0, bytes: 0, list: [] }; }
+// undo.more: the rest of a save cut short, undone with its beginning
+function undoBegin() {
+  const l = undo.more && undo.last ? undo.last.list : []; undo.more = false;
+  undo.run = { t: Date.now(), n: Math.max(0, ...l.map(e => e.k ? +e.k.slice(5) + 1 : 0)), bytes: l.reduce((n, e) => n + (e.size || 0), 0), list: [...l], started: l.length > 0 };
+  if (l.length) { undo.last = null; idb('readwrite', s => s.delete('undo')).catch(() => {}); }
+}
 // Before a file is written: file = its contents (null: only renamed). Returns the entry undoKeep() completes, or null.
 async function undoSave(it, file) {
   const u = undo.run; if (!u) return null;
@@ -5383,10 +5394,17 @@ async function undoSave(it, file) {
   const k = 'undo:' + u.n++;
   try { await idb('readwrite', s => s.put(file, k)); } catch (e) { console.warn('undo', e); return null; } // no room: saved without undo
   u.bytes += file.size;
-  return { k, was: it.name };
+  return { k, was: it.name, size: file.size };
 }
-async function undoKeep(it, e, data) {
-  if (e) undo.run.list.push({ ...e, name: it.name, sum: data ? await sha(data) : null, media: inPlaceOf(it) ? it.src.media : null, path: undoPath(it) });
+// After it: sum = SHA-256 of what was written (null: only renamed)
+async function undoKeep(it, e, sum) {
+  await undoPut(e && { ...e, name: it.name, sum, media: inPlaceOf(it) ? it.src.media : null, path: undoPath(it) }, it);
+}
+async function undoPut(e, it) {
+  const u = undo.run, x = cut.kept.get(it);
+  if (e) u.list.push(e);
+  await idb('readwrite', s => { if (e) s.put({ ...e, t: Date.now() }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); }).catch(err => console.warn('undo', err));
+  if (x) cut.kept.delete(it);
 }
 async function undoEnd() {
   const u = undo.run; undo.run = null; if (!u || !u.started) return;
@@ -5420,12 +5438,14 @@ async function undoLast() { // → true when done
         old = await idbGet(e.k); if (!old) throw new Error('copie d\'avant introuvable');
         if (await sha(await snapshotOf(it)) !== e.sum) throw new Error('fichier modifié depuis, laissé tel quel');
       }
+      if (old) await cutNow(it, e, old, await sha(old));
       if (e.media) {
         if (old) await apk.writeMedia(e.media, old);
         let name = it.src.name || it.name;
         if (e.was !== name) { const x = await apk.renameMedia(e.media, e.was); name = (x && x.name) || e.was; }
         writtenHere(it, name, old);
       } else await putInFolder(it, e.was, old);
+      if (old) await cutOk();
       savedItem(it); ok++;
     } catch (x) { errors.push(`${e.name} : ${x.message}`); left.push(e); }
   }
@@ -5435,6 +5455,96 @@ async function undoLast() { // → true when done
   if (state.phone) await phoneAfterSave(items);
   await endSave(items, ok, errors, files ? `Suppression annulée : ${plural(ok, 'fichier')} remis en place.` : `Enregistrement annulé : ${plural(ok, 'fichier')} remis comme avant.`);
   jobTell('saves', ok, here.length, 'end'); updateSaveButton(); showCount();
+  return true;
+}
+// A save cut short (app closed or updated, tab closed): what is left to write is kept on the device as it goes (kv 'cut:e<photo>'
+// = { k: photo, t, edits, rename, n }), and which photo is being written ('cut:now' = { k, from: key of its contents before,
+// sum: SHA-256 of the new ones }). Opened again: cutOffer() proposes to go on, and puts back the photo cut in the middle.
+// A save stopped by the user leaves the same (cut.kept: photo → { k, v }), which follows its pending edits (cutFollow()).
+const CUT = 'cut:e', CUT_DAYS = 30;
+const cut = { left: new Map(), kept: new Map(), now: null, bad: null, dlg: null };
+const cutKey = (it) => inPlaceOf(it) ? it.src.media : undoPath(it);
+const cutOf = (it, k) => ({ k, t: Date.now(), edits: it.edits, rename: it.rename, n: it.renameN });
+const cutDrop = (keys, ...more) => { for (const k of keys) cut.left.delete(k); return idb('readwrite', s => { for (const k of [...keys].map(k => CUT + k).concat(more)) s.delete(k); }).catch(() => {}); };
+const cutOk = () => { cut.now = cut.bad = null; return cutDrop([], 'cut:now', 'cut:file'); };
+// One save at a time among the tabs: another one's is not a save cut short
+const SAVE_LOCK = 'pm-save';
+const saveLocked = (run) => navigator.locks ? navigator.locks.request(SAVE_LOCK, { ifAvailable: true }, run) : run();
+const saveElsewhere = async () => !!navigator.locks && (await navigator.locks.query()).held.some(l => l.name === SAVE_LOCK);
+async function cutStart(items) {
+  const l = items.map(it => [it, cutKey(it)]).filter(x => x[1]);
+  try { await idb('readwrite', s => { for (const [it, k] of l) s.put(cutOf(it, k), CUT + k); }); } catch (e) { console.warn('cut', e); return; }
+  for (const [it, k] of l) { cut.kept.set(it, { k, v: it.v }); cut.left.delete(k); }
+}
+// Before a photo is written over: e = its undo entry, whose copy serves (none: a copy of its own)
+async function cutNow(it, e, file, sum) {
+  const own = !(e && e.k);
+  await idb('readwrite', s => { if (own) s.put(file, 'cut:file'); s.put({ k: cutKey(it), from: own ? 'cut:file' : e.k, sum }, 'cut:now'); }).catch(x => console.warn('cut', x));
+}
+function cutFollow() {
+  if (state.saving || !cut.kept.size) return;
+  const put = [], del = [];
+  for (const [it, x] of cut.kept) {
+    if (state.byId.get(it.id) !== it || !isDirty(it)) { del.push(x.k); cut.kept.delete(it); }
+    else if (x.v !== it.v) { x.v = it.v; put.push(cutOf(it, x.k)); }
+  }
+  if (del.length) cutDrop(del);
+  if (put.length) idb('readwrite', s => { for (const e of put) s.put(e, CUT + e.k); }).catch(() => {});
+}
+// At start, before the copies of the last save are sorted out
+async function cutLoad() {
+  try {
+    if (await saveElsewhere()) return;
+    const now = await idbGet('cut:now'), old = now && await idbGet(now.from);
+    if (old) { cut.now = { ...now, from: 'cut:file' }; if (now.from !== 'cut:file') await idb('readwrite', s => { s.put(old, 'cut:file'); s.put(cut.now, 'cut:now'); }); }
+    const all = await idb('readonly', s => s.getAll(IDBKeyRange.bound(CUT, CUT + '\uffff'))), late = all.filter(e => Date.now() - e.t > CUT_DAYS * 864e5);
+    for (const e of all) if (!late.includes(e)) cut.left.set(e.k, e);
+    if (late.length) cutDrop(late.map(e => e.k));
+  } catch (e) { console.warn('cut', e); }
+  await undoLoad();
+}
+let cutReady = null;
+async function cutOffer() {
+  await cutReady;
+  if (state.saving || cut.dlg || (!cut.left.size && !cut.now)) return;
+  const by = new Map(state.items.map(it => [cutKey(it), it])), it = cut.now && by.get(cut.now.k);
+  if (it) try {
+    const sum = await sha(await snapshotOf(it)), old = await idbGet('cut:file'), e = cut.left.get(cut.now.k);
+    if (sum === cut.now.sum) { if (e && e.rename == null) await cutDrop([e.k]); await cutOk(); }
+    else if (old && sum !== await sha(old)) cut.bad = { it, old };
+    else await cutOk();
+  } catch (e) { console.warn('cut', e); }
+  const l = [...cut.left.values()].filter(e => by.has(e.k)), bad = cut.bad;
+  if (state.saving || cut.dlg || (!l.length && !bad)) return;
+  cut.dlg = actionSheet('Enregistrement interrompu', [l.length ? `${plural(l.length, 'photo')} à enregistrer` : '', bad ? `${bad.it.name} coupée pendant l'écriture : elle sera remise comme avant` : ''].filter(Boolean).join(' · '), [
+    l.length ? { icon: 'check', label: 'Reprendre', run: () => cutResume(l, by) } : { icon: 'check', label: 'Remettre en état', run: cutRepair },
+    l.length ? { icon: 'trash', label: 'Abandonner le reste', danger: true, run: async () => { if (await cutRepair()) cutDrop(l.map(e => e.k)); } } : null], { cancel: 'Plus tard' });
+  cut.dlg.addEventListener('close', () => { cut.dlg = null; });
+}
+async function cutResume(l, by) {
+  if (!await cutRepair()) return;
+  const items = [];
+  for (const e of l) {
+    const it = by.get(e.k); if (state.byId.get(it.id) !== it) continue;
+    it.edits = { ...e.edits, ...it.edits }; if (it.rename == null) { it.rename = e.rename; it.renameN = e.n; }
+    touch(it); cut.kept.set(it, { k: e.k, v: it.v }); cut.left.delete(e.k); items.push(it);
+  }
+  afterEdit(items); undo.more = true;
+  try { await saveAll(); } finally { undo.more = false; }
+}
+// The photo cut in the middle, as it was before → false: not allowed, or not possible
+async function cutRepair() {
+  if (!cut.bad) return true;
+  const { it, old } = cut.bad, media = inPlaceOf(it) && it.src.media;
+  try {
+    if (media) {
+      if (!await window.PhotosMetaApk.writeAccess([media])) { toast('Android n\'a pas autorisé la modification des photos.', 'error'); return false; }
+      await window.PhotosMetaApk.writeMedia(media, old); writtenHere(it, it.src.name || it.name, old);
+    } else await putInFolder(it, it.name, old);
+  } catch (e) { toast(`${it.name} : ${e.message}`, 'error'); return false; }
+  await cutOk(); it.fchk = null; dropBig(it);
+  if (state.phone) await phoneAfterSave([it]);
+  await readAllMeta([it], { propose: false }); renderGrid(); renderPanel();
   return true;
 }
 // A deleted file put back in its folder, and among the photos
@@ -5464,13 +5574,14 @@ async function saveAll() {
   const items = state.items.filter(isDirty);
   if (!items.length || state.saving) return;
   state.saving = true; updateSaveButton();
-  try {
-    const to = await askSave(items); if (!to) return;
-    // App: a notification follows the save, which goes on when the app is left; stopped there or here, the rest stays to be saved
-    saveStart(items.length);
-    try { faceKeepScans(items); await (to.here ? saveShared(items, to) : saveFolder(items)); }
-    finally { jobTell('saves', items.filter(it => !isDirty(it)).length, items.length, 'end'); }
-  } finally { state.saving = false; updateSaveButton(); }
+  try { await saveLocked(() => saveNow(items)); } finally { state.saving = false; updateSaveButton(); }
+}
+async function saveNow(items) {
+  const to = await askSave(items); if (!to || !await cutRepair()) return; // cut.bad: its copy would be replaced
+  // App: a notification follows the save, which goes on when the app is left; stopped there or here, the rest stays to be saved
+  saveStart(items.length);
+  try { faceKeepScans(items); await cutStart(items); await (to.here ? saveShared(items, to) : saveFolder(items)); }
+  finally { jobTell('saves', items.filter(it => !isDirty(it)).length, items.length, 'end'); }
 }
 function saveStart(n) { state.saveStop = false; jobStart('saves', n, () => { state.saveStop = true; }, 3); }
 async function saveFolder(items) {
@@ -5501,9 +5612,10 @@ async function saveFolder(items) {
         data = res.buf;
       }
 
-      const kept = await undoSave(it, data ? file : null);
+      const kept = await undoSave(it, data ? file : null), sum = data && await sha(data);
+      if (data) await cutNow(it, kept, file, sum);
       await putInFolder(it, target, data);
-      await undoKeep(it, kept, data);
+      await undoKeep(it, kept, sum);
       savedItem(it); ok++;
     } catch (e) {
       errors.push(`${it.name} : ${e.message}`);
@@ -6576,7 +6688,7 @@ async function deleteFiles(items, sure = false) {
       const e = back ? await undoSave(it, await snapshotOf(it)) : null;
       if (back && !e) throw new Error('pas assez de place pour garder une copie, fichier laissé');
       await it.dirHandle.removeEntry(it.name);
-      if (e) undo.run.list.push({ ...e, name: it.name, gone: 1, rel: it.rel || '', path: undoPath(it) });
+      if (e) await undoPut({ ...e, name: it.name, gone: 1, rel: it.rel || '', path: undoPath(it) }, it);
       done.push(it);
     } catch (x) { errors.push(`${it.name} : ${x.message}`); }
   }
@@ -9034,7 +9146,7 @@ async function phoneOpen(view) {
   await phonePull();
   setStatus(phoneCount());
   if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
-  takeStored(); resumeJobs();
+  takeStored(); resumeJobs(); cutOffer();
 }
 function phoneSetView(v) {
   phone.view = v; lsSet('pm.phone.view', v);
@@ -9794,7 +9906,7 @@ async function boot() {
   setupInstall();
   await libReady(); setupSync();
   if (NIGHT) { nightRun(); return; }
-  undoLoad();
+  cutReady = cutLoad();
   renderGrid(); renderPanel(); updateSaveButton();
   receiveShare();
   setTimeout(pruneMetaCache, 8000);
@@ -12381,4 +12493,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
