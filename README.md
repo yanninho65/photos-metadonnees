@@ -47,7 +47,7 @@ Yann's standing wishes:
 | Photos of a list or of a proposal shown in the grid (`state.pick`) | `showPhotos(items, label, { back, review })`, one photo `showOne(it, back)`. **Every window that opens photos gives a way back** (Yann's rule): `backTo(d, label, open)`, `todoBack()`; library and Personnes by themselves (`libBack()`, `facesBack()`); arrow of `#pickbar`, Back key, Escape → `leavePick(true)`. On a phone a photo opened keeps the selection (`pick.kept`). `review` = proposal: ticks apart from the selection (`review().on`, `isTicked()`), bar `#reviewbar` (`drawReview()`) over the list and the open photo; circle = tick, picture = open. A pick ignores the folder shown; a review also the filters and groups |
 | Lists by key, counts, toggles | `addTo(map, k, v)`, `tally(map, k)`, `byCount(map)` (highest first), `flipIn(set, v)`, `flipped(list, v)`; keyword / folder paths `levels(path, own)`, `addLevels(set, path, own)`; French order `byFr`, plain `PLAIN_ORDER` (never `localeCompare`: slow) |
 | Stored on the device | `deviceDb(name, version, ...stores)` (every IndexedDB), `idbAll(store)` → Map, `idbReq()`; settings `lsJson(key, default)` |
-| Search field, picker line, empty list, last row « Fermer », caption chips | `searchBox(input)`, `pickTools(search, foldBtn)`, `emptyBox(icon, text, …)`, `closeRow(d)`, `capChips()`; keywords offered in a field `tagList(id)`; round « Ignorer » `ignoreBtn(run)` |
+| Search field, picker line, empty list, last row « Fermer », caption chips | `searchBox(input)`, `pickTools(search, foldBtn)` (sections of a sheet only), `emptyBox(icon, text, …)`, `closeRow(d)`, `capChips()`; keywords offered in a field `tagList(id)`; round « Ignorer » `ignoreBtn(run)` |
 | Counts of the place in the header; date and time in a sentence | `showCount()` / `placeCount()`; `fmtStamp(ms)` |
 | Message with a button | `toast(msg, kind, { label, run })` (shown over an open window, but its button is inert there) |
 | Write a file in the open folder / state after a write on the phone | `putInFolder(it, target, data)` / `writtenHere(it, name, data)` (save and undo) |
@@ -65,7 +65,8 @@ Yann's standing wishes:
 | Fast scroll | `fastScrollEl()`, `setupFastScroll(L)`, `fsUpdate(L)`, `fsGoTo(L, el)` (per list) |
 | The only bar (bottom: photos, Personnes, every list of the library) | `floatBar({buttons})` (`on`, `cls`), `FB.photos/search/filter/group/view/all/settings`; library: `LIB_BAR[tab]()` = its buttons after Retour and Chercher. **What acts on a list goes in its bar, never at its top** (Yann's rule: still there once scrolled) |
 | Photos per value (keyword, person, author, place) | `libUse(kind, of(it) → values)`: one pass, kept until a photo changes; never one pass per value |
-| Where to put a keyword | `pickParent(title, { sub, at, paths, leaf, id, ok, no })` (tree, search, create); `askMoveTags(paths)`, `askNewTag()` |
+| Window with a tree or a list to pick in (`#tagpickdlg`, `pickParent()`, `pickFolder()`, `pickValues()`) | `pickFoot(d, { find, search, fold, buttons, add })`: **Chercher and Ajouter are round buttons in the last row, their field opens above it, preview `.picksum` under the title** (Yann's rule). What is added goes under the element chosen (`add.at()`, chip « dans « … » » → root; whole path typed = kept); searched and not found + Enter → name to add. Computer: search open at once |
+| Where to put a keyword | `pickParent(title, { sub, at, paths, leaf, id, ok, no, names, scopes })` → parent, or the new paths (`names`: library ▸ Ajouter, `addTagsAsked()`); `askMoveTags(paths)`, `askNewTag()`, group menu « Déplacer sous » (`scopes`). Picker: `at` = keyword touched last; its tick goes back as it was when a sub-keyword is added there |
 | Rename pattern field | `patternInput(value)` (wraps, whole text seen) + `renameTokens(input, upd)` |
 | Over the bar | `#actions`: `#savegroup` (only when dirty) + `#tab-edit` (phone: blue pencil + count ↔ back arrow alone), `#act-check` first (« Vérifier », blue, count), in the app `.act` round buttons left of it (`#act-share`, `#act-open`, `#act-move`, `#act-rename`, `#act-trash`; `body.files`), on a phone `#btn-all` left of those, and `#totop` first of the line when scrolled (`placeToTop()`); they shrink to fit; phone with pending edits: own line over `#savegroup`; height followed by `placeActions()` (`--fbar-h`). Personnes: `.dock` = select all (phone) + `.ufbar` (selection) + bar |
 | Select all; cancels the selection as soon as something is selected | `FB.all`, look `drawAll(b, any, on, off)`, place `placeAll()` (computer: in the bar; phone: round icon in `#actions` / `.dock`) |
@@ -202,6 +203,7 @@ Yann's standing wishes:
   for that photo only).
 - **Vérifier** (Vue ▸ Vérifier, `openCheck()`, `#checkdlg`; photos of the current place): `CHECKS` = problem kinds `{ k, label, find(items) → [{ it, from, to: [{ k, label, text, hint, run }], raw?, texts? }] }`.
   `find` looks at each photo on its own: `problemsOf()` keeps the answers and asks again only for photos changed (`it.v`, `it.fchk`, zones loaded); a check comparing photos needs `whole: true`, one completing its entries with the list `end(entries, list)`; `whole` answers are kept until a photo or the library changes.
+  `where` = city / region / country against the position (`findBadPlaces()`, answers of the worker op `placesAround` in `placeSeen`, loaded by `loadPlaces()`): city within 30 km, region / country within 20 km (both sides of a border accepted), French department instead of the region reported, unknown names not reported, overseas parts = their country (`LAND_PARTS`). Region names in French: `FR_NAMES`.
   New check = one entry + its explanation in `CK_INFO` (Erreur / Impact / Correction, detailed at Yann's request) + its shortcut in `CK_SEC` (panel section). Every problem has a correction or a shortcut.
   From the values read: wrong extension, old-encoding accents (`readable()` decodes ExifTool's `base64:` texts → `meta.lat`), broken accents (`findBrokenTexts()` then `mendAccents()`: mojibake decoded, « � » / « ? » guessed from `ckVocabulary()`, typed by hand),
   GPS 0,0, contradictory copies per field (`conflictsOf()` → `meta.alt`; keywords: `diff` = what each list lacks / has too much, shown by `tagDiff()`, what is left on the buttons; an entry's `from` and `text` make the « Ignorer » signature: change only `diff` / `show`), suspicious date, zone ≠ GPS, impossible position, keyword variants, named face without keyword.
@@ -263,7 +265,7 @@ confirms when `IS_ANDROID` and not the app).
 | `src/template.html` | skeleton + all CSS (colours: `light-dark()` vars `--surface`, `--surface2`, `--accent`, `--tonal`) |
 | `src/app.js` | whole UI and logic (~11,000 lines; map below) |
 | `src/readtags.js` | `READ_TAGS` (tag not listed = never reaches `parseMeta`); also the cache key and the Kotlin reader's spec |
-| `src/worker-et.js` | ExifTool worker: read batches, write, `readRaw`, `geoSearch`, `geoReverse`, `geoZones` |
+| `src/worker-et.js` | ExifTool worker: read batches, write, `readRaw`, `geoSearch`, `geoReverse`, `geoZones`, `placesAround` |
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
 | `src/motion.js` | `jpegScan()` (picture data of a JPEG, same rules as `JpegScan.kt`), `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video / orphan block; null = nothing to cut; refuses `QDIOBS`), `stripMotionHeicSef` |
@@ -322,6 +324,10 @@ workers from inline blobs; no CDN ever (bundle new libs in `build.mjs`); time of
 | Save | `saveAll()`, `askSave()`, `saveShared()`, `saveFolder()`, `endSave()`, `clearEdits()` | every question in `askSave()`, before anything runs (the app may be left at once); backup → write → rename → re-read; phone mode: `hydrate()` by lots on the way (all first when files are renamed), saved via `saveShared`/`saveInPlace` (no `it.file` kept), then `phoneAfterSave()` |
 | Phone index | `apkIndex()`, `idx(op)`, `phone` (seq, byMid, view, album, path, checked, folders, excluded, status), `phoneProps(row)`, `phoneUpsert`, `phoneRemove`, `phoneOpen()`, `phoneGo()`, `phonePull()`, `onIndexEvent()`, `phoneScope()`, `phoneGridTop()`, `albumData()`, `drawAlbums()`, `folderBlock()`, `subFolders()`, `setExcluded()`, `drawPhoneSettings()`, `hydrate()`, `hydrateSelection()`, `phoneBack()` | items: `it.mid`, `fileHandle` = `apk.mediaHandle`, `src.media`, `thumbUrl` `/fs/thumb` (fallback `makeThumb`), `meta.light` until read by ExifTool (selection ≤ 400, before save) |
 | Boot | `boot()` (`NIGHT` → `nightRun()` only; phone: engines after the index is shown, or at the first need `startEngines()`, `etGeo()`), `setupInstall()` (http(s) only), `window.__photoMeta` (test hooks, `.map()`, `.back()`) | |
+
+## Changes made while a save runs
+
+`saveRun = { left, wrote, names, total }` (null: none). A photo still in `left` takes its new changes along (`planOf()` for a name changed since). `written(it)` = what is being written; `savedItem(it, w)` puts it in `it.meta` at once and keeps as pending what changed meanwhile (never on the old values: a keyword list would lose the one just saved). `laterItems()` = pending for the next save: `#btn-pending` « Ensuite (n) » during a save, `#pendlg` in two parts (`pendTick()`), « Tout annuler » for these only. Test `t_savequeue`.
 
 ## Data model
 
@@ -382,7 +388,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore; do python3 tests/e2e/$t.py; done
+for t in t_savequeue t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
