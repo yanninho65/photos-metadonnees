@@ -28,7 +28,7 @@ async def main():
         assert await shown() == ['btn-all', 'tab-edit'], await shown()
         tick = lambda n: pg.dispatch_event(f'.card:has-text("{n}") .chk', 'click')
         await tick('P0.jpg'); await tick('P1.jpg')
-        assert await shown() == ['btn-all', 'act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'], await shown()
+        assert await shown() == ['act-check', 'btn-all', 'act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'], await shown()
         assert await fits(); await pg.screenshot(path='tests/output/files_grid.png')
         await pg.click('#act-share'); await pg.wait_for_function('window.__mockShare')
         assert sorted(await pg.evaluate('__mockShare')) == ['mock:Photos/2019/Paris/P0.jpg', 'mock:Photos/2019/Paris/P1.jpg']
@@ -51,7 +51,7 @@ async def main():
         await pg.evaluate(f"(() => {{ const it = {P}.state.items.find(i => i.name === 'P2.jpg'); {P}.setEdit(it, 'title', 'x'); {P}.afterEdit([it]); }})()")
         assert await shown() == ['act-share', 'act-open', 'act-move', 'act-rename', 'act-trash', 'tab-edit'] and await fits(), await shown()
         await pg.screenshot(path='tests/output/files_dirty.png')
-        await pg.evaluate(f"{P}.setMobileTab(false)"); assert await shown() == ['btn-all', 'act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'] and await fits()
+        await pg.evaluate(f"{P}.setMobileTab(false)"); assert await shown() == ['act-check', 'btn-all', 'act-share', 'act-move', 'act-rename', 'act-trash', 'tab-edit'] and await fits()
         await pg.screenshot(path='tests/output/files_dirty_grid.png')
         # a folder with pending changes is not renamed
         await pg.evaluate(f"void {P}.renameFolder('Photos/2019')"); await pg.wait_for_selector('.toast.error')
@@ -67,7 +67,7 @@ async def main():
         await pg.evaluate(f"{P}.setMobileTab(false)"); await pg.set_viewport_size({'width': 360, 'height': 640}); await pg.wait_for_timeout(300)
         await pg.evaluate(f"(() => {{ const m = {P}; m.state.items.forEach(i => m.state.selected.add(i.id)); m.renderPanel(); }})()")
         await pg.evaluate("(() => { const g = document.querySelector('#grid'); g.append(Object.assign(document.createElement('div'), { id: 'tall', style: 'height:2500px' })); g.scrollTop = 1200; })()"); await pg.wait_for_timeout(400)
-        assert (await shown())[:3] == ['totop', 'btn-all', 'act-share'] and await fits(), await shown()
+        assert (await shown())[:4] == ['totop', 'act-check', 'btn-all', 'act-share'] and await fits(), await shown()
         assert await pg.evaluate("(() => { const r = [...document.querySelectorAll('#actions > button')].filter(b => b.offsetParent).map(b => b.getBoundingClientRect()); return r.every((x, i) => !i || x.left >= r[i - 1].right) && r.slice(0, 6).every(x => Math.abs(x.width - x.height) < 1 && x.width > 34); })()")
         await pg.screenshot(path='tests/output/files_totop.png')
         await pg.click('#totop'); await pg.wait_for_function("document.querySelector('#grid').scrollTop < 5")

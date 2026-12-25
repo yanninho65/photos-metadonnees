@@ -6557,13 +6557,14 @@ const ckSig = (e) => [e.from, ...e.to.map(t => t.text)].join('|').slice(0, 120);
 const ckIgnored = (k, e) => ignHas('c', e.it, k, ckSig(e));
 // What each photo shows on its own is kept, and looked for again only in the photos changed since (a correction among
 // tens of thousands of photos). → { find(check) }
-let ckSeen = null;
-function problemsOf(list) {
-  let m = ckSeen;
+// part: some photos alone (the selection), judged among all the open ones; kept apart.
+const ckSeen = new Map();
+function problemsOf(list, part = false) {
+  let m = ckSeen.get(part); const among = part ? state.items.filter(it => it.meta) : list;
   if (!m || m.zones !== gpsZoneCache.size + placeSeen.size || m.auto !== autoSig() || m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i))
-    m = ckSeen = { zones: gpsZoneCache.size + placeSeen.size, auto: autoSig(), pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map(), whole: new Map() };
+    ckSeen.set(part, m = { zones: gpsZoneCache.size + placeSeen.size, auto: autoSig(), pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map(), whole: new Map() });
   const stale = list.filter((it, i) => { const a = m.at[i], v = it.v || 0; if (a && a[0] === v && a[1] === it.fchk) return false; m.at[i] = [v, it.fchk]; return true; });
-  if (stale.length || m.rev !== libRev || m.lib !== lib()) { m.whole.clear(); m.rev = libRev; m.lib = lib(); }
+  if (stale.length || m.rev !== libRev || m.lib !== lib() || (part && m.data !== dataVer)) { m.whole.clear(); m.rev = libRev; m.lib = lib(); m.data = dataVer; }
   for (const c of CHECKS) {
     if (c.whole) continue;
     let f = m.found.get(c); if (!f) m.found.set(c, f = new Map());
@@ -6571,30 +6572,36 @@ function problemsOf(list) {
     if (stale.length) for (const e of c.find(stale)) addTo(f, e.it, e);
   }
   return (c) => {
-    if (c.whole) { if (!m.whole.has(c)) m.whole.set(c, c.find(list)); return m.whole.get(c); }
+    if (c.whole) { if (!m.whole.has(c)) m.whole.set(c, part ? c.find(among).filter(e => m.pos.has(e.it)) : c.find(list)); return m.whole.get(c); }
     const l = [...m.found.get(c)].sort((a, b) => m.pos.get(a[0]) - m.pos.get(b[0])).flatMap(x => x[1]);
-    return c.end && l.length ? c.end(l, list) : l;
+    return c.end && l.length ? c.end(l, among) : l;
   };
 }
-function findProblems(items) {
-  const list = items.filter(it => it.meta), find = problemsOf(list);
+// said (part): keywords already told as a problem, for moreChecks()
+function findProblems(items, part = false) {
+  const list = items.filter(it => it.meta), find = problemsOf(list, part), said = new Set();
   let off = 0, minor = 0;
-  const groups = CHECKS.map(c => { const all = find(c), left = all.filter(e => !ckIgnored(c.k, e)); off += all.length - left.length; if (c.minor) { minor += left.length; if (lsGet('pm.checkMinor', '0') !== '1') return { ...c, list: [] }; } return { ...c, list: left }; }).filter(g => g.list.length);
-  return { groups, off, minor };
+  const groups = CHECKS.map(c => { const all = find(c); if (part) saidOf(all, said); const left = all.filter(e => !ckIgnored(c.k, e)); off += all.length - left.length; if (c.minor) { minor += left.length; if (lsGet('pm.checkMinor', '0') !== '1') return { ...c, list: [] }; } return { ...c, list: left }; }).filter(g => g.list.length);
+  return { groups, off, minor, said };
 }
 
 let checkDlg = null;
-const ck = { more: new Map(), run: null, zones: false, one: null, face: null, dups: [] }; // one: photo checked alone; face: id of the chosen one; dups: [{ o, s }]
+const ck = { more: new Map(), run: null, zones: false, one: null, its: null, busy: false, memo: null, face: null, dups: [] }; // one: photo checked alone; its: photos selected, checked together; face: id of the chosen one; dups: [{ a, o, s }] (o looks like a)
 const checkScope = () => { const l = sortedScope(); return l.length ? l : state.items; };
-async function openCheck(at, one = null) { // at: start of the kind to show first; one: everything about this photo alone
+async function openCheck(at, one = null, its = null) { // at: start of the kind to show first; one: everything about this photo alone; its: the same for these photos
   if (checkDlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
   await ignTake(); if (one) await photoReady(one);
   if (checkDlg) return;
-  ck.more.clear(); Object.assign(ck, { one, face: null, dups: [] });
-  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', calm: !!one, onClose: () => { checkDlg = null; if (ck.run && !hasJobs()) ck.run.stop = true; checkBtnSoon(); } });
-  if (one) { renderCheck(); checkDlg.showModal(); return dupsOfOne(one); }
+  ck.more.clear(); Object.assign(ck, { one, its, busy: !!its, memo: null, face: null, dups: [] });
+  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', calm: !!(one || its), onClose: () => { checkDlg = null; ck.its = ck.memo = null; if (ck.run && !hasJobs()) ck.run.stop = true; checkBtnSoon(); } });
+  if (one) { renderCheck(); checkDlg.showModal(); return dupsOf([one]); }
+  if (its) {
+    const d = checkDlg; renderCheck(); d.showModal(); await sleep(30);
+    await photosReady(its); if (checkDlg !== d) return;
+    ck.busy = false; renderCheck(); return dupsOf(its);
+  }
   ck.zones = true; await checkLoad(); await faceErrsReady(); renderCheck(); checkDlg.showModal();
   if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
   try { const l = checkScope().filter(it => it.meta && cur(it, 'gps')); await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
@@ -6603,11 +6610,18 @@ async function openCheck(at, one = null) { // at: start of the kind to show firs
 function renderCheck() {
   const d = checkDlg; if (!d) return;
   const one = ck.one; if (one && !state.byId.has(one.id)) return d.close();
-  const y = d.scrollTop, scope = one ? [one] : checkScope(), { groups, off, minor } = one ? runAll(photoChecks(one)) : findProblems(scope), faces = one ? facesToName(one) : [], n = new Set(groups.flatMap(g => g.list.map(e => e.it.id))).size;
+  const title = 'Vérifier', its = ck.its && ck.its.filter(it => state.byId.has(it.id)), part = !!(one || its);
+  if (its && !its.length) return d.close();
+  if (ck.busy) { d.replaceChildren(sheetHead(title, plural(its.length, 'fichier')), emptyBox(icon('search', 'hero'), 'Vérification…'), closeRow(d)); return; }
+  const y = d.scrollTop, scope = one ? [one] : its || checkScope(), { groups, off, minor } = one ? runAll(photoChecks(one)) : its ? partChecks(its) : findProblems(scope), faces = part ? facesToName(scope) : [];
+  const n = new Set([...groups.flatMap(g => g.list.map(e => e.it.id)), ...faces.map(f => f.it.id), ...ck.dups.map(x => x.a.id)]).size;
+  // Back from the photos: the same window, the same selection
+  const back = () => backTo(d, title, () => { if (its) { state.selected.clear(); for (const it of its) state.selected.add(it.id); syncSelection(); } return openCheck(null, null, its); });
+  const show = (it) => { const b = back(); d.close(); showOne(it, b); };
   const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
-  const ignore = (g, l) => { if (g.off) l.forEach(g.off); else ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
+  const ignore = (g, l) => { if (g.off) libBatch(() => l.forEach(g.off)); else ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
   const row = (g, e) => {
-    const im = one ? null : h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); } });
+    const im = one ? null : h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => show(e.it) });
     if (im) ckThumb(im, e.it);
     return h('li', {}, im, h('div', { class: 'grow' }, one ? null : h('div', { class: 'ckname' }, itemLabel(e.it)), e.diff ? e.diff() : e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
       e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
@@ -6627,35 +6641,35 @@ function renderCheck() {
     return [sec && !(sec === 'Personnes' && isVideo(e.it)) ? b('edit', 'edit', 'Modifier', () => openRowEdit(e.it, sec)) : null,
       g.tech && g.k !== 'cut' ? b('raw', 'raw', 'Détail', () => openRaw(e.it)) : null,
       g.k === 'cut' ? b('copy', 'copy', 'Copier le nom', () => navigator.clipboard.writeText(e.it.name).then(() => toast('Nom copié.', 'ok'), () => toast('Copie refusée par le navigateur.', 'error'))) : null,
-      one ? null : b('show', 'eye', 'Voir la photo', () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showOne(e.it, back); })].filter(Boolean);
+      one ? null : b('show', 'eye', 'Voir la photo', () => show(e.it))].filter(Boolean);
   };
   const info = (k) => CK_INFO[k] ? h('div', { class: 'ckinfo' }, ...['Erreur', 'Impact', 'Correction'].map((t, i) => h('p', {}, h('b', {}, t + ' : '), CK_INFO[k][i]))) : null;
   const section = (g) => {
     const max = ck.more.get(g.k) || 30, kinds = new Map();
     for (const e of g.list) for (const t of e.to) kinds.set(t.k, t.label);
     return h('div', { class: 'sheetsec fsec', 'data-k': g.k }, h('div', { class: 'flabel' }, g.label), info(g.k),
-      g.list.length < 2 ? null : h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(g.list.length, 'fichier')),
+      one || g.list.length < 2 ? null : h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(new Set(g.list.map(e => e.it)).size, 'fichier')),
         ...([...kinds].map(([k, label]) => { const l = g.list.filter(e => e.to.some(t => t.k === k));
-          return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { for (const e of l) e.to.find(t => t.k === k).run(); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
+          return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { libBatch(() => { for (const e of l) e.to.find(t => t.k === k).run(); }); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
         h('button', { class: 'text small', onclick: () => ignore(g, g.list) }, 'Tout ignorer'),
-        h('button', { class: 'text small', onclick: () => { const back = backTo(d, 'Vérifier', openCheck); d.close(); showPhotos([...new Set(g.list.map(e => e.it))], g.label, { back }); } }, 'Voir')),
+        h('button', { class: 'text small', onclick: () => { const b = back(); d.close(); showPhotos([...new Set(g.list.map(e => e.it))], g.label, { back: b }); } }, 'Voir')),
       h('ul', { class: 'flat' }, ...g.list.slice(0, max).map(e => row(g, e))),
       g.list.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set(g.k, max + 100); renderCheck(); } }, `Afficher la suite (${g.list.length - max})`) : null);
   };
   const todo = scope.filter(it => it.meta && !it.fchk).length, dirty = dirtyCount(), run = ck.run;
-  const left = groups.length + faces.length + (one ? ck.dups.length : 0), pic = one && $('.preview .pimg', d);
-  d.replaceChildren(...[sheetHead('Vérifier', one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : groups.length ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
+  const left = pointsOf(groups) + faces.length + ck.dups.length, pic = one && $('.preview .pimg', d);
+  d.replaceChildren(...[sheetHead(title, one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : n ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
     one ? checkPic(one, faces, pic) : null,
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
       run ? h('button', { class: 'ghost', onclick: () => stopRun('checks') }, 'Arrêter')
         : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: () => checkFiles(scope) }, icon('search'), one ? 'Contrôler le fichier en entier' : `Contrôler les fichiers en entier (${todo})`) : null) : null,
-    faces.length ? faceSec(one, faces, done) : null,
-    ...groups.map(section), one && ck.dups.length ? dupSecOf(one) : null,
+    faces.length ? faceSec(faces, done, one ? null : show) : null,
+    ...groups.map(section), ck.dups.length ? dupSecOf(!one) : null,
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
-    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); if (one) ignBack('t', scope); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
+    off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); if (part) ignBack('t', scope); renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
     saveRow(d, dirty)].filter(Boolean));
-  foldableSections(d, one ? 'pm.checkOneFold' : 'pm.checkFold', renderCheck);
+  foldableSections(d, part ? 'pm.checkOneFold' : 'pm.checkFold', renderCheck);
   d.scrollTop = y;
 }
 // --- One photo alone (round button « Vérifier »): its problems, what « À traiter » would complete, its author, its
@@ -6669,36 +6683,55 @@ const CK_WITH = {
   tags: (it) => { const own = new Set((cur(it, 'tags') || []).map(tagKeyOf)); return own.size ? state.items.filter(x => x.meta && (cur(x, 'tags') || []).some(t => own.has(tagKeyOf(t)))) : []; },
   far: (it) => { const t = cur(it, 'gps') && timeOf(it), c = it.meta.camera || ''; return !t ? [] : state.items.filter(x => x.meta && (x.meta.camera || '') === c && cur(x, 'gps') && Math.abs(dtMs(cur(x, 'date')) - t.local) < 2 * 864e5); },
 };
-const facesToName = (it) => canScan(it) ? unknownFaces([it]).filter(f => !f.off) : [];
+const facesToName = (its) => unknownFaces(its.filter(canScan)).filter(f => !f.off);
+const pointsOf = (groups) => groups.reduce((n, g) => n + g.list.length, 0);
+// Keywords already told as a problem: not proposed again
+const saidOf = (l, said) => { for (const e of l) for (const t of e.add || []) said.add(e.it.id + '|' + t); };
 // → { groups, off, minor }, as findProblems(); yields between two searches
 function* photoChecks(it) {
   const groups = [], all = lsGet('pm.checkMinor', '0') === '1'; let off = 0, minor = 0;
   if (!it.meta) return { groups, off, minor };
-  const said = new Set(); // automatic keywords already told as a problem
+  const said = new Set();
   for (const c of CHECKS) {
     let l = c.find(c.whole ? CK_WITH[c.k](it) : [it]).filter(e => e.it === it); if (c.end && l.length) l = c.end(l, state.items);
     const list = l.filter(e => !ckIgnored(c.k, e)); off += l.length - list.length;
-    for (const e of l) for (const t of e.add || []) said.add(t);
+    saidOf(l, said);
     if (c.minor) minor += list.length;
     if (list.length && (all || !c.minor)) groups.push({ ...c, list });
     yield;
   }
-  for (const g of camScan().odd) if (g.items.includes(it)) groups.push({ k: 'odd', label: g.k === 'cam' ? 'Appareil d\'un autre auteur' : 'Plusieurs appareils le même jour',
-    off: () => camFine(g.c, g.a, [camDay(it)]), links: () => [h('button', { class: 'text small', 'data-k': 'own', onclick: () => { camOwn(g.c, [...new Set([...((camScan().by.get(g.c) || {}).own || []), ...(g.k === 'cam' && g.to ? [g.to] : []), g.a])]); renderCheck(); } }, icon('camera'), g.k === 'cam' ? 'C\'est aussi son appareil' : 'C\'est son appareil'),
-      h('button', { class: 'text small', 'data-k': 'edit', onclick: () => openRowEdit(it, 'Auteur et droits') }, icon('edit'), 'Modifier')],
-    list: [{ it, from: `${g.a} · ${g.c}`, to: g.to ? [{ k: 'fix', text: `Mettre « ${g.to} »`, hint: g.k === 'cam' ? 'auteur habituel de cet appareil' : null, run: () => camSet([it], g.a, g.to) }] : [] }] });
+  const more = yield* moreChecks([it], said);
+  return { groups: [...groups, ...more.groups], off: off + more.off, minor };
+}
+// The same for the photos selected, together
+function partChecks(its) {
+  const p = findProblems(its, true), s = [dataVer, libRev, gpsZoneCache.size + placeSeen.size].join('|');
+  if (!ck.memo || ck.memo.s !== s) ck.memo = { s, r: runAll(moreChecks(its.filter(it => it.meta), p.said)) };
+  return { groups: [...p.groups, ...ck.memo.r.groups], off: p.off + ck.memo.r.off, minor: p.minor };
+}
+// Author against camera, then what « À traiter » would complete, for some photos
+function* moreChecks(its, said) {
+  const groups = [], on = new Set(its); let off = 0;
+  for (const [k, label] of [['cam', 'Appareil d\'un autre auteur'], ['day', 'Plusieurs appareils le même jour']]) {
+    const list = camScan().odd.filter(g => g.k === k).flatMap(g => g.items.filter(it => on.has(it)).map(it => ({ it, g, from: `${g.a} · ${g.c}`,
+      to: g.to ? [{ k: 'fix', label: 'Mettre l\'auteur habituel', text: `Mettre « ${g.to} »`, hint: k === 'cam' ? 'auteur habituel de cet appareil' : null, run: () => camSet([it], g.a, g.to) }] : [] })));
+    if (list.length) groups.push({ k: 'odd-' + k, label, list, off: ({ it, g }) => camFine(g.c, g.a, [camDay(it)]),
+      links: ({ it, g }) => [h('button', { class: 'text small', 'data-k': 'own', onclick: () => { camOwn(g.c, [...new Set([...((camScan().by.get(g.c) || {}).own || []), ...(k === 'cam' && g.to ? [g.to] : []), g.a])]); renderCheck(); } }, icon('camera'), k === 'cam' ? 'C\'est aussi son appareil' : 'C\'est son appareil'),
+        h('button', { class: 'text small', 'data-k': 'edit', onclick: () => openRowEdit(it, 'Auteur et droits') }, icon('edit'), 'Modifier')] });
+  }
   yield;
   for (const k of todoKinds()) {
     if (k === 'face') continue; // facesToName()
-    for (const g of TODO[k].find([it])) {
-      if (k === 'link' && said.has(g.key)) continue;
+    const list = [];
+    for (const g of TODO[k].find(its)) for (const it of g.items) {
+      if (k === 'link' && said.has(it.id + '|' + g.key)) continue;
       if (ignHas('t', it, k, g.key)) { off++; continue; }
-      groups.push({ k: 'todo-' + k, label: TODO[k].label, off: () => ignAdd('t', [[it, k, g.key]]), links: () => [],
-        list: [{ it, from: null, to: [{ k: 'fix', text: g.label, hint: k === 'date' ? fmtDate(dateFromName(it.name).date) : 'proposition à accepter', run: () => g.run(it) }] }] });
+      list.push({ it, key: g.key, from: null, to: [{ k: 'fix', label: 'Accepter', text: g.label, hint: k === 'date' ? fmtDate(dateFromName(it.name).date) : 'proposition à accepter', run: () => g.run(it) }] });
     }
+    if (list.length) groups.push({ k: 'todo-' + k, label: TODO[k].label, list, off: (e) => ignAdd('t', [[e.it, k, e.key]]), links: () => [] });
     yield;
   }
-  return { groups, off, minor };
+  return { groups, off };
 }
 // What is known of the photo, read on this device: its last file check, its faces, the zone of its position
 async function photoReady(it) {
@@ -6709,15 +6742,27 @@ async function photoReady(it) {
   if (canScan(it) && !it.faceScanned) await faceLoad([it]).catch(() => {});
   if (cur(it, 'gps')) try { await loadGpsZones([it]); await loadPlaces([it]); } catch (e) { console.warn('zones', e); }
 }
-// The button (#act-check, among the round ones) is there only when something is to be seen; looked for when the page is idle,
+async function photosReady(its) {
+  await checkLoad(); await faceErrsReady();
+  const faces = its.filter(it => canScan(it) && !it.faceScanned); if (faces.length) await faceLoad(faces).catch(() => {});
+  const l = its.filter(it => it.meta && cur(it, 'gps')); if (l.length) try { await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
+}
+// Photos selected and not looked at one by one: the same button without a count, nothing is searched before it is pressed.
+const checkBtnItems = () => state.view !== 'big' && state.selected.size && !checkBtnItem() ? sel() : [];
+// The button (#act-check, among the round ones) for the photo looked at is there only when something is to be seen; looked for when the page is idle,
 // kept until a photo, the library or the faces change (it.pk = { s, n }).
 const photoSig = (it) => [dataVer, it.v || 0, libRev, facesVer, gpsZoneCache.size + placeSeen.size, it.fchk ? 1 : 0, lsGet('pm.checkMinor', '0')].join('|');
 // Photo looked at: shown large, else the only one selected (phone: in the edit view)
 const checkBtnItem = () => state.view === 'big' ? viewerItem() : state.selected.size === 1 && (!isMobile() || editOpen()) ? sel()[0] : null;
 function drawCheckBtn() {
-  const it = checkBtnItem(), n = it && it.pk ? it.pk.n : 0, b = $('#act-check'), t = n ? `Vérifier cette photo (${plural(n, 'point')} à revoir)` : '';
-  b.classList.toggle('hidden', !n); document.body.classList.toggle('tocheck', !!n);
-  if (n) { b.title = t; b.setAttribute('aria-label', t); $('.n', b).textContent = n; }
+  const it = checkBtnItem(), n = it && it.pk ? it.pk.n : 0, many = !it && checkBtnItems().length, on = !!(n || many), b = $('#act-check');
+  const t = n ? `Vérifier cette photo (${plural(n, 'point')} à revoir)` : many === 1 ? 'Vérifier la photo sélectionnée' : many ? `Vérifier les ${many.toLocaleString('fr-FR')} photos sélectionnées` : '';
+  b.classList.toggle('hidden', !on); b.classList.toggle('plain', !n); document.body.classList.toggle('tocheck', on);
+  if (on) { b.title = t; b.setAttribute('aria-label', t); $('.n', b).textContent = n || ''; }
+}
+function pressCheckBtn() {
+  const it = checkBtnItem(), l = it ? [it] : checkBtnItems(); if (!l.length) return;
+  if (l.length === 1) openCheck(null, l[0]); else openCheck(null, null, l);
 }
 let checkBtnTimer = null, checkBtnRun = 0;
 function checkBtnSoon() { clearTimeout(checkBtnTimer); checkBtnTimer = setTimeout(checkBtnFind, 350); }
@@ -6732,7 +6777,7 @@ async function checkBtnFind() {
   if (!it.pk || it.pk.s !== s) {
     const g = photoChecks(it); let r;
     for (r = g.next(); !r.done; r = g.next()) { await breathe(); if (!on()) return; if (photoSig(it) !== s) return checkBtnSoon(); }
-    const n = r.value.groups.length + facesToName(it).length;
+    const n = pointsOf(r.value.groups) + facesToName([it]).length;
     it.pk = { s: photoSig(it), n };
   }
   drawCheckBtn();
@@ -6748,46 +6793,53 @@ function checkPic(it, faces, old) {
   return box;
 }
 function pickCheckFace(id) { ck.face = id; renderCheck(); const r = checkDlg && $('.ckface.sel', checkDlg); if (r) r.scrollIntoView({ block: 'nearest' }); }
-// Faces to identify: a line each (who it is, ignored, not a face)
-function faceSec(it, faces, done) {
-  const people = peopleOf(it), low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
+// Faces to identify: a line each (who it is, ignored, not a face). show(it): opens the photo (several photos), else the face is
+// shown on the picture of the window
+function faceSec(faces, done, show) {
+  const max = ck.more.get('faces') || 30, low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
   const give = async (f, n) => {
     n = String(n || '').trim(); if (!n) return;
-    if (people.some(p => low(p) === low(n)) && !await askSheet(`${n} est déjà sur cette photo`, null, { label: 'Nommer quand même' })) return;
-    nameFaces([f], n); done([it]);
+    if (peopleOf(f.it).some(p => low(p) === low(n)) && !await askSheet(`${n} est déjà sur cette photo`, null, { label: 'Nommer quand même' })) return;
+    nameFaces([f], n); done([f.it]);
   };
   return h('div', { class: 'sheetsec fsec', 'data-k': 'faces' }, h('div', { class: 'flabel' }, 'Visages à identifier'), h('datalist', { id: 'dl-ckfaces' }, knownPeople().map(n => h('option', { value: n }))),
-    ...faces.map(f => {
+    ...faces.slice(0, max).map(f => {
       const inp = h('input', { type: 'text', list: 'dl-ckfaces', placeholder: 'Nom', 'aria-label': 'Nom', class: 'grow' }), put = (on) => () => { ignoreFaces([f], on); renderCheck(); };
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(f, inp.value); } });
-      return h('div', { class: 'ckface' + (f.id === ck.face ? ' sel' : ''), 'data-f': f.id },
-        h('button', { class: 'ckthumb', title: 'Montrer ce visage sur la photo', onclick: () => pickCheckFace(f.id) }, faceImg(it, f.i)),
-        h('div', { class: 'grow' },
+      return h('div', { class: 'ckface' + (!show && f.id === ck.face ? ' sel' : ''), 'data-f': f.id },
+        h('button', { class: 'ckthumb', title: show ? 'Afficher cette photo' : 'Montrer ce visage sur la photo', onclick: () => show ? show(f.it) : pickCheckFace(f.id) }, faceImg(f.it, f.i)),
+        h('div', { class: 'grow' }, show ? h('div', { class: 'ckname' }, itemLabel(f.it)) : null,
           f.sugg ? h('div', { class: 'row one' }, h('button', { 'data-k': 'yes', onclick: () => give(f, f.sugg) }, icon('check'), h('span', {}, `C'est ${f.sugg}`)),
             h('button', { class: 'ghost io', 'data-k': 'no', title: `Ce n'est pas ${f.sugg}`, 'aria-label': `Ce n'est pas ${f.sugg}`, onclick: () => { rejectFaces([f]); renderCheck(); } }, icon('close'))) : null,
           h('div', { class: 'row offrow' }, inp, h('button', { class: 'ghost ico', 'data-k': 'name', title: 'Nommer', onclick: () => give(f, inp.value) }, icon('check'))),
           h('div', { class: 'ckfix' }, faceBtn.ign(put('ign'), 'text small'), faceBtn.not(put('not'), 'text small'))));
-    }));
+    }), faces.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set('faces', max + 100); renderCheck(); } }, `Afficher la suite (${faces.length - max})`) : null);
 }
-// Photos that look like this one, among those whose fingerprint is known (Doublons, night)
-async function dupsOfOne(it) {
-  await dupLoad(); if (!checkDlg || ck.one !== it || !dupKnown(it)) return;
-  const min = DUP_LEVELS[dupLevel()][1], len = (x) => (x.meta && x.meta.duration) || 0, l = []; let n = 0;
-  for (const o of [...state.items]) {
-    if (++n % 2000 === 0) { await breathe(); if (!checkDlg || ck.one !== it) return; }
-    if (o === it || !o.meta || isVideo(o) !== isVideo(it) || !dupKnown(o) || (isVideo(it) && Math.abs(len(o) - len(it)) > Math.max(1, 0.03 * len(it)))) continue;
-    const s = it.fp.x && it.fp.x === o.fp.x ? DUP_SAME : likeness(it.fp.d, o.fp.d); if (s >= min && !dupIsOff(it, o)) l.push({ o, s });
+// Photos that look like these ones, among those whose fingerprint is known (Doublons, night)
+async function dupsOf(its) {
+  const d = checkDlg; await dupLoad(); if (!d || checkDlg !== d) return;
+  const min = DUP_LEVELS[dupLevel()][1], len = (x) => (x.meta && x.meta.duration) || 0, seen = new Set(), out = []; let t = Date.now();
+  const mine = its.filter(it => it.meta && dupKnown(it)); if (!mine.length) return;
+  const all = state.items.filter(o => o.meta && dupKnown(o));
+  for (const it of mine) {
+    const vid = isVideo(it), l = []; seen.add(it); // two selected photos: told once
+    for (let i = 0; i < all.length; i++) {
+      if (i % 500 === 0 && Date.now() - t > 40) { await breathe(); if (checkDlg !== d) return; t = Date.now(); }
+      const o = all[i]; if (seen.has(o) || !it.fp || !o.fp || isVideo(o) !== vid || (vid && Math.abs(len(o) - len(it)) > Math.max(1, 0.03 * len(it)))) continue;
+      const s = it.fp.x && it.fp.x === o.fp.x ? DUP_SAME : likeness(it.fp.d, o.fp.d); if (s >= min && !dupIsOff(it, o)) l.push({ a: it, o, s });
+    }
+    out.push(...l.sort((a, b) => b.s - a.s).slice(0, 30));
   }
-  ck.dups = l.sort((a, b) => b.s - a.s).slice(0, 30); if (l.length) whenIdleIn(checkDlg, renderCheck);
+  ck.dups = out; if (out.length) whenIdleIn(d, renderCheck);
 }
-function dupSecOf(it) {
-  const off = (o) => { ignPut('d', new Map([[dupKey(it, o), 1]])); ck.dups = ck.dups.filter(x => x.o !== o); renderCheck(); };
-  return h('div', { class: 'sheetsec fsec', 'data-k': 'dups' }, h('div', { class: 'flabel' }, 'Doublons'), h('ul', { class: 'flat' }, ...ck.dups.map(({ o, s }) => {
-    const im = h('button', { class: 'ckthumb', 'data-id': o.id, title: 'Comparer', onclick: () => dupCompare(it, o, s) }); ckThumb(im, o);
-    return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(o)), h('div', { class: 'pchg muted' }, dupPct(s)),
-      h('div', { class: 'ckfix' }, h('button', { class: 'ghost small', 'data-k': 'compare', onclick: () => dupCompare(it, o, s) }, 'Comparer'))),
-    h('button', { class: 'more', title: 'Ignorer', onclick: () => off(o) }, icon('close')));
-  })));
+function dupSecOf(many) {
+  const max = ck.more.get('dups') || 30, off = (x) => { ignPut('d', new Map([[dupKey(x.a, x.o), 1]])); ck.dups = ck.dups.filter(y => y !== x); renderCheck(); };
+  return h('div', { class: 'sheetsec fsec', 'data-k': 'dups' }, h('div', { class: 'flabel' }, 'Doublons'), h('ul', { class: 'flat' }, ...ck.dups.slice(0, max).map((x) => {
+    const { a, o, s } = x, im = h('button', { class: 'ckthumb', 'data-id': o.id, title: 'Comparer', onclick: () => dupCompare(a, o, s) }); ckThumb(im, o);
+    return h('li', {}, im, h('div', { class: 'grow' }, h('div', { class: 'ckname' }, itemLabel(o)), h('div', { class: 'pchg muted' }, many ? `${dupPct(s)} · ${a.name}` : dupPct(s)),
+      h('div', { class: 'ckfix' }, h('button', { class: 'ghost small', 'data-k': 'compare', onclick: () => dupCompare(a, o, s) }, 'Comparer'))),
+    h('button', { class: 'more', title: 'Ignorer', onclick: () => off(x) }, icon('close')));
+  })), ck.dups.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set('dups', max + 100); renderCheck(); } }, `Afficher la suite (${ck.dups.length - max})`) : null);
 }
 // The comparison of « Doublons » for these two alone; a search already made is put back after it
 function dupCompare(a, b, s) {
@@ -6796,7 +6848,7 @@ function dupCompare(a, b, s) {
   Object.assign(dup, { items: [a, b], pairs: [[0, 1, s]] }); dupGroups(); openDupView(b);
   dup.view.addEventListener('close', () => {
     Object.assign(dup, { items, pairs, groups, kept, sel: picked });
-    ck.dups = ck.dups.filter(x => state.byId.has(x.o.id) && !dupIsOff(a, x.o)); renderCheck();
+    ck.dups = ck.dups.filter(x => state.byId.has(x.a.id) && state.byId.has(x.o.id) && !dupIsOff(x.a, x.o)); renderCheck();
   });
 }
 // back: the window it comes from ({ label, run }), found again when the photo is left
@@ -10387,7 +10439,7 @@ async function boot() {
     const t = e.target;
     if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
   });
-  $('#act-check').onclick = () => { const it = checkBtnItem(); if (it) openCheck(null, it); };
+  $('#act-check').onclick = pressCheckBtn;
   $('#act-night').onclick = openPending;
   $('#act-share').onclick = () => shareItems(fileItems());
   $('#act-open').onclick = () => { const it = fileItems()[0]; if (it) window.PhotosMetaApk.openWith(it.src.media).catch(e => toast(e.message, 'error')); };
@@ -12621,6 +12673,21 @@ function dirDate(t) {
   const y = m[1].length === 4 ? +m[1] : +m[1] + (+m[1] < 70 ? 2000 : 1900), at = Date.UTC(y, m[3] - 1, +m[4]), d = new Date(at);
   return d.getUTCMonth() + 1 === +m[3] && d.getUTCDate() === +m[4] ? { day: at / 864e5, parts: [y, +m[3], +m[4]].map(String), len: m[0].length } : null;
 }
+// Days a name speaks of, wherever the date is in it: « 19-08-12 Rome » (at the start), « Rome 2019-08-12 », « 12-08-2019 »,
+// « 12 août 2019 », « août 2019 », « 2019-08 », « 2019 », « 2019-2020 » → { a, b: first and last day (count of days), day: one day only } or null
+function dirSpan(t) {
+  const start = dirDate(t); if (start) return { a: start.day, b: start.day, day: true };
+  const at = (y, m, d) => { const x = new Date(Date.UTC(y, m - 1, d)); return x.getUTCMonth() === m - 1 && x.getUTCDate() === d ? x.getTime() / 864e5 : null; };
+  const one = (y, m, d) => { const a = at(+y, +m, +d); return a == null ? null : { a, b: a, day: true }; }, month = (y, m) => ({ a: at(y, m, 1), b: Date.UTC(y, m, 0) / 864e5 });
+  let m = /(?<!\d)((?:19|20)\d\d)([-_. ]?)(0[1-9]|1[0-2])\2(\d\d)(?!\d)/.exec(t), r = m && one(m[1], m[3], m[4]); if (r) return r;
+  m = /(?<!\d)(\d\d?)([-_. ])(\d\d?)\2((?:19|20)\d\d)(?!\d)/.exec(t); r = m && one(m[4], m[3], m[1]); if (r) return r;
+  const w = dirWords(t).map(x => x.w), i = w.findIndex((x, k) => DIR_MONTHS.has(x) && /^(19|20)\d\d$/.test(w[k + 1] || ''));
+  if (i >= 0) { const mo = +DIR_MONTHS.get(w[i]); r = /^\d\d?$/.test(w[i - 1] || '') && one(w[i + 1], mo, w[i - 1]); return r || month(+w[i + 1], mo); }
+  m = /(?<!\d)((?:19|20)\d\d)[-_. ](0[1-9]|1[0-2])(?![-_.]?\d)/.exec(t); if (m) return month(+m[1], +m[2]);
+  const y = [...t.matchAll(/(?<!\d)((?:19|20)\d\d)(?:[-/](\d\d))?(?!\d)/g)].flatMap(x => [+x[1], ...(+x[2] === (+x[1] + 1) % 100 ? [+x[1] + 1] : [])]); if (!y.length) return null;
+  return { a: at(Math.min(...y), 1, 1), b: at(Math.max(...y), 12, 31) };
+}
+const DIR_FAR = 31; // photos further than that from the date of the name: not of the same event
 const DIR_DAYS = 14; // same title at most so many days apart: may be the same event
 const DIR_DATES = 10; // a title found on more dates than that: a usual one, only its folders of the same day go together
 function dirShape(t) {
@@ -12682,7 +12749,7 @@ function dirNear(shapes) {
 }
 // → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group], dated: [group] }; group = { kind, k, l: [paths], loose: only a part in common }
 function folderAudit() {
-  const last = dirLastOnly(), key = [dataVer, libRev, last, ...phone.excluded].join('|');
+  const last = dirLastOnly(), key = [dataVer, libRev, last, JSON.stringify(alb.dates), ...phone.excluded].join('|');
   if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
   const own = new Map(), info = new Map();
   const more = (m, p, x) => { const e = m.get(p); if (!e) { m.set(p, { ...x }); return; } e.n += x.n; if (x.a && (!e.a || x.a < e.a)) e.a = x.a; if (x.b > e.b) e.b = x.b; };
@@ -12733,8 +12800,34 @@ function folderAudit() {
   }
   dated.sort((a, b) => a.k < b.k ? 1 : -1);
   near = near.filter(g => !within(g, [same, dated]));
+  const when = dirWhen([...byKey.values()].flat(), off);
   for (const l of [same, near]) l.sort((a, b) => byFr(leafOf(a.l[0]), leafOf(b.l[0])));
-  return folderAuditMemo = { key, lib: lib(), info, same, near, dated };
+  return folderAuditMemo = { key, lib: lib(), info, same, near, dated, when };
+}
+// Folders whose name gives another date than theirs: the date chosen for the album, else those of the photos (sub-folders
+// too): none at the date of the name (a day more or less), or some far from it → [{ p, span, bad: photos elsewhere, a, b: their first and last date, own }]
+function dirWhen(paths, off) {
+  const fine = new Set(off.filter(o => o.id.startsWith(DIR_OFF + 'when|')).flatMap(o => o.l)), by = new Map(), dayOf = (d) => { const t = dtMs(d); return t == null ? null : Math.floor(t / 864e5); };
+  for (const p of paths) { const span = !fine.has(p) && dirSpan(leafOf(p)); if (span) by.set(p, { p, span, n: 0, hit: false, far: [], all: [] }); }
+  if (!by.size) return [];
+  const ups = new Map();
+  for (const it of state.items) {
+    const d = it.rel && cur(it, 'date'); if (!d) continue;
+    let l = ups.get(it.rel); if (!l) ups.set(it.rel, l = levels(it.rel).map(p => by.get(p)).filter(Boolean)); if (!l.length) continue;
+    const day = dayOf(d); if (day == null) continue;
+    for (const e of l) {
+      const gap = Math.max(e.span.a - day, day - e.span.b, 0); e.all.push(it);
+      if (gap <= 1) e.hit = true; if (gap > DIR_FAR) e.far.push(it);
+    }
+  }
+  const out = [];
+  for (const { p, span, hit, far, all } of by.values()) {
+    const own = alb.dates[p];
+    if (own) { const day = dayOf(own.replace(/-/g, ':') + ' 00:00:00'); if (day != null && Math.max(span.a - day, day - span.b) > DIR_DAYS) out.push({ p, span, bad: [], own }); continue; }
+    const bad = !all.length ? [] : hit ? far : all; if (!bad.length) continue;
+    const l = bad.map(it => cur(it, 'date')).sort(); out.push({ p, span, bad, whole: bad === all, a: l[0], b: l[l.length - 1] });
+  }
+  return out.sort((x, y) => y.span.a - x.span.a || byFr(x.p, y.p));
 }
 const DIR_ROWS = 8; // folders of a card shown at first
 async function openFolderAudit(q = '') {
@@ -12744,9 +12837,9 @@ async function openFolderAudit(q = '') {
   if (!d.isConnected) return;
   const idOf = (g) => g.kind + '|' + g.k;
   const find = sheetFind(d, 'Chercher un dossier', q, () => { more = 30; draw(); });
-  const see = (p) => { const back = backTo(d, title, () => openFolderAudit(find.q)); d.close(); showPhotos(state.items.filter(it => under(it.rel, p)), `Dossier « ${folderLabel(p)} »`, { back }); };
+  const see = (p, l = state.items.filter(it => under(it.rel, p))) => { const back = backTo(d, title, () => openFolderAudit(find.q)); d.close(); showPhotos(l, `Dossier « ${folderLabel(p)} »`, { back }); };
   const act = async (run) => { if (busy) return; busy = true; try { await run(); } finally { busy = false; draw(); } };
-  const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: 'Dossiers à ne pas comparer', p: g.l.join(' ; '), l: g.l }); draw(); };
+  const ignore = (g) => { libPut('autotags', DIR_OFF + idOf(g), { k: g.k, s: g.kind === 'when' ? 'Date de dossier vérifiée' : 'Dossiers à ne pas comparer', p: g.l.join(' ; '), l: g.l }); draw(); };
   const card = (info) => (g) => {
     const id = idOf(g);
     // Ticked, but for several folders with only a part of the name in common
@@ -12766,17 +12859,29 @@ async function openFolderAudit(q = '') {
     g.l.length > shown.length ? h('button', { class: 'text small', 'data-k': 'long', onclick: () => { long.add(id); draw(); } }, `Afficher les ${g.l.length - shown.length} autres`) : null,
     h('button', { class: 'text small', 'data-k': 'no', onclick: () => ignore(g) }, 'Ignorer'));
   };
+  // Name and dates that differ: the photos concerned, the name or the date of the album to change
+  const whenCard = (e) => {
+    const { p, span, bad } = e, free = canRenameFolder(p), up = parentOf(p), iso = new Date(span.a * 864e5).toISOString().slice(0, 10);
+    const days = (a, b) => { const x = dtMs(a.slice(0, 10) + ' 00:00:00'), y = dtMs(b.slice(0, 10) + ' 00:00:00'); return dayRange(x, y); };
+    const says = e.own ? `Date de l'album : ${days(e.own.replace(/-/g, ':'), e.own.replace(/-/g, ':'))}` : `${e.whole ? 'Photos' : 'Photos éloignées'} : ${days(e.a, e.b)}`;
+    return h('div', { class: 'tagdup', 'data-g': 'when|' + p }, h('div', { class: 'tagduprow', 'data-p': p },
+      h('div', { class: 'tagdupname' }, h('span', { class: 'grow', title: p }, leafOf(p), h('small', {}, [up, says].filter(Boolean).join(' · '))), useChip(bad.length, () => see(p, bad))),
+      h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ren', disabled: !free || null, onclick: () => act(() => renameFolder(p)) }, icon('rename'), 'Renommer'),
+        span.day ? h('button', { class: 'ghost', 'data-k': 'take', title: 'Donner à l\'album la date de son nom (les photos ne changent pas)', onclick: () => { setAlbumDate(p, iso); draw(); } }, icon('calendar'), 'Dater l\'album')
+          : h('button', { class: 'ghost', 'data-k': 'date', title: 'Modifier la date de l\'album (les photos ne changent pas)', onclick: () => act(() => askAlbumDate(p)) }, icon('calendar'), 'Dater l\'album'))),
+    h('button', { class: 'text small', 'data-k': 'no', onclick: () => ignore({ kind: 'when', k: p, l: [p] }) }, 'Ignorer'));
+  };
   const draw = () => {
     if (!d.isConnected) return;
     clearTimeout(wait);
     if (auditWaits(d, title, 'folder')) { wait = setTimeout(draw, 700); return; }
     const y = d.scrollTop, m = folderAudit(), finding = find.on, off = dirOff().filter(o => find.hit(...o.l));
-    const sec = (label, all) => { const l = all.filter(g => find.hit(...g.l)); return finding && !l.length ? null : sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, 'groupe'))) : h('p', { class: 'small muted' }, dirLastOnly() ? 'Aucun parmi les derniers sous-dossiers' : 'Aucun'),
-      ...l.slice(0, more).map(card(m.info)), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null); };
+    const sec = (label, all, one = card(m.info), what = 'groupe') => { const l = all.filter(g => find.hit(...(g.l || [g.p]))); return finding && !l.length ? null : sheetSec(label, l.length ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(l.length, what))) : h('p', { class: 'small muted' }, dirLastOnly() ? 'Aucun parmi les derniers sous-dossiers' : 'Aucun'),
+      ...l.slice(0, more).map(one), l.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${l.length - more})`) : null); };
     find.show(sheetHead(title), [
       finding ? null : h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Derniers sous-dossiers seulement'),
         h('input', { type: 'checkbox', id: 'dir-last', checked: dirLastOnly() || null, onchange: (e) => { lsSet('pm.dirLast', e.target.checked ? '1' : '0'); draw(); } }))),
-      sec('Même nom', m.same), sec('Même date', m.dated), sec('Noms proches', m.near),
+      sec('Même nom', m.same), sec('Même date', m.dated), sec('Noms proches', m.near), sec('Date différente du nom', m.when, whenCard, 'dossier'),
       off.length ? sheetSec('Ignorés', h('div', { class: 'xlist' }, ...off.map(o => h('div', { class: 'xrow' }, h('span', { class: 't' }, o.p),
         h('button', { class: 'more', title: 'Ne plus ignorer', 'aria-label': `Ne plus ignorer : ${o.p}`, onclick: () => { libDel('autotags', o.id); draw(); } }, icon('close')))))) : null].filter(Boolean), closeRow(d), 'pm.dirAuditFold');
     d.scrollTop = y;

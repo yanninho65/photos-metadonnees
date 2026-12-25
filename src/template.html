@@ -202,6 +202,7 @@ body:not(.files) #actions > .act, body.over #actions > :is(.act, #act-check), bo
 #actions > #act-night { position: relative; }
 /* « Vérifier » (drawCheckBtn()): something to see on this photo, how many */
 #actions > #act-check { background: var(--accent); color: var(--accent-ink); position: relative; }
+#actions > #act-check.plain { background: var(--raised); color: var(--ink); } #act-check.plain .n { display: none !important; } /* photos selected: nothing searched yet */
 :is(#act-check, #act-night) .n { display: block !important; position: absolute; top: -4px; right: -2px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--raised); color: var(--accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 1px var(--line); }
 body.tocheck:not(.dirty) #panel { padding-bottom: 72px; }
 body.saving #savegroup > :not(#btn-save, #btn-pending), body:not(.dirty, .saving) #savegroup, body.ufpick #savegroup, #tab-edit { display: none; }
@@ -970,7 +971,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .mvbar button span:not(.ic) { display: none; }
   .mvbar [data-k=place] span:not(.ic) { display: inline; }
   .d-only { display: none !important; }
-  #actions { left: 10px; right: 10px; bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)); }
+  #actions { left: 10px; right: 10px; gap: 4px; bottom: calc(var(--fbar-h, 60px) + 16px + env(safe-area-inset-bottom)); }
   body.m-edit #actions, body.big #actions, body.over:not(.ufopen, .libopen) #actions { bottom: calc(12px + env(safe-area-inset-bottom)); }
   #reviewbar { --side: 0px; bottom: calc(8px + env(safe-area-inset-bottom)); }
   #reviewbar button { padding: 8px 12px; font-size: 14px; }
@@ -990,7 +991,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   /* Everything on the screen: the round buttons shrink; changes pending: their own line, over Enregistrer */
   #actions > :is(.fb, #totop) { flex: 0 1 48px; min-width: 0; width: auto; height: auto; aspect-ratio: 1; }
   body.dirty.files #actions { flex-wrap: wrap; }
-  body.dirty.files #savegroup { order: 1; } body.dirty.files #tab-edit { order: 2; }
+  body.dirty.files #savegroup { order: 1; } body.dirty.files :is(#act-check, #tab-edit) { order: 2; }
   body.dirty.files #panel { padding-bottom: 144px; }
   .dock > .fb { align-self: flex-end; margin-right: 10px; }
   body:is(.over, .noitems, .m-edit, .big) #btn-all, #facesdlg.typing .dock > .fb { display: none; }
