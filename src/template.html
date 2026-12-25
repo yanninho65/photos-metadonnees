@@ -490,6 +490,8 @@ dialog.sheet > .sheetbtn.cancel:last-child { border-radius: 0; }
 .sheetbtn .note { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .askbody { padding: 0 6px 10px; }
 .askbody .seg { margin-top: 12px; }
+.dayfield { position: relative; margin: 8px 0; } .dayfield > input[type=text] { flex: 1; min-width: 0; }
+.dayfield > .daypick { position: absolute; right: 0; bottom: 0; width: 42px; height: 100%; padding: 0; opacity: 0; pointer-events: none; }
 .sheetbtn.cancel { justify-content: center; color: var(--accent); font-weight: 600; margin-top: 4px; }
 .sheetsec { background: var(--surface); border-radius: 20px; padding: 2px 14px; margin: 8px 4px; }
 .sheetsec + .sheetsec { margin-top: 8px; }

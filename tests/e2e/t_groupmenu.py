@@ -72,13 +72,23 @@ async def main():
         await pg.context.close()
 
         # date of an album: chosen by hand, shown, sorts and groups; follows its folder; in the phone's file; taken off
-        pg, errs = await open_(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True); await pg.evaluate(f"{P}.phoneGo({{ view: 'albums', album: null }})")
+        pg, errs = await open_(locale='fr-FR', viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True); await pg.evaluate(f"{P}.phoneGo({{ view: 'albums', album: null }})")
         first = lambda: pg.evaluate("[...document.querySelectorAll('.album')].map(e => [e.querySelector('.an').textContent, e.querySelector('.ac').lastChild.textContent])")
         kept = lambda: pg.evaluate("JSON.parse(localStorage.getItem('pm.alb.dates') || '{}')")
         assert [x[0] for x in await first()] == ['Été', 'Noël'], await first()
-        await hold(pg, '.card.album:has-text("Noël")'); await pg.screenshot(path='tests/output/album_menu.png'); await item(pg, 'Modifier la date'); await pg.wait_for_selector('.asktext input[type=date]')
-        assert await pg.input_value('.asktext input') == '2025-12-23'; await pg.screenshot(path='tests/output/album_date.png')
-        await pg.fill('.asktext input', '2026-03-05'); await pg.tap('.asktext [data-k="ok"]'); await pg.wait_for_timeout(200)
+        await hold(pg, '.card.album:has-text("Noël")'); await pg.screenshot(path='tests/output/album_menu.png'); await item(pg, 'Modifier la date'); await pg.wait_for_selector('.dayfield')
+        # typed in the format of the phone, separators by themselves; not a day: refused; calendar
+        F = '.dayfield input[type=text]'; val = lambda: pg.input_value(F)
+        assert await val() == '23/12/2025' and await pg.evaluate("document.activeElement.tagName") == 'DIALOG'; await pg.tap(F); await pg.keyboard.type('31022026')
+        assert await val() == '31/02/2026', await val()
+        await pg.tap('.asktext [data-k="ok"]'); await pg.wait_for_selector('.toast.error'); assert await pg.locator('.asktext').count() == 1
+        for _ in range(8): await pg.keyboard.press('Backspace')
+        assert await val() == '31', await val()
+        for t, w in (('5/3/26', '5/3/26'), ('050326', '05/03/26')):
+            await pg.fill(F, ''); await pg.focus(F); await pg.keyboard.type(t); assert await val() == w, await val()
+        await pg.evaluate("(() => { const c = document.querySelector('.daypick'); c.showPicker = () => { window.__cal = c.value; c.value = '2026-03-06'; c.dispatchEvent(new Event('change')); }; })()")
+        await pg.tap('.dayfield button'); assert await pg.evaluate('__cal') == '2026-03-05' and await val() == '06/03/2026'; await pg.screenshot(path='tests/output/album_date.png')
+        await pg.fill(F, '5/3/26'); await pg.tap('.asktext [data-k="ok"]'); await pg.wait_for_timeout(200)
         assert await first() == [['Noël', '5 mars 2026'], ['Été', 'déc. 2025']], await first()
         await pg.screenshot(path='tests/output/album_dated.png')
         assert (await pg.evaluate(f"{P}.settingsNow()"))['v']['pm.alb.dates'] == '{"Photos/2025/Noël":"2026-03-05"}'
@@ -88,6 +98,10 @@ async def main():
         await hold(pg, '.card.album:has-text("Hiver")'); await item(pg, 'Reprendre la date des photos'); await pg.wait_for_timeout(200)
         assert [x[0] for x in await first()] == ['Été', 'Hiver'] and await kept() == {}
         assert not errs, errs; await pg.context.close()
+
+        pg, errs = await open_(locale='en-US', viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True); await pg.evaluate(f"{P}.phoneGo({{ view: 'albums', album: null }})")
+        await hold(pg, '.card.album:has-text("Noël")'); await item(pg, 'Modifier la date'); await pg.wait_for_selector('.dayfield'); assert await pg.input_value('.dayfield input') == '12/23/2025'
+        await pg.tap('.dayfield input[type=text]'); await pg.keyboard.type('03052026'); await pg.keyboard.press('Enter'); await pg.wait_for_selector('.album:has-text("5 mars 2026")'); assert not errs, errs; await pg.context.close()
 
         # edit view: nothing moves while the pictures come, nor from one photo to the next once a tall one was seen
         pg, errs = await open_(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True)

@@ -10532,19 +10532,58 @@ const askSheet = (title, sub, action, no) => new Promise(res => {
   d.classList.add('ask');
   d.addEventListener('close', () => setTimeout(() => { if (!yes) res(false); }, 50));
 });
+// Order and separator of a day as this device writes it: { order: ['day', 'month', 'year'], sep: '/' }
+const DAY_SHAPE = (() => {
+  const l = new Intl.DateTimeFormat(undefined, { day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(2020, 10, 25));
+  const order = l.map(x => x.type).filter(t => t === 'day' || t === 'month' || t === 'year'), at = l.findIndex(x => x.type === order[0]);
+  return { order, sep: ((l[at + 1] || {}).value || '').trim().slice(0, 1) || '/' };
+})();
+const dayTyped = (iso) => { const [year, month, day] = iso.split('-'); return iso ? DAY_SHAPE.order.map(k => ({ year, month, day })[k]).join(DAY_SHAPE.sep) : ''; };
+// « 05/03/2026 », « 5/3/26 », « 05032026 » → 2026-03-05; null when it is not a day
+function dayParse(text) {
+  const { order } = DAY_SHAPE; let l = text.match(/\d+/g) || [];
+  if (l.length === 1 && (l[0].length === 6 || l[0].length === 8)) { let i = 0; l = order.map(k => l[0].slice(i, i += k === 'year' ? l[0].length - 4 : 2)); }
+  if (l.length !== 3) return null;
+  let [y, m, d] = ['year', 'month', 'day'].map(k => l[order.indexOf(k)]);
+  if (y.length === 2) y = (Number(y) > new Date().getFullYear() % 100 + 1 ? '19' : '20') + y;
+  if (y.length !== 4 || y < '1000' || m.length > 2 || d.length > 2) return null;
+  const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCMonth() === m - 1 && t.getUTCDate() === Number(d) ? `${y}-${pad(m)}-${pad(d)}` : null;
+}
+// A day: typed in the format of the device (separators put by themselves) or taken in the calendar → { el, input, get() → YYYY-MM-DD, '' or null }
+function dayField(value, label) {
+  const { order, sep } = DAY_SHAPE; let fresh = false;
+  const cal = h('input', { type: 'date', class: 'daypick', tabindex: -1, 'aria-hidden': 'true', onchange: () => { input.value = dayTyped(cal.value); } });
+  const input = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', value: dayTyped(value), 'aria-label': label,
+    onfocus: () => { fresh = true; }, onclick: () => { if (fresh) input.select(); fresh = false; },
+    oninput: (e) => {
+      if (/^delete/.test(e.inputType || '') || input.selectionStart !== input.value.length) return;
+      let out = '', n = 0, i = 0;
+      for (const c of input.value) {
+        const w = order[i] === 'year' ? 4 : 2;
+        if (!/\d/.test(c)) { if (n && i < 2) { out += sep; i++; n = 0; } continue; }
+        if (n === w) break; // the last one is full
+        out += c; if (++n === w && i < 2) { out += sep; i++; n = 0; }
+      }
+      input.value = out;
+    } });
+  const open = () => { cal.value = dayParse(input.value) || value; input.blur(); try { cal.showPicker(); } catch { cal.focus(); cal.click(); } };
+  return { input, get: () => input.value.trim() ? dayParse(input.value) : '',
+    el: h('div', { class: 'row one dayfield' }, input, h('button', { class: 'ghost io', type: 'button', title: 'Calendrier', onclick: open }, icon('calendar')), cal) };
+}
 // A text to type → { v: text, k: scope chosen }, null when closed. o: { sub, value, label of the button, hint, options: values
-// proposed, type: 'date' for a day, empty: may be empty, scopes: [[key, label]] (the first one chosen) }
+// proposed, type: 'date' for a day (dayField), empty: may be empty, scopes: [[key, label]] (the first one chosen) }
 const askText = (title, o = {}) => new Promise(res => {
-  const d = openSheet({ cls: 'asktext' }); let out = null, k = o.scopes && o.scopes[0][0];
-  const input = h('input', { type: o.type || 'text', value: o.value || '', 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
-  const go = () => { const v = input.value.trim(); if (!v && !o.empty) return input.focus(); out = { v, k }; d.close(); };
+  const day = o.type === 'date' ? dayField(o.value || '', title) : null;
+  const d = openSheet({ cls: 'asktext', calm: !!day }); let out = null, k = o.scopes && o.scopes[0][0];
+  const input = day ? day.input : h('input', { type: 'text', value: o.value || '', 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
+  const go = () => { const v = day ? day.get() : input.value.trim(); if (v === null) toast('Cette date n\'existe pas.', 'error'); if (!v && !o.empty || v === null) return input.focus(); out = { v, k }; d.close(); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   const seg = () => segBtns(o.scopes, k, (v) => { k = v; const s = $('.seg', d); s.replaceWith(seg()); }, { attr: 'scope' });
   d.addEventListener('close', () => res(out));
-  d.append(sheetHead(title, o.sub), h('div', { class: 'askbody' }, h('label', { class: 'fl' }, o.hint || '', input), o.scopes ? seg() : null,
+  d.append(sheetHead(title, o.sub), h('div', { class: 'askbody' }, day ? day.el : h('label', { class: 'fl' }, o.hint || '', input), o.scopes ? seg() : null,
     o.options ? h('datalist', { id: 'dl-ask' }, o.options.map(v => h('option', { value: v }))) : null),
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), o.label || 'Renommer')));
-  d.showModal(); input.focus(); input.select();
+  d.showModal(); if (!day) { input.focus(); input.select(); }
 });
 const subTags = (n) => `${plural(n, 'sous-mot')}-clé${n > 1 ? 's' : ''}`;
 const askDelete = (title, sub, label = 'Supprimer') => askSheet(title, sub, { icon: 'trash', label, danger: true });
