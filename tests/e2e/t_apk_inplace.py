@@ -38,6 +38,12 @@ async def main():
         assert await pg.evaluate(READ, 'DCIM/Camera/PHOTO_0003.jpg') != 'Sur place'
         assert await pg.evaluate("__photoMeta.state.items.every(i => Object.keys(i.edits).length)"), 'edits lost after refusal'
 
+        # Thousands of photos: the setting for all files is proposed once, « Continuer sans » leaves the question to Android
+        n = await pg.evaluate("window.__mockWriteAsked"); await pg.evaluate("window.__mockWriteOk = true; window.__mockAll = false; void __photoMeta.askWrite(Array(2001).fill('mock:x')).then(r => { window.__r = r; })")
+        await pg.wait_for_selector('dialog[open]:has-text("Accès à tous les fichiers")'); assert '2 fois' in await pg.inner_text('dialog[open]'); await pg.screenshot(path='tests/output/inplace_many.png')
+        await pg.click('dialog[open] .sheetbtn:has-text("Continuer sans")'); await pg.wait_for_function('window.__r === true'); assert await pg.evaluate("window.__mockWriteAsked") == n + 1
+        await pg.evaluate(f"window.__mockWriteAsked = {n}")
+
         # 2. Allowed, with backup and a rename of the JPEG: written over the originals, no folder picker
         await pg.evaluate("window.__mockWriteOk = true")
         await pg.evaluate("document.querySelector('#opt-backup').checked = true")

@@ -33,6 +33,8 @@ for _ in range(60):
     except Exception as e: n = repr(e)
     if n == N: break
 print('photos', n, flush=True); assert n == N
+# Thousands of photos at once: no limit of Android's in the way
+r = page(f"(async () => {{ const u = {mine}.map(i => i.src.media); return window.PhotosMetaApk.writeAccess(Array.from({{ length: 8000 }}, (_, i) => u[i % u.length])); }})()"); print('8000 at once', r, flush=True); assert r is True, r
 left = lambda: page(f"{mine}.filter(i => Object.keys(i.edits).length).length")
 page(f"(() => {{ const l = {mine}; for (const it of l) __photoMeta.setEdit(it, 'title', 'Essai'); __photoMeta.afterEdit(l); void __photoMeta.saveAll(); }})()")
 seen, allowed = [], False

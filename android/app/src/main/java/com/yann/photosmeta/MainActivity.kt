@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private var pickId = 0
     private val opened = SystemClock.elapsedRealtime()
     private var writeAccessId = 0
+    private var writeLeft: List<List<Uri>> = emptyList() // asked one after the other, Android takes a limited number at a time
     private var allFilesId = 0
     private val shared = mutableListOf<Uri>()
     private var writeTmp: File? = null
@@ -387,7 +388,10 @@ class MainActivity : Activity() {
     @Deprecated("Folder picker and write permission results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_WRITE) { send(writeAccessId, resultCode == RESULT_OK); return }
+        if (requestCode == REQ_WRITE) {
+            if (resultCode == RESULT_OK && writeLeft.isNotEmpty()) askWrite(writeAccessId) else { writeLeft = emptyList(); send(writeAccessId, resultCode == RESULT_OK) }
+            return
+        }
         if (requestCode == REQ_ALL_FILES) { send(allFilesId, allFiles()); return }
         if (requestCode != REQ_DIR) return
         val tree = data?.data
@@ -510,19 +514,28 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Write access to the originals: one system confirmation for all the photos that do not have it yet. */
+    /** Write access to the originals: nothing to ask with « Accès à tous les fichiers », else one system confirmation per WRITE_MAX photos that do not have it yet. */
     private fun writeAccess(id: Int, uris: List<Uri>) {
+        if (allFiles()) { send(id, true); return }
         val missing = uris.filter {
             checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) { send(id, true); return }
         if (Build.VERSION.SDK_INT < 30) { send(id, false); return }
-        confirmBySystem(id) { MediaStore.createWriteRequest(contentResolver, missing) }
+        writeLeft = missing.chunked(WRITE_MAX)
+        askWrite(id)
+    }
+
+    private fun askWrite(id: Int) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val lot = writeLeft.first(); writeLeft = writeLeft.drop(1)
+        confirmBySystem(id) { MediaStore.createWriteRequest(contentResolver, lot) }
     }
 
     /** Moves photos to the phone's trash (MediaStore, emptied by Android after 30 days) or out of it, after the system confirmation. */
     private fun trash(id: Int, uris: List<Uri>, on: Boolean) {
         if (Build.VERSION.SDK_INT < 30) { sendError(id, "La corbeille demande Android 11 ou plus récent", "NotSupportedError"); return }
+        writeLeft = emptyList()
         confirmBySystem(id) { MediaStore.createTrashRequest(contentResolver, uris, on) }
     }
 
@@ -770,6 +783,7 @@ class MainActivity : Activity() {
         const val REQ_WRITE = 3
         const val REQ_NOTIF = 4
         const val REQ_ALL_FILES = 5
+        const val WRITE_MAX = 2000
         const val NEED_ALL = "NeedAllFilesError"
         const val LOCAL_PICKER = "com.android.providers.media.photopicker"
     }

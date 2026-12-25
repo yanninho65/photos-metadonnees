@@ -1196,7 +1196,7 @@ async function askSave(items) {
     let allowed = false;
     try {
       if (!await confirmHere('Enregistrer les modifications ?', here, { label: 'Enregistrer', icon: 'check' })) return null;
-      allowed = await window.PhotosMetaApk.writeAccess(here.map(it => it.src.media));
+      allowed = await askWrite(here.map(it => it.src.media));
     } catch (e) { toast('Autorisation impossible : ' + e.message, 'error'); return null; }
     if (!allowed) { toast('Android n\'a pas autorisé la modification des photos : rien n\'a été enregistré.', 'error'); return null; }
   }
@@ -5485,7 +5485,7 @@ async function undoLast() { // → true when done
   if (items.some(isDirty)) return toast('Ces photos ont de nouvelles modifications : enregistrez-les ou annulez-les d\'abord.', 'error');
   if (!await askSheet(undoGone() ? 'Annuler la dernière suppression ?' : 'Annuler le dernier enregistrement ?', undoText(), { label: undoGone() ? 'Remettre les fichiers' : 'Remettre les fichiers d\'avant', icon: 'undo' })) return;
   const apk = window.PhotosMetaApk, media = here.filter(j => j.e.media).map(j => j.e.media);
-  try { if (media.length && !await apk.writeAccess(media)) return toast('Android n\'a pas autorisé la modification des photos.', 'error'); }
+  try { if (media.length && !await askWrite(media)) return toast('Android n\'a pas autorisé la modification des photos.', 'error'); }
   catch (e) { return toast('Autorisation impossible : ' + e.message, 'error'); }
   faceKeepScans(items);
   state.saving = true; saveStart(here.length); updateSaveButton();
@@ -9897,12 +9897,18 @@ async function openTrash() {
   d.showModal(); listFinish(L); show();
 }
 // « Accès à tous les fichiers »: true when allowed, after Android's settings screen if the user agrees.
-async function allFilesAccess() {
+async function allFilesAccess(why = 'pour déplacer des photos et renommer des dossiers', no = undefined) {
   const apk = window.PhotosMetaApk;
   if (await apk.allFiles()) return true;
-  const go = await askSheet('Accès à tous les fichiers', 'Android le demande pour déplacer des photos et renommer des dossiers. À autoriser une seule fois.',
-    { label: 'Ouvrir le réglage', icon: 'settings' });
+  const go = await askSheet('Accès à tous les fichiers', `Android le demande ${why}. À autoriser une seule fois.`,
+    { label: 'Ouvrir le réglage', icon: 'settings' }, no);
   return go && !!(await apk.askAllFiles());
+}
+// Leave to change these photos. Many: the setting that covers them all is proposed first, else Android asks for each lot
+const WRITE_LOT = 2000;
+async function askWrite(media) {
+  if (media.length > WRITE_LOT) await allFilesAccess(`pour enregistrer autant de photos d'un coup (sinon il pose la question ${Math.ceil(media.length / WRITE_LOT)} fois)`, 'Continuer sans');
+  return window.PhotosMetaApk.writeAccess(media);
 }
 async function renameFile(it) {
   const ext = extOf(it.name);
@@ -12841,4 +12847,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { askWrite, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
