@@ -376,6 +376,7 @@ Tests: `t_nightsave`, `tests/android/night.py` (`background=night`).
 
 ## Android app
 
+- **Large view layout** (`renderViewer()`): header hidden (`body.big`, back only while `#btn-stop` is shown), `.vbar` = name + « x / y », `.vinfo` = infos chosen (`openViewInfo()`, `pm.viewInfo` rows of Simple, `pm.viewInfoOn`), stage, `.vfoot` (`viewerFoot()`, kept between two draws): `strip` (`.vstrip`, only thumbnails in sight exist; tap, slide or wheel → `viewerGo(it)`) + `.vacts` (Vignettes, Simple, Détail, Infos). `footRoom()` = room left for `#actions` / `#reviewbar`. Test `t_strip`.
 - `MediaFiles.kt`: `/fs/read`, `/fs/thumb` (`intercept()`), `entry()`, `openOriginal()`, `hasOriginal()`; used by both WebViews.
 - **Done by the phone itself** (`MediaFiles.kt`; `hello` → `apk.native` = `{faces, picture, check, hdr}`, page side `nat()`, `natUri(it)`, `apk.faces/picture/forCheck` in the shim; any failure → the page's way):
   `/fs/faces` (`ImageDecoder` ≤ 1280 px → `FaceMath.find()`, a step-by-step port of face-api: descriptors compatible with those of browsers → `FaceEngine` = ONNX Runtime, `LANES` photos at once, XNNPACK or plain processor whichever is faster on this phone, freed after a minute),
@@ -411,7 +412,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_hdr t_nightsave t_photocheck t_checksel t_dirwhen t_cutsave t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_strip t_hdr t_nightsave t_photocheck t_checksel t_dirwhen t_cutsave t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_apk_share t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/merge.sh               # DirMerge.kt on real files (after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
