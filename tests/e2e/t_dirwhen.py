@@ -3,16 +3,20 @@ import asyncio, json, os, sys
 from playwright.async_api import async_playwright
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 os.makedirs('tests/output', exist_ok=True)
-DIRS = {  # folder: days of its photos (None: no date)
-  'A/19-08-12 Naples': ['2019-08-12', '2019-08-20'], 'A/19-09-01 Minuit': ['2019-08-31'], 'A/20-03-02 Zoo': ['2021-06-03', '2021-06-05'], 'A/20-05-10 Marais': ['2020-05-10', '2024-01-02'],
+DIRS = {  # folder: days of its photos (None: no date), hour if not noon
+  'A/19-08-12 Naples': ['2019-08-12', '2019-08-20'], 'A/20-03-02 Zoo': ['2021-06-03', '2021-06-05'], 'A/20-05-10 Marais': ['2020-05-10', '2024-01-02'],
+  'N/19-09-01 Veille': ['2019-08-31 23:50'], 'N/19-09-02 Lendemain': ['2019-09-02', '2019-09-03'],
+  # the night goes on with the evening; not after a break, not without the evening, not past 6 o'clock
+  'N/19-10-05 Fête': ['2019-10-05 21:30', '2019-10-06 00:10', '2019-10-06 02:40', '2019-10-06 05:30'], 'N/19-10-12 Coupure': ['2019-10-12 18:00', '2019-10-13 01:30'],
+  'N/19-10-19 Seule': ['2019-10-20 01:00'], 'N/19-10-26 Matin': ['2019-10-26 23:00', '2019-10-27 01:55', '2019-10-27 04:50', '2019-10-27 06:10'], 'N/Réveillon 2018': ['2018-12-31 23:00', '2019-01-01 00:05'],
   'A/20-06-01 Vide': [None], 'B/Bretagne août 2019': ['2019-08-30'], 'B/Alpes août 2018': ['2019-08-30'], 'B/Ski 2019-20': ['2020-02-03'], 'B/Gala 12-08-2017': ['2017-08-12'], 'B/Match 2016-04': ['2016-06-20'],
   'B/Sans rien': ['2019-01-01'], 'B/Lot 1234567 Rouen': ['2019-01-01'], 'C/22-01-05 Album': ['2023-01-01'], 'C/22-02-05 Loin': ['2022-02-05']}
-WRONG = ['A/20-03-02 Zoo', 'A/20-05-10 Marais', 'B/Alpes août 2018', 'B/Match 2016-04', 'C/22-02-05 Loin']
+WRONG = ['A/19-08-12 Naples', 'N/19-09-01 Veille', 'N/19-09-02 Lendemain', 'N/19-10-12 Coupure', 'N/19-10-19 Seule', 'N/19-10-26 Matin', 'A/20-03-02 Zoo', 'A/20-05-10 Marais', 'B/Alpes août 2018', 'B/Match 2016-04', 'C/22-02-05 Loin']
 rows = []
 for r, l in DIRS.items():
     for d in l:
-        n = len(rows) + 1; rows.append([n, f'mock:{r}/P{n}.jpg', r + '/', f'P{n}.jpg', 'image/jpeg', 5631, 1766000000 + n, 0, 64, 48, 0, n, {'ExifIFD:DateTimeOriginal': d.replace('-', ':') + ' 12:00:00'} if d else {}])
-INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ";\nif (!localStorage.getItem('pm.alb.dates')) localStorage.setItem('pm.alb.dates', JSON.stringify({ 'C/22-01-05 Album': '2022-01-07', 'C/22-02-05 Loin': '2024-02-05' }));"
+        n = len(rows) + 1; rows.append([n, f'mock:{r}/P{n}.jpg', r + '/', f'P{n}.jpg', 'image/jpeg', 5631, 1766000000 + n, 0, 64, 48, 0, n, {'ExifIFD:DateTimeOriginal': (d if ' ' in d else d + ' 12:00').replace('-', ':') + ':00'} if d else {}])
+INIT = 'window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ";\nif (!localStorage.getItem('pm.alb.dates')) localStorage.setItem('pm.alb.dates', JSON.stringify({ 'C/22-01-05 Album': '2022-01-05', 'C/22-02-05 Loin': '2022-02-06' }));"
 
 async def main():
     async with async_playwright() as p:
@@ -24,7 +28,7 @@ async def main():
         when = lambda: pg.evaluate("__photoMeta.folderAudit().when.map(e => [e.p, e.bad.length])")
         await pg.evaluate("void __photoMeta.openFolderAudit()"); D = '#dirauditdlg'; await pg.wait_for_selector(D + ' [data-g^="when|"]')
         w = dict(await when()); print(w); assert sorted(w) == sorted(WRONG), w
-        assert w['A/20-03-02 Zoo'] == 2 and w['A/20-05-10 Marais'] == 1 and w['C/22-02-05 Loin'] == 0
+        assert w['A/20-03-02 Zoo'] == 2 and w['A/20-05-10 Marais'] == 1 and w['C/22-02-05 Loin'] == 0 and w['N/19-10-26 Matin'] == 1 and w['N/19-10-12 Coupure'] == 1
         g = lambda r: f'{D} [data-g="when|{r}"]'
         print(await pg.inner_text(g('A/20-03-02 Zoo'))); print(await pg.inner_text(g('A/20-05-10 Marais'))); print(await pg.inner_text(g('C/22-02-05 Loin')))
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")

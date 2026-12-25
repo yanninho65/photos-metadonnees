@@ -12687,7 +12687,9 @@ function dirSpan(t) {
   const y = [...t.matchAll(/(?<!\d)((?:19|20)\d\d)(?:[-/](\d\d))?(?!\d)/g)].flatMap(x => [+x[1], ...(+x[2] === (+x[1] + 1) % 100 ? [+x[1] + 1] : [])]); if (!y.length) return null;
   return { a: at(Math.min(...y), 1, 1), b: at(Math.max(...y), 12, 31) };
 }
-const DIR_FAR = 31; // photos further than that from the date of the name: not of the same event
+// One folder per day, no day of tolerance (user's rule): only the photos of the night that go on with the evening (before
+// DIR_NIGHT o'clock, no break longer than DIR_BREAK hours since the day before) count for the day before.
+const DIR_NIGHT = 6, DIR_BREAK = 3;
 const DIR_DAYS = 14; // same title at most so many days apart: may be the same event
 const DIR_DATES = 10; // a title found on more dates than that: a usual one, only its folders of the same day go together
 function dirShape(t) {
@@ -12805,27 +12807,28 @@ function folderAudit() {
   return folderAuditMemo = { key, lib: lib(), info, same, near, dated, when };
 }
 // Folders whose name gives another date than theirs: the date chosen for the album, else those of the photos (sub-folders
-// too): none at the date of the name (a day more or less), or some far from it → [{ p, span, bad: photos elsewhere, a, b: their first and last date, own }]
+// too), all of them within the days of the name → [{ p, span, bad: photos of other days, whole: all of them, a, b: their first and last date, own }]
 function dirWhen(paths, off) {
-  const fine = new Set(off.filter(o => o.id.startsWith(DIR_OFF + 'when|')).flatMap(o => o.l)), by = new Map(), dayOf = (d) => { const t = dtMs(d); return t == null ? null : Math.floor(t / 864e5); };
-  for (const p of paths) { const span = !fine.has(p) && dirSpan(leafOf(p)); if (span) by.set(p, { p, span, n: 0, hit: false, far: [], all: [] }); }
+  const fine = new Set(off.filter(o => o.id.startsWith(DIR_OFF + 'when|')).flatMap(o => o.l)), by = new Map(), H = 36e5;
+  for (const p of paths) { const span = !fine.has(p) && dirSpan(leafOf(p)); if (span) by.set(p, { p, span, all: [] }); }
   if (!by.size) return [];
   const ups = new Map();
   for (const it of state.items) {
     const d = it.rel && cur(it, 'date'); if (!d) continue;
     let l = ups.get(it.rel); if (!l) ups.set(it.rel, l = levels(it.rel).map(p => by.get(p)).filter(Boolean)); if (!l.length) continue;
-    const day = dayOf(d); if (day == null) continue;
-    for (const e of l) {
-      const gap = Math.max(e.span.a - day, day - e.span.b, 0); e.all.push(it);
-      if (gap <= 1) e.hit = true; if (gap > DIR_FAR) e.far.push(it);
-    }
+    const t = dtMs(d); if (t != null) for (const e of l) e.all.push({ it, t });
   }
   const out = [];
-  for (const { p, span, hit, far, all } of by.values()) {
+  for (const { p, span, all } of by.values()) {
+    const from = span.a * 864e5, end = (span.b + 1) * 864e5;
     const own = alb.dates[p];
-    if (own) { const day = dayOf(own.replace(/-/g, ':') + ' 00:00:00'); if (day != null && Math.max(span.a - day, day - span.b) > DIR_DAYS) out.push({ p, span, bad: [], own }); continue; }
-    const bad = !all.length ? [] : hit ? far : all; if (!bad.length) continue;
-    const l = bad.map(it => cur(it, 'date')).sort(); out.push({ p, span, bad, whole: bad === all, a: l[0], b: l[l.length - 1] });
+    if (own) { const t = dtMs(own.replace(/-/g, ':') + ' 00:00:00'); if (t != null && (t < from || t >= end)) out.push({ p, span, bad: [], own }); continue; }
+    const bad = []; let last = null; // last photo of the evening, then of the night that goes on
+    for (const { it, t } of all.sort((x, y) => x.t - y.t)) {
+      if (t >= from && (t < end || (t < end + DIR_NIGHT * H && last != null && t - last <= DIR_BREAK * H))) last = t; else bad.push(it);
+    }
+    if (!bad.length) continue;
+    const l = bad.map(it => cur(it, 'date')).sort(); out.push({ p, span, bad, whole: bad.length === all.length, a: l[0], b: l[l.length - 1] });
   }
   return out.sort((x, y) => y.span.a - x.span.a || byFr(x.p, y.p));
 }
@@ -12863,7 +12866,7 @@ async function openFolderAudit(q = '') {
   const whenCard = (e) => {
     const { p, span, bad } = e, free = canRenameFolder(p), up = parentOf(p), iso = new Date(span.a * 864e5).toISOString().slice(0, 10);
     const days = (a, b) => { const x = dtMs(a.slice(0, 10) + ' 00:00:00'), y = dtMs(b.slice(0, 10) + ' 00:00:00'); return dayRange(x, y); };
-    const says = e.own ? `Date de l'album : ${days(e.own.replace(/-/g, ':'), e.own.replace(/-/g, ':'))}` : `${e.whole ? 'Photos' : 'Photos éloignées'} : ${days(e.a, e.b)}`;
+    const says = e.own ? `Date de l'album : ${days(e.own.replace(/-/g, ':'), e.own.replace(/-/g, ':'))}` : `${e.whole ? 'Photos' : 'Photos d\'un autre jour'} : ${days(e.a, e.b)}`;
     return h('div', { class: 'tagdup', 'data-g': 'when|' + p }, h('div', { class: 'tagduprow', 'data-p': p },
       h('div', { class: 'tagdupname' }, h('span', { class: 'grow', title: p }, leafOf(p), h('small', {}, [up, says].filter(Boolean).join(' · '))), useChip(bad.length, () => see(p, bad))),
       h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ren', disabled: !free || null, onclick: () => act(() => renameFolder(p)) }, icon('rename'), 'Renommer'),
