@@ -54,10 +54,3 @@ jobs:
             if [ "${{ inputs.background }}" != "hdr" ] && [ "${{ inputs.background }}" != "dups" ] && [ "${{ inputs.background }}" != "night" ]; then python3 -u tests/android/save.py app.apk; fi
             if [ "${{ inputs.background }}" = "false" ] || [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/native.py app.apk; fi
             if [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/background.py app.apk; fi
-      - if: always() && (inputs.background == 'hdr' || inputs.background == 'true')
-        uses: actions/upload-artifact@v4
-        with:
-          name: shots
-          path: shots
-          retention-days: 1
-          if-no-files-found: ignore

@@ -15,7 +15,7 @@ def page(js):
         if r.get('id') == 1: ws.close(); return r['result'].get('result', {}).get('value', r)
 def shot(n):
     b = subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout
-    os.makedirs('shots', exist_ok=True); open(f'shots/{n}.png', 'wb').write(b); return Image.open(io.BytesIO(b)).convert('RGB')
+    open(os.path.join(tempfile.gettempdir(), f'hdr_{n}.png'), 'wb').write(b); return Image.open(io.BytesIO(b)).convert('RGB')
 sh('root'); time.sleep(3); sh('wait-for-device')
 sh('shell', 'settings', 'put', 'global', 'policy_control', 'immersive.full=*')
 with tempfile.TemporaryDirectory() as d:
