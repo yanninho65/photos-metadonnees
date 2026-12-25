@@ -1560,6 +1560,7 @@ const ICONS = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>',
   move: '<path d="M4 12h11M11 8l4 4-4 4"/><path d="M19 4v16"/>',
   ungroup: '<path d="M21 6H11M21 12H11M21 18H3"/><path d="M7 8l-4 4 4 4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   install: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M5 20.5h14"/>',
   sync: '<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.3L20 15.5"/><path d="M20 20v-4.5h-4.5"/>',
@@ -3231,14 +3232,16 @@ function captionSecs(redraw) {
     (v) => { lsSet('pm.capLines', v); renderGrid(); redraw(); }, { id: 'caplines-seg', attr: 'n' }))];
 }
 // plan: plannedNames(), computed here only when the photo is being renamed (and not given).
+// Thumbnail of a photo; one the phone cannot make is made by the page
+const thumbImg = (it) => h('img', { src: it.thumbUrl, alt: '', onerror: () => {
+  if (it.mid == null || !String(it.thumbUrl).startsWith('/fs/thumb')) return;
+  it.thumbUrl = null; it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); } });
 function fillCard(card, it, plan) {
   card.textContent = '';
   card.classList.toggle('sel', isTicked(it.id));
   card.classList.toggle('dirty', hasEdits(it));
   // Phone index: Android's thumbnail; if the app cannot give one, the page makes it from the file
-  const img = it.thumbUrl ? h('img', { src: it.thumbUrl, alt: '', onerror: () => {
-    if (it.mid == null || !String(it.thumbUrl).startsWith('/fs/thumb')) return;
-    it.thumbUrl = null; it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); } })
+  const img = it.thumbUrl ? thumbImg(it)
     : h('div', { class: 'ph' }, it.thumbState === 3 ? (isVideo(it) ? 'Vidéo (aperçu indisponible)' : 'Aperçu indisponible') : '…');
   const max = capLines();
   const newName = it.rename != null ? (plan || plannedNames()).get(it.id) : null;
@@ -3261,6 +3264,7 @@ function fillCard(card, it, plan) {
 
 // A photo can have several cards (grouped by keyword, person, author…).
 function updateCard(it) {
+  for (const el of $$(`#viewer .vstrip [data-id="${it.id}"]`)) stripThumb(el, it);
   for (const card of $$(`#grid .card[data-id="${it.id}"]`)) fillCard(card, it);
   if (checkDlg) for (const el of $$(`.ckthumb[data-id="${it.id}"]`, checkDlg)) ckThumb(el, it);
   if (dup.dlg && it.thumbState >= 2) for (const el of $$(`.card[data-id="${it.id}"] .ph`, dup.dlg)) it.thumbUrl ? el.replaceWith(dupImg(it)) : el.replaceChildren('Aperçu indisponible');
@@ -7505,15 +7509,17 @@ function renderViewer() {
   const list = multi ? visibleItems().filter(x => state.selected.has(x.id)) : visibleItems();
   const idx = it ? list.findIndex(x => x.id === it.id) : -1;
   const oldImg = $('.stage .fwrap img, .stage .fwrap video', v);
-  v.textContent = '';
-  v.append(h('div', { class: 'vbar' },
-    h('button', { class: 'ghost', onclick: () => setView('grid'), title: 'Revenir aux vignettes (Échap)' }, icon('grid'), 'Vignettes'),
+  // The strip stays in place (it keeps its scroll); the name and the picture are drawn again above it
+  const foot = $('.vfoot', v) || v.appendChild(viewerFoot());
+  for (const el of $$(':scope > :not(.vfoot)', v)) el.remove();
+  foot.before(h('div', { class: 'vbar' },
     h('span', { class: 'vname', title: it ? it.name : '' }, it ? it.name : ''),
-    h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : ''),
-    it ? h('button', { class: 'ghost', 'data-k': 'simple', onclick: () => openSimple(it), title: 'Toutes les données modifiables de la photo (V)' }, icon('eye'), h('span', { class: 'rawlbl' }, 'Simple')) : null,
-    it ? h('button', { class: 'ghost', 'data-k': 'raw', onclick: () => openRaw(it), title: 'Toutes les métadonnées du fichier, onglet par onglet (I)' }, icon('raw'), h('span', { class: 'rawlbl' }, 'Détail')) : null));
+    h('span', { class: 'vcount' }, idx >= 0 ? `${idx + 1} / ${list.length}${multi ? ' sélectionnées' : ''}` : '')), viewerInfo(it));
+  for (const b of $$('.vacts :is([data-k=simple], [data-k=raw])', foot)) b.disabled = !it;
+  $('.vacts [data-k=info]', foot).classList.toggle('on', viewInfo().on);
+  strip.show(list, idx);
   const stage = h('div', { class: 'stage' });
-  v.append(stage);
+  foot.before(stage);
   if (!it) { stage.append(h('div', { class: 'ph' }, 'Aucune photo sélectionnée.')); hdrShow(null); return; }
   const src = it.bigSrc || it.thumbUrl;
   let img = null;
@@ -7572,10 +7578,11 @@ function hdrTone() {
 
 // Size the image (and the face layer over it) to fit the stage, keeping its proportions.
 function fitViewer() {
+  if (state.view === 'big') footRoom();
   const stage = $('#viewer .stage'), img = $('#viewer .stage .fwrap img, #viewer .stage .fwrap video');
   const nw = img && (img.naturalWidth || img.videoWidth), nh = img && (img.naturalHeight || img.videoHeight);
   if (!stage || !img || !nw) return;
-  const pad = isMobile() ? 4 : 16;
+  const pad = isMobile() ? 0 : 16;
   const W = stage.clientWidth - pad * 2, H = stage.clientHeight - pad * 2;
   if (W <= 0 || H <= 0) return;
   const s = Math.min(W / nw, H / nh);
@@ -7584,17 +7591,104 @@ function fitViewer() {
   hdrPlace();
 }
 
+// Under the picture: a strip of the photos around the one shown, as in the phone's gallery (tap, or slide: the photo in the
+// middle is opened), and the buttons of the view.
+function viewerFoot() {
+  const btn = (k, ic, label, title, onclick) => h('button', { class: 'fb', 'data-k': k, title, 'aria-label': label, onclick }, icon(ic));
+  return h('div', { class: 'vfoot' }, strip.make(), h('div', { class: 'vacts' },
+    btn('grid', 'grid', 'Vignettes', 'Revenir aux vignettes (Échap)', () => setView('grid')),
+    btn('simple', 'eye', 'Simple', 'Toutes les données modifiables de la photo (V)', () => openSimple(viewerItem())),
+    btn('raw', 'raw', 'Détail', 'Toutes les métadonnées du fichier, onglet par onglet (I)', () => openRaw(viewerItem())),
+    btn('info', 'info', 'Infos', 'Infos affichées sous le nom', openViewInfo)));
+}
+// Under the name, what the user chose among the rows of Simple (pm.viewInfo), in the order of Simple; an empty value is left out
+const viewInfo = () => { const l = lsJson('pm.viewInfo', null); return { on: lsGet('pm.viewInfoOn', '0') === '1', rows: Array.isArray(l) ? l : ['Date et heure', 'Titre', 'Mots-clés', 'Personnes'] }; };
+function viewerInfo(it) {
+  const o = viewInfo(); if (!o.on || !it || !it.meta) return '';
+  const val = new Map(simpleRows(it).map(([k, v]) => [k, k === 'Mots-clés' ? keywordsOf(it).map(leafOf).join(', ') : [].concat(v).join(', ')]));
+  const l = userOrder('simple').filter(k => o.rows.includes(k) && val.get(k));
+  return l.length ? h('div', { class: 'vinfo' }, ...l.map(k => h('span', { title: k }, val.get(k)))) : '';
+}
+function openViewInfo() {
+  const d = openSheet({ id: 'viewinfodlg' }), put = (on, rows) => { lsSet('pm.viewInfoOn', on ? '1' : '0'); if (rows) lsSet('pm.viewInfo', JSON.stringify(rows)); renderViewer(); draw(); };
+  const draw = () => {
+    const o = viewInfo();
+    d.replaceChildren(sheetHead('Infos sous le nom'), h('div', { class: 'sheetsec' }, segBtns([['1', 'Afficher'], ['0', 'Masquer']], o.on ? '1' : '0', (v) => put(v === '1'), { id: 'viewinfo-seg', attr: 'n' })),
+      capChips('Infos', 'viewinfo-chips', userOrder('simple').filter(k => k !== 'Fichier').map(k => [k, k]), o.rows, (l) => put(true, l)), closeRow(d));
+  };
+  draw(); d.showModal();
+}
+function stripThumb(el, it) {
+  el.replaceChildren(it.thumbUrl ? thumbImg(it) : icon('photos'), ...(isVideo(it) ? [h('i', { class: 'vid' }, '▶')] : []));
+  if (!it.thumbUrl && !it.thumbState) { it.thumbState = 1; thumbQueue.push(it); pumpThumbs(); }
+}
+// Only the thumbnails in sight exist (40,000 photos). own: being slid by the user, the photo in the middle opens once it stops.
+const strip = {
+  W: 40, el: null, list: [], idx: -1, own: false, held: false, timer: 0,
+  make() {
+    const inner = h('div', { class: 'in' }), el = this.el = h('div', { class: 'vstrip' }, inner);
+    this.list = []; this.idx = -1; this.own = this.held = false;
+    el.addEventListener('scroll', () => { this.draw(); this.soon(); }, { passive: true });
+    el.addEventListener('touchstart', () => { this.own = this.held = true; }, { passive: true });
+    for (const t of ['touchend', 'touchcancel']) el.addEventListener(t, () => { this.held = false; this.soon(); }, { passive: true });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.own = true; el.scrollLeft += e.deltaX || e.deltaY; this.soon(); }, { passive: false });
+    inner.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) { this.own = false; this.go(Number(b.dataset.i)); } });
+    new ResizeObserver(() => this.center()).observe(el);
+    return el;
+  },
+  show(list, idx) {
+    const same = this.list === list || (this.list.length === list.length && list.every((x, i) => x === this.list[i])), near = same && Math.abs(idx - this.idx) <= 3;
+    this.idx = idx;
+    if (!same) { this.list = list; $('.in', this.el).textContent = ''; $('.in', this.el).style.width = list.length * this.W + 'px'; }
+    if (!this.own) this.center(near);
+    this.draw();
+  },
+  center(smooth) { if (this.idx >= 0 && !this.own) this.el.scrollTo({ left: this.idx * this.W, behavior: smooth ? 'smooth' : 'instant' }); },
+  soon() {
+    clearTimeout(this.timer);
+    if (this.own && !this.held) this.timer = setTimeout(() => { this.own = false; this.go(Math.round(this.el.scrollLeft / this.W)); }, 140);
+  },
+  go(i) {
+    const it = this.list[Math.max(0, Math.min(this.list.length - 1, i))];
+    if (!it || !this.el.isConnected) return;
+    if (it === viewerItem()) this.center(true); else viewerGo(it);
+  },
+  draw() {
+    const { el, list, W } = this, inner = $('.in', el), n = Math.ceil(el.clientWidth / W / 2) + 6, mid = Math.round(el.scrollLeft / W);
+    if (!el.clientWidth) return;
+    const from = Math.max(0, mid - n), to = Math.min(list.length - 1, mid + n), have = new Map();
+    for (const b of [...inner.children]) { const i = Number(b.dataset.i); if (i < from || i > to) b.remove(); else have.set(i, b); }
+    for (let i = from; i <= to; i++) {
+      let b = have.get(i);
+      if (!b) { b = h('button', { 'data-i': i, 'data-id': list[i].id, 'aria-label': list[i].name, tabindex: -1, style: `left:${i * W}px` }); stripThumb(b, list[i]); inner.append(b); }
+      b.classList.toggle('on', i === this.idx);
+    }
+  },
+};
+function viewerGo(it) {
+  if (state.selected.size > 1) { state.anchor = it.id; renderViewer(); } else stepTo(it);
+}
+// Room taken at the bottom of the view by the floating buttons (#actions, #reviewbar) that stand over it
+function footRoom() {
+  const v = $('#viewer'), b = v.getBoundingClientRect(); let top = b.bottom;
+  if (!b.width) return;
+  for (const el of [...$$('#actions > *'), $('#reviewbar')]) {
+    const r = el.getBoundingClientRect();
+    if (r.height && r.left < b.right && r.right > b.left && r.top > b.top + b.height / 2) top = Math.min(top, r.top - 6);
+  }
+  v.style.paddingBottom = Math.round(b.bottom - top) + 'px';
+}
 function viewerStep(d) {
   const it = viewerItem(); if (!it) return;
   if (state.selected.size > 1) {
     const list = visibleItems().filter(x => state.selected.has(x.id));
     const i = list.findIndex(x => x.id === it.id) + d;
-    if (list[i]) { state.anchor = list[i].id; renderViewer(); }
+    if (list[i]) viewerGo(list[i]);
     return;
   }
   const list = visibleItems();
   const i = list.findIndex(x => x.id === it.id) + d;
-  if (list[i]) stepTo(list[i]);
+  if (list[i]) viewerGo(list[i]);
 }
 
 // Thumbnail size 's' / 'm' / 'l' (pm.thumbs) → <html data-thumbs>; layout 'grid' / 'list' (pm.layout) → <html data-layout>.
@@ -10484,7 +10578,8 @@ async function boot() {
   $('#act-trash').onclick = () => trashItems(fileItems());
   $('#act-rename').onclick = () => { const l = fileItems(); if (l.length === 1) renameFile(l[0]); else openRowEdit(l, 'Renommer'); };
   $('#tab-edit').onclick = () => setMobileTab(!editOpen());
-  new ResizeObserver(() => { fitViewer(); hdrPlace(); }).observe($('#viewer'));
+  const vro = new ResizeObserver(() => { fitViewer(); hdrPlace(); });
+  for (const el of [$('#viewer'), $('#actions'), $('#reviewbar')]) vro.observe(el);
   for (const q of [mobileMq, wideMq]) q.addEventListener('change', onScreenChange);
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
   $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };

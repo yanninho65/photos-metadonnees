@@ -195,9 +195,9 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 #savegroup button { padding: 10px 14px; font-size: 14px; }
 /* Round buttons over the bar: select / deselect all (placeAll()) left of Modifier or at the top right of the dock
    (Personnes); files of the phone (.act: share, open with, move, rename, trash; body.files = the app, photos selected) */
-:is(#actions, .dock) > .fb { width: 48px; height: 48px; min-height: 0; padding: 0; flex: none; border-radius: 50%; background: var(--raised); color: var(--ink); box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
-:is(#actions, .dock) > .fb.on { color: var(--accent); }
-:is(#actions, .dock) > .fb span:not(.ic) { display: none; }
+:is(#actions, .dock, .vacts) > .fb { width: 48px; height: 48px; min-height: 0; padding: 0; flex: none; border-radius: 50%; background: var(--raised); color: var(--ink); box-shadow: 0 8px 24px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
+:is(#actions, .dock, .vacts) > .fb.on { color: var(--accent); }
+:is(#actions, .dock, .vacts) > .fb span:not(.ic) { display: none; }
 body:not(.files) #actions > .act, body.over #actions > :is(.act, #act-check), body:is(.over, .dirty, .saving, .files, .m-edit, .big, .review, .ufpick) #act-night { display: none; }
 #actions > #act-night { position: relative; }
 /* « Vérifier » (drawCheckBtn()): something to see on this photo, how many */
@@ -447,9 +447,21 @@ body.big #viewer { display: flex; }
 /* App: the photo is drawn by the phone under the page (hdrPlace()) */
 :root.hdr :is(body, #viewer) { background: transparent; } :root.hdr #viewer .fwrap img { opacity: 0; }
 body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
-.vbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: rgba(20,20,22,.9); color: #f1f1f3; }
-.vbar button.ghost { background: rgba(255,255,255,.12); color: #fff; }
+.vbar { display: flex; gap: 12px; align-items: center; padding: 10px 16px; color: #f1f1f3; }
+body.big header#appbar:not(:has(#btn-stop:not(.hidden))) { display: none; } /* back while an analysis can be stopped */
+/* Under the picture (viewerFoot()): strip of the photos around, buttons of the view */
+.vfoot { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
+.vacts { display: flex; gap: 6px; flex: none; }
+.vstrip { flex: 1; min-width: 0; height: 56px; overflow: auto hidden; scrollbar-width: none; touch-action: pan-x; }
+.vstrip::-webkit-scrollbar { display: none; }
+.vstrip .in { position: relative; height: 100%; margin: 0 calc(50% - 20px); }
+.vstrip button { position: absolute; top: 6px; width: 36px; height: 44px; min-height: 0; margin: 0 2px; padding: 0; border-radius: 6px; overflow: hidden; background: #232326; color: #77777d; transition: transform .15s; }
+.vstrip button.on { transform: scale(1.18); z-index: 1; box-shadow: 0 0 0 1.5px #fff; }
+.vstrip button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vstrip .vid { position: absolute; right: 3px; bottom: 2px; font: 9px/1 sans-serif; color: #fff; text-shadow: 0 0 3px #000; }
 .vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.vinfo { padding: 0 16px 8px; margin-top: -4px; color: #c9c9cf; font-size: 13.5px; line-height: 1.4; max-height: calc(5 * 1.4em + 8px); overflow: auto; overflow-wrap: anywhere; }
+.vinfo span + span::before { content: ' · '; color: #77777d; }
 .vcount { color: #b5b5bb; font-size: 13px; white-space: nowrap; }
 .stage { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y pinch-zoom; }
 .stage .fwrap img, .stage .fwrap video { display: block; }
@@ -917,7 +929,6 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 .gridend { grid-column: 1 / -1; height: 1px; }
 /* Touch screens and narrow windows (isMobile()) */
 @media (max-width: 800px), (pointer: coarse) {
-  .vbar .rawlbl { display: none; }
   :root { --sheet-max: calc(100dvh - 12px); }
   body { height: 100dvh; }
   .appbar { padding: 8px 14px 6px; gap: 6px; }
@@ -968,7 +979,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   body:not(.m-edit) #panel { display: none; }
   input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], select, textarea, .fl input, .fl textarea { font-size: 16px; }
   .preview { --ph: min(55vh, 380px); }
-  #viewer { margin: 0 0 8px; border-radius: 0; }
+  #viewer { margin: 0; border-radius: 0; }
   #mapview { margin: 0 0 8px; border-radius: 0; }
   .mvbar button span:not(.ic) { display: none; }
   .mvbar [data-k=place] span:not(.ic) { display: inline; }
@@ -1047,6 +1058,8 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   [data-thumbs="l"] .plist { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   html[data-layout="mosaic"] .plist { grid-template-columns: repeat(var(--c), minmax(0, 1fr)); }
   #panel { width: 100%; padding: 4px 12px 110px; }
+  .vfoot { flex-direction: column; gap: 6px; padding: 6px 0 0; }
+  .vstrip { flex: none; width: 100%; }
   body.m-edit #left { display: none; }
   body.m-edit header#appbar { display: none; }
   #savegroup { margin-right: auto; }
@@ -1056,6 +1069,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .libbody { padding: 6px 12px 110px; }
   .libtiles { grid-template-columns: 1fr 1fr; gap: 10px; }
   .libtile { min-height: 128px; padding: 16px; }
+  dialog.sheet:is(.sheet, .raw.simple) { width: 100vw; } /* every window, whatever its own width */
   dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 28px 28px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   dialog.sheet.tagpick, dialog.sheet.dupview { width: 100vw; height: var(--sheet-max); }
   /* Two photos in portrait: side by side; in landscape: one above the other */

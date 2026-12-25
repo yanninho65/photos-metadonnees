@@ -115,7 +115,7 @@ async def main():
 
         # Large view button
         await pg.evaluate("__photoMeta.setView('big')")
-        await pg.click('#viewer .vbar [data-k=raw]')
+        await pg.click('#viewer .vacts [data-k=raw]')
         await pg.wait_for_selector(f'{d} .rawrow', timeout=60000)
         assert await pg.locator(f'{d} .rawname').inner_text() == 'IMG_0001.heic'
         tabs = [t.split('\n')[0].strip() for t in await pg.locator(f'{d} .rawtabs button').all_inner_texts()]
