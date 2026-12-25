@@ -23,6 +23,8 @@ export const REPAIR_ARGS = REPAIRS.exif, REPAIR_COMPARE = COMPARE.exif;
 
 const NOISE = /^\d+ Warning|^OK$|wrong extension|Validation incomplete/i;
 const DAMAGE = /^(Invalid (offset|size)|Bad (offset|format|value|\S+ directory|\S+ (SubDirectory|OffsetPt))|Illegal \S+ directory|Short directory size|Suspicious \S+ offset|First entry for|Duplicate EXIF|Ignored bad IFD|Error reading|Truncated \S+ (directory|IFD)|.*directory .*(corrupt|bad)|Malformed (APP1 )?EXIF|Too many warnings)/i;
+// A tag newer than the EXIF version the file declares
+const NEWER = /requires ExifVersion (\d{4})/;
 // Kind of a warning: the repair to try, and the explanation shown (CK_TECH in app.js)
 export function warningKind(w) {
   const t = w.replace(/^\[minor\] /i, '');
@@ -30,7 +32,8 @@ export function warningKind(w) {
   if (/MakerNote|PreviewI(FD|mage)|GainMap/i.test(t)) return 'maker';
   if (/XMP|xpacket/i.test(t)) return 'xmp';
   if (/IPTC/.test(t)) return 'iptc';
-  if (/^Missing required|requires ExifVersion/.test(t)) return 'required';
+  if (NEWER.test(t)) return 'version';
+  if (/^Missing required/.test(t)) return 'required';
   if (/(Unknown|Undefined|Invalid) value for/.test(t)) return 'value';
   if (DAMAGE.test(t)) return 'exif';
   if (/out of order|out of sequence|Odd offset|Non-standard|overlaps|Wrong (IFD|format|number)|Duplicate|not allowed|is zero|missing the corresponding|past end|is invalid|Unknown \S+ tag|excessive count/i.test(t)) return 'order';
@@ -55,8 +58,18 @@ const REQUIRED = { ExifVersion: ['-EXIF:ExifVersion=0232'], ComponentsConfigurat
   ResolutionUnit: ['-IFD0:ResolutionUnit#=2'], GPSVersionID: ['-GPS:GPSVersionID#=2 3 0 0'],
   ExifImageWidth: ['-tagsfromfile', '@', '-ExifIFD:ExifImageWidth<File:ImageWidth'], ExifImageHeight: ['-tagsfromfile', '@', '-ExifIFD:ExifImageHeight<File:ImageHeight'] };
 export function requiredArgs(warnings) {
-  const names = new Set(warnings.map(w => /requires ExifVersion/.test(w) ? 'ExifVersion' : w.trim().split(' ').pop()));
-  return [...names].flatMap(n => REQUIRED[n] || []);
+  return [...new Set(warnings.map(w => w.trim().split(' ').pop()))].flatMap(n => REQUIRED[n] || []);
+}
+// The declared version alone, raised to what the tags present ask for
+export const versionArgs = (warnings) => ['-EXIF:ExifVersion=' + warnings.map(w => (NEWER.exec(w) || [])[1] || '').reduce((a, b) => b > a ? b : a, '0232')];
+const versionFix = () => ({ left: {}, lost: [] });
+// A result kept from before 'version' was a kind of its own (its warnings were among 'required')
+export function splitVersion(r) {
+  const l = r.warn.required || [], v = l.filter(w => NEWER.test(w)); if (!v.length) return r;
+  const warn = { ...r.warn, version: v }, fix = { ...r.fix }, rest = l.filter(w => !NEWER.test(w));
+  if (rest.length) warn.required = rest; else { delete warn.required; delete fix.required; }
+  if (fix.required || r.fix.required) fix.version = versionFix();
+  return { ...r, warn, fix };
 }
 
 // What the check needs of a file: a JPEG goes without its picture data (much less to read, copy and write again).
@@ -88,6 +101,7 @@ export async function checkFiles(run, files) {
     const fixable = ok.filter(x => x.r && REPAIR_EXTS.includes(x.ext));
     for (const x of fixable) {
       const w = x.r.warn; x.r.req = requiredArgs(w.required || []);
+      if (w.version) x.r.fix.version = versionFix();
       // Missing tags are only added: nothing to try (the most common warning)
       if (x.r.req.length) x.r.fix.required = { left: { required: w.required.filter(t => !requiredArgs([t]).length).length }, lost: [] };
     }

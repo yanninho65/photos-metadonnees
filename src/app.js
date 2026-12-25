@@ -6,7 +6,7 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
-import { REPAIRS } from './check.js';
+import { REPAIRS, splitVersion, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
@@ -398,7 +398,8 @@ const XMP_DATES = ['XMP-exif:DateTimeOriginal', 'XMP-exif:DateTimeDigitized', 'X
 const structEsc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
 function buildArgs(item) {
   // edits.fix (« Vérifier »): fields written again everywhere with their value; the EXIF block rebuilt first
-  const e = { ...item.edits }, a = [...Object.entries(REPAIRS).flatMap(([k, l]) => hasFix(item, k) ? l : []), ...(hasFix(item, 'required') && item.fchk ? item.fchk.req : [])];
+  const e = { ...item.edits }, a = [...Object.entries(REPAIRS).flatMap(([k, l]) => hasFix(item, k) ? l : []), ...(hasFix(item, 'required') && item.fchk ? item.fchk.req : []),
+    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : [])];
   for (const f of e.fix || []) if (!(f in FIX_LABELS) && !(f in e)) e[f] = cur(item, f);
   const iptc = IPTC_EXTS.includes(etExt(item));
   // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
@@ -6200,13 +6201,13 @@ function realExtOf(it, raw) {
 const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
 
 // Corrections that are not a change of value (edits.fix): a field written again everywhere, or a repair
-// (REPAIRS, 'required'): block rewritten, the original always copied first.
+// (REPAIRS, 'required', 'version'): block rewritten, the original always copied first.
 const hasFix = (it, k) => (it.edits.fix || []).includes(k);
 function setFix(it, k, on = true) {
   const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
   setEdit(it, 'fix', l.length ? l : null);
 }
-const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires' };
+const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée' };
 const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => hasFix(it, k));
 const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 
@@ -6333,15 +6334,16 @@ const CK_FIXALL = 'La valeur choisie est écrite dans tous les champs, les autre
 const CK_INFO = {
   face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
-  exif: ['Une partie du bloc EXIF pointe au mauvais endroit ou est illisible.', 'La date, l\'appareil ou la position peuvent disparaître selon le logiciel, et un prochain enregistrement peut échouer ou aggraver les dégâts.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est copié dans « _originaux ».'],
+  exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est copié dans « _originaux ».'],
   digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
-  xmp: ['Le bloc XMP (mots-clés, titre, visages, note…) n\'est pas écrit selon la norme.', 'Certains logiciels peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit proprement avec les mêmes valeurs. L\'original est copié dans « _originaux ».'],
-  iptc: ['Un champ IPTC est trop long, mal placé ou mal codé.', 'Des logiciels anciens ou de presse peuvent couper ou ignorer le titre, la légende ou les mots-clés.', 'Le bloc IPTC est réécrit en UTF-8, avec son empreinte à jour. L\'original est copié dans « _originaux ».'],
-  order: ['Des champs EXIF sont en double, dans le désordre ou dans un format inattendu.', 'Presque tous les logiciels les lisent quand même. Les plus stricts peuvent ignorer le champ concerné.', 'Le bloc EXIF est réécrit dans le bon ordre, avec les mêmes valeurs. L\'original est copié dans « _originaux ».'],
-  maker: ['Les données propres au fabricant de l\'appareil ont été déplacées ou coupées, souvent par un logiciel de retouche.', 'Seuls les réglages internes de l\'appareil (objectif, mode…) peuvent être mal lus. Date, lieu et mots-clés ne sont pas touchés.', 'Le bloc EXIF est réécrit en recalant ces données quand c\'est possible. L\'original est copié dans « _originaux ».'],
-  required: ['Des champs techniques demandés par la norme EXIF sont absents.', 'Aucun effet visible dans les logiciels courants : c\'est une question de conformité.', 'Les champs manquants sont ajoutés avec leur valeur neutre (dimensions réelles, version EXIF). Rien d\'autre ne change.'],
-  value: ['Un champ contient une valeur que la norme ne prévoit pas.', 'Le champ concerné s\'affiche « inconnu » ou vide. Les autres données restent lisibles.', 'La bonne valeur n\'est pas dans le fichier : « Détail » montre le champ, et « Modifier » permet de saisir la position ou la date.'],
-  other: ['ExifTool signale une anomalie peu courante.', 'Son effet dépend du logiciel utilisé.', '« Détail » montre toutes les données du fichier. Enregistrer une modification du champ concerné suffit souvent à le réécrire.'],
+  xmp: ['Le XMP est le bloc de texte qui contient les mots-clés, le titre, les visages et la note. Son contenu est là, mais sa mise en forme ne respecte pas la norme.', 'Les logiciels tolérants lisent tout. Les plus stricts peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit dans la bonne forme avec les valeurs lisibles ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux ».'],
+  iptc: ['L\'IPTC est l\'ancien bloc de légendes de la presse : il garde une copie du titre, de la légende, des mots-clés et du lieu. Un de ses champs est trop long, mal placé ou mal codé.', 'Seuls les logiciels qui lisent l\'IPTC sont concernés : ils peuvent couper ou ignorer ce champ. Les autres lisent la copie du bloc XMP quand elle existe.', 'Le bloc IPTC est réécrit proprement, avec les accents en UTF-8 ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux ».'],
+  order: ['Les informations EXIF (date, appareil, réglages) sont présentes, mais mal rangées : champ en double, mauvais ordre ou format inattendu.', 'Presque tous les logiciels les lisent quand même. Les plus stricts peuvent ignorer le champ concerné.', 'Le bloc EXIF est réécrit dans le bon ordre, avec les mêmes valeurs. L\'original est copié dans « _originaux ».'],
+  maker: ['Chaque marque d\'appareil ajoute un bloc à elle, au format non public (réglages internes, objectif, mode…). Ce bloc a été déplacé ou coupé, souvent par un logiciel de retouche, et ses repères internes ne tombent plus juste.', 'Seuls ces réglages internes peuvent être mal lus, surtout par les logiciels de la marque. Date, lieu, mots-clés et image ne sont pas touchés.', 'Le bloc EXIF est réécrit en recalant ces données quand c\'est possible. L\'original est copié dans « _originaux ».'],
+  version: ['Chaque photo annonce la version de la norme EXIF qu\'elle suit. Celle-ci annonce une version ancienne, alors qu\'elle contient des champs créés dans une version plus récente (liste ci-dessous). Ces champs sont corrects : c\'est seulement le numéro annoncé qui est faux. Un appareil ou un logiciel a sans doute ajouté les champs sans changer ce numéro.', 'Aucun effet visible dans les logiciels courants. En théorie, un logiciel très strict pourrait ignorer les champs de la liste.', 'Seul le numéro de version (ExifVersion) est remplacé, par une version qui prévoit ces champs. Les champs de la liste, la date, la position et l\'image ne changent pas.'],
+  required: ['La norme EXIF demande que quelques champs techniques soient toujours présents, par exemple les dimensions ou la résolution. Il en manque (liste ci-dessous), souvent parce qu\'un logiciel ne les a pas écrits.', 'Aucun effet visible dans les logiciels courants : ils se passent de ces champs.', 'Les champs manquants sont ajoutés : les vraies dimensions de l\'image, et pour les autres une valeur standard. Rien d\'autre ne change.'],
+  value: ['Certains champs n\'acceptent que des valeurs prévues par la norme (par exemple un numéro pour chaque mode de flash). Ici, un champ contient une valeur hors de cette liste.', 'Le champ concerné s\'affiche « inconnu » ou vide. Les autres données restent lisibles.', 'La page ne peut pas deviner la bonne valeur, qui n\'est pas dans le fichier : « Détail » montre le champ, et « Modifier » permet de saisir la position ou la date si c\'est elle.'],
+  other: ['ExifTool, l\'outil qui contrôle les fichiers, signale une anomalie rare que la page ne sait pas classer. Son message d\'origine, en anglais, est affiché ci-dessous.', 'Il dépend de l\'anomalie et du logiciel utilisé : la page ne peut pas le dire d\'avance.', 'Pas de correction automatique. « Détail » montre toutes les données du fichier. Enregistrer une modification du champ concerné suffit souvent à le réécrire.'],
   ext: ['L\'extension du nom ne correspond pas au vrai format du fichier.', 'Windows, OneDrive ou la Galerie peuvent refuser d\'ouvrir la photo, ou ne pas afficher de vignette.', 'Seule l\'extension du nom change. L\'image et les métadonnées restent identiques.'],
   gps0: ['La position enregistrée est 0, 0 : un point au large de l\'Afrique, écrit quand l\'appareil n\'avait pas de GPS.', 'Les cartes de Google Photos, digiKam ou Lightroom placent la photo dans l\'océan.', '« Effacer » retire la fausse position ; « Modifier » permet de choisir la vraie.'],
   'c-date': ['La date n\'est pas la même dans l\'EXIF, le XMP et l\'IPTC.', CK_READ + 'la photo peut être classée à deux dates.', CK_FIXALL],
@@ -6371,13 +6373,23 @@ const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
-  ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
+  ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
 const techCheck = ([k, label, rep, minor]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep))).map(it => {
   const w = it.fchk.warn[k], r = rep && it.fchk.fix[rep], cures = r && (r.left[k] || 0) < w.length, lost = r ? r.lost.map(t => t.split(':').pop()) : [];
-  return { it, from: ckWarnText(k, w), raw: w, to: cures ? [lost.length
+  return { it, from: ckWarnText(k, w), raw: w.map(ckRawText), to: cures ? [lost.length
     ? { k: 'force', label: 'Réparer quand même', text: 'Réparer quand même', hint: `perdu ou modifié : ${lost.slice(0, 8).join(', ')}${lost.length > 8 ? '…' : ''}`, run: () => setFix(it, rep) }
     : { k: 'fix', label: 'Réparer', text: 'Réparer', hint: r.left[k] ? `${w.length - r.left[k]} sur ${w.length} avertissements` : 'aucune donnée lisible perdue', run: () => setFix(it, rep) }] : [] };
 }) });
+// ExifTool's sentences of the two most common warnings, in French
+const CK_TAGS = { LensInfo: 'focales et ouvertures de l\'objectif', LensMake: 'marque de l\'objectif', LensModel: 'modèle de l\'objectif', LensSerialNumber: 'numéro de série de l\'objectif', OwnerName: 'propriétaire de l\'appareil',
+  SerialNumber: 'numéro de série de l\'appareil', OffsetTime: 'fuseau horaire de la modification', OffsetTimeOriginal: 'fuseau horaire de la prise de vue', OffsetTimeDigitized: 'fuseau horaire de la numérisation',
+  SensitivityType: 'type de sensibilité ISO', RecommendedExposureIndex: 'sensibilité ISO conseillée', CompositeImage: 'photo assemblée à partir de plusieurs vues',
+  ExifVersion: 'version de la norme EXIF', ComponentsConfiguration: 'ordre des couleurs', ColorSpace: 'espace de couleurs', FlashpixVersion: 'version du format Flashpix', YCbCrPositioning: 'placement des couleurs', XResolution: 'résolution horizontale',
+  YResolution: 'résolution verticale', ResolutionUnit: 'unité de résolution', GPSVersionID: 'version des champs GPS', ExifImageWidth: 'largeur de l\'image', ExifImageHeight: 'hauteur de l\'image' };
+function ckRawText(w) {
+  const m = /tag 0x[0-9a-f]+ (\w+) requires ExifVersion (\d\d)(\d)(\d)/.exec(w), a = !m && /^(?:\[minor\] )?Missing required .*tag 0x[0-9a-f]+ (\w+)$/i.exec(w), t = m || a; if (!t) return w;
+  return `${t[1]}${CK_TAGS[t[1]] ? ` (${CK_TAGS[t[1]]})` : ''} : ${m ? `existe depuis EXIF ${+m[2]}.${m[3]}${m[4] === '0' ? '' : m[4]}` : 'absent'}`;
+}
 function ckWarnText(k, w) {
   const names = [...new Set(w.map(x => (/(?:0x[0-9a-f]+ |for |MakerNotes:|IFD\d?:|IPTC )(\w+)(?: too long.*| overlaps.*| is .*)?$/i.exec(x) || [])[1]).filter(Boolean))];
   const what = { exif: 'illisible', order: 'concerné', maker: 'concerné', required: 'absent', value: 'concerné' }[k];
@@ -6891,7 +6903,7 @@ async function checkLoad() {
     const v = checkSt.get(faceBase(it)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r);
   }
 }
-function takeCheck(it, r) { it.fchk = r; if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
+function takeCheck(it, r) { it.fchk = r = splitVersion(r); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
 const CHECK_BYTES = 64 * 1048576; // of files in a batch (read whole in a browser); the next batch is read meanwhile
 const checkPending = (l) => l.filter(it => it.meta && !it.fchk);
 // ExifTool workers for the check of many files: the page's own and others beside it (less on a phone: memory, heat), ended after

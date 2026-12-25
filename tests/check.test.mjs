@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut } from '../src/check.js';
+import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, checkFiles, warningsOf, splitVersion, versionArgs } from '../src/check.js';
 
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const json = (r) => JSON.parse(r.stdout || '[]')[0] || {};
@@ -38,5 +38,20 @@ for (const f of ['PHOTO_0003.jpg', 'MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'IMG_00
   const b = readFileSync('tests/fixtures/' + f);
   assert.equal(await isCut(new Blob([b])), false, f + ' complete');
   if (!/MOTION|PXL/.test(f)) assert.equal(await isCut(new Blob([b.subarray(0, Math.floor(b.length * 0.7))])), true, f + ' cut');
+}
+// Tags newer than the declared EXIF version: that number alone is changed
+{
+  const old = async (...a) => new Uint8Array((await run(['-m', '-EXIF:ExifVersion=0220', ...a, '-o', '/f.jpg', '/c.jpg'], [{ path: '/c.jpg', data: new Uint8Array(readFileSync(files[0][0])) }], ['/f.jpg'])).outputs['/f.jpg']);
+  for (const [args, want] of [[['-EXIF:LensModel=X', '-EXIF:LensMake=Y'], '0232'], [['-EXIF:LensModel=X', '-EXIF:ImageTitle=T'], '0300']]) {
+    const src = await old(...args), [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([src]), ext: 'jpg' }]);
+    assert.ok(r.warn.version.some(w => /LensModel/.test(w)) && r.fix.version, 'version seen');
+    const fixed = new Uint8Array((await run(['-m', ...versionArgs(r.warn.version), '-o', '/f.jpg', '/c.jpg'], [{ path: '/c.jpg', data: src }], ['/f.jpg'])).outputs['/f.jpg']);
+    assert.equal(warningsOf(await read(CHECK_ARGS, fixed)).version, undefined, 'version cured');
+    const a = await read(REPAIR_COMPARE, src), b = await read(REPAIR_COMPARE, fixed);
+    assert.equal(String(b['ExifIFD:ExifVersion']).padStart(4, '0'), want);
+    assert.deepEqual(lostTags(a, b, true), ['ExifIFD:ExifVersion'], 'nothing else changed');
+    const kept = { warn: { required: [...r.warn.version, 'Missing required JPEG IFD0 tag 0x0213 YCbCrPositioning'] }, fix: { required: { left: { required: 0 }, lost: [] } } }, s = splitVersion(kept);
+    assert.deepEqual([s.warn.version, s.warn.required.length, !!s.fix.version, !!s.fix.required], [r.warn.version, 1, true, true], 'kept result split');
+  }
 }
 console.log(`check: ${n} damaged files repaired, incomplete files found`);

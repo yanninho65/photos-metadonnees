@@ -26,6 +26,7 @@ make('conf_tags.jpg', '-XMP-digiKam:TagsList=Lieux/Paris', '-XMP-dc:Subject=Pari
 make('conf_title.jpg', '-XMP-dc:Title=Bon titre', '-IPTC:ObjectName=Vieux titre')
 make('conf_author.jpg', '-XMP-dc:Creator=Yann', '-EXIF:Artist=Marine')
 make('IMG_20260503_102000.jpg', date='2062:01:01 00:00:00')
+make('oldver.jpg', '-EXIF:ExifVersion=0220', '-EXIF:LensModel=X')
 make('gps0.jpg', *gps(0, 0))
 def spot(name, la, lo, city, state, country, cc): make(name, *gps(la, lo), f'-XMP-photoshop:City={city}', f'-XMP-photoshop:State={state}', f'-XMP-photoshop:Country={country}', f'-XMP-iptcCore:CountryCode={cc}', f'-EXIF:Model={name}', off=None, date='2026:08:01 10:00:00')
 spot('w_ok.jpg', 47.218, -1.553, 'Nantes', 'Pays de la Loire', 'France', 'FR'); spot('w_bzh.jpg', 48.39, -4.48, 'Brest', 'Bretagne', 'France', 'FR'); spot('w_mq.jpg', 14.604, -61.07, 'Fort-de-France', 'Martinique', 'France', 'FR')
@@ -80,6 +81,9 @@ async def main():
         assert await pg.evaluate("[...document.querySelectorAll('#checkdlg .fsec')].every(s => s.querySelector('.ckinfo p:nth-child(3)') && [...s.querySelectorAll('ul.flat > li')].every(l => l.querySelectorAll('.ckfix button, .ckedit input').length >= 2))")
         print(await pg.inner_text('#checkdlg [data-k="where"] ul')); await pg.evaluate("document.querySelector('#checkdlg [data-k=where]').scrollIntoView()"); await pg.screenshot(path='tests/output/check_where.png')
         await pg.click('#btn-ckminor'); assert 'required' in await pg.evaluate(PROBS)
+        vt = await pg.inner_text('#checkdlg [data-k="version"]'); print(vt); assert 'oldver.jpg' in vt and "LensModel (modèle de l'objectif) : existe depuis EXIF 2.3" in vt
+        await pg.evaluate("document.querySelector('#checkdlg [data-k=version]').scrollIntoView()"); await pg.screenshot(path='tests/output/check_version.png')
+        await pg.click('#checkdlg [data-k="version"] .ckfix button[data-k="fix"]'); assert 'version' not in await pg.evaluate(PROBS)
         await pg.click('#checkdlg [data-k="required"] button[data-all="fix"]'); assert 'required' not in await pg.evaluate(PROBS)
         await pg.click('#checkdlg [data-k="c-title"] button[data-k="edit"]'); await pg.wait_for_selector('#editdlg[open]'); await pg.keyboard.press('Escape')
         # Ignore, then show again
