@@ -16,6 +16,8 @@ export const REPAIRS = {
 export const VIDEO_FIX = '-pm-video-address';
 // Videos: time zone key written without « com. », not read by the Samsung Gallery (put right by any write of the key)
 export const ZONE_FIX = ['-tagsfromfile', '@', '-Keys:AndroidTimeZone'];
+// Not for ExifTool: EXIF header repeated by another program (mendExif()), put right in every file written
+export const HEAD_FIX = '-pm-exif-head';
 const VIDEO = /^(mp4|mov|m4v)$/i;
 const HEIF = /^hei[cf]$|^hif$/i;
 export const REPAIR_EXTS = ['jpg', 'jpeg', 'heic', 'heif', 'hif', 'png', 'webp'];
@@ -69,6 +71,8 @@ export function requiredArgs(warnings) {
 // The declared version alone, raised to what the tags present ask for
 export const versionArgs = (warnings) => ['-EXIF:ExifVersion=' + warnings.map(w => (NEWER.exec(w) || [])[1] || '').reduce((a, b) => b > a ? b : a, '0232')];
 const versionFix = () => ({ left: {}, lost: [] });
+// A result kept from before mendExif(): the repair told then would have lost the EXIF
+export const headUnknown = (r) => !r.h && (r.warn.exif || []).some(w => /^Malformed APP1/.test(w));
 // A result kept from before 'version' was a kind of its own (its warnings were among 'required')
 export function splitVersion(r) {
   const l = r.warn.required || [], v = l.filter(w => NEWER.test(w)); if (!v.length) return r;
@@ -79,14 +83,44 @@ export function splitVersion(r) {
 }
 
 // What the check needs of a file: a JPEG goes without its picture data (much less to read, copy and write again).
-// known: already told by the app (file prepared by JpegScan.kt). → { cut, data }
-async function prepared({ file, known }) {
+// known: already told by the app (file prepared by JpegScan.kt). → { cut, data, head: EXIF header repeated }
+async function prepared(f) {
+  const whole = await mendExif(f.file);
+  return { ...await preparedOf(whole ? { ...f, file: whole } : f), head: !!whole };
+}
+async function preparedOf({ file, known }) {
   if (known) return { cut: !!known.cut, data: file };
   const h = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   if (h[0] !== 0xff || h[1] !== 0xd8 || file.size < 16) return { cut: await isCut(file), data: file };
   const b = new Uint8Array(await file.arrayBuffer()), s = jpegScan(b);
   return { cut: !s, data: s && !s.fill ? new Blob([b.subarray(0, s.from), b.subarray(s.to)]) : b };
 }
+// JPEG whose EXIF block starts with « Exif\0\0 » several times: nobody finds the TIFF data behind (no date in the Gallery) and
+// ExifTool adds one more header at each write. → the file with one header and without the address of a thumbnail in IFD0 that
+// lies past the block (ExifTool would refuse to write it), every other byte kept; null: nothing to put right. file: Blob or bytes
+export async function mendExif(file) {
+  const raw = file instanceof Uint8Array, size = raw ? file.length : file.size;
+  const part = async (a, n) => raw ? file.slice(a, a + n) : new Uint8Array(await file.slice(a, a + n).arrayBuffer());
+  const isHead = (b, p) => txt(b, p, 6) === 'Exif\0\0', h = await part(0, 64);
+  if (h[0] !== 0xff || h[1] !== 0xd8) return null;
+  let p = 2; if (h[3] === 0xe0) p += 2 + ((h[4] << 8) | h[5]); // JFIF first
+  if (p + 16 > h.length || h[p] !== 0xff || h[p + 1] !== 0xe1 || !isHead(h, p + 4) || !isHead(h, p + 10)) return null;
+  const end = p + 2 + ((h[p + 2] << 8) | h[p + 3]); if (end > size) return null;
+  let t = await part(p + 10, end - p - 10); while (isHead(t, 0)) t = t.subarray(6);
+  const le = t[0] === 0x49; if (!/^(II\*\0|MM\0\*)$/.test(txt(t, 0, 4))) return null;
+  const v = new DataView(t.buffer, t.byteOffset, t.length), ifd = v.getUint32(4, le), n = ifd + 2 <= t.length ? v.getUint16(ifd, le) : 0, last = ifd + 2 + 12 * n;
+  if (n && last + 4 <= t.length) {
+    const at = (tag) => { for (let e = ifd + 2; e < last; e += 12) if (v.getUint16(e, le) === tag) return e; return 0; }, a = at(0x201), l = at(0x202);
+    if (a && l && v.getUint32(a + 8, le) + v.getUint32(l + 8, le) > t.length) {
+      let to = last + 4;
+      for (const e of [a, l].sort((x, y) => y - x)) { t.copyWithin(e, e + 12, to); to -= 12; }
+      v.setUint16(ifd, n - 2, le);
+    }
+  }
+  const len = t.length + 8, seg = [Uint8Array.of(0xff, 0xe1, len >> 8, len & 255), new TextEncoder().encode('Exif\0\0'), t];
+  return new Blob(raw ? [file.subarray(0, p), ...seg, file.subarray(end)] : [file.slice(0, p), ...seg, file.slice(end)]);
+}
+
 const FIX_BYTES = 48 * 1048576; // files written again in memory at the same time
 
 const jsonAll = (r) => { try { return JSON.parse(r.stdout || '[]'); } catch (e) { return []; } };
@@ -97,7 +131,7 @@ const bySource = async (run, args, files) => new Map(jsonAll(await run([...args,
 export async function checkFiles(run, files) {
   const all = await Promise.all(files.map(async (f, i) => {
     const x = { key: f.key, ext: f.ext, src: { path: `/chk${i}.${f.ext}`, data: null } };
-    try { const { cut, data } = await prepared(f); x.src.data = data; x.r = { cut, warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
+    try { const { cut, data, head } = await prepared(f); x.src.data = data; x.head = head; x.r = { cut, warn: {}, fix: {}, req: [], h: 1 }; } catch (e) { fail(x, e); }
     return x;
   }));
   const ok = all.filter(x => x.r && !x.r.cut), moved = new Set(), zoned = new Map();
@@ -108,6 +142,7 @@ export async function checkFiles(run, files) {
   if (ok.length) {
     const by = await bySource(run, CHECK_ARGS, ok.map(x => x.src));
     for (const x of ok) { const o = by.get(x.src.path); if (o) x.r.warn = warningsOf(o); else fail(x, new Error('ExifTool n\'a rien renvoyé')); }
+    for (const x of ok) if (x.r && x.head) { x.r.warn.head = ['En-tête EXIF répété (« Exif Exif »)']; x.r.fix.head = { left: {}, lost: [] }; }
     for (const x of moved) if (x.r) { x.r.warn.video = ['MotionPhoto_Data : adresse de la vidéo périmée']; x.r.fix.video = { left: {}, lost: [] }; }
     for (const [x, k] of zoned) if (x.r) { x.r.warn[k] = [k === 'vzone' ? 'samsung.android.utc_offset au lieu de com.samsung.android.utc_offset' : 'com.samsung.android.utc_offset absent']; x.r.fix.vzone = { left: {}, lost: [] }; }
     const fixable = ok.filter(x => x.r && REPAIR_EXTS.includes(x.ext));

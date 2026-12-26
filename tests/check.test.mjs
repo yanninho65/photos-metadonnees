@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, warningsOf, splitVersion, versionArgs } from '../src/check.js';
+import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, mendExif, headUnknown, warningsOf, splitVersion, versionArgs } from '../src/check.js';
 
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const json = (r) => JSON.parse(r.stdout || '[]')[0] || {};
@@ -50,6 +50,31 @@ for (const f of ['PHOTO_0003.jpg', 'MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'IMG_00
   const r = await run(['-m', ...REPAIR_ARGS, '-o', '/f.jpg', '/c.jpg'], [{ path: '/c.jpg', data: src }], ['/f.jpg']);
   const t = async (tag, d) => (await read(['-json', '-b', '-G1', tag], d));
   assert.equal((await t('-IFD1:ThumbnailImage', new Uint8Array(r.outputs['/f.jpg'])))['IFD1:ThumbnailImage'], (await t('-IFD0:OtherImage', src))['IFD0:OtherImage'], 'thumbnail kept');
+}
+// EXIF header repeated by another program, thumbnail announced past the block: read, put right, nothing else changed
+{
+  const base = new Uint8Array(readFileSync(files[0][0])), dates = ['-EXIF:DateTimeOriginal=2023:12:25 16:15:17', '-EXIF:Model=S23'];
+  const good = Buffer.from((await run(['-m', '-all=', ...dates, '-o', '/o.jpg', '/i.jpg'], [{ path: '/i.jpg', data: base }], ['/o.jpg'])).outputs['/o.jpg']);
+  const i = good.indexOf('Exif\0\0'), seg = good.readUInt16BE(i - 2), le = good[i + 6] === 0x49, o = i + 6 + (le ? good.readUInt32LE(i + 10) : good.readUInt32BE(i + 10));
+  const u = (v, n) => { const b = Buffer.alloc(n); le ? b.writeUIntLE(v, 0, n) : b.writeUIntBE(v, 0, n); return b; };
+  // IFD0 copied at the end of the block with the two entries of a thumbnail that is not there
+  const tiff = Buffer.from(good.subarray(i + 6, i - 2 + seg)), n = le ? good.readUInt16LE(o) : good.readUInt16BE(o), old = good.subarray(o + 2, o + 2 + 12 * n);
+  const ent = (t, v) => Buffer.concat([u(t, 2), u(4, 2), u(1, 4), u(v, 4)]), pad = Buffer.alloc(tiff.length % 2);
+  u(tiff.length + pad.length, 4).copy(tiff, 4);
+  const body = Buffer.concat([tiff, pad, u(n + 2, 2), ent(0x201, 5146), ent(0x202, 33471), old, u(0, 4)]);
+  const make = (times) => { const head = Buffer.from('Exif\0\0'.repeat(times)), len = Buffer.alloc(2); len.writeUInt16BE(head.length + body.length + 2); return new Uint8Array(Buffer.concat([good.subarray(0, i - 2), len, head, body, good.subarray(i - 2 + seg)])); };
+  assert.equal(await mendExif(make(1)), null, 'one header: left alone');
+  assert.equal(await mendExif(new Blob([base])), null, 'healthy file left alone');
+  for (const times of [2, 3]) for (const src of [make(times), new Blob([make(times)])]) {
+    const fix = new Uint8Array(await (await mendExif(src)).arrayBuffer()), t = await read(['-json', '-G1', '-EXIF:all'], fix);
+    assert.equal(t['ExifIFD:DateTimeOriginal'], '2023:12:25 16:15:17'); assert.equal(t['IFD0:Model'], 'S23'); assert.ok(!('IFD0:OtherImageStart' in t), 'no thumbnail announced');
+    { const rest = good.subarray(i - 2 + seg); assert.deepEqual(Buffer.from(fix.subarray(-rest.length)), rest, 'image kept'); }
+    const w = await run(['-m', '-EXIF:DateTimeOriginal=2024:01:02 03:04:05', '-o', '/w.jpg', '/c.jpg'], [{ path: '/c.jpg', data: fix }], ['/w.jpg']);
+    assert.equal(await mendExif(new Uint8Array(w.outputs['/w.jpg'])), null, 'one header after a write');
+    const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([make(times)]), ext: 'jpg' }]);
+    assert.ok(r.warn.head && r.fix.head && !(r.warn.exif), 'told by the check');
+  }
+  assert.ok(headUnknown({ warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 1, warn: {} }));
 }
 // Tags newer than the declared EXIF version: that number alone is changed
 {

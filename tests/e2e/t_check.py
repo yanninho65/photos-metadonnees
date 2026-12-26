@@ -34,6 +34,8 @@ make('wrongifd.jpg', '-ExifIFD:ImageWidth=400', '-ExifIFD:ImageHeight=300')
 # Samsung HEIC motion photo saved by ExifTool alone: the address of its video is the old one
 shutil.copy(ROOT / 'tests/fixtures/MOTION_0008.heic', T / 'moved.heic')
 subprocess.run(['perl', str(ET), '-q', '-m', '-overwrite_original', '-XMP-dc:Description=' + 'x' * 3000, str(T / 'moved.heic')], check=True)
+# EXIF header written three times by another program: invisible to the Gallery and to ExifTool
+b = make('head.jpg').read_bytes(); i = b.find(b'Exif\0\0'); (T / 'head.jpg').write_bytes(b[:i - 2] + (int.from_bytes(b[i - 2:i], 'big') + 12).to_bytes(2, 'big') + b'Exif\0\0' * 2 + b[i:])
 make('oldver.jpg', '-EXIF:ExifVersion=0220', '-EXIF:LensModel=X')
 make('gps0.jpg', *gps(0, 0))
 def spot(name, la, lo, city, state, country, cc): make(name, *gps(la, lo), f'-XMP-photoshop:City={city}', f'-XMP-photoshop:State={state}', f'-XMP-photoshop:Country={country}', f'-XMP-iptcCore:CountryCode={cc}', f'-EXIF:Model={name}', off=None, date='2026:08:01 10:00:00')
@@ -81,7 +83,7 @@ async def main():
         await pg.wait_for_selector('#checkdlg [data-k="zone"]', timeout=60000)
         await pg.click('#btn-ckfiles'); await pg.wait_for_function("!document.querySelector('#ckrun') && !document.querySelector('#btn-ckfiles')", timeout=120000)
         got = await pg.evaluate(PROBS); print(json.dumps(got, indent=1))
-        assert got == {'cut': ['cut.jpg'], 'exif': ['damaged.jpg'], 'order': ['order.jpg', 'wrongifd.jpg'], 'video': ['moved.heic'], 'ext': ['wrong.png'], 'gps0': ['gps0.jpg'], 'c-date': ['conf_date.jpg'], 'c-offset': ['conf_zone.jpg'],
+        assert got == {'cut': ['cut.jpg'], 'head': ['head.jpg'], 'exif': ['damaged.jpg'], 'order': ['order.jpg', 'wrongifd.jpg'], 'video': ['moved.heic'], 'ext': ['wrong.png'], 'gps0': ['gps0.jpg'], 'c-date': ['conf_date.jpg'], 'c-offset': ['conf_zone.jpg'],
             'c-tags': ['conf_tags.jpg'], 'c-title': ['conf_title.jpg'], 'c-author': ['conf_author.jpg'], 'date': ['IMG_20260503_102000.jpg'], 'zone': ['zone.jpg'],
             'far': ['far1.jpg'], 'where': ['w_city.jpg', 'w_dep.jpg', 'w_land.jpg', 'w_reg.jpg'], 'tags': ['tag2.jpg'], 'people': ['face.jpg'], 'chars': ['chars.jpg', 'lost.jpg', 'unknown.jpg'], 'enc': ['latin.jpg'], 'digest': ['digest.jpg']}, got
         await pg.evaluate("document.querySelector('#checkdlg').scrollTop = 0"); await pg.screenshot(path='tests/output/check_desktop.png')
@@ -106,7 +108,7 @@ async def main():
         await pg.click('#checkdlg [data-k="where"] button[data-all="fix"]')
         pl = await pg.evaluate("Object.fromEntries(__photoMeta.state.items.filter(i => i.edits.place).map(i => [i.name, Object.values(i.edits.place).slice(1).join('|')]))"); print(pl)
         assert pl == {'w_dep.jpg': 'Nantes|Pays de la Loire|France|FR', 'w_reg.jpg': 'Brest|Bretagne|France|FR', 'w_city.jpg': pl['w_city.jpg'], 'w_land.jpg': 'Lisbonne|Lisbon|Portugal|PT'} and 'Lyon' not in pl['w_city.jpg'], pl
-        for k, c in [('exif', 'fix'), ('order', 'fix'), ('order', 'fix'), ('video', 'fix'), ('ext', 'fix'), ('gps0', 'fix'), ('c-date', 'keep'), ('c-offset', 'keep'), ('c-tags', 'all'), ('c-title', 'IPTC'), ('c-author', 'keep'), ('date', 'name'),
+        for k, c in [('head', 'fix'), ('exif', 'fix'), ('order', 'fix'), ('order', 'fix'), ('video', 'fix'), ('ext', 'fix'), ('gps0', 'fix'), ('c-date', 'keep'), ('c-offset', 'keep'), ('c-tags', 'all'), ('c-title', 'IPTC'), ('c-author', 'keep'), ('date', 'name'),
                      ('zone', 'keep'), ('far', 'near'), ('tags', 'fix'), ('people', 'fix'), ('chars', 'fix')]: await fix(k, c)
         left = await pg.evaluate(PROBS); assert left == {'cut': ['cut.jpg']}, left
         await pg.keyboard.press('Escape')

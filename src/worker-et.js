@@ -8,7 +8,7 @@ import { init, run } from './etcore.mjs';
 import { stripMotionJpeg, stripMotionHeicSef, repointVideo } from './motion.js';
 import { RAW_ARGS, rawRows } from './raw.js';
 import { READ_TAGS } from './readtags.js';
-import { checkFiles, VIDEO_FIX } from './check.js';
+import { checkFiles, mendExif, HEAD_FIX, VIDEO_FIX } from './check.js';
 import { MTS_EXTS, mtsMeta } from './mts.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
@@ -40,11 +40,14 @@ async function ensure(gz, libGz) {
 }
 
 
+// The file with its EXIF header put right when another program repeated it (check.js), else itself
+const mended = async (file, ext) => (/^jpe?g$/i.test(ext) && await mendExif(file)) || file;
+
 async function readBatch(all) {
   const files = all.filter(f => !MTS_EXTS.includes(f.ext)), mts = all.filter(f => MTS_EXTS.includes(f.ext)); // camcorder videos: mts.js
   const cams = await Promise.all(mts.map(async f => ({ key: f.key, meta: await mtsMeta(f.file) })));
   if (!files.length) return cams;
-  const inputs = files.map((f, i) => ({ path: `/in${i}.${f.ext}`, data: f.file }));
+  const inputs = await Promise.all(files.map(async (f, i) => ({ path: `/in${i}.${f.ext}`, data: await mended(f.file, f.ext) })));
   const args = ['-json', '-G1', '-n', '-b', '-m', '-struct', ...READ_TAGS, ...inputs.map(f => f.path)];
   const r = await run(args, inputs);
   let parsed = [];
@@ -64,8 +67,11 @@ async function readRaw(file, ext, name, modified) {
 }
 
 // stripMotion: remove the video of a motion photo first (see motion.js); ExifTool then removes the XMP flags.
-// Every file written: the address of the video of a Samsung motion photo is put right (VIDEO_FIX alone: nothing else changes).
+// Every file written: the address of the video of a Samsung motion photo and a repeated EXIF header are put right (VIDEO_FIX, HEAD_FIX
+// alone: nothing else changes).
 async function write(file, ext, args, stripMotion) {
+  file = await mended(file, ext);
+  if (args.includes(HEAD_FIX)) { args = args.filter(a => a !== HEAD_FIX); if (!args.length && !stripMotion) return { buf: await file.arrayBuffer(), warnings: '' }; }
   if (args.includes(VIDEO_FIX)) {
     args = args.filter(a => a !== VIDEO_FIX);
     if (!args.length) { const buf = await file.arrayBuffer(); repointVideo(new Uint8Array(buf)); return { buf, warnings: '' }; }

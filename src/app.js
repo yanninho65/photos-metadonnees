@@ -7,7 +7,7 @@ import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
 import { MTS_EXTS, HEAD_BYTES, mtsToMp4, pieces, emptyMp4, metaBoxes, crc } from './mts.js';
-import { REPAIRS, VIDEO_FIX, ZONE_FIX, splitVersion, versionArgs } from './check.js';
+import { REPAIRS, HEAD_FIX, VIDEO_FIX, ZONE_FIX, headUnknown, splitVersion, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
@@ -402,7 +402,7 @@ const structEsc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
 function buildArgs(item) {
   // edits.fix (« Vérifier »): fields written again everywhere with their value; the EXIF block rebuilt first
   const e = { ...item.edits }, a = [...Object.entries(REPAIRS).flatMap(([k, l]) => hasFix(item, k) ? l : []), ...(hasFix(item, 'required') && item.fchk ? item.fchk.req : []),
-    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : []), ...(hasFix(item, 'video') ? [VIDEO_FIX] : []), ...(hasFix(item, 'vzone') ? (cur(item, 'offset') ? ['-Keys:AndroidTimeZone=' + cur(item, 'offset').replace(':', '')] : ZONE_FIX) : [])];
+    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : []), ...(hasFix(item, 'head') ? [HEAD_FIX] : []), ...(hasFix(item, 'video') ? [VIDEO_FIX] : []), ...(hasFix(item, 'vzone') ? (cur(item, 'offset') ? ['-Keys:AndroidTimeZone=' + cur(item, 'offset').replace(':', '')] : ZONE_FIX) : [])];
   for (const f of e.fix || []) if (!(f in FIX_LABELS) && !(f in e)) e[f] = cur(item, f);
   const iptc = IPTC_EXTS.includes(etExt(item));
   // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
@@ -6524,13 +6524,13 @@ function realExtOf(it, raw) {
 const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
 
 // Corrections that are not a change of value (edits.fix): a field written again everywhere, or a repair
-// (REPAIRS, 'required', 'version', 'video', 'vzone').
+// (REPAIRS, 'required', 'version', 'head', 'video', 'vzone').
 const hasFix = (it, k) => (it.edits.fix || []).includes(k);
 function setFix(it, k, on = true) {
   const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
   setEdit(it, 'fix', l.length ? l : null);
 }
-const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée', video: 'Adresse de la vidéo', vzone: 'Fuseau pour la Galerie Samsung' };
+const FIX_LABELS = { exif: 'Structure EXIF', head: 'En-tête EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée', video: 'Adresse de la vidéo', vzone: 'Fuseau pour la Galerie Samsung' };
 // A block written again whose loss cannot be ruled out: the original is copied whatever the setting says
 const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => {
   if (!hasFix(it, k)) return false;
@@ -6702,6 +6702,7 @@ const CK_INFO = {
   face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
   exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
+  head: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il commence par une étiquette, « Exif ». Un logiciel de conversion ou de retouche l\'a écrite deux fois, et chaque enregistrement de la date par une ancienne version de cette page en ajoutait une. Les données sont intactes, juste derrière.', 'La Galerie et la plupart des logiciels ne trouvent plus l\'EXIF : la photo est classée à la date de dernière modification du fichier, sans appareil ni réglages.', 'Les étiquettes en trop sont retirées. Si l\'EXIF annonce une miniature qui n\'est plus dans le fichier, cette annonce est retirée aussi. La date, l\'appareil, les réglages, la position et l\'image ne changent pas. La correction se fait aussi à tout enregistrement de la photo.'],
   video: ['Une photo animée Samsung en HEIC contient une courte vidéo, et un bloc Samsung qui indique à quel endroit du fichier elle commence. Un enregistrement a changé la taille des métadonnées : la vidéo s\'est déplacée, mais l\'endroit indiqué est resté l\'ancien.', 'La vidéo est intacte et cette page la lit. Un logiciel qui se fie à l\'endroit indiqué, peut-être la Galerie Samsung, peut ne plus lire le mouvement.', 'Seul l\'endroit indiqué est corrigé. La photo, la vidéo, la date, la position et les mots-clés ne changent pas.'],
   vzone: ['Une vidéo enregistre son heure en temps universel (UTC), et son fuseau à part. Le fuseau destiné à la Galerie Samsung a été écrit sous un nom incomplet : il manque « com. » au début. L\'erreur vient d\'une ancienne version de cette page.', 'La Galerie Samsung ne trouve pas le fuseau et affiche l\'heure du fuseau actuel du téléphone : une vidéo prise à 11:16 à São Tomé s\'affiche à 6:16 à Washington. Les autres logiciels ne sont pas touchés.', 'Seul le nom de ce champ est corrigé. L\'heure, le fuseau, l\'image et le son ne changent pas.'],
   vnozone: ['La vidéo contient son fuseau, mais pas dans le champ que lit la Galerie Samsung. C\'est normal pour une vidéo d\'iPhone ou d\'un autre appareil : seuls les téléphones Samsung l\'écrivent.', 'La Galerie Samsung affiche l\'heure du fuseau actuel du téléphone : une vidéo prise à 11:16 à São Tomé s\'affiche à 6:16 à Washington. Les autres logiciels ne sont pas touchés.', 'Le fuseau indiqué ci-dessous est ajouté dans ce champ. L\'heure, l\'image et le son ne changent pas. Si ce fuseau est faux, corrigez-le d\'abord avec « Modifier ».'],
@@ -6745,7 +6746,7 @@ const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.inclu
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 // A date or a zone still to be saved writes the Samsung zone by itself
 const zoneKept = (it) => !('date' in it.edits) && !('offset' in it.edits);
-const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
+const CK_TECH = [['head', 'EXIF invisible : date ignorée par la Galerie', 'head'], ['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
   ['video', 'Photo animée : vidéo mal localisée', 'video'], ['vzone', 'Vidéo : fuseau ignoré par la Galerie Samsung', 'vzone', false, zoneKept], ['vnozone', 'Vidéo : fuseau absent pour la Galerie Samsung', 'vzone', false, (it) => zoneKept(it) && !!cur(it, 'offset')], ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
 const techCheck = ([k, label, rep, minor, when]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep)) && (!when || when(it))).map(it => {
   const w = it.fchk.warn[k], r = rep && it.fchk.fix[rep], cures = r && (r.left[k] || 0) < w.length, lost = r ? realLost(it, r.lost).map(t => t.split(':').pop()) : [];
@@ -7148,7 +7149,7 @@ function* moreChecks(its, said) {
 async function photoReady(it) {
   if (!it.meta) return;
   const b = faceBase(it);
-  if (b && !it.fchk) try { const v = await idbReq((await checkStore('readonly')).get(b)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r); } catch (e) { console.warn('check store', e); }
+  if (b && !it.fchk) try { const v = await idbReq((await checkStore('readonly')).get(b)); if (v && v.s === checkStamp(it) && !headUnknown(v.r)) takeCheck(it, v.r); } catch (e) { console.warn('check store', e); }
   await faceErrsReady(); await origLoad([it]);
   if (canScan(it) && !it.faceScanned) await faceLoad([it]).catch(() => {});
   if (cur(it, 'gps')) try { await loadGpsZones([it]); await loadPlaces([it]); } catch (e) { console.warn('zones', e); }
@@ -7418,7 +7419,7 @@ async function checkLoad() {
   } catch (e) { console.warn('check store', e); checkSt = checkSt || new Map(); }
   for (const it of state.items) {
     if (it.fchk || !it.meta) continue;
-    const v = checkSt.get(faceBase(it)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r);
+    const v = checkSt.get(faceBase(it)); if (v && v.s === checkStamp(it) && !headUnknown(v.r)) takeCheck(it, v.r);
   }
 }
 function takeCheck(it, r) { it.fchk = r = splitVersion(r); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }

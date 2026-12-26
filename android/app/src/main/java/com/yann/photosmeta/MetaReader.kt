@@ -114,7 +114,8 @@ object MetaReader {
             if (marker == 0xE1 || marker == 0xED) {
                 val seg = src.read(segStart, segLen)
                 if (marker == 0xE1 && startsWith(seg, "Exif\u0000")) {
-                    if (!out.containsKey("IFD0:_seen")) tiffAll(ByteSrc(seg, 6), 0, out, false)
+                    var h = 6; while (startsWith(seg.copyOfRange(minOf(h, seg.size), minOf(h + 6, seg.size)), "Exif\u0000")) h += 6 // header repeated by another program: mendExif() in src/check.js
+                    if (!out.containsKey("IFD0:_seen")) tiffAll(ByteSrc(seg, h), 0, out, false)
                 } else if (marker == 0xE1 && startsWith(seg, XMP_SIG)) {
                     if (!out.containsKey("_xmp")) { out["_xmp"] = true; Xmp.parse(String(seg, XMP_SIG.length, seg.size - XMP_SIG.length, Charsets.UTF_8), out) }
                 } else if (marker == 0xED && startsWith(seg, "Photoshop 3.0\u0000")) {
