@@ -326,6 +326,7 @@ class MainActivity : Activity() {
             "share" -> { val l = uriList(j); main.post { share(l) }; true }
             "openWith" -> { main.post { openWith(uri!!) }; true }
             "trashed" -> trashed()
+            "originals" -> originals()
             "allFiles" -> allFiles()
             "moveMedia" -> moveMedia(uriList(j), j.getString("rel"))
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
@@ -515,6 +516,27 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < 30) { sendError(id, "La corbeille demande Android 11 ou plus récent", "NotSupportedError"); return }
         writeLeft = emptyList()
         confirmBySystem(id) { MediaStore.createTrashRequest(contentResolver, uris, on) }
+    }
+
+    /** Copies made by the app before a save (MediaWriter.backup). */
+    private fun originals(): JSONArray {
+        val out = JSONArray()
+        val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.VOLUME_NAME)
+        for (video in listOf(false, true)) {
+            val all = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            contentResolver.query(all, cols, "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("%/_originaux/"), null)?.use { c ->
+                while (c.moveToNext()) {
+                    val rel = c.getString(2) ?: continue
+                    if (!rel.endsWith("/_originaux/")) continue // « _ » stands for any character in LIKE
+                    val vol = c.getString(6) ?: MediaStore.VOLUME_EXTERNAL
+                    val coll = if (video) MediaStore.Video.Media.getContentUri(vol) else MediaStore.Images.Media.getContentUri(vol)
+                    out.put(JSONObject().put("uri", ContentUris.withAppendedId(coll, c.getLong(0)).toString()).put("name", c.getString(1) ?: "").put("rel", rel)
+                        .put("mime", c.getString(3) ?: "").put("size", c.getLong(4)).put("mtime", c.getLong(5) * 1000))
+                }
+            }
+        }
+        return out
     }
 
     /** Photos and videos of the phone's trash, the last ones put there first. */

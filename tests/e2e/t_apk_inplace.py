@@ -72,6 +72,17 @@ async def main():
         toast = await pg.evaluate("[...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')")
         print('toast:', toast)
         assert '2 photo' in toast, toast
+        # Kept originals: found beside their photo (renamed too), compared, deleted to the phone's trash
+        await pg.evaluate("void __photoMeta.openCheck()"); O = '#checkdlg [data-k="orig"]'; await pg.wait_for_selector(O)
+        t = await pg.inner_text(O); print(t); assert 'Vacances.jpg' in t and 'IMG_0001.heic' in t and '_originaux/PHOTO_0003.jpg' in t
+        await pg.click(O + ' button[data-k="compare"]'); await pg.wait_for_selector('#origdlg .duptable', timeout=60000); await pg.wait_for_timeout(800)
+        t = await pg.inner_text('#origdlg'); print(t[:1200]); assert '1 / 2' in t and 'Sur place' in t and 'identique dans les deux' in t; await pg.screenshot(path='tests/output/orig_phone.png')
+        assert await pg.evaluate("(() => { const d = document.querySelector('#origdlg'); return d.scrollWidth <= d.clientWidth + 1; })()"), 'overflow'
+        for left in (1, 0):
+            await pg.click('#origdlg button[data-k="del"]'); await pg.click('dialog.ask[open] .sheetbtn:not(.cancel)')
+            await pg.wait_for_function("(n) => __mockFs && [...__mockFs.keys()].filter(k => k.includes('_originaux/')).length === n", arg=left); await pg.wait_for_timeout(800)
+        assert not await pg.locator('#origdlg').count() and not await pg.locator(O).count()
+        assert await pg.evaluate("__mockFs.has('DCIM/Camera/Vacances.jpg') && __mockFs.has('DCIM/Camera/IMG_0001.heic') && __photoMeta.state.items.length === 2")
         assert not errs, errs
         print('t_apk_inplace OK')
         await b.close()

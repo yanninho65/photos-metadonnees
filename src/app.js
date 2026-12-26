@@ -1268,7 +1268,7 @@ async function saveInPlace(it, plan, backup) {
   if (target.toLowerCase() === cur.toLowerCase()) target = cur;
   if (!metaArgs.length && target === cur) { it.rename = null; return false; }
   const file = await snapshotOf(it);
-  if (backup || keepsOriginal(it)) await apk.backupMedia(media, BACKUP_DIR);
+  if (backup || keepsOriginal(it)) { await apk.backupMedia(media, BACKUP_DIR); origDrop(); }
   let data = null;
   if (metaArgs.length) {
     data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: w.edits.motion === false })).buf;
@@ -5506,7 +5506,7 @@ async function undoLast() { // → true when done
     if (state.saveStop) { left.push(e); continue; }
     jobTell('saves', i, here.length, 'run', { step: 'Annulation' }); setStatus(`Annulation ${i + 1} / ${here.length} : ${e.name}`);
     try {
-      if (e.gone) { items.push(await fileBack(e)); ok++; continue; }
+      if (e.gone) { const f = await fileBack(e); if (e.rel.split('/').pop() === BACKUP_DIR) { dropItems([f]); origDrop(); } else items.push(f); ok++; continue; } // an original goes back to its folder, not among the photos
       let old = null;
       if (e.k) {
         old = await idbGet(e.k); if (!old) throw new Error('copie d\'avant introuvable');
@@ -5686,7 +5686,7 @@ async function saveFolder(items) {
       if (backup || keepsOriginal(it)) {
         const bdir = await it.dirHandle.getDirectoryHandle(BACKUP_DIR, { create: true });
         const bname = await uniqueIn(bdir, it.name);
-        await writeFile(await bdir.getFileHandle(bname, { create: true }), file);
+        await writeFile(await bdir.getFileHandle(bname, { create: true }), file); origDrop();
       }
 
       let data = null;
@@ -6201,14 +6201,19 @@ function realExtOf(it, raw) {
 const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
 
 // Corrections that are not a change of value (edits.fix): a field written again everywhere, or a repair
-// (REPAIRS, 'required', 'version'): block rewritten, the original always copied first.
+// (REPAIRS, 'required', 'version').
 const hasFix = (it, k) => (it.edits.fix || []).includes(k);
 function setFix(it, k, on = true) {
   const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
   setEdit(it, 'fix', l.length ? l : null);
 }
 const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée' };
-const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => hasFix(it, k));
+// A block written again whose loss cannot be ruled out: the original is copied whatever the setting says
+const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => {
+  if (!hasFix(it, k)) return false;
+  const c = it.fchk, f = c && c.fix[k]; if (!f || f.lost.length) return true;
+  return k === 'exif' && !!(c.warn.exif || c.warn.maker || f.left.exif || f.left.maker);
+});
 const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 
 // --- Automatic keywords (Paramètres): a field gives the keyword « start/value ». Library entry autotags[field] = { p: start, s: label }.
@@ -6334,16 +6339,17 @@ const CK_FIXALL = 'La valeur choisie est écrite dans tous les champs, les autre
 const CK_INFO = {
   face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
-  exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est copié dans « _originaux ».'],
+  exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
   digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
-  xmp: ['Le XMP est le bloc de texte qui contient les mots-clés, le titre, les visages et la note. Son contenu est là, mais sa mise en forme ne respecte pas la norme.', 'Les logiciels tolérants lisent tout. Les plus stricts peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit dans la bonne forme avec les valeurs lisibles ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux ».'],
-  iptc: ['L\'IPTC est l\'ancien bloc de légendes de la presse : il garde une copie du titre, de la légende, des mots-clés et du lieu. Un de ses champs est trop long, mal placé ou mal codé.', 'Seuls les logiciels qui lisent l\'IPTC sont concernés : ils peuvent couper ou ignorer ce champ. Les autres lisent la copie du bloc XMP quand elle existe.', 'Le bloc IPTC est réécrit proprement, avec les accents en UTF-8 ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux ».'],
-  order: ['Les informations EXIF (date, appareil, réglages) sont présentes, mais mal rangées : champ en double, mauvais ordre ou format inattendu.', 'Presque tous les logiciels les lisent quand même. Les plus stricts peuvent ignorer le champ concerné.', 'Le bloc EXIF est réécrit dans le bon ordre, avec les mêmes valeurs. L\'original est copié dans « _originaux ».'],
-  maker: ['Chaque marque d\'appareil ajoute un bloc à elle, au format non public (réglages internes, objectif, mode…). Ce bloc a été déplacé ou coupé, souvent par un logiciel de retouche, et ses repères internes ne tombent plus juste.', 'Seuls ces réglages internes peuvent être mal lus, surtout par les logiciels de la marque. Date, lieu, mots-clés et image ne sont pas touchés.', 'Le bloc EXIF est réécrit en recalant ces données quand c\'est possible. L\'original est copié dans « _originaux ».'],
+  xmp: ['Le XMP est le bloc de texte qui contient les mots-clés, le titre, les visages et la note. Son contenu est là, mais sa mise en forme ne respecte pas la norme.', 'Les logiciels tolérants lisent tout. Les plus stricts peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit dans la bonne forme avec les valeurs lisibles ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
+  iptc: ['L\'IPTC est l\'ancien bloc de légendes de la presse : il garde une copie du titre, de la légende, des mots-clés et du lieu. Un de ses champs est trop long, mal placé ou mal codé.', 'Seuls les logiciels qui lisent l\'IPTC sont concernés : ils peuvent couper ou ignorer ce champ. Les autres lisent la copie du bloc XMP quand elle existe.', 'Le bloc IPTC est réécrit proprement, avec les accents en UTF-8 ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
+  order: ['Les informations EXIF (date, appareil, réglages) sont présentes, mais mal rangées : champ en double, mauvais ordre ou format inattendu.', 'Presque tous les logiciels les lisent quand même. Les plus stricts peuvent ignorer le champ concerné.', 'Le bloc EXIF est réécrit dans le bon ordre, avec les mêmes valeurs. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
+  maker: ['Chaque marque d\'appareil ajoute un bloc à elle, au format non public (réglages internes, objectif, mode…). Ce bloc a été déplacé ou coupé, souvent par un logiciel de retouche, et ses repères internes ne tombent plus juste.', 'Seuls ces réglages internes peuvent être mal lus, surtout par les logiciels de la marque. Date, lieu, mots-clés et image ne sont pas touchés.', 'Le bloc EXIF est réécrit en recalant ces données quand c\'est possible. L\'original est toujours copié dans « _originaux », par sécurité.'],
   version: ['Chaque photo annonce la version de la norme EXIF qu\'elle suit. Celle-ci annonce une version ancienne, alors qu\'elle contient des champs créés dans une version plus récente (liste ci-dessous). Ces champs sont corrects : c\'est seulement le numéro annoncé qui est faux. Un appareil ou un logiciel a sans doute ajouté les champs sans changer ce numéro.', 'Aucun effet visible dans les logiciels courants. En théorie, un logiciel très strict pourrait ignorer les champs de la liste.', 'Seul le numéro de version (ExifVersion) est remplacé, par une version qui prévoit ces champs. Les champs de la liste, la date, la position et l\'image ne changent pas.'],
   required: ['La norme EXIF demande que quelques champs techniques soient toujours présents, par exemple les dimensions ou la résolution. Il en manque (liste ci-dessous), souvent parce qu\'un logiciel ne les a pas écrits.', 'Aucun effet visible dans les logiciels courants : ils se passent de ces champs.', 'Les champs manquants sont ajoutés : les vraies dimensions de l\'image, et pour les autres une valeur standard. Rien d\'autre ne change.'],
   value: ['Certains champs n\'acceptent que des valeurs prévues par la norme (par exemple un numéro pour chaque mode de flash). Ici, un champ contient une valeur hors de cette liste.', 'Le champ concerné s\'affiche « inconnu » ou vide. Les autres données restent lisibles.', 'La page ne peut pas deviner la bonne valeur, qui n\'est pas dans le fichier : « Détail » montre le champ, et « Modifier » permet de saisir la position ou la date si c\'est elle.'],
   other: ['ExifTool, l\'outil qui contrôle les fichiers, signale une anomalie rare que la page ne sait pas classer. Son message d\'origine, en anglais, est affiché ci-dessous.', 'Il dépend de l\'anomalie et du logiciel utilisé : la page ne peut pas le dire d\'avance.', 'Pas de correction automatique. « Détail » montre toutes les données du fichier. Enregistrer une modification du champ concerné suffit souvent à le réécrire.'],
+  orig: ['Ce n\'est pas une erreur : avant une réparation ou un enregistrement, la page a copié le fichier d\'origine dans le sous-dossier « _originaux ». Cette copie est toujours là.', 'La photo existe en double et prend de la place. L\'original reste utile tant que vous n\'avez pas vérifié la photo actuelle.', '« Comparer » montre les deux images et toutes les informations qui diffèrent. Si tout est bon, « Supprimer l\'original » n\'efface que la copie, jamais la photo actuelle.'],
   ext: ['L\'extension du nom ne correspond pas au vrai format du fichier.', 'Windows, OneDrive ou la Galerie peuvent refuser d\'ouvrir la photo, ou ne pas afficher de vignette.', 'Seule l\'extension du nom change. L\'image et les métadonnées restent identiques.'],
   gps0: ['La position enregistrée est 0, 0 : un point au large de l\'Afrique, écrit quand l\'appareil n\'avait pas de GPS.', 'Les cartes de Google Photos, digiKam ou Lightroom placent la photo dans l\'océan.', '« Effacer » retire la fausse position ; « Modifier » permet de choisir la vraie.'],
   'c-date': ['La date n\'est pas la même dans l\'EXIF, le XMP et l\'IPTC.', CK_READ + 'la photo peut être classée à deux dates.', CK_FIXALL],
@@ -6449,6 +6455,7 @@ const CHECKS = [
     return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), hint: 'ajouter aux mots-clés', run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];
   }) },
   ...CK_TECH.slice(1).map(techCheck),
+  { k: 'orig', label: 'Original gardé, à comparer', whole: true, find: findOrigs },
 ];
 const showVal2 = (f, v, it) => f === 'tags' ? (v || []).map(leafOf).join(', ') : showVal(f, v, it);
 
@@ -6620,7 +6627,7 @@ async function openCheck(at, one = null, its = null) { // at: start of the kind 
     await photosReady(its); if (checkDlg !== d) return;
     ck.busy = false; renderCheck(); return dupsOf(its);
   }
-  ck.zones = true; await checkLoad(); await faceErrsReady(); renderCheck(); checkDlg.showModal();
+  ck.zones = true; await checkLoad(); await faceErrsReady(); await origLoad(state.items, true); renderCheck(); checkDlg.showModal();
   if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
   try { const l = checkScope().filter(it => it.meta && cur(it, 'gps')); await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
   ck.zones = false; renderCheck();
@@ -6654,6 +6661,7 @@ function renderCheck() {
   // Shortcuts of every problem: the panel section of the field, every raw tag, the file's name to look for elsewhere
   const shortcuts = (g, e) => {
     if (g.links) return g.links(e);
+    if (g.k === 'orig') return [h('button', { class: 'ghost small', 'data-k': 'compare', onclick: () => openOrig(g.list, e) }, 'Comparer'), one ? null : h('button', { class: 'text small', 'data-k': 'show', onclick: () => show(e.it) }, icon('eye'), 'Voir la photo')].filter(Boolean);
     const sec = g.k === 'chars' ? null : g.k === 'enc' ? FIELD_SEC(e.it.meta.lat[0]) : g.k === 'value' ? (e.raw.some(w => /GPS/.test(w)) ? 'Localisation' : /Date/.test(e.raw.join()) ? CK_SEC.date : null) : CK_SEC[g.k];
     const b = (k, ic, label, run) => h('button', { class: 'text small', 'data-k': k, onclick: run }, icon(ic), label);
     return [sec && !(sec === 'Personnes' && isVideo(e.it)) ? b('edit', 'edit', 'Modifier', () => openRowEdit(e.it, sec)) : null,
@@ -6698,6 +6706,7 @@ function renderCheck() {
 const tagKeys = new Map();
 const tagKeyOf = (t) => { let k = tagKeys.get(t); if (k == null) tagKeys.set(t, k = t.normalize('NFC').split('/').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join('/').toLowerCase()); return k; };
 const CK_WITH = {
+  orig: (it) => [it],
   tags: (it) => { const own = new Set((cur(it, 'tags') || []).map(tagKeyOf)); return own.size ? state.items.filter(x => x.meta && (cur(x, 'tags') || []).some(t => own.has(tagKeyOf(t)))) : []; },
   far: (it) => { const t = cur(it, 'gps') && timeOf(it), c = it.meta.camera || ''; return !t ? [] : state.items.filter(x => x.meta && (x.meta.camera || '') === c && cur(x, 'gps') && Math.abs(dtMs(cur(x, 'date')) - t.local) < 2 * 864e5); },
 };
@@ -6756,12 +6765,12 @@ async function photoReady(it) {
   if (!it.meta) return;
   const b = faceBase(it);
   if (b && !it.fchk) try { const v = await idbReq((await checkStore('readonly')).get(b)); if (v && v.s === checkStamp(it)) takeCheck(it, v.r); } catch (e) { console.warn('check store', e); }
-  await faceErrsReady();
+  await faceErrsReady(); await origLoad([it]);
   if (canScan(it) && !it.faceScanned) await faceLoad([it]).catch(() => {});
   if (cur(it, 'gps')) try { await loadGpsZones([it]); await loadPlaces([it]); } catch (e) { console.warn('zones', e); }
 }
 async function photosReady(its) {
-  await checkLoad(); await faceErrsReady();
+  await checkLoad(); await faceErrsReady(); await origLoad(its);
   const faces = its.filter(it => canScan(it) && !it.faceScanned); if (faces.length) await faceLoad(faces).catch(() => {});
   const l = its.filter(it => it.meta && cur(it, 'gps')); if (l.length) try { await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
 }
@@ -6868,6 +6877,106 @@ function dupCompare(a, b, s) {
     Object.assign(dup, { items, pairs, groups, kept, sel: picked });
     ck.dups = ck.dups.filter(x => state.byId.has(x.a.id) && state.byId.has(x.o.id) && !dupIsOff(x.a, x.o)); renderCheck();
   });
+}
+// ---------------------------------------------------------------------------
+// Originals kept in « _originaux »: found again beside their photo (Vérifier kind `orig`), compared with it, deleted
+// ---------------------------------------------------------------------------
+const orig = { of: new Map(), phone: null, dirs: new Map(), sig: '', names: null }; // of: photo id → copies; phone / dirs: what the disk holds; names: kv 'origNames'
+// Something was copied or deleted: read again when next needed
+function origDrop() { orig.phone = null; orig.dirs.clear(); }
+const origItem = (p) => ({ id: 'orig:' + p.key, name: p.name, ext: extOf(p.name).toLowerCase(), edits: {}, meta: null, orig: true, ...p });
+async function origDir(dir, rel) {
+  let d; try { d = await dir.getDirectoryHandle(BACKUP_DIR); } catch { return []; }
+  const out = [];
+  for await (const [name, fh] of d.entries()) if (fh.kind === 'file' && EXTS.includes(extOf(name).toLowerCase())) out.push(origItem({ key: `${rel}/${name}`, name, rel: (rel ? rel + '/' : '') + BACKUP_DIR, at: rel, fileHandle: fh, dirHandle: d }));
+  return out;
+}
+const origPhone = async () => (await window.PhotosMetaApk.originals()).map(r => origItem({ key: r.uri, name: r.name, rel: r.rel.replace(/\/$/, ''), at: r.rel.replace(/\/?[^/]+\/$/, ''), size: r.size,
+  src: { media: r.uri }, fileHandle: { getFile: async () => { const x = await fetch('/fs/read?u=' + encodeURIComponent(r.uri)); if (!x.ok) throw new Error('original illisible'); return new File([await x.blob()], r.name, { type: r.mime, lastModified: r.mtime }); } } }));
+// Copies of these photos (their folders), or of all; fresh: the disk is read again
+async function origLoad(items = state.items, fresh = false) {
+  if (fresh) origDrop();
+  try {
+    if (items.some(inPlaceOf) && window.PhotosMetaApk.originals && !orig.phone) orig.phone = await origPhone();
+    const dirs = new Map(items.filter(it => it.dirHandle && !inPlaceOf(it) && !orig.dirs.has(it.dirHandle)).map(it => [it.dirHandle, (it.rel || '').replace(/\/$/, '')]));
+    await eachOf([...dirs], 8, async ([d, rel]) => { orig.dirs.set(d, await origDir(d, rel)); });
+  } catch (e) { console.warn('originals', e); }
+  const found = [...(orig.phone || []), ...[...orig.dirs.values()].flat()], sig = found.map(o => o.id).sort().join('|') + (found.length ? '#' + state.items.length : '');
+  if (sig === orig.sig) return;
+  orig.sig = sig; orig.of = new Map();
+  if (found.length) await origPair(found);
+  ckSeen.clear(); touch(); // the answers of « Vérifier » are asked again
+}
+// Each copy with its photo: the name it had then, followed through the renames made here, in the same folder first
+async function origPair(found) {
+  const low = (n) => n.normalize('NFC').toLowerCase(), by = new Map(), names = await origNames();
+  for (const it of state.items) addTo(by, low(it.name), it);
+  for (const o of found) {
+    const n = low(o.name), own = n.replace(/(_\d+| \(\d+\))(\.[^.]+)$/, '$2'), l = [];
+    for (let x of new Set([n, own])) { const seen = new Set(); while (names[x] && !seen.has(x)) { seen.add(x); x = names[x]; } if (seen.size) l.push(x); }
+    let it = null;
+    for (const x of [...l, n, own]) {
+      const c = by.get(x) || []; it = c.find(i => (i.rel || '').replace(/\/$/, '') === o.at) || (c.length === 1 ? c[0] : null); if (it) break;
+    }
+    if (it) addTo(orig.of, it.id, o);
+  }
+}
+async function origNames() { return orig.names || (orig.names = await idbGet('origNames') || {}); }
+async function origFollow(low) { // lower-case names: from → to
+  const m = await origNames(); for (const [a, b] of low) { delete m[a]; m[a] = b; delete m[b]; }
+  const k = Object.keys(m); for (const x of k.slice(0, Math.max(0, k.length - 20000))) delete m[x];
+  await idbSet('origNames', m); orig.sig = '';
+}
+function findOrigs(l) { return !orig.of.size ? [] : l.flatMap(it => (orig.of.get(it.id) || []).map(o => ({ it, o, from: `Original : ${o.rel}/${o.name}`, to: [] }))); }
+
+// What the file of the original holds that the photo no longer has, or has otherwise: [{ name, was, now }] (now null: gone; was null: new)
+const ORIG_SKIP = /^MediaData|(Offset|Offsets|Length|ByteCounts|Start|Padding|XMPToolkit|IPTCDigest|ExifByteOrder)$/;
+function origDiff(a, b) { // rows of rawOf(): photo, original
+  const map = (rows) => { const m = new Map(); for (const r of rows) if (!['File', 'ExifTool', 'Composite', 'System'].includes(r.g0) && !(ORIG_SKIP.test(r.tag) && !/^OffsetTime/.test(r.tag))) { const k = r.g1 + ':' + r.tag, v = m.get(k); if (v) v.val += ' ; ' + r.val; else m.set(k, { val: String(r.val), name: `${r.desc || r.tag} (${r.g1})` }); } return m; };
+  const now = map(a), was = map(b), out = [];
+  for (const [k, v] of was) { const n = now.get(k); if (!n) out.push({ name: v.name, was: v.val, now: null }); else if (n.val !== v.val) out.push({ name: v.name, was: v.val, now: n.val }); }
+  for (const [k, v] of now) if (!was.has(k)) out.push({ name: v.name, was: null, now: v.val });
+  const rank = (x) => x.now === null ? 0 : x.was !== null ? 1 : 2;
+  return out.sort((x, y) => rank(x) - rank(y));
+}
+// The photo and its original side by side; the next ones of the list follow
+function openOrig(list, e) {
+  let L = [...list], pos = Math.max(0, L.indexOf(e)), run = 0;
+  const d = openSheet({ cls: 'dupview', id: 'origdlg', onClose: () => { run++; dupDrop([]); renderCheck(); checkBtnSoon(); } });
+  const step = (k) => { pos = Math.max(0, Math.min(L.length - 1, pos + k)); show(); };
+  d.addEventListener('keydown', (ev) => { if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') { ev.preventDefault(); step(ev.key === 'ArrowLeft' ? -1 : 1); } });
+  const cut = (v) => v === null ? '—' : v.length > 200 ? v.slice(0, 200) + '…' : v;
+  const del = async (o) => {
+    if (!(inPlaceOf(o) ? await trashItems([o]) : await deleteFiles([o]))) return;
+    L = L.filter(x => x.o !== o); await origLoad(state.items, true);
+    if (!L.length) return d.close();
+    pos = Math.min(pos, L.length - 1); show();
+  };
+  function show() {
+    const { it, o } = L[pos], me = ++run, two = [it, o], note = h('div', { class: 'ckinfo' }, h('p', {}, 'Comparaison des deux fichiers…')), more = h('div', {}), pics = h('div', {});
+    const draw = () => pics.replaceChildren(dupPanes(two, (x) => [h('span', { class: 'nm', title: itemLabel(x) }, h('b', {}, x === o ? 'Original' : 'Photo actuelle'), ` ${x.name}${x.size ? ' · ' + fmtSize(x.size) : ''}`)], null));
+    dupDrop(two);
+    d.replaceChildren(sheetHead('Comparer avec l\'original', `${pos + 1} / ${L.length}`), h('div', { class: 'dupbody' }, pics, note, more),
+      h('div', { class: 'frow dupfoot' }, h('button', { class: 'ghost', title: 'Précédent (←)', disabled: !pos || null, 'data-k': 'prev', onclick: () => step(-1) }, icon('back')),
+        h('button', { class: 'ghost', title: 'Suivant (→)', disabled: pos >= L.length - 1 || null, 'data-k': 'next', onclick: () => step(1) }, icon('chevron')), h('span', { class: 'grow' }),
+        h('button', { class: 'danger', 'data-k': 'del', onclick: () => del(o) }, icon('trash'), 'Supprimer l\'original'), h('button', { title: 'Fermer', onclick: () => d.close() }, isMobile() ? icon('close') : 'Fermer')));
+    (async () => {
+      await startEngines();
+      if (!o.meta) { const f = await fileOf(o), [x] = await etCall({ type: 'read', files: [{ key: o.id, ext: o.ext, file: f }] }); o.size = f.size; o.meta = parseMeta((x && x.meta) || {}); }
+      if (me !== run) return; draw();
+      const [a, b, pa, pb] = await Promise.all([rawOf(it), rawOf(o), ...two.map(x => dupExact(x).catch(() => null))]);
+      if (me !== run) return;
+      const l = origDiff(a.rows, b.rows), gone = l.filter(x => x.now === null).length, other = l.filter(x => x.now !== null && x.was !== null).length, p = (b2, t) => h('p', {}, h('b', {}, b2 + ' : '), t);
+      note.replaceChildren(p('Image', !pa || !pb ? 'la comparaison automatique n\'a pas pu se faire, regardez les deux photos.' : pa === pb ? 'identique dans les deux fichiers.' : 'différente. Vérifiez qu\'il s\'agit bien de la même photo avant de supprimer l\'original.'),
+        p('Informations', !l.length ? 'aucune différence.' : [gone ? `${plural(gone, 'information')} de l'original ${gone > 1 ? 'ne sont' : 'n\'est'} plus dans la photo actuelle` : 'rien de lisible dans l\'original ne manque dans la photo actuelle', other ? `${plural(other, 'information')} ${other > 1 ? 'ont' : 'a'} une valeur différente` : ''].filter(Boolean).join(' ; ') + '. Vos modifications faites depuis la copie comptent aussi.'),
+        p('À savoir', 'ce qui est illisible dans l\'original ne peut pas être comparé ici.'));
+      const max = 60;
+      more.replaceChildren(l.length ? h('table', { class: 'duptable' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Photo actuelle'), h('th', {}, 'Original'))),
+        h('tbody', {}, ...l.slice(0, max).map(x => h('tr', {}, h('th', {}, x.name), h('td', {}, x.now === null ? 'absent' : cut(x.now)), h('td', { class: x.now === null ? 'lost' : '' }, x.was === null ? 'absent' : cut(x.was)))))) : '',
+        l.length > max ? h('p', { class: 'intro' }, `… et ${l.length - max} de plus.`) : '');
+    })().catch(err => { if (me === run) note.replaceChildren(h('p', {}, h('b', {}, 'Comparaison impossible : '), err.message || String(err), '. Gardez l\'original.')); });
+  }
+  show(); d.showModal();
 }
 // back: the window it comes from ({ label, run }), found again when the photo is left
 function showOne(it, back = null) {
@@ -7339,7 +7448,7 @@ function renderDupList(d) {
   listFinish(L, y); host.scrollTop = y;
 }
 // One of the two photos on the whole screen; the other takes its place at the same zoom (arrows, buttons)
-function openDupBig(two, at) {
+function openDupBig(two, at, del) {
   if ($('#dupbigdlg')) return;
   const urls = [], d = openSheet({ cls: 'dupbig', id: 'dupbigdlg', backdrop: false, onClose: () => { for (const u of urls) URL.revokeObjectURL(u); } });
   const stage = h('div', { class: 'bigstage' }), foot = h('div', { class: 'frow dupfoot' }), z = { k: 1, x: 0, y: 0 };
@@ -7352,10 +7461,10 @@ function openDupBig(two, at) {
   });
   const inner = h('div', { class: 'zin' }, ...pics), show = (i) => {
     at = i; pics.forEach((p, k) => p.classList.toggle('off', k !== i));
-    foot.replaceChildren(h('div', { class: 'bigname' }, h('b', {}, two[i].name), h('small', {}, dupNote(two[i]))),
+    foot.replaceChildren(...[h('div', { class: 'bigname' }, h('b', {}, two[i].name), h('small', {}, dupNote(two[i]))),
       segBtns([[0, '1'], [1, '2']], i, show, { id: 'dupbigseg', attr: 'n' }),
-      h('button', { class: 'danger', title: `Supprimer ${two[i].name}`, 'data-k': 'del', onclick: async () => { if (await dupDelete([two[i]])) d.close(); } }, icon('trash')),
-      h('button', { title: 'Fermer', 'data-k': 'close', onclick: () => d.close() }, icon('close')));
+      del ? h('button', { class: 'danger', title: `Supprimer ${two[i].name}`, 'data-k': 'del', onclick: async () => { if (await del([two[i]])) d.close(); } }, icon('trash')) : null,
+      h('button', { title: 'Fermer', 'data-k': 'close', onclick: () => d.close() }, icon('close'))].filter(Boolean));
   };
   stage.append(inner); if (!two.some(isVideo)) zoomPic(stage, inner, z);
   d.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(1 - at); } });
@@ -7376,12 +7485,8 @@ function openDupView(it) {
 function dupStep(k) { const n = dupPairs().length; dup.pos = Math.max(0, Math.min(n - 1, dup.pos + k)); renderDupView(); }
 let dupBig = []; // full pictures loaded for the comparison
 function dupDrop(keep) { for (const it of dupBig) if (!keep.includes(it) && !state.selected.has(it.id)) dropBig(it); dupBig = keep; }
-function renderDupView() {
-  const d = dup.view, P = dupPairs(); if (!d) return;
-  if (!P.length) { d.close(); return; }
-  dup.pos = Math.min(dup.pos, P.length - 1);
-  const { g, a, b, s } = P[dup.pos], two = [a, b];
-  dupDrop(two);
+// The two pictures zoomed together, head(it): line above each; del: deletion offered in the large view (null: none)
+function dupPanes(two, head, del) {
   const zooms = [], z = [0, 1].map(() => ({ k: 1, x: 0, y: 0 })); let busy = false;
   const wide = two.every(it => { const w = dupDims(it).split(' × ').map(Number); return !(w[0] < w[1]); });
   const pane = (it, i) => {
@@ -7396,17 +7501,25 @@ function renderDupView() {
       inner.replaceChildren(m);
     }).catch(() => {});
     // A tap (not the first of a double one, nor a drag) or the button shows it large
-    if (!video) { let t = 0; wrap.addEventListener('click', (e) => { if (e.target.closest('button')) return; clearTimeout(t); t = e.detail > 1 ? 0 : setTimeout(() => { if (wrap.isConnected) openDupBig(two, i); }, 260); }); }
-    wrap.append(h('button', { class: 'fbtoggle', 'data-k': 'big', title: 'Afficher en grand', onclick: () => openDupBig(two, i) }, icon('expand')));
-    return h('div', { class: 'duppane', 'data-id': it.id }, h('div', { class: 'dupname' }, h('span', { class: 'nm', title: itemLabel(it) }, it.name),
-      h('button', { class: 'danger small', title: `Supprimer ${it.name}`, onclick: () => dupDelete([it]) }, icon('trash'), 'Supprimer')), wrap);
+    if (!video) { let t = 0; wrap.addEventListener('click', (e) => { if (e.target.closest('button')) return; clearTimeout(t); t = e.detail > 1 ? 0 : setTimeout(() => { if (wrap.isConnected) openDupBig(two, i, del); }, 260); }); }
+    wrap.append(h('button', { class: 'fbtoggle', 'data-k': 'big', title: 'Afficher en grand', onclick: () => openDupBig(two, i, del) }, icon('expand')));
+    return h('div', { class: 'duppane', 'data-id': it.id }, h('div', { class: 'dupname' }, ...head(it)), wrap);
   };
+  return h('div', { class: 'duppair' + (wide ? ' wide' : '') }, pane(two[0], 0), pane(two[1], 1));
+}
+function renderDupView() {
+  const d = dup.view, P = dupPairs(); if (!d) return;
+  if (!P.length) { d.close(); return; }
+  dup.pos = Math.min(dup.pos, P.length - 1);
+  const { g, a, b, s } = P[dup.pos], two = [a, b];
+  dupDrop(two);
   // What differs among the chosen fields; the larger in bold
   const rows = dupFields().map(k => DUP_ROWS[k]).map(([l, get, n]) => [l, get(a) || '—', get(b) || '—', n ? Math.sign(n(a) - n(b)) : 0]).filter(([, x, y]) => x !== y);
   const ignore = (l) => { const m = new Map(); for (let i = 0; i < l.length; i++) for (let j = 0; j < i; j++) m.set(dupKey(l[i], l[j]), 1); ignPut('d', m); dupGroups(); renderDups(); };
   const take = [[a, b], [b, a]].filter(([k, o]) => Object.keys(dupMissing(k, o)).length);
   d.replaceChildren(sheetHead(s >= DUP_SAME ? 'Images identiques' : `Ressemblance ${dupPct(s)}`, `${dup.pos + 1} / ${P.length}`),
-    h('div', { class: 'dupbody' }, h('div', { class: 'duppair' + (wide ? ' wide' : '') }, pane(a, 0), pane(b, 1)),
+    h('div', { class: 'dupbody' }, dupPanes(two, (it) => [h('span', { class: 'nm', title: itemLabel(it) }, it.name),
+      h('button', { class: 'danger small', title: `Supprimer ${it.name}`, onclick: () => dupDelete([it]) }, icon('trash'), 'Supprimer')], dupDelete),
       !rows.length ? h('p', { class: 'intro' }, 'Aucune différence dans les champs comparés.') : h('table', { class: 'duptable' }, h('tbody', {}, ...rows.map(([l, x, y, n]) => h('tr', {}, h('th', {}, l), h('td', { class: n > 0 ? 'best' : '' }, x), h('td', { class: n < 0 ? 'best' : '' }, y))))),
       take.length ? h('div', { class: 'ckfix' }, ...take.map(([k, o]) => h('button', { class: 'ghost small', 'data-k': k === a ? 'take-b' : 'take-a', onclick: () => { dupTake(k, o); afterEdit([k]); toast('Données reprises : elles restent à enregistrer.', 'ok'); renderDupView(); } },
         h('span', {}, `Copier vers ${k.name}`), h('small', {}, dupLacks(k, o))))) : null),
@@ -11707,6 +11820,7 @@ function ignFollow(from, to) {
 }
 function ignRenamed(map) {
   const low = new Map([...map].map(([a, b]) => [a.normalize('NFC').toLowerCase(), b.normalize('NFC').toLowerCase()]));
+  origFollow(low);
   libBatch(() => {
     for (const kind of ['c', 't']) ignPut(kind, new Map([...low].map(([a, b]) => [b, ignGet(kind, a)]).filter(([, v]) => v)));
     const pairs = new Map();
@@ -13463,4 +13577,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { orig, origLoad, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

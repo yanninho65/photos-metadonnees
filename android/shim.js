@@ -118,6 +118,7 @@
   apk.openWith = (uri) => call('openWith', { uri });
   apk.trash = (uris) => call('trash', { uris });               // phone's trash; one system confirmation, true if accepted
   apk.trashed = () => call('trashed');                         // what is in it: [{ uri, name, rel, mime, size, expires (s) }], newest first
+  apk.originals = () => call('originals');                     // copies kept in the _originaux folders: [{ uri, name, rel, mime, size, mtime (ms) }]
   apk.untrash = (uris) => call('untrash', { uris });           // out of the trash, after the system confirmation
   apk.allFiles = () => call('allFiles');                       // « Accès à tous les fichiers », needed by the next two
   apk.askAllFiles = () => call('askAllFiles');                 // settings screen; its state when the user comes back
