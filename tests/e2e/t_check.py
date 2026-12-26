@@ -26,8 +26,8 @@ make('conf_tags.jpg', '-XMP-digiKam:TagsList=Lieux/Paris', '-XMP-dc:Subject=Pari
 make('conf_title.jpg', '-XMP-dc:Title=Bon titre', '-IPTC:ObjectName=Vieux titre')
 make('conf_author.jpg', '-XMP-dc:Creator=Yann', '-EXIF:Artist=Marine')
 make('IMG_20260503_102000.jpg', date='2062:01:01 00:00:00')
-# Two IFD0 entries swapped: badly sorted but readable
-b = bytearray(make('order.jpg').read_bytes()); i = b.find(b'Exif\0\0') + 6; o = i + int.from_bytes(b[i + 4:i + 8], 'little' if b[i] == 0x49 else 'big') + 2
+# Two IFD0 entries swapped: badly sorted but readable; size repeated in IFD0 (not allowed in a JPEG): dropped by the repair, not a loss
+b = bytearray(make('order.jpg', '-IFD0:ImageWidth=400', '-IFD0:ImageHeight=300').read_bytes()); i = b.find(b'Exif\0\0') + 6; o = i + int.from_bytes(b[i + 4:i + 8], 'little' if b[i] == 0x49 else 'big') + 2
 b[o:o + 12], b[o + 12:o + 24] = b[o + 12:o + 24], b[o:o + 12]; (T / 'order.jpg').write_bytes(b)
 make('oldver.jpg', '-EXIF:ExifVersion=0220', '-EXIF:LensModel=X')
 make('gps0.jpg', *gps(0, 0))
@@ -126,7 +126,12 @@ async def main():
         await open_(); O = '#checkdlg [data-k="orig"]'; txt = await pg.inner_text(O); print(txt); assert 'Renommee.jpg' in txt and '_originaux/damaged.jpg' in txt
         await pg.click(O + ' button[data-k="compare"]'); await pg.wait_for_selector('#origdlg .duptable', timeout=60000); await pg.wait_for_timeout(500)
         txt = await pg.inner_text('#origdlg'); print(txt[:1500]); assert 'identique dans les deux fichiers' in txt
+        assert 'vous pouvez supprimer' in txt and 'Largeur de l\'image' in txt and not await pg.locator('#origdlg [data-k="look"]').count(), txt
         await pg.screenshot(path='tests/output/check_orig.png')
+        # Real losses apart from those without consequence
+        k = await pg.evaluate("""() => { const R = (g1, tag, val, g0 = 'EXIF') => ({ g0, g1, tag, desc: tag, val }), it = { ext: 'jpg', meta: {} };
+          return __photoMeta.origDiff(it, [R('ExifIFD', 'ExifVersion', '0232'), R('GPS', 'GPSVersionID', '2.3.0.0'), R('IFD0', 'Make', 'B')], [R('IFD0', 'ImageWidth', '4000'), R('IFD1', 'ImageHeight', '384'), R('ExifIFD', 'ExifVersion', '0220'), R('ExifIFD', 'LensModel', 'X'), R('IFD0', 'Make', 'A')]).map(x => x.kind + ' ' + x.name); }""")
+        print(k); assert k == ["idle Largeur de l'image (photo)", "idle Hauteur de l'image (vignette)", 'idle Version de la norme EXIF (EXIF)', "gone Modèle de l'objectif (EXIF)", "other Marque de l'appareil (photo)", 'new Version des champs GPS (GPS)'], k
         await pg.click('#origdlg button[data-k="del"]')
         await pg.wait_for_selector('#origdlg', state='detached', timeout=15000)
         LS = "(async () => { const o = []; for await (const [n] of (await window.__dir.getDirectoryHandle('_originaux')).entries()) o.push(n); return o; })()"
