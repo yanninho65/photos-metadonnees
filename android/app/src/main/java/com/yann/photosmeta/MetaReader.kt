@@ -66,7 +66,7 @@ class ChannelSrc(private val ch: FileChannel, override val size: Long = ch.size(
 
 object MetaReader {
     /** Bumped when the reader changes: the index reads every file again. */
-    const val VERSION = 1
+    const val VERSION = 2
 
     private const val MAX_BLOCK = 8 shl 20 // a metadata block larger than this is not read
 
