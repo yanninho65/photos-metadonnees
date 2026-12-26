@@ -7,7 +7,7 @@ export const CHECK_ARGS = ['-json', '-a', '-G4', '-m', '-validate', '-warning', 
 // A block of the metadata written again from what is readable in it (ExifTool FAQ 20 for EXIF); the image, the other
 // blocks and the data appended to the file (motion video) are not touched.
 export const REPAIRS = {
-  exif: ['-exif:all=', '-tagsfromfile', '@', '-exif:all', '-unsafe', '-thumbnailimage', '-F'],
+  exif: ['-exif:all=', '-tagsfromfile', '@', '-exif:all', '-unsafe', '-thumbnailimage<ifd0:otherimage', '-thumbnailimage', '-F'],
   xmp: ['-xmp:all=', '-tagsfromfile', '@', '-xmp:all'],
   iptc: ['-iptc:all=', '-tagsfromfile', '@', '-iptc:all', '-IPTC:CodedCharacterSet=UTF8', '-Photoshop:IPTCDigest=new'],
   digest: ['-Photoshop:IPTCDigest=new'],

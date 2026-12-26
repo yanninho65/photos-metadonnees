@@ -39,6 +39,18 @@ for (const f of ['PHOTO_0003.jpg', 'MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'IMG_00
   assert.equal(await isCut(new Blob([b])), false, f + ' complete');
   if (!/MOTION|PXL/.test(f)) assert.equal(await isCut(new Blob([b.subarray(0, Math.floor(b.length * 0.7))])), true, f + ' cut');
 }
+// A thumbnail put in IFD0 by mistake: moved to its place by the repair
+{
+  const base = Buffer.from((await run(['-m', '-all=', '-o', '/o.jpg', '/i.jpg'], [{ path: '/i.jpg', data: new Uint8Array(readFileSync(files[0][0])) }], ['/o.jpg'])).outputs['/o.jpg']);
+  const le = (v, n) => { const b = Buffer.alloc(n); b.writeUIntLE(v, 0, n); return b; }, ent = (t, f, c, v) => Buffer.concat([le(t, 2), le(f, 2), le(c, 4), le(v, 4)]);
+  const thumb = Buffer.from('FFD8FFE000104A46494600010100000100010000FFD9', 'hex');
+  const tiff = Buffer.concat([Buffer.from('II*\0'), le(8, 4), le(3, 2), ent(0x103, 3, 1, 6), ent(0x201, 4, 1, 50), ent(0x202, 4, 1, thumb.length), le(0, 4), thumb]);
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, tiff.length + 8]), Buffer.from('Exif\0\0'), tiff]);
+  const src = new Uint8Array(Buffer.concat([base.subarray(0, 2), app1, base.subarray(2)]));
+  const r = await run(['-m', ...REPAIR_ARGS, '-o', '/f.jpg', '/c.jpg'], [{ path: '/c.jpg', data: src }], ['/f.jpg']);
+  const t = async (tag, d) => (await read(['-json', '-b', '-G1', tag], d));
+  assert.equal((await t('-IFD1:ThumbnailImage', new Uint8Array(r.outputs['/f.jpg'])))['IFD1:ThumbnailImage'], (await t('-IFD0:OtherImage', src))['IFD0:OtherImage'], 'thumbnail kept');
+}
 // Tags newer than the declared EXIF version: that number alone is changed
 {
   const old = async (...a) => new Uint8Array((await run(['-m', '-EXIF:ExifVersion=0220', ...a, '-o', '/f.jpg', '/c.jpg'], [{ path: '/c.jpg', data: new Uint8Array(readFileSync(files[0][0])) }], ['/f.jpg'])).outputs['/f.jpg']);

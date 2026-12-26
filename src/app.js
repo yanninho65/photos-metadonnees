@@ -755,6 +755,11 @@ function h(tag, attrs = {}, ...kids) {
 // vals (several photos with different values, fileValues()): offered as soon as the empty field is touched, with their
 // number of photos; one of them for all, or another text.
 const SUGG_MAX = 8;
+// Touch screen: something chosen by a tap must not bring the keyboard back. refocus(): the field again, for a computer, or on a
+// touch screen only while it is still being typed in (`typing`: it had the focus).
+const touchMq = matchMedia('(hover: none), (pointer: coarse)');
+const leaveField = () => { const a = document.activeElement; if (touchMq.matches && a && a.matches('input, textarea')) a.blur(); };
+const refocus = (el, typing = document.activeElement === el) => { if (el && (typing || !touchMq.matches)) el.focus(); };
 function attachSuggest(inp, vals = null) {
   if (inp.setSuggest) { inp.setSuggest(vals); return; }
   inp.setSuggest = (v) => { vals = v; };
@@ -762,10 +767,11 @@ function attachSuggest(inp, vals = null) {
   const part = () => { if (!inp.dataset.suggest) return { head: '', q: inp.value.trim() }; const v = inp.value, i = v.lastIndexOf(';'); return { head: i < 0 ? '' : v.slice(0, i + 1) + ' ', q: v.slice(i + 1).trim() }; };
   const hide = () => { if (box) box.remove(); box = null; hits = []; at = -1; all = false; };
   const pick = (x) => {
-    if (x.run) { hide(); x.run(); return; }
+    if (x.run) { hide(); if (touchMq.matches) inp.blur(); x.run(); return; }
     inp.value = x.n ? x.v : part().head + x.v; hide();
     if (x.n && !x.v) inp.placeholder = x.text;
     inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    if (touchMq.matches) inp.blur(); // chosen: the keyboard goes
   };
   const draw = () => {
     const keep = (e) => e.preventDefault(); // the field keeps the focus
@@ -822,11 +828,13 @@ function attachSuggest(inp, vals = null) {
 }
 // Bottom sheet dialog (class "sheet" + cls), removed from the page when closed. A click on the backdrop
 // closes it (unless backdrop is false). The caller fills it, then calls d.showModal().
-// calm: no field takes the focus when it opens (no keyboard on a phone before one is touched)
+// calm: no field takes the focus when it opens (no keyboard before one is touched); always so on a touch screen, where the field
+// left for the window does not get the focus back either when it closes
 function openSheet({ cls = '', id = null, onClose = null, backdrop = true, calm = false } = {}) {
+  calm = calm || touchMq.matches;
   const d = h('dialog', { class: 'sheet' + (cls ? ' ' + cls : ''), id, tabindex: calm ? '-1' : null });
   // calm: opened without its first field taking the focus (the phone's keyboard would come up); the window itself has it
-  if (calm) d.showModal = () => { d.inert = true; HTMLDialogElement.prototype.showModal.call(d); d.inert = false; d.focus({ preventScroll: true }); };
+  if (calm) d.showModal = () => { leaveField(); d.inert = true; HTMLDialogElement.prototype.showModal.call(d); d.inert = false; d.focus({ preventScroll: true }); };
   d.addEventListener('close', () => { if (onClose) onClose(d); d.remove(); });
   if (backdrop) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   document.body.append(d);
@@ -864,7 +872,7 @@ const pickTools = (search, ...more) => h('div', { class: 'picktools' }, searchBo
 // clean(text) → path, make(path) → false when refused, any(): the search found something, preview(path), one: a single name } }
 function pickFoot(d, o) {
   let mode = '';
-  const A = o.add, input = h('input', { type: 'search' }), box = searchBox(input), at = h('button', { class: 'fchip pickat', 'data-k': 'at', title: 'Mettre à la racine', onclick: () => { A.root(); input.focus(); } });
+  const A = o.add, input = h('input', { type: 'search' }), box = searchBox(input), at = h('button', { class: 'fchip pickat', 'data-k': 'at', title: 'Mettre à la racine', onclick: () => { A.root(); refocus(input); } });
   const ok = h('button', { class: 'io', title: 'Créer', 'aria-label': 'Créer', 'data-k': 'make', onclick: () => F.make() }, icon('check'));
   const line = h('div', { class: 'findline hidden' }, at, box, ok);
   const btn = (m, ic, label) => h('button', { class: 'ghost io findbtn', 'data-k': m, title: label, 'aria-label': label, onclick: () => F.set(mode === m ? '' : m) }, icon(ic));
@@ -2501,7 +2509,7 @@ function renderSearchIn(show) {
   const sig = [...searchIn].join();
   if (box.childElementCount && box.dataset.sig === sig) return; // same chips (redrawn only when they change)
   box.dataset.sig = sig;
-  const put = (set) => { searchIn = set; lsSet('pm.searchIn', JSON.stringify([...set])); renderSearchIn(true); if (state.filter) renderGrid(); $('#filter').focus(); };
+  const put = (set) => { searchIn = set; lsSet('pm.searchIn', JSON.stringify([...set])); renderSearchIn(true); if (state.filter) renderGrid(); refocus($('#filter')); };
   const chip = (on, label, onclick, k) => fchip(on, label, onclick, { k });
   const x = box.scrollLeft;
   box.replaceChildren(chip(!searchIn.size, 'Tout', () => put(new Set()), 'all'),
@@ -4211,8 +4219,8 @@ function sectionTags(items) {
   const add = () => {
     const tags = input.value.split(';').map(s => s.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
     if (!tags.length) return;
-    addTags(items, tags); input.value = '';
-    setTimeout(() => { const i = $('section.tags input', editHost()); if (i) i.focus(); }, 0);
+    const typing = document.activeElement === input; addTags(items, tags); input.value = '';
+    setTimeout(() => refocus($('section.tags input', editHost()), typing), 0);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', chips, h('div', { class: 'row one' }, input, h('button', { onclick: add }, 'Ajouter'),
@@ -4814,7 +4822,7 @@ function patternInput(value) {
 const renameTokens = (input, upd) => h('div', { class: 'tokens' }, RENAME_TOKENS.map(([t, label]) => h('button', { class: 'tok', title: `${TOKEN_TIPS[t] || label} ${t}`, 'data-t': t, onclick: () => {
   const st = input.selectionStart ?? input.value.length, en = input.selectionEnd ?? st;
   input.value = input.value.slice(0, st) + t + input.value.slice(en);
-  input.focus(); input.setSelectionRange(st + t.length, st + t.length); upd();
+  refocus(input); input.setSelectionRange(st + t.length, st + t.length); upd();
 } }, label)));
 // Photo shown as an example: the one selected, else the latest read
 const renameSample = () => sel().find(it => it.meta) || state.items.find(it => it.meta && cur(it, 'date')) || state.items.find(it => it.meta) || null;
@@ -6394,8 +6402,10 @@ const CK_TAGS = { LensInfo: 'focales et ouvertures de l\'objectif', LensMake: 'm
   ExifVersion: 'version de la norme EXIF', ComponentsConfiguration: 'ordre des couleurs', ColorSpace: 'espace de couleurs', FlashpixVersion: 'version du format Flashpix', YCbCrPositioning: 'placement des couleurs', XResolution: 'résolution horizontale',
   YResolution: 'résolution verticale', ResolutionUnit: 'unité de résolution', GPSVersionID: 'version des champs GPS', ExifImageWidth: 'largeur de l\'image', ExifImageHeight: 'hauteur de l\'image' };
 // Sizes repeated in the EXIF of a JPEG, where the standard does not allow them: the picture and its thumbnail hold their own
-// (ExifIFD: put there by mistake, its own fields are ExifImageWidth / ExifImageHeight)
-const idleLoss = (it, g1, tag) => ['jpg', 'jpeg'].includes(etExt(it)) && /^(IFD[01]|ExifIFD)$/.test(g1) && /^Image(Width|Height)$/.test(tag);
+// (ExifIFD: put there by mistake, its own fields are ExifImageWidth / ExifImageHeight). Thumbnail put in IFD0 by mistake
+// (Compression, OtherImage): moved to its place by the repair. OffsetSchema: note of Windows, wrong once the block is written again.
+const idleLoss = (it, g1, tag) => tag === 'OffsetSchema' || (['jpg', 'jpeg'].includes(etExt(it))
+  && ((/^(IFD[01]|ExifIFD)$/.test(g1) && /^Image(Width|Height)$/.test(tag)) || (g1 === 'IFD0' && /^(Compression|OtherImage)$/.test(tag))));
 const realLost = (it, l) => l.filter(t => { const [g, n] = t.split(':'); return !idleLoss(it, g, n); });
 function ckRawText(w) {
   const m = /tag 0x[0-9a-f]+ (\w+) requires ExifVersion (\d\d)(\d)(\d)/.exec(w), a = !m && /^(?:\[minor\] )?Missing required .*tag 0x[0-9a-f]+ (\w+)$/i.exec(w), t = m || a; if (!t) return w;
@@ -6959,7 +6969,7 @@ function origDiff(it, a, b) { // rows of rawOf(): photo, original
   for (const [k, v] of was) {
     const n = now.get(k); if (n && n.val === v.val) continue;
     const kind = !n ? (idleLoss(it, v.r.g1, v.r.tag) ? 'idle' : 'gone') : v.r.tag === 'ExifVersion' && n.val > v.val ? 'idle' : 'other';
-    out.push({ kind, name: v.name, was: v.val, now: n ? n.val : null, why: kind !== 'idle' ? null : n ? 'numéro de version mis à jour, les données ne changent pas' : `taille répétée inutilement : la ${v.r.g1 === 'IFD1' ? 'vignette' : 'photo'} contient déjà la sienne` });
+    out.push({ kind, name: v.name, was: v.val, now: n ? n.val : null, why: kind !== 'idle' ? null : n ? 'numéro de version mis à jour, les données ne changent pas' : v.r.tag === 'OffsetSchema' ? 'repère laissé par Windows, sans utilité une fois le bloc réécrit' : !/^Image/.test(v.r.tag) ? 'miniature mal placée, remise à sa place' : `taille répétée inutilement : la ${v.r.g1 === 'IFD1' ? 'vignette' : 'photo'} contient déjà la sienne` });
   }
   for (const [k, v] of now) if (!was.has(k)) out.push({ kind: 'new', name: v.name, was: null, now: v.val });
   return out;
@@ -10803,7 +10813,7 @@ async function boot() {
   // Search fields: the keyboard's Search / Enter key closes the keyboard on a touch screen
   document.addEventListener('keydown', (e) => {
     const t = e.target;
-    if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && matchMedia('(hover: none)').matches) setTimeout(() => t.blur(), 0);
+    if (e.key === 'Enter' && t instanceof HTMLInputElement && t.type === 'search' && touchMq.matches) setTimeout(() => t.blur(), 0);
   });
   $('#act-check').onclick = pressCheckBtn;
   $('#act-night').onclick = openPending;
@@ -10877,7 +10887,7 @@ function openSettings() {
   $('#opt-faceauto').checked = faceAutoOn();
   $('#btn-undo').classList.toggle('hidden', !undo.last); if (undo.last) $('#btn-undo .note').textContent = undoText();
   drawPhoneSettings();
-  $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
+  leaveField(); $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
 }
 
 // Night (Android app, IndexWorker after the index update): the page is loaded off screen with ?nuit=1&fin=<ms>; it

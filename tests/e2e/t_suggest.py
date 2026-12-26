@@ -15,7 +15,8 @@ async def chips(pg, scope):
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
-        pg = await b.new_page(viewport={'width': 412, 'height': 900}, has_touch=True)
+        pg = await b.new_page(viewport={'width': 412, 'height': 900}, has_touch=True, is_mobile=True)
+        field = lambda: pg.evaluate("document.activeElement.matches('input, textarea')")
         logs = []
         pg.on('pageerror', lambda e: logs.append('PAGEERROR: ' + str(e)))
         await pg.goto(URL)
@@ -57,6 +58,7 @@ async def main():
         await pg.locator(S + ' .suggitem').first.tap()
         nm = await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'IMG_0001.heic').edits.faces[0].name")
         assert nm == 'Adrien Rose', nm
+        await pg.wait_for_timeout(300); assert not await field(), 'chosen: no keyboard'
         assert await pg.locator('.sugglist').count() == 0
 
         # keywords: paths shown with ›, arrows + Enter pick
@@ -74,6 +76,12 @@ async def main():
         c = await chips(pg, '#panel ' + T); print('pari:', c)
         await pg.locator(f'#panel {T} .suggitem').first.click()
         assert await ti.input_value() == 'Famille; Lieux/France/Paris', await ti.input_value()
+        assert not await field()
+        await pg.locator(f'#panel {T} button:has-text("Ajouter")').first.tap(); await pg.wait_for_timeout(300); assert not await field(), 'added by its button: no keyboard'
+        await ti.focus(); await ti.type('Encore'); await ti.press('Enter'); await pg.wait_for_timeout(300); assert await field(), 'typed and added by Enter: the next one'
+        # A window opened from a field: none of its fields has the focus, nor the one left when it closes
+        await pg.locator(f'#panel {T} .pickbtn').first.tap(); await pg.wait_for_selector('#tagpickdlg[open]'); assert not await field()
+        await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300); assert not await pg.locator('#tagpickdlg').count() and not await field(), 'closed: no keyboard'
 
         # author
         A = sec('Auteur et droits')

@@ -135,8 +135,9 @@ async def main():
         await pg.screenshot(path='tests/output/check_orig.png')
         # Real losses apart from those without consequence
         k = await pg.evaluate("""() => { const R = (g1, tag, val, g0 = 'EXIF') => ({ g0, g1, tag, desc: tag, val }), it = { ext: 'jpg', meta: {} };
-          return __photoMeta.origDiff(it, [R('ExifIFD', 'ExifVersion', '0232'), R('GPS', 'GPSVersionID', '2.3.0.0'), R('IFD0', 'Make', 'B')], [R('IFD0', 'ImageWidth', '4000'), R('IFD1', 'ImageHeight', '384'), R('ExifIFD', 'ExifVersion', '0220'), R('ExifIFD', 'LensModel', 'X'), R('IFD0', 'Make', 'A')]).map(x => x.kind + ' ' + x.name); }""")
-        print(k); assert k == ["idle Largeur de l'image (photo)", "idle Hauteur de l'image (vignette)", 'idle Version de la norme EXIF (EXIF)', "gone Modèle de l'objectif (EXIF)", "other Marque de l'appareil (photo)", 'new Version des champs GPS (GPS)'], k
+          return __photoMeta.origDiff(it, [R('ExifIFD', 'ExifVersion', '0232'), R('GPS', 'GPSVersionID', '2.3.0.0'), R('IFD0', 'Make', 'B')], [R('IFD0', 'ImageWidth', '4000'), R('IFD1', 'ImageHeight', '384'), R('ExifIFD', 'OffsetSchema', '4100'), R('IFD0', 'OtherImage', 'x'), R('ExifIFD', 'ExifVersion', '0220'), R('ExifIFD', 'LensModel', 'X'), R('IFD0', 'Make', 'A')]).map(x => x.kind + ' ' + x.name); }""")
+        print(k); assert [x for x in k if 'OffsetSchema' in x or 'OtherImage' in x] == ['idle OffsetSchema (EXIF)', 'idle OtherImage (photo)'], k
+        k = [x for x in k if 'OffsetSchema' not in x and 'OtherImage' not in x]; assert k == ["idle Largeur de l'image (photo)", "idle Hauteur de l'image (vignette)", 'idle Version de la norme EXIF (EXIF)', "gone Modèle de l'objectif (EXIF)", "other Marque de l'appareil (photo)", 'new Version des champs GPS (GPS)'], k
         await pg.click('#origdlg button[data-k="del"]')
         await pg.wait_for_selector('#origdlg', state='detached', timeout=15000)
         LS = "(async () => { const o = []; for await (const [n] of (await window.__dir.getDirectoryHandle('_originaux')).entries()) o.push(n); return o; })()"
