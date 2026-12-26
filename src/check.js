@@ -100,8 +100,8 @@ export async function checkFiles(run, files) {
     try { const { cut, data } = await prepared(f); x.src.data = data; x.r = { cut, warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
     return x;
   }));
-  const ok = all.filter(x => x.r && !x.r.cut), moved = new Set(), zoned = new Set();
-  for (const x of ok) if (VIDEO.test(x.ext) && await shortZoneKey(x.src.data)) zoned.add(x);
+  const ok = all.filter(x => x.r && !x.r.cut), moved = new Set(), zoned = new Map();
+  for (const x of ok) if (VIDEO.test(x.ext)) { const k = await zoneKey(x.src.data); if (k !== 'ok') zoned.set(x, k); }
   for (const x of ok) if (HEIF.test(x.ext)) {
     const d = x.src.data; if (movedVideo(d instanceof Uint8Array ? d : new Uint8Array(await d.arrayBuffer()))) moved.add(x);
   }
@@ -109,7 +109,7 @@ export async function checkFiles(run, files) {
     const by = await bySource(run, CHECK_ARGS, ok.map(x => x.src));
     for (const x of ok) { const o = by.get(x.src.path); if (o) x.r.warn = warningsOf(o); else fail(x, new Error('ExifTool n\'a rien renvoyé')); }
     for (const x of moved) if (x.r) { x.r.warn.video = ['MotionPhoto_Data : adresse de la vidéo périmée']; x.r.fix.video = { left: {}, lost: [] }; }
-    for (const x of zoned) if (x.r) { x.r.warn.vzone = ['samsung.android.utc_offset au lieu de com.samsung.android.utc_offset']; x.r.fix.vzone = { left: {}, lost: [] }; }
+    for (const [x, k] of zoned) if (x.r) { x.r.warn[k] = [k === 'vzone' ? 'samsung.android.utc_offset au lieu de com.samsung.android.utc_offset' : 'com.samsung.android.utc_offset absent']; x.r.fix.vzone = { left: {}, lost: [] }; }
     const fixable = ok.filter(x => x.r && REPAIR_EXTS.includes(x.ext));
     for (const x of fixable) {
       const w = x.r.warn; x.r.req = requiredArgs(w.required || []);
@@ -149,8 +149,9 @@ const u32 = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p +
 const txt = (b, p, n) => String.fromCharCode(...b.subarray(p, p + n));
 const BOXES = new Set(['ftyp', 'meta', 'mdat', 'moov', 'free', 'skip', 'wide', 'uuid', 'moof', 'mfra', 'mpvd', 'sefd', 'pdin', 'styp', 'sidx']);
 
-// true when the keys of a video hold Samsung's time zone under its short name. file: Blob (only the box headers and « meta » read)
-export async function shortZoneKey(file) {
+// Samsung's time zone in the keys of a video: 'ok', 'vzone' = under its short name, 'vnozone' = absent (kinds of warning).
+// file: Blob (only the box headers, « meta » and « udta » read)
+export async function zoneKey(file) {
   const part = async (a, n) => new Uint8Array(await file.slice(a, a + n).arrayBuffer());
   const find = async (from, to, want) => {
     for (let p = from; p + 8 <= to;) {
@@ -162,12 +163,15 @@ export async function shortZoneKey(file) {
     }
     return null;
   };
-  const moov = await find(0, file.size, 'moov'); if (!moov) return false;
+  const moov = await find(0, file.size, 'moov'); if (!moov) return 'ok';
+  let full = false;
   for (const box of ['meta', 'udta']) { // some programs put « meta » in « udta »
     const b = await find(...moov, box); if (!b || b[1] - b[0] > 4194304) continue;
-    if (new TextDecoder('latin1').decode(await part(b[0], b[1] - b[0])).includes('mdtasamsung.android.utc_offset')) return true;
+    const t = new TextDecoder('latin1').decode(await part(b[0], b[1] - b[0]));
+    if (t.includes('mdtasamsung.android.utc_offset')) return 'vzone';
+    if (t.includes('mdtacom.samsung.android.utc_offset')) full = true;
   }
-  return false;
+  return full ? 'ok' : 'vnozone';
 }
 
 // true when the file stops before its end. file: Blob (read by parts: videos can be large).

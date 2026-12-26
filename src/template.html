@@ -104,7 +104,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 18
 #folder-name:empty { display: none; }
 #folder-name { flex-shrink: 4; }
 .appbar .stat { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#btn-dest { display: none; }
+#btn-dest, #btn-back { display: none; }
+body.shared.indexed #btn-back { display: inline-flex; }
 body.shared #btn-dest { display: inline-flex; }
 body.shared #btn-dest.inplace { display: none; }
 body.shared #row-backup { display: none; }
@@ -1096,6 +1097,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 </head>
 <body>
 <header id="appbar" class="appbar">
+  <button id="btn-back" class="icon" title="Revenir à toutes les photos" aria-label="Revenir à toutes les photos"><i data-ic="back"></i></button>
   <div class="titles">
     <h1>Photos</h1><span id="busy" class="busy"></span>
     <div class="sub"><span id="folder-name"></span><span id="status" class="stat"></span></div>

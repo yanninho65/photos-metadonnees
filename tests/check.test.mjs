@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, shortZoneKey, ZONE_FIX, checkFiles, warningsOf, splitVersion, versionArgs } from '../src/check.js';
+import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, warningsOf, splitVersion, versionArgs } from '../src/check.js';
 
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const json = (r) => JSON.parse(r.stdout || '[]')[0] || {};
@@ -77,9 +77,10 @@ for (const name of ['VID_0001.mp4', 'IMG_0005.mov']) {
   const count = (d, t) => Buffer.from(d).toString('latin1').split(t).length - 1;
   const video = (d) => { const b = Buffer.from(d), i = b.indexOf('mdat'); return b.subarray(i, i + b.readUInt32BE(i - 4) - 4); };
   const a = await write(['-Keys:CreationDate=2022:12:17 11:16:52+00:00', '-Keys:AndroidTimeZone=+0000'], new Uint8Array(readFileSync(path)));
+  assert.equal(await zoneKey(new Blob([readFileSync(path)])), 'vnozone', name + ' no zone key');
   const nk = count(a, FULL); // one per « keys » box (the MOV has two)
   assert.ok(nk >= 1); assert.equal(count(a, SHORT), 0, name + ' full name');
-  assert.equal(await shortZoneKey(new Blob([a])), false);
+  assert.equal(await zoneKey(new Blob([a])), 'ok');
   const b = await write(['-Keys:AndroidTimeZone=+0100'], a); // the phone's own key: replaced, not doubled
   assert.deepEqual([count(b, FULL), count(b, SHORT)], [nk, 0]); assert.equal(String((await zone(b))['Keys:AndroidTimeZone']), '+0100');
   if (nk > 1) { console.log('ok  zone key of ' + name); continue; }
@@ -90,7 +91,7 @@ for (const name of ['VID_0001.mp4', 'IMG_0005.mov']) {
   const bad = Buffer.concat([old.subarray(0, k - 4), Buffer.from([0, 0, 0, len - 4]), Buffer.from(SHORT), old.subarray(end)]);
   bad.writeUInt32BE(bad.readUInt32BE(keys - 4) - 4, keys - 4);
   for (const box of ['meta', 'moov']) { const p = bad.lastIndexOf(box, keys); bad.writeUInt32BE(bad.readUInt32BE(p - 4) - 4, p - 4); }
-  assert.ok(ilst > 0); assert.equal(await shortZoneKey(new Blob([bad])), true, name + ' short name found');
+  assert.ok(ilst > 0); assert.equal(await zoneKey(new Blob([bad])), 'vzone', name + ' short name found');
   const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([bad]), ext }]);
   assert.ok(r.warn.vzone && r.fix.vzone);
   for (const args of [ZONE_FIX, ['-Keys:AndroidTimeZone=+0000']]) {

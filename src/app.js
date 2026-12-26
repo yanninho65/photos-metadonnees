@@ -1648,8 +1648,8 @@ function searchFolded(it, scope) {
   return it.sf[1];
 }
 function searchText(it) {
-  if (!searchIn.size) return [...bothNames(it), cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
-    ...Object.values(cur(it, 'place') || {})].join(' ');
+  // « Tout »: every field of the chips; the keywords with their whole path, people included
+  if (!searchIn.size) return [...Object.entries(SEARCH_IN).flatMap(([k, x]) => k === 'tags' || k === 'people' ? [] : x.of(it)), ...(cur(it, 'tags') || [])].join(' ');
   return [...searchIn].flatMap(k => SEARCH_IN[k].of(it)).join(' ');
 }
 // Lists drawn from all the photos for the current view, kept while nothing changes (a tap on a phone with tens of
@@ -6392,6 +6392,7 @@ const CK_INFO = {
   exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
   video: ['Une photo animée Samsung en HEIC contient une courte vidéo, et un bloc Samsung qui indique à quel endroit du fichier elle commence. Un enregistrement a changé la taille des métadonnées : la vidéo s\'est déplacée, mais l\'endroit indiqué est resté l\'ancien.', 'La vidéo est intacte et cette page la lit. Un logiciel qui se fie à l\'endroit indiqué, peut-être la Galerie Samsung, peut ne plus lire le mouvement.', 'Seul l\'endroit indiqué est corrigé. La photo, la vidéo, la date, la position et les mots-clés ne changent pas.'],
   vzone: ['Une vidéo enregistre son heure en temps universel (UTC), et son fuseau à part. Le fuseau destiné à la Galerie Samsung a été écrit sous un nom incomplet : il manque « com. » au début. L\'erreur vient d\'une ancienne version de cette page.', 'La Galerie Samsung ne trouve pas le fuseau et affiche l\'heure du fuseau actuel du téléphone : une vidéo prise à 11:16 à São Tomé s\'affiche à 6:16 à Washington. Les autres logiciels ne sont pas touchés.', 'Seul le nom de ce champ est corrigé. L\'heure, le fuseau, l\'image et le son ne changent pas.'],
+  vnozone: ['La vidéo contient son fuseau, mais pas dans le champ que lit la Galerie Samsung. C\'est normal pour une vidéo d\'iPhone ou d\'un autre appareil : seuls les téléphones Samsung l\'écrivent.', 'La Galerie Samsung affiche l\'heure du fuseau actuel du téléphone : une vidéo prise à 11:16 à São Tomé s\'affiche à 6:16 à Washington. Les autres logiciels ne sont pas touchés.', 'Le fuseau indiqué ci-dessous est ajouté dans ce champ. L\'heure, l\'image et le son ne changent pas. Si ce fuseau est faux, corrigez-le d\'abord avec « Modifier ».'],
   digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
   xmp: ['Le XMP est le bloc de texte qui contient les mots-clés, le titre, les visages et la note. Son contenu est là, mais sa mise en forme ne respecte pas la norme.', 'Les logiciels tolérants lisent tout. Les plus stricts peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit dans la bonne forme avec les valeurs lisibles ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
   iptc: ['L\'IPTC est l\'ancien bloc de légendes de la presse : il garde une copie du titre, de la légende, des mots-clés et du lieu. Un de ses champs est trop long, mal placé ou mal codé.', 'Seuls les logiciels qui lisent l\'IPTC sont concernés : ils peuvent couper ou ignorer ce champ. Les autres lisent la copie du bloc XMP quand elle existe.', 'Le bloc IPTC est réécrit proprement, avec les accents en UTF-8 ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
@@ -6430,11 +6431,13 @@ const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure
   far: 'Localisation', where: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
+// A date or a zone still to be saved writes the Samsung zone by itself
+const zoneKept = (it) => !('date' in it.edits) && !('offset' in it.edits);
 const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
-  ['video', 'Photo animée : vidéo mal localisée', 'video'], ['vzone', 'Vidéo : fuseau ignoré par la Galerie Samsung', 'vzone'], ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
-const techCheck = ([k, label, rep, minor]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep))).map(it => {
+  ['video', 'Photo animée : vidéo mal localisée', 'video'], ['vzone', 'Vidéo : fuseau ignoré par la Galerie Samsung', 'vzone', false, zoneKept], ['vnozone', 'Vidéo : fuseau absent pour la Galerie Samsung', 'vzone', false, (it) => zoneKept(it) && !!cur(it, 'offset')], ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
+const techCheck = ([k, label, rep, minor, when]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep)) && (!when || when(it))).map(it => {
   const w = it.fchk.warn[k], r = rep && it.fchk.fix[rep], cures = r && (r.left[k] || 0) < w.length, lost = r ? realLost(it, r.lost).map(t => t.split(':').pop()) : [];
-  return { it, from: ckWarnText(k, w), raw: w.map(ckRawText), to: cures ? [lost.length
+  return { it, from: k === 'vnozone' ? `fuseau de la vidéo : ${ckOffset(cur(it, 'offset'))}` : ckWarnText(k, w), raw: w.map(ckRawText), to: cures ? [lost.length
     ? { k: 'force', label: 'Réparer quand même', text: 'Réparer quand même', hint: `perdu ou modifié : ${lost.slice(0, 8).join(', ')}${lost.length > 8 ? '…' : ''}`, run: () => setFix(it, rep) }
     : { k: 'fix', label: 'Réparer', text: 'Réparer', hint: r.left[k] ? `${w.length - r.left[k]} sur ${w.length} avertissements` : 'aucune donnée lisible perdue', run: () => setFix(it, rep) }] : [] };
 }) });
@@ -7072,12 +7075,12 @@ function ckThumb(el, it) {
 }
 // Results of the file check, kept on this device (IndexedDB 'photos-meta-check', key faceBase()): { s: stamp, t, r }.
 // CHECK_V: change it when the check itself changes (every file is checked again). HEIC motion photos: 'v' = address of the video checked too;
-// videos: 'z' = name of the time zone key checked too.
+// videos: 'z2' = Samsung's time zone key checked too.
 const CHECK_V = '1';
 let checkSt = null;
 const checkDb = deviceDb('photos-meta-check', 1, 'chk');
 const checkStore = async (mode) => (await checkDb(mode)).objectStore('chk');
-const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + (it.meta && it.meta.motion && HEIF_EXTS.includes(etExt(it)) ? 'v' : isVideo(it) ? 'z' : '') + ':' + s; };
+const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + (it.meta && it.meta.motion && HEIF_EXTS.includes(etExt(it)) ? 'v' : isVideo(it) ? 'z2' : '') + ':' + s; };
 // Entries (faceBase() → { t }) to drop from a store: photos gone from the phone or, for folders, older than 180 days
 function storeGone(st) {
   const full = state.phone && !phone.pulling && phone.byMid.size, old = Date.now() - 180 * 864e5;
@@ -8042,6 +8045,16 @@ function goPlace(k) {
   if (k === 'map') { if (state.items.length) setView('map'); return; }
   if (state.view !== 'grid') setView('grid');
   if (apkIndex()) { if (!state.phone) phoneOpen(k); else phoneGo({ view: k, album: null }); }
+}
+// Photos received from another app (« Partager », « Ouvrir avec »): back to all the photos of the phone (#btn-back)
+async function leaveShared() {
+  if (state.saving) return toast('Attendez la fin de l\'enregistrement.', 'error');
+  if (dirtyCount() && !await askLose('Continuer')) return;
+  for (const it of state.items) clearEdits(it); // not asked again by phoneOpen()
+  state.selected.clear();
+  if (state.view !== 'grid') setView('grid');
+  setMobileTab(false);
+  await phoneOpen();
 }
 // "Photos" of the bar: back to the thumbnails; already there, to the top of the list.
 function showGrid() {
@@ -10835,7 +10848,7 @@ async function boot() {
   fillIcons(); applyTheme(); applyThumbs(); applyFaceBoxes();
   searchIn = new Set(lsJson('pm.searchIn', []).filter(k => SEARCH_IN[k]));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
-  $('#btn-open').onclick = openFolder;
+  $('#btn-open').onclick = openFolder; $('#btn-back').onclick = leaveShared;
   const more = $('#moredlg');
   $('#opt-faceauto').onchange = (e) => { lsSet('pm.faceAuto', e.target.checked ? '1' : '0'); if (e.target.checked) faceAutoSoon(); };
   more.addEventListener('click', (e) => {
@@ -10918,6 +10931,7 @@ async function boot() {
   // Android app: the photos of the whole phone (index) when nothing else was opened
   const apk = window.PhotosMetaApk;
   if (apk && apk.ready) {
+    apk.ready.then(() => document.body.classList.toggle('indexed', apkIndex()));
     apk.onIndex = onIndexEvent; apk.onNotif = () => toast('Notifications bloquées par Android.', '', { label: 'Autoriser', run: askNotif });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { takeStored(); nqLoad(); } });
     apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
