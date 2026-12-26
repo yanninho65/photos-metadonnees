@@ -14,6 +14,9 @@ export const REPAIRS = {
 };
 // Not for ExifTool: address of the video of a Samsung HEIC motion photo put right (worker-et.js, motion.js)
 export const VIDEO_FIX = '-pm-video-address';
+// Videos: time zone key written without « com. », not read by the Samsung Gallery (put right by any write of the key)
+export const ZONE_FIX = ['-tagsfromfile', '@', '-Keys:AndroidTimeZone'];
+const VIDEO = /^(mp4|mov|m4v)$/i;
 const HEIF = /^hei[cf]$|^hif$/i;
 export const REPAIR_EXTS = ['jpg', 'jpeg', 'heic', 'heif', 'hif', 'png', 'webp'];
 // Tags compared before / after a repair: what is readable and would be lost.
@@ -97,7 +100,8 @@ export async function checkFiles(run, files) {
     try { const { cut, data } = await prepared(f); x.src.data = data; x.r = { cut, warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
     return x;
   }));
-  const ok = all.filter(x => x.r && !x.r.cut), moved = new Set();
+  const ok = all.filter(x => x.r && !x.r.cut), moved = new Set(), zoned = new Set();
+  for (const x of ok) if (VIDEO.test(x.ext) && await shortZoneKey(x.src.data)) zoned.add(x);
   for (const x of ok) if (HEIF.test(x.ext)) {
     const d = x.src.data; if (movedVideo(d instanceof Uint8Array ? d : new Uint8Array(await d.arrayBuffer()))) moved.add(x);
   }
@@ -105,6 +109,7 @@ export async function checkFiles(run, files) {
     const by = await bySource(run, CHECK_ARGS, ok.map(x => x.src));
     for (const x of ok) { const o = by.get(x.src.path); if (o) x.r.warn = warningsOf(o); else fail(x, new Error('ExifTool n\'a rien renvoyé')); }
     for (const x of moved) if (x.r) { x.r.warn.video = ['MotionPhoto_Data : adresse de la vidéo périmée']; x.r.fix.video = { left: {}, lost: [] }; }
+    for (const x of zoned) if (x.r) { x.r.warn.vzone = ['samsung.android.utc_offset au lieu de com.samsung.android.utc_offset']; x.r.fix.vzone = { left: {}, lost: [] }; }
     const fixable = ok.filter(x => x.r && REPAIR_EXTS.includes(x.ext));
     for (const x of fixable) {
       const w = x.r.warn; x.r.req = requiredArgs(w.required || []);
@@ -143,6 +148,27 @@ async function tryRepair(run, k, list) {
 const u32 = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
 const txt = (b, p, n) => String.fromCharCode(...b.subarray(p, p + n));
 const BOXES = new Set(['ftyp', 'meta', 'mdat', 'moov', 'free', 'skip', 'wide', 'uuid', 'moof', 'mfra', 'mpvd', 'sefd', 'pdin', 'styp', 'sidx']);
+
+// true when the keys of a video hold Samsung's time zone under its short name. file: Blob (only the box headers and « meta » read)
+export async function shortZoneKey(file) {
+  const part = async (a, n) => new Uint8Array(await file.slice(a, a + n).arrayBuffer());
+  const find = async (from, to, want) => {
+    for (let p = from; p + 8 <= to;) {
+      const b = await part(p, 16); let n = u32(b, 0), head = 8;
+      if (n === 1 && b.length === 16) { n = u32(b, 8) * 4294967296 + u32(b, 12); head = 16; } else if (n === 0) n = to - p;
+      if (n < 8) return null;
+      if (txt(b, 4, 4) === want) return [p + head, Math.min(p + n, to)];
+      p += n;
+    }
+    return null;
+  };
+  const moov = await find(0, file.size, 'moov'); if (!moov) return false;
+  for (const box of ['meta', 'udta']) { // some programs put « meta » in « udta »
+    const b = await find(...moov, box); if (!b || b[1] - b[0] > 4194304) continue;
+    if (new TextDecoder('latin1').decode(await part(b[0], b[1] - b[0])).includes('mdtasamsung.android.utc_offset')) return true;
+  }
+  return false;
+}
 
 // true when the file stops before its end. file: Blob (read by parts: videos can be large).
 export async function isCut(file) {

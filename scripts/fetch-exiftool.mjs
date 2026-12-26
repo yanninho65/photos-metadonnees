@@ -34,6 +34,33 @@ const found = /my \$version = '([\d.]+)'/.exec(script)?.[1];
 if (found !== ver) throw new Error(`exiftool script reports version ${found}, expected ${ver}`);
 writeFileSync('.cache/exiftool_script.js', 'export default ' + JSON.stringify(script) + ';\n');
 
+// Time zone of a video for the Samsung Gallery: its key is com.samsung.android.utc_offset, but ExifTool writes it without
+// « com. », and beside the phone's own key instead of over it. Written, and put right in a file that has the short name.
+const KEYS = [
+  ["$tag =~ s/^com\\.apple\\.quicktime\\.// if $ns eq 'mdta'; # remove apple quicktime domain\n", (s) => s + `
+        $tag =~ s/^com\\.(?=samsung\\.android\\.utc_offset$)// if $ns eq 'mdta';
+        if ($tag eq 'samsung.android.utc_offset' and substr($$dataPt, $pos + 8, 4) ne 'com.') {
+            ++$$et{CHANGED};
+            if ($$dataPt =~ /mdtacom\\.samsung\\.android\\.utc_offset/) {
+                $pos += $len;
+                $remap{$index++} = 0;
+                next;
+            }
+            substr($$dataPt, $pos, $len) = Set32u($len + 4) . 'mdtacom.samsung.android.utc_offset';
+            $len += 4;
+            $dirLen += 4;
+        }
+`],
+  ['        $newData .= Set32u(8 + length($val)) . \'mdta\' . $val;\n', (s) => "        $val = \"com.$val\" if $val eq 'samsung.android.utc_offset';\n" + s],
+];
+function fixKeys(text) {
+  for (const [at, put] of KEYS) {
+    if (text.split(at).length !== 2) throw new Error('WriteQuickTime.pl: Keys code changed, check the Samsung time zone key in scripts/fetch-exiftool.mjs');
+    text = text.replace(at, put);
+  }
+  return text;
+}
+
 // Library files: Perl modules (.pm), the .pl files they require, and the geolocation database.
 const lib = join(dir, 'lib');
 const files = [];
@@ -43,7 +70,7 @@ const files = [];
     if (statSync(p).isDirectory()) { walk(p); continue; }
     const rel = relative(lib, p).split(sep).join('/');
     if (rel.startsWith('Image/ExifTool/Lang/')) continue; // translations, only for -lang
-    if (/\.(pm|pl)$/.test(name)) files.push([rel, Buffer.from(stripPod(readFileSync(p, 'latin1')), 'latin1')]);
+    if (/\.(pm|pl)$/.test(name)) { const t = stripPod(readFileSync(p, 'latin1')); files.push([rel, Buffer.from(rel === 'Image/ExifTool/WriteQuickTime.pl' ? fixKeys(t) : t, 'latin1')]); }
     else if (rel === 'Image/ExifTool/Geolocation.dat') files.push([rel, readFileSync(p)]);
   }
 })(lib);

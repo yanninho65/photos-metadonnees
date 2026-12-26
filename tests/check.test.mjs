@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, checkFiles, warningsOf, splitVersion, versionArgs } from '../src/check.js';
+import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, shortZoneKey, ZONE_FIX, checkFiles, warningsOf, splitVersion, versionArgs } from '../src/check.js';
 
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const json = (r) => JSON.parse(r.stdout || '[]')[0] || {};
@@ -67,3 +67,37 @@ for (const f of ['PHOTO_0003.jpg', 'MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'IMG_00
   }
 }
 console.log(`check: ${n} damaged files repaired, incomplete files found`);
+
+// Time zone key of a video for the Samsung Gallery: full name written, over the phone's own key; short name found and put right
+for (const name of ['VID_0001.mp4', 'IMG_0005.mov']) {
+  const path = 'tests/fixtures/' + name; if (!existsSync(path)) { console.log('skip ' + name); continue; }
+  const ext = name.split('.').pop(), src = '/v.' + ext, out = '/w.' + ext, FULL = 'mdtacom.samsung.android.utc_offset', SHORT = 'mdtasamsung.android.utc_offset';
+  const write = async (args, data) => new Uint8Array((await run(['-m', ...args, '-o', out, src], [{ path: src, data }], [out])).outputs[out]);
+  const zone = async (data) => JSON.parse((await run(['-json', '-a', '-G1', '-Keys:AndroidTimeZone', '-Keys:CreationDate', src], [{ path: src, data }])).stdout)[0];
+  const count = (d, t) => Buffer.from(d).toString('latin1').split(t).length - 1;
+  const video = (d) => { const b = Buffer.from(d), i = b.indexOf('mdat'); return b.subarray(i, i + b.readUInt32BE(i - 4) - 4); };
+  const a = await write(['-Keys:CreationDate=2022:12:17 11:16:52+00:00', '-Keys:AndroidTimeZone=+0000'], new Uint8Array(readFileSync(path)));
+  const nk = count(a, FULL); // one per « keys » box (the MOV has two)
+  assert.ok(nk >= 1); assert.equal(count(a, SHORT), 0, name + ' full name');
+  assert.equal(await shortZoneKey(new Blob([a])), false);
+  const b = await write(['-Keys:AndroidTimeZone=+0100'], a); // the phone's own key: replaced, not doubled
+  assert.deepEqual([count(b, FULL), count(b, SHORT)], [nk, 0]); assert.equal(String((await zone(b))['Keys:AndroidTimeZone']), '+0100');
+  if (nk > 1) { console.log('ok  zone key of ' + name); continue; }
+  // Short name, as older versions of the page wrote it
+  const old = Buffer.from(a), k = old.indexOf(FULL), len = old.readUInt32BE(k - 4), keys = old.lastIndexOf('keys', k), end = keys - 4 + old.readUInt32BE(keys - 4);
+  assert.equal(k - 4 + len, end, 'last key');
+  const ilst = old.indexOf('ilst', end) - 4;
+  const bad = Buffer.concat([old.subarray(0, k - 4), Buffer.from([0, 0, 0, len - 4]), Buffer.from(SHORT), old.subarray(end)]);
+  bad.writeUInt32BE(bad.readUInt32BE(keys - 4) - 4, keys - 4);
+  for (const box of ['meta', 'moov']) { const p = bad.lastIndexOf(box, keys); bad.writeUInt32BE(bad.readUInt32BE(p - 4) - 4, p - 4); }
+  assert.ok(ilst > 0); assert.equal(await shortZoneKey(new Blob([bad])), true, name + ' short name found');
+  const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([bad]), ext }]);
+  assert.ok(r.warn.vzone && r.fix.vzone);
+  for (const args of [ZONE_FIX, ['-Keys:AndroidTimeZone=+0000']]) {
+    const fix = await write(args, new Uint8Array(bad));
+    assert.deepEqual([count(fix, FULL), count(fix, SHORT)], [1, 0], name + ' put right');
+    const z = await zone(fix); assert.equal(String(z['Keys:AndroidTimeZone']), '+0000'); assert.equal(z['Keys:CreationDate'], '2022:12:17 11:16:52+00:00');
+    assert.ok(video(fix).equals(video(a)), 'picture and sound untouched');
+  }
+  console.log('ok  zone key of ' + name);
+}

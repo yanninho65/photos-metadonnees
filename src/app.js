@@ -6,7 +6,7 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
-import { REPAIRS, VIDEO_FIX, splitVersion, versionArgs } from './check.js';
+import { REPAIRS, VIDEO_FIX, ZONE_FIX, splitVersion, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
@@ -399,7 +399,7 @@ const structEsc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
 function buildArgs(item) {
   // edits.fix (« Vérifier »): fields written again everywhere with their value; the EXIF block rebuilt first
   const e = { ...item.edits }, a = [...Object.entries(REPAIRS).flatMap(([k, l]) => hasFix(item, k) ? l : []), ...(hasFix(item, 'required') && item.fchk ? item.fchk.req : []),
-    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : []), ...(hasFix(item, 'video') ? [VIDEO_FIX] : [])];
+    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : []), ...(hasFix(item, 'video') ? [VIDEO_FIX] : []), ...(hasFix(item, 'vzone') ? (cur(item, 'offset') ? ['-Keys:AndroidTimeZone=' + cur(item, 'offset').replace(':', '')] : ZONE_FIX) : [])];
   for (const f of e.fix || []) if (!(f in FIX_LABELS) && !(f in e)) e[f] = cur(item, f);
   const iptc = IPTC_EXTS.includes(etExt(item));
   // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
@@ -3698,8 +3698,11 @@ function afterEdit(items) {
 function sectionDate(items) {
   const c = common(items, 'date');
   const p = c.same ? dtParts(c.value) : null;
-  const input = h('input', { type: 'datetime-local', step: 1,
-    value: p ? `${p[0]}-${pad(p[1])}-${pad(p[2])}T${pad(p[3])}:${pad(p[4])}:${pad(p[5])}` : '' });
+  // The date and time picker of a phone has no seconds (and puts them back to 0): they get their own field there
+  const touch = touchMq.matches;
+  const input = h('input', { type: 'datetime-local', step: touch ? 60 : 1,
+    value: p ? `${p[0]}-${pad(p[1])}-${pad(p[2])}T${pad(p[3])}:${pad(p[4])}${touch ? '' : ':' + pad(p[5])}` : '' });
+  const sec = touch ? h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 59, class: 'n', title: 'Secondes', 'aria-label': 'Secondes', value: p ? pad(p[5]) : '' }) : null;
   const sign = h('select', {}, h('option', { value: '1' }, '+'), h('option', { value: '-1' }, '−'));
   const dd = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
   const hh = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
@@ -3714,7 +3717,9 @@ function sectionDate(items) {
   const applyDate = () => {
     const v = input.value; if (!v) return toast('Indiquez une date.', 'error');
     const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(v);
-    const day = `${m[1]}:${m[2]}:${m[3]}`, time = `${m[4]}:${m[5]}:${m[6] || '00'}`;
+    const day = `${m[1]}:${m[2]}:${m[3]}`, s = sec ? Number(sec.value || 0) : Number(m[6] || 0);
+    if (!(Number.isInteger(s) && s >= 0 && s < 60)) return toast('Secondes : de 0 à 59.', 'error');
+    const time = `${m[4]}:${m[5]}:${pad(s)}`;
     let skipped = 0;
     for (const it of items) {
       if (mode.value === 'all') { setEdit(it, 'date', `${day} ${time}`); continue; }
@@ -3737,7 +3742,7 @@ function sectionDate(items) {
     afterEdit(items);
   };
   return section('Date et heure de prise de vue',
-    h('div', { class: 'row' }, input, h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
+    h('div', { class: sec ? 'row one shift' : 'row' }, input, ...(sec ? [sec, 's'] : []), h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Appliquer'), mode),
     h('div', { class: 'row one shift' }, sign, dd, 'j', hh, 'h', mm, 'min', ss, 's',
       h('button', { onclick: applyShift }, 'Décaler')),
@@ -6246,13 +6251,13 @@ function realExtOf(it, raw) {
 const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
 
 // Corrections that are not a change of value (edits.fix): a field written again everywhere, or a repair
-// (REPAIRS, 'required', 'version', 'video').
+// (REPAIRS, 'required', 'version', 'video', 'vzone').
 const hasFix = (it, k) => (it.edits.fix || []).includes(k);
 function setFix(it, k, on = true) {
   const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
   setEdit(it, 'fix', l.length ? l : null);
 }
-const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée', video: 'Adresse de la vidéo' };
+const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée', video: 'Adresse de la vidéo', vzone: 'Fuseau pour la Galerie Samsung' };
 // A block written again whose loss cannot be ruled out: the original is copied whatever the setting says
 const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => {
   if (!hasFix(it, k)) return false;
@@ -6386,6 +6391,7 @@ const CK_INFO = {
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
   exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
   video: ['Une photo animée Samsung en HEIC contient une courte vidéo, et un bloc Samsung qui indique à quel endroit du fichier elle commence. Un enregistrement a changé la taille des métadonnées : la vidéo s\'est déplacée, mais l\'endroit indiqué est resté l\'ancien.', 'La vidéo est intacte et cette page la lit. Un logiciel qui se fie à l\'endroit indiqué, peut-être la Galerie Samsung, peut ne plus lire le mouvement.', 'Seul l\'endroit indiqué est corrigé. La photo, la vidéo, la date, la position et les mots-clés ne changent pas.'],
+  vzone: ['Une vidéo enregistre son heure en temps universel (UTC), et son fuseau à part. Le fuseau destiné à la Galerie Samsung a été écrit sous un nom incomplet : il manque « com. » au début. L\'erreur vient d\'une ancienne version de cette page.', 'La Galerie Samsung ne trouve pas le fuseau et affiche l\'heure du fuseau actuel du téléphone : une vidéo prise à 11:16 à São Tomé s\'affiche à 6:16 à Washington. Les autres logiciels ne sont pas touchés.', 'Seul le nom de ce champ est corrigé. L\'heure, le fuseau, l\'image et le son ne changent pas.'],
   digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
   xmp: ['Le XMP est le bloc de texte qui contient les mots-clés, le titre, les visages et la note. Son contenu est là, mais sa mise en forme ne respecte pas la norme.', 'Les logiciels tolérants lisent tout. Les plus stricts peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit dans la bonne forme avec les valeurs lisibles ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
   iptc: ['L\'IPTC est l\'ancien bloc de légendes de la presse : il garde une copie du titre, de la légende, des mots-clés et du lieu. Un de ses champs est trop long, mal placé ou mal codé.', 'Seuls les logiciels qui lisent l\'IPTC sont concernés : ils peuvent couper ou ignorer ce champ. Les autres lisent la copie du bloc XMP quand elle existe.', 'Le bloc IPTC est réécrit proprement, avec les accents en UTF-8 ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
@@ -6425,7 +6431,7 @@ const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
-  ['video', 'Photo animée : vidéo mal localisée', 'video'], ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
+  ['video', 'Photo animée : vidéo mal localisée', 'video'], ['vzone', 'Vidéo : fuseau ignoré par la Galerie Samsung', 'vzone'], ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
 const techCheck = ([k, label, rep, minor]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep))).map(it => {
   const w = it.fchk.warn[k], r = rep && it.fchk.fix[rep], cures = r && (r.left[k] || 0) < w.length, lost = r ? realLost(it, r.lost).map(t => t.split(':').pop()) : [];
   return { it, from: ckWarnText(k, w), raw: w.map(ckRawText), to: cures ? [lost.length
@@ -7065,12 +7071,13 @@ function ckThumb(el, it) {
   if (!it.thumbUrl && !it.thumbState) io.observe(el);
 }
 // Results of the file check, kept on this device (IndexedDB 'photos-meta-check', key faceBase()): { s: stamp, t, r }.
-// CHECK_V: change it when the check itself changes (every file is checked again). HEIC motion photos: 'v' = address of the video checked too.
+// CHECK_V: change it when the check itself changes (every file is checked again). HEIC motion photos: 'v' = address of the video checked too;
+// videos: 'z' = name of the time zone key checked too.
 const CHECK_V = '1';
 let checkSt = null;
 const checkDb = deviceDb('photos-meta-check', 1, 'chk');
 const checkStore = async (mode) => (await checkDb(mode)).objectStore('chk');
-const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + (it.meta && it.meta.motion && HEIF_EXTS.includes(etExt(it)) ? 'v' : '') + ':' + s; };
+const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + (it.meta && it.meta.motion && HEIF_EXTS.includes(etExt(it)) ? 'v' : isVideo(it) ? 'z' : '') + ':' + s; };
 // Entries (faceBase() → { t }) to drop from a store: photos gone from the phone or, for folders, older than 180 days
 function storeGone(st) {
   const full = state.phone && !phone.pulling && phone.byMid.size, old = Date.now() - 180 * 864e5;
