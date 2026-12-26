@@ -16,7 +16,7 @@ async def run(p, phone):
     await pg.evaluate("""async (names) => { const d = new Uint8Array(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer());
       for (const n of names) __mockFs.set('DCIM/Camera/' + n, { data: d.slice(), mtime: 1777818000000 }); }""", list(METAS))
     await pg.wait_for_function(f'__photoMeta.state.items.length === {len(rows)}', timeout=30000)
-    await pg.evaluate("__photoMeta.state.items.forEach(i => { i.meta.light = false; })"); await pg.evaluate(FACES)
+    await pg.evaluate("__photoMeta.state.items.forEach(i => { i.meta.light = false; })"); await pg.evaluate(FACES.replace('[near(ann), unit(), unit()]', '[unit(), near(ann), unit()]'))
     B, W, tag = '#act-check:not(.hidden)', '#checkdlg', 'phone' if phone else 'pc'
     async def pick(names):
         await pg.evaluate("(l) => { const m = __photoMeta; m.state.selected.clear(); for (const i of m.state.items) if (l.includes(i.name)) m.state.selected.add(i.id); m.renderPanel(); m.setMobileTab(false); }", names)
@@ -35,6 +35,9 @@ async def run(p, phone):
     # the same as each photo alone (window of one photo)
     assert s == ['faces', 'c-tags', 'c-title', 'tags', 'todo-date'], s
     assert await pg.locator(W + ' .ckface').count() == 3 and '3 fichiers à revoir sur 5' in await pg.inner_text(W + ' .sheethead')
+    # by person proposed, those without a proposition last
+    x = await pg.evaluate("[...document.querySelectorAll('#checkdlg .ckgrp, #checkdlg .ckface')].map(e => e.className === 'ckgrp' ? e.innerText.replace(/\\s+/g, ' ').trim() : e.querySelector('[data-k=yes]') ? 'yes' : 'no')")
+    print(x); assert [re.sub(r' ?\d+$', '', y) for y in x] == ['Peut-être Ann', 'yes', 'Sans proposition', 'no', 'no'], x
     # photo opened, back: same window, same selection
     await pg.click(W + ' [data-k="c-title"] [data-k="show"]'); await pg.wait_for_selector(W, state='detached'); await pg.evaluate('__photoMeta.setMobileTab(false)' if phone else '__photoMeta.back()')
     await pg.wait_for_selector(W + ' .fsec'); assert await secs() == s and sorted(await sel()) == sorted(ALL[:-1]), await sel()

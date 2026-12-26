@@ -6825,9 +6825,16 @@ function checkPic(it, faces, old) {
   return box;
 }
 function pickCheckFace(id) { ck.face = id; renderCheck(); const r = checkDlg && $('.ckface.sel', checkDlg); if (r) r.scrollIntoView({ block: 'nearest' }); }
-// Faces to identify: a line each (who it is, ignored, not a face). show(it): opens the photo (several photos), else the face is
+// Faces by person proposed (Personnes, Vérifier): the most faces first, those without a proposition last
+function bySugg(faces) {
+  const m = new Map(); for (const f of faces) addTo(m, f.sugg || '', f);
+  return [...m].map(([key, items]) => ({ key, label: key ? `Peut-être ${key}` : 'Sans proposition', items, suggest: key, none: !key })).sort((a, b) => (!a.key - !b.key) || b.items.length - a.items.length);
+}
+// Faces to identify, by person proposed: a line each (who it is, ignored, not a face). show(it): opens the photo (several photos), else the face is
 // shown on the picture of the window
 function faceSec(faces, done, show) {
+  const groups = bySugg(faces), head = new Map(show ? groups.map(g => [g.items[0], g]) : []); // one photo: sorted, without titles
+  faces = groups.flatMap(g => g.items);
   const max = ck.more.get('faces') || 30, low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
   const give = async (f, n) => {
     n = String(n || '').trim(); if (!n) return;
@@ -6835,16 +6842,16 @@ function faceSec(faces, done, show) {
     nameFaces([f], n); done([f.it]);
   };
   return h('div', { class: 'sheetsec fsec', 'data-k': 'faces' }, h('div', { class: 'flabel' }, 'Visages à identifier'), h('datalist', { id: 'dl-ckfaces' }, knownPeople().map(n => h('option', { value: n }))),
-    ...faces.slice(0, max).map(f => {
-      const inp = h('input', { type: 'text', list: 'dl-ckfaces', placeholder: 'Nom', 'aria-label': 'Nom', class: 'grow' }), put = (on) => () => { ignoreFaces([f], on); renderCheck(); };
+    ...faces.slice(0, max).flatMap(f => {
+      const g = head.get(f), inp = h('input', { type: 'text', list: 'dl-ckfaces', placeholder: 'Nom', 'aria-label': 'Nom', class: 'grow' }), put = (on) => () => { ignoreFaces([f], on); renderCheck(); };
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(f, inp.value); } });
-      return h('div', { class: 'ckface' + (!show && f.id === ck.face ? ' sel' : ''), 'data-f': f.id },
+      return [g ? h('div', { class: 'ckgrp' }, g.label, h('span', { class: 'n' }, String(g.items.length))) : null, h('div', { class: 'ckface' + (!show && f.id === ck.face ? ' sel' : ''), 'data-f': f.id },
         h('button', { class: 'ckthumb', title: show ? 'Afficher cette photo' : 'Montrer ce visage sur la photo', onclick: () => show ? show(f.it) : pickCheckFace(f.id) }, faceImg(f.it, f.i)),
         h('div', { class: 'grow' }, show ? h('div', { class: 'ckname' }, itemLabel(f.it)) : null,
           f.sugg ? h('div', { class: 'row one' }, h('button', { 'data-k': 'yes', onclick: () => give(f, f.sugg) }, icon('check'), h('span', {}, `C'est ${f.sugg}`)),
             h('button', { class: 'ghost io', 'data-k': 'no', title: `Ce n'est pas ${f.sugg}`, 'aria-label': `Ce n'est pas ${f.sugg}`, onclick: () => { rejectFaces([f]); renderCheck(); } }, icon('close'))) : null,
           h('div', { class: 'row offrow' }, inp, h('button', { class: 'ghost ico', 'data-k': 'name', title: 'Nommer', onclick: () => give(f, inp.value) }, icon('check'))),
-          h('div', { class: 'ckfix' }, faceBtn.ign(put('ign'), 'text small'), faceBtn.not(put('not'), 'text small'))));
+          h('div', { class: 'ckfix' }, faceBtn.ign(put('ign'), 'text small'), faceBtn.not(put('not'), 'text small'))))].filter(Boolean);
     }), faces.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set('faces', max + 100); renderCheck(); } }, `Afficher la suite (${faces.length - max})`) : null);
 }
 // Photos that look like these ones, among those whose fingerprint is known (Doublons, night)
@@ -8983,8 +8990,7 @@ function faceGroupsOf(list) {
       break;
     }
     case 'sugg':
-      groups = by(f => f.sugg || '', (k) => k ? `Peut-être ${k}` : 'Sans proposition').map(g => ({ ...g, suggest: g.key, none: !g.key }))
-        .sort((a, b) => (!a.key - !b.key) || b.items.length - a.items.length);
+      groups = bySugg(list);
       break;
     case 'person':
       groups = by(f => f.name, (k) => k);
