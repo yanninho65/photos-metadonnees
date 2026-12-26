@@ -37,7 +37,9 @@ async def run(b, phone):
     await pg.fill('dialog.asktext input', 'Marie Curie'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(400)
     assert (await faces())[0][0] == 'Marie Curie' and 'Personnes/Marie Curie' in await pg.evaluate("__photoMeta.cur(__photoMeta.state.items[0], 'tags')") and await pg.evaluate("__photoMeta.state.view") == 'big' and await pg.evaluate(k) == z
     # From the large view: frames turned while adding; given up: no frame left
-    await pg.click('#viewer .vacts [data-k=draw]'); await pg.wait_for_selector('#viewer .drawbar [data-rot]'); assert await pg.locator('#viewer .drawbar [data-rot]').count() == 3; await shot('rotate')
+    box = lambda: pg.evaluate("(() => { const r = document.querySelector('#viewer .fwrap').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"); was = await box()
+    await pg.click('#viewer .vacts [data-k=draw]'); await pg.wait_for_selector('#viewer .drawbar [data-rot]'); await pg.wait_for_timeout(300); assert await box() == was, (was, await box()) # the photo does not move
+    assert await pg.locator('#viewer .drawbar [data-rot]').count() == 3; await shot('rotate')
     assert await pg.evaluate("(() => { const b = document.querySelector('.drawbar'); return b.scrollWidth <= b.clientWidth + 1; })()")
     a = (await faces())[0]; await pg.click('#viewer .drawbar [data-rot="3"]'); await pg.wait_for_timeout(200); c = (await faces())[0]; assert abs(c[1] - (1 - a[1] - a[3])) < .01, (a, c); await pg.click('#viewer .drawbar [data-rot="3"]'); await pg.wait_for_timeout(200)
     assert await pg.is_visible('#viewer .drawbar'); await draw(.2, .2, .3, .3); await pg.wait_for_selector('dialog.asktext[open]'); await pg.click('dialog.asktext .ghost'); await pg.wait_for_timeout(400); assert len(await faces()) == 1

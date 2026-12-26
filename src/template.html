@@ -500,10 +500,12 @@ body.big header#appbar:not(:has(#btn-stop:not(.hidden))) { display: none; } /* b
 .facemenu button { padding: 6px 12px; min-height: 40px; font-size: 14px; white-space: nowrap; line-height: 1.2; }
 .facemenu button span:not(.ic) { overflow: hidden; text-overflow: ellipsis; } .facemenu button { min-width: 0; } .facemenu [data-k=no] { flex: none; }
 .asktext [data-k=quick] { padding: 12px 0 0; }
-.drawbar { display: flex; align-items: center; gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); color: #f1f1f3; }
+#viewer { position: relative; }
+.drawbar { position: absolute; inset: auto 0 0; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); color: #f1f1f3; }
 .drawbar .t { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; } .drawbar .t small { display: block; color: #b5b5bb; font-weight: 400; font-size: 12px; }
 .drawbar button { flex: none; padding: 6px 10px; min-height: 40px; font-size: 13.5px; }
-body.facedraw :is(#viewer .vfoot, #viewer .navbtn, #actions) { display: none; }
+/* hidden but still there: the photo does not move */
+body.facedraw :is(#viewer .vfoot, #viewer .navbtn, #actions, #actions > *) { visibility: hidden; }
 .pactions .pinfo { word-break: normal; overflow-wrap: anywhere; }
 @media (min-width: 600px) { body.big #panel .preview .pimg { display: none; } }
 
