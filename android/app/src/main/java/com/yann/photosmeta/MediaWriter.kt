@@ -22,6 +22,9 @@ class MediaWriter(private val ctx: Context, private val files: MediaFiles) {
     private var out: FileOutputStream? = null
     private var uri: Uri? = null
 
+    // Left by a write the phone cut short
+    init { ctx.cacheDir.listFiles { x -> x.name.endsWith(".tmp") && System.currentTimeMillis() - x.lastModified() > 864e5 }?.forEach { it.delete() } }
+
     // --- Writing: chunks into a temporary file, then copied over the document
 
     fun begin(u: Uri): Boolean {

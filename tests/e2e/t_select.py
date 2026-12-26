@@ -65,8 +65,14 @@ async def phone(b):
     digest = f"(async () => [...new Uint8Array(await crypto.subtle.digest('SHA-256', __mockFs.get('{CAM}a.jpg').data))].join())()"
     before = await pg.evaluate(digest)
     await pg.evaluate(f"void {P}.saveAll()"); await pg.wait_for_selector('.toast .tact', timeout=90000); assert await pg.evaluate(digest) != before
+    # kept for it: only what changed, no copy of a whole file; dropped once too old, the page still open
+    kept = await pg.evaluate(f"{P}.idb('readonly', s => s.getAll(IDBKeyRange.bound('undo:0', 'undo:9'))).then(l => l.map(v => v.parts ? v.parts.reduce((n, x) => n + (x.byteLength || 0), 0) / v.size : 9))")
+    assert len(kept) == 1 and kept[0] < 0.9 and not await pg.evaluate(f"{P}.idb('readonly', s => s.get('cut:file'))"), kept; print('undo', kept)
+    await pg.evaluate(f'{P}.undoOld()'); assert await pg.evaluate(f'!!{P}.undo.last')
     await pg.click('.toast .tact'); await pg.click('dialog[open] .sheetbtn:has-text("Remettre")'); await pg.wait_for_selector('.toast:has-text("Enregistrement annulé")', timeout=60000)
     assert await pg.evaluate(digest) == before and not await pg.evaluate(f'{P}.undo.last'); await pg.evaluate(f'{P}.setMobileTab(false)')
+    await pg.evaluate(f"{P}.idb('readwrite', s => {{ s.put({{ t: 1, list: [] }}, 'undo'); s.put('x', 'undo:0'); }})"); await pg.evaluate(f'{P}.undoOld()')
+    assert await pg.evaluate(f"{P}.idb('readonly', s => s.count(IDBKeyRange.bound('undo', 'undo:z')))") == 0
     # groups by day, newest first
     await pg.click('#btn-group'); await pg.click('#facet-group [data-k=day]'); await pg.click('#groupdlg [data-k=close]')
     g = await pg.evaluate("[...document.querySelectorAll('#grid .ghead .gt')].map(e => e.textContent).slice(0, 3)"); print(g)

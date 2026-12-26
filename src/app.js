@@ -9,6 +9,7 @@ import { motionVideo } from './motion.js';
 import { MTS_EXTS, HEAD_BYTES, mtsToMp4, pieces, emptyMp4, metaBoxes, crc } from './mts.js';
 import { REPAIRS, HEAD_FIX, VIDEO_FIX, ZONE_FIX, headUnknown, splitVersion, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
+import { makePatch, applyPatch, patchBytes } from './patch.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
 // ---------------------------------------------------------------------------
@@ -1293,7 +1294,7 @@ async function saveInPlace(it, plan, backup) {
   if (metaArgs.length) {
     data = (await etWrite({ file, ext: etExt(it), args: metaArgs, stripMotion: w.edits.motion === false })).buf;
   }
-  const kept = await undoSave(it, data ? file : null), sum = data && await sha(data);
+  const kept = await undoSave(it, data ? file : null, data), sum = data && await sha(data);
   if (data) await cutNow(it, kept, file, sum);
   if (data) await apk.writeMedia(media, new Blob([data]));
   if (target !== cur) { const e = await apk.renameMedia(media, target); it.src.name = (e && e.name) || target; }
@@ -5757,7 +5758,8 @@ async function endSave(items, ok, errors, okMsg) {
   if (state.saveStop && left) setTimeout(() => nqRest(items.filter(isDirty)), 0);
 }
 
-// Undo of the last save: the files as they were are kept on this device (IndexedDB 'photos-meta', 'undo:<n>'; list in
+// Undo of the last save: what the save changes in the files (src/patch.js; the whole file when deleted or hardly alike) is kept on this device
+// (IndexedDB 'photos-meta', 'undo:<n>'; p: patch, of: SHA-256 of the file before; list in
 // 'undo' = { t, list: [{ k (null: only renamed), was, name, media | path, sum (SHA-256 of what was written) } | { k, was, name, path, rel, gone: 1 (file deleted) }] }) until the next
 // save or UNDO_DAYS. A file changed since by something else is left alone.
 const UNDO_MAX = 1.5e9, UNDO_DAYS = 2;
@@ -5775,22 +5777,32 @@ async function undoLoad() {
   undo.last = u && Date.now() - u.t < UNDO_DAYS * 864e5 ? u : null;
   if (!undo.last) undoClear();
 }
+// Too old while the page stays open, or seen by the night's page
+async function undoOld() {
+  const old = (u) => u && Date.now() - u.t >= UNDO_DAYS * 864e5, kept = old(await idbGet('undo'));
+  if ((!kept && !old(undo.last)) || state.saving || await saveElsewhere()) return;
+  undo.last = null; if (kept) await undoClear(); updateSaveButton();
+}
 // undo.more: the rest of a save cut short, undone with its beginning
 function undoBegin() {
   const l = undo.more && undo.last ? undo.last.list : []; undo.more = false;
   undo.run = { t: Date.now(), n: Math.max(0, ...l.map(e => e.k ? +e.k.slice(5) + 1 : 0)), bytes: l.reduce((n, e) => n + (e.size || 0), 0), list: [...l], started: l.length > 0 };
   if (l.length) { undo.last = null; idb('readwrite', s => s.delete('undo')).catch(() => {}); }
 }
-// Before a file is written: file = its contents (null: only renamed). Returns the entry undoKeep() completes, or null.
-async function undoSave(it, file) {
+// Before a file is written: file = its contents (null: only renamed), data = the new ones (none: deleted). Returns the entry undoKeep() completes, or null.
+async function undoSave(it, file, data = null) {
   const u = undo.run; if (!u) return null;
   if (!u.started) { u.started = true; undo.last = null; await undoClear(); }
   if (!file) return { k: null, was: it.name };
-  if (u.bytes + file.size > UNDO_MAX) return null;
+  let v = file, size = file.size, of = null;
+  if (data) try {
+    const p = await makePatch(file, new Uint8Array(data)), n = patchBytes(p); if (n < size * 0.9) { of = await sha(file); v = p; size = n; }
+  } catch (e) { console.warn('undo', e); }
+  if (u.bytes + size > UNDO_MAX) return null;
   const k = 'undo:' + u.n++;
-  try { await idb('readwrite', s => s.put(file, k)); } catch (e) { console.warn('undo', e); return null; } // no room: saved without undo
-  u.bytes += file.size;
-  return { k, was: it.name, size: file.size };
+  try { await idb('readwrite', s => s.put(v, k)); } catch (e) { console.warn('undo', e); return null; } // no room: saved without undo
+  u.bytes += size;
+  return { k, was: it.name, size, ...(of ? { p: 1, of } : {}) };
 }
 // After it: sum = SHA-256 of what was written (null: only renamed)
 async function undoKeep(it, e, sum) {
@@ -5801,7 +5813,7 @@ async function undoPut(e, it) {
   if (e) u.list.push(e);
   if (x) cut.kept.delete(it);
   const q = it && it.nq; if (q) nqOff(it); // written: no longer for the night
-  await idb('readwrite', s => { if (q) s.delete(NQ + q.e.k); if (e) s.put({ ...e, t: Date.now(), night: u.night }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); }).catch(err => console.warn('undo', err));
+  await idb('readwrite', s => { if (q) s.delete(NQ + q.e.k); if (e) s.put({ ...e, t: Date.now(), night: u.night }, `undo:e${u.t}:${u.list.length}`); if (x) s.delete(CUT + x.k); s.delete('cut:now'); s.delete('cut:file'); }).catch(err => console.warn('undo', err));
 }
 async function undoEnd() {
   const u = undo.run; undo.run = null; if (!u || !u.started) return;
@@ -5833,9 +5845,13 @@ async function undoLast() { // → true when done
       let old = null;
       if (e.k) {
         old = await idbGet(e.k); if (!old) throw new Error('copie d\'avant introuvable');
-        if (await sha(await snapshotOf(it)) !== e.sum) throw new Error('fichier modifié depuis, laissé tel quel');
+        const now = await snapshotOf(it);
+        if (await sha(now) !== e.sum) throw new Error('fichier modifié depuis, laissé tel quel');
+        if (e.p) old = applyPatch(now, old);
+        const sum = await sha(old); if (e.p && sum !== e.of) throw new Error('copie d\'avant abîmée, fichier laissé tel quel');
+        await cutNow(it, e, e.p ? now : old, sum);
+        if (e.p && now.size > SNAP_MAX) { await idb('readwrite', s => s.put(old, 'undo:big')); old = await idbGet('undo:big'); if (!old) throw new Error('pas assez de place'); } // made of the file about to be written over
       }
-      if (old) await cutNow(it, e, old, await sha(old));
       if (e.media) {
         if (old) await apk.writeMedia(e.media, old);
         let name = it.src.name || it.name;
@@ -5863,7 +5879,7 @@ const cut = { left: new Map(), kept: new Map(), now: null, bad: null, dlg: null 
 const cutKey = (it) => inPlaceOf(it) ? it.src.media : undoPath(it);
 const cutOf = (it, k) => ({ k, t: Date.now(), edits: it.edits, rename: it.rename, n: it.renameN });
 const cutDrop = (keys, ...more) => { for (const k of keys) cut.left.delete(k); return idb('readwrite', s => { for (const k of [...keys].map(k => CUT + k).concat(more)) s.delete(k); }).catch(() => {}); };
-const cutOk = () => { cut.now = cut.bad = null; return cutDrop([], 'cut:now', 'cut:file'); };
+const cutOk = () => { cut.now = cut.bad = null; return cutDrop([], 'cut:now', 'cut:file', 'undo:big'); };
 // One save at a time among the tabs: another one's is not a save cut short
 const SAVE_LOCK = 'pm-save';
 const saveLocked = (run) => navigator.locks ? navigator.locks.request(SAVE_LOCK, { ifAvailable: true }, run) : run();
@@ -5874,9 +5890,9 @@ async function cutStart(items) {
   try { await idb('readwrite', s => { for (const [it, k] of l) s.put(cutOf(it, k), CUT + k); }); } catch (e) { console.warn('cut', e); return; }
   for (const [it, k] of l) { cut.kept.set(it, { k, v: it.v }); cut.left.delete(k); }
 }
-// Before a photo is written over: e = its undo entry, whose copy serves (none: a copy of its own)
+// Before a photo is written over: e = its undo entry, whose copy serves when it is whole (else a copy of its own)
 async function cutNow(it, e, file, sum) {
-  const own = !(e && e.k);
+  const own = !(e && e.k) || !!e.p;
   await idb('readwrite', s => { if (own) s.put(file, 'cut:file'); s.put({ k: cutKey(it), from: own ? 'cut:file' : e.k, sum }, 'cut:now'); }).catch(x => console.warn('cut', x));
 }
 function cutFollow() {
@@ -6018,7 +6034,7 @@ async function saveFolder(items) {
         data = res.buf;
       }
 
-      const kept = await undoSave(it, data ? file : null), sum = data && await sha(data);
+      const kept = await undoSave(it, data ? file : null, data), sum = data && await sha(data);
       if (data) await cutNow(it, kept, file, sum);
       await putInFolder(it, target, data);
       await undoKeep(it, kept, sum);
@@ -8972,7 +8988,7 @@ async function nearSave() {
   if (like.at) await idbSet('likeAt', like.at);
 }
 function nearSoon() { if (!nearTimer) nearTimer = setTimeout(async () => { await idle(); nearSave(); }, 15000); }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && nearTimer) nearSave(); else if (document.visibilityState === 'visible') followToday(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && nearTimer) nearSave(); else if (document.visibilityState === 'visible') { followToday(); undoOld(); } });
 // Long work (generator yielding where it can stop) done at once, or by slices of ms with the page free between them (given up after until).
 const runAll = (g) => { let r; do r = g.next(); while (!r.done); return r.value; };
 async function runSliced(g, ms = 24, rest = 0, until = 0) {
@@ -11305,6 +11321,7 @@ async function nightRun() {
       state.phone = true; bg = (await idx('idxStatus')).bg !== false;
       if (apk.nightSave) { saves = await nqNight(fin - 40000); s = saves.s; }
       if (saves && saves.left) left = 1;
+      await undoOld();
     }
     const on = (kind, auto) => asked ? asked.includes(kind) : nightWants(kind, bg && auto()), faces = on('faces', faceAutoOn), checks = on('checks', checkAutoOn), dups = on('dups', dupAutoOn);
     if (saves && job.stopped) left = 0;
@@ -14081,4 +14098,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
