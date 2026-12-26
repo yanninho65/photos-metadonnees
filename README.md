@@ -211,7 +211,7 @@ Yann's standing wishes:
   GPS 0,0, contradictory copies per field (`conflictsOf()` → `meta.alt`; keywords: `diff` = what each list lacks / has too much, shown by `tagDiff()`, what is left on the buttons; an entry's `from` and `text` make the « Ignorer » signature: change only `diff` / `show`), suspicious date, zone ≠ GPS, impossible position, keyword variants, named face without keyword.
   Whole-file check, by button (`checkFiles()`) or at night (`checkNight()`, strictly after index and faces, `pm.checkAuto`), both through `checkRun()` → `it.fchk = { cut, warn, fix, req, lat? }`, kept in IndexedDB `photos-meta-check`
   (`checkLoad()`; stamp `CHECK_V:size:mtime`, `CHECK_V` + `v` for HEIC motion photos: bump `CHECK_V` when the check changes); `checkFiles(run, files)` in `src/check.js` validates a batch per ExifTool run (`CHECK_MAX` files, `CHECK_BYTES`; several ExifTool workers `checkEngines()`; files from `checkFileOf()`: app = prepared by the phone, `hydrate()` only when `old`; a JPEG is checked without its picture data, `jpegScan()`; next batch read meanwhile; repairs tried per kind for the whole batch, `tryRepair()`): incomplete file and ExifTool `-validate` warnings by kind (`warningKind()`, `CK_TECH`);
-  each repair is tried in memory (warnings left, tags lost shown). `minor` kinds hidden until asked (`pm.checkMinor`).
+  each repair is tried in memory (warnings left, tags lost shown). Videos: `vzone` = Samsung zone key without « com. » (`shortZoneKey()`, repair `ZONE_FIX`; stamp `z`). `minor` kinds hidden until asked (`pm.checkMinor`).
   Corrections are pending edits; those that change no value go in `edits.fix` (`setFix()`: field names rewritten everywhere, a `REPAIRS` key, `required` (missing tags added) or `version` (tags newer than the declared ExifVersion: that number alone raised, `versionArgs()`; results kept without this kind go through `splitVersion()`); `keepsOriginal()`: original copied to `_originaux/` whatever the setting when something could be lost: damaged EXIF, maker data, a loss told on the button; else only with « Copie des originaux »).
   Kind `orig` (« Original gardé, à comparer »): copies in `_originaux/` found by `origLoad()` (app: op `originals`; folder: `origDir()`; read again at each opening of the window, `origDrop()` after a copy), put beside their photo by `origPair()` (same folder first, renames made here followed: kv `origNames`, `origFollow()`); `openOrig()` (`#origdlg`, panes `dupPanes()` shared with Doublons): same picture?, `origDiff()` of all the tags in three tables (`gone`/`other` = « À vérifier », `idle` = « Sans conséquence » with its reason, `new` = « Ajouté »; French names `ORIG_TAGS`; `idleLoss()` = sizes repeated in IFD0/IFD1/ExifIFD of a JPEG, thumbnail put in IFD0 (moved to IFD1 by the repair), `OffsetSchema`, not counted as losses by the repairs either: `realLost()`), conclusion told, deletion of the copy (`trashItems()` / `deleteFiles()`). A copy whose photo is not found is not shown.
   « Ignorer » → library, `ignAdd('c', …)`. A renamed file with a wrong extension takes `meta.realExt`; ExifTool always gets `etExt(it)`.
@@ -253,7 +253,7 @@ Only edited groups are rewritten. IPTC only for JPEG/TIFF (never HEIC). Read ord
 | Any IPTC write | `IPTC:CodedCharacterSet=UTF8` · `Photoshop:IPTCDigest=new` · IPTC date/time rewritten from known date + zone |
 
 Videos (no EXIF/IPTC): XMP tags above + `QuickTime:*Date` (all tracks, **UTC**) · `Keys:CreationDate` (local+offset) ·
-`Keys:AndroidTimeZone` (`com.samsung.android.utc_offset`, `+0100`: zone shown by Samsung Gallery) ·
+`Keys:AndroidTimeZone` (`com.samsung.android.utc_offset`, `+0100`: zone shown by Samsung Gallery, else the phone's own; ExifTool drops « com. »: `fixKeys()` in `fetch-exiftool.mjs` patches `WriteQuickTime.pl`, build stops if that code changes) ·
 `ItemList:Title/Comment/Artist/Copyright` · GPS `UserData:GPSCoordinates`, `Keys:GPSCoordinates`.
 
 Reading: zone from `EXIF:OffsetTime*`, then date offset, then first XMP date with offset. Video date: XMP, `Keys:CreationDate`,
@@ -374,6 +374,7 @@ Tests: `t_nightsave`, `tests/android/night.py` (`background=night`).
 - Reuse: `openSheet()`/`sheetHead()`, `searchPlaces()`, `addTiles()`, `withFaceApi()`/`findFaces()`, `pad()`, `plural()`, `structEsc()`.
 - Bar and save buttons: change label with `$('span:not(.ic)', btn)`, never `textContent`. Hover styles inside `@media (hover: hover)`.
 - `#grid` keeps `grid-auto-rows: max-content` (`t_layout.py`).
+- Phone date pickers have no seconds: own field in `sectionDate()` when `touchMq` matches.
 - New metadata field: `READ_TAGS` → `parseMeta()` → `FIELDS` → `buildArgs()` (IPTC under `if (iptc)`) → `section…()` in `renderPanel()` → tests (`exiftool.test.mjs` round trip + e2e).
 - E2E: find sections by title (`#panel section:has(h3:text-is("…"))`); set `datetime-local` via `eval_on_selector` (Playwright `fill` rejects seconds).
 
@@ -408,7 +409,7 @@ pip install playwright pillow pillow-heif numpy --break-system-packages   # Chro
 python3 tests/e2e/make_fixtures.py
 HEIC_FIXTURE=tests/fixtures/IMG_0001.heic npm test    # library + Apps Script sandbox, ExifTool round trip, motion
 mkdir -p tests/output && cp dist/Photos-metadonnees.html tests/ && (cd tests && python3 -m http.server 8765 &)
-for t in t_motionplay t_savebar t_savequeue t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore; do python3 tests/e2e/$t.py; done
+for t in t_motionplay t_savebar t_savequeue t_flow t_flow2 t_rename t_batch t_layout t_library t_tagrules t_tagmulti t_tagpick t_video t_motion t_pending t_sections t_faceorient t_suggest t_filters t_grouptags t_extras t_raw t_rules t_savedfilters t_engine t_draw t_simpleedit t_fastscroll t_people t_check t_multivals t_swipe t_autotags t_dups t_caplines t_libstore t_seconds; do python3 tests/e2e/$t.py; done
 python3 tests/e2e/t_facelearn.py    # corrections, refusals, sure proposals, Réanalyser, speed (synthetic faces)
 python3 tests/e2e/t_facescan.py     # real detection: auto analysis, store, reload, save, night (needs apk.html, see below)
 (cd tests && python3 e2e/t_floatbar.py)  # writes tests/output via relative paths
