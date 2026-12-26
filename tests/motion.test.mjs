@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { motionVideo, stripMotionJpeg, stripMotionHeicSef, jpegEnd } from '../src/motion.js';
+import { motionVideo, stripMotionJpeg, stripMotionHeicSef, jpegEnd, movedVideo, repointVideo } from '../src/motion.js';
+import { checkFiles } from '../src/check.js';
 
 const JPEG = new Uint8Array(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDz+iiigD//2Q==', 'base64'));
 
@@ -99,6 +100,22 @@ async function saveStill(name, bytes) {
   assert.ok(out.byteLength, r.stderr);
   const rr = await run(['-json', '-G1', '-n', '-struct', ...READ, '/c_' + name], [{ path: '/c_' + name, data: out }]);
   return { out, m: JSON.parse(rr.stdout)[0] };
+}
+
+// Saving other fields moves the video of a Samsung HEIC: its address follows (worker-et.js), nothing else changes
+if (existsSync('tests/fixtures/MOTION_0008.heic')) {
+  const src = new Uint8Array(readFileSync('tests/fixtures/MOTION_0008.heic')), video = motionVideo(src);
+  assert.equal(movedVideo(src), null);
+  const r = await run(['-m', '-XMP-dc:Description=' + 'x'.repeat(3000), '-o', '/o.heic', '/i.heic'], [{ path: '/i.heic', data: src }], ['/o.heic']);
+  const out = new Uint8Array(r.outputs['/o.heic']), was = out.slice(), m = movedVideo(out);
+  assert.ok(m, 'address wrong after ExifTool');
+  const chk = async (d) => (await checkFiles(run, [{ key: 1, file: new Blob([d]), ext: 'heic' }]))[0].r;
+  const c = await chk(was); assert.ok(c.warn.video && c.fix.video, 'seen by the check');
+  assert.equal(repointVideo(out), true);
+  assert.equal(String.fromCharCode(...out.slice(m.off + 4, m.off + 8)), 'ftyp');
+  assert.ok([...out].every((x, i) => x === was[i] || (i >= m.at && i < m.at + 4)), 'only the address');
+  assert.deepEqual(motionVideo(out), video); assert.equal(repointVideo(out), false); assert.equal((await chk(out)).warn.video, undefined);
+  console.log('motion: address of the video put right');
 }
 
 const fixtures = ['MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'MOTION_0008.heic'].map(f => 'tests/fixtures/' + f).filter(existsSync);

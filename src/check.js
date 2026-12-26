@@ -1,6 +1,6 @@
 // Checks of the file itself (window « Vérifier »): incomplete file, damaged EXIF structure and its repair.
 // Shared by the ExifTool worker and the Node tests.
-import { jpegScan } from './motion.js';
+import { jpegScan, movedVideo } from './motion.js';
 
 // ExifTool arguments: validation warnings of one file, in order.
 export const CHECK_ARGS = ['-json', '-a', '-G4', '-m', '-validate', '-warning', '-error'];
@@ -12,6 +12,9 @@ export const REPAIRS = {
   iptc: ['-iptc:all=', '-tagsfromfile', '@', '-iptc:all', '-IPTC:CodedCharacterSet=UTF8', '-Photoshop:IPTCDigest=new'],
   digest: ['-Photoshop:IPTCDigest=new'],
 };
+// Not for ExifTool: address of the video of a Samsung HEIC motion photo put right (worker-et.js, motion.js)
+export const VIDEO_FIX = '-pm-video-address';
+const HEIF = /^hei[cf]$|^hif$/i;
 export const REPAIR_EXTS = ['jpg', 'jpeg', 'heic', 'heif', 'hif', 'png', 'webp'];
 // Tags compared before / after a repair: what is readable and would be lost.
 const COMPARE = {
@@ -94,10 +97,14 @@ export async function checkFiles(run, files) {
     try { const { cut, data } = await prepared(f); x.src.data = data; x.r = { cut, warn: {}, fix: {}, req: [] }; } catch (e) { fail(x, e); }
     return x;
   }));
-  const ok = all.filter(x => x.r && !x.r.cut);
+  const ok = all.filter(x => x.r && !x.r.cut), moved = new Set();
+  for (const x of ok) if (HEIF.test(x.ext)) {
+    const d = x.src.data; if (movedVideo(d instanceof Uint8Array ? d : new Uint8Array(await d.arrayBuffer()))) moved.add(x);
+  }
   if (ok.length) {
     const by = await bySource(run, CHECK_ARGS, ok.map(x => x.src));
     for (const x of ok) { const o = by.get(x.src.path); if (o) x.r.warn = warningsOf(o); else fail(x, new Error('ExifTool n\'a rien renvoyé')); }
+    for (const x of moved) if (x.r) { x.r.warn.video = ['MotionPhoto_Data : adresse de la vidéo périmée']; x.r.fix.video = { left: {}, lost: [] }; }
     const fixable = ok.filter(x => x.r && REPAIR_EXTS.includes(x.ext));
     for (const x of fixable) {
       const w = x.r.warn; x.r.req = requiredArgs(w.required || []);

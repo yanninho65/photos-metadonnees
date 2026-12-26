@@ -6,7 +6,7 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
-import { REPAIRS, splitVersion, versionArgs } from './check.js';
+import { REPAIRS, VIDEO_FIX, splitVersion, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
@@ -399,7 +399,7 @@ const structEsc = (v) => String(v).replace(/([,=\[\]{}|])/g, '|$1');
 function buildArgs(item) {
   // edits.fix (« Vérifier »): fields written again everywhere with their value; the EXIF block rebuilt first
   const e = { ...item.edits }, a = [...Object.entries(REPAIRS).flatMap(([k, l]) => hasFix(item, k) ? l : []), ...(hasFix(item, 'required') && item.fchk ? item.fchk.req : []),
-    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : [])];
+    ...(hasFix(item, 'version') && item.fchk ? versionArgs(item.fchk.warn.version || []) : []), ...(hasFix(item, 'video') ? [VIDEO_FIX] : [])];
   for (const f of e.fix || []) if (!(f in FIX_LABELS) && !(f in e)) e[f] = cur(item, f);
   const iptc = IPTC_EXTS.includes(etExt(item));
   // Videos (MP4/MOV) have no EXIF or IPTC: XMP (what digiKam reads and writes in videos) plus the
@@ -6201,13 +6201,13 @@ function realExtOf(it, raw) {
 const etExt = (it) => (it.meta && it.meta.realExt) || it.ext;
 
 // Corrections that are not a change of value (edits.fix): a field written again everywhere, or a repair
-// (REPAIRS, 'required', 'version').
+// (REPAIRS, 'required', 'version', 'video').
 const hasFix = (it, k) => (it.edits.fix || []).includes(k);
 function setFix(it, k, on = true) {
   const l = (it.edits.fix || []).filter(x => x !== k); if (on) l.push(k);
   setEdit(it, 'fix', l.length ? l : null);
 }
-const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée' };
+const FIX_LABELS = { exif: 'Structure EXIF', xmp: 'Bloc XMP', iptc: 'Bloc IPTC', digest: 'Empreinte IPTC (IPTCDigest)', required: 'Champs EXIF obligatoires', version: 'Version EXIF déclarée', video: 'Adresse de la vidéo' };
 // A block written again whose loss cannot be ruled out: the original is copied whatever the setting says
 const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => {
   if (!hasFix(it, k)) return false;
@@ -6340,6 +6340,7 @@ const CK_INFO = {
   face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
   exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
+  video: ['Une photo animée Samsung en HEIC contient une courte vidéo, et un bloc Samsung qui indique à quel endroit du fichier elle commence. Un enregistrement a changé la taille des métadonnées : la vidéo s\'est déplacée, mais l\'endroit indiqué est resté l\'ancien.', 'La vidéo est intacte et cette page la lit. Un logiciel qui se fie à l\'endroit indiqué, peut-être la Galerie Samsung, peut ne plus lire le mouvement.', 'Seul l\'endroit indiqué est corrigé. La photo, la vidéo, la date, la position et les mots-clés ne changent pas.'],
   digest: ['« IPTCDigest » est l\'empreinte des champs IPTC. Elle ne correspond plus : un logiciel a modifié l\'IPTC sans la mettre à jour.', 'Photoshop, Lightroom et d\'autres croient l\'IPTC plus récent que le XMP : ils peuvent afficher un ancien titre, une ancienne légende ou d\'anciens mots-clés, puis les réécrire.', 'L\'empreinte est recalculée. Aucun titre, mot-clé ni autre valeur ne change. Si des champs se contredisent aussi, corrigez-les d\'abord.'],
   xmp: ['Le XMP est le bloc de texte qui contient les mots-clés, le titre, les visages et la note. Son contenu est là, mais sa mise en forme ne respecte pas la norme.', 'Les logiciels tolérants lisent tout. Les plus stricts peuvent ignorer une partie des mots-clés, des visages ou de la note.', 'Le bloc XMP est réécrit dans la bonne forme avec les valeurs lisibles ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
   iptc: ['L\'IPTC est l\'ancien bloc de légendes de la presse : il garde une copie du titre, de la légende, des mots-clés et du lieu. Un de ses champs est trop long, mal placé ou mal codé.', 'Seuls les logiciels qui lisent l\'IPTC sont concernés : ils peuvent couper ou ignorer ce champ. Les autres lisent la copie du bloc XMP quand elle existe.', 'Le bloc IPTC est réécrit proprement, avec les accents en UTF-8 ; ce qui changerait est indiqué sur le bouton. L\'original est copié dans « _originaux » s\'il y a un risque de perte, ou si l\'option « Copie des originaux » est activée.'],
@@ -6379,7 +6380,7 @@ const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 const CK_TECH = [['exif', 'Structure EXIF abîmée', 'exif'], ['digest', 'Empreinte IPTC périmée (IPTCDigest)', 'digest'], ['xmp', 'Bloc XMP mal formé', 'xmp'], ['iptc', 'Bloc IPTC mal formé', 'iptc'],
-  ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
+  ['video', 'Photo animée : vidéo mal localisée', 'video'], ['order', 'EXIF mal rangé', 'exif'], ['maker', 'Données du fabricant déplacées', 'exif', true], ['value', 'Valeurs non prévues par la norme', null, true], ['version', 'Version EXIF déclarée trop ancienne', 'version', true], ['required', 'Champs EXIF obligatoires absents', 'required', true], ['other', 'Autres avertissements', null]];
 const techCheck = ([k, label, rep, minor]) => ({ k, label, minor, tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.warn[k] && !(rep && hasFix(it, rep))).map(it => {
   const w = it.fchk.warn[k], r = rep && it.fchk.fix[rep], cures = r && (r.left[k] || 0) < w.length, lost = r ? realLost(it, r.lost).map(t => t.split(':').pop()) : [];
   return { it, from: ckWarnText(k, w), raw: w.map(ckRawText), to: cures ? [lost.length
@@ -6393,7 +6394,8 @@ const CK_TAGS = { LensInfo: 'focales et ouvertures de l\'objectif', LensMake: 'm
   ExifVersion: 'version de la norme EXIF', ComponentsConfiguration: 'ordre des couleurs', ColorSpace: 'espace de couleurs', FlashpixVersion: 'version du format Flashpix', YCbCrPositioning: 'placement des couleurs', XResolution: 'résolution horizontale',
   YResolution: 'résolution verticale', ResolutionUnit: 'unité de résolution', GPSVersionID: 'version des champs GPS', ExifImageWidth: 'largeur de l\'image', ExifImageHeight: 'hauteur de l\'image' };
 // Sizes repeated in the EXIF of a JPEG, where the standard does not allow them: the picture and its thumbnail hold their own
-const idleLoss = (it, g1, tag) => ['jpg', 'jpeg'].includes(etExt(it)) && /^IFD[01]$/.test(g1) && /^Image(Width|Height)$/.test(tag);
+// (ExifIFD: put there by mistake, its own fields are ExifImageWidth / ExifImageHeight)
+const idleLoss = (it, g1, tag) => ['jpg', 'jpeg'].includes(etExt(it)) && /^(IFD[01]|ExifIFD)$/.test(g1) && /^Image(Width|Height)$/.test(tag);
 const realLost = (it, l) => l.filter(t => { const [g, n] = t.split(':'); return !idleLoss(it, g, n); });
 function ckRawText(w) {
   const m = /tag 0x[0-9a-f]+ (\w+) requires ExifVersion (\d\d)(\d)(\d)/.exec(w), a = !m && /^(?:\[minor\] )?Missing required .*tag 0x[0-9a-f]+ (\w+)$/i.exec(w), t = m || a; if (!t) return w;
@@ -7009,12 +7011,12 @@ function ckThumb(el, it) {
   if (!it.thumbUrl && !it.thumbState) io.observe(el);
 }
 // Results of the file check, kept on this device (IndexedDB 'photos-meta-check', key faceBase()): { s: stamp, t, r }.
-// CHECK_V: change it when the check itself changes (every file is checked again).
+// CHECK_V: change it when the check itself changes (every file is checked again). HEIC motion photos: 'v' = address of the video checked too.
 const CHECK_V = '1';
 let checkSt = null;
 const checkDb = deviceDb('photos-meta-check', 1, 'chk');
 const checkStore = async (mode) => (await checkDb(mode)).objectStore('chk');
-const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + ':' + s; };
+const checkStamp = (it) => { const s = faceStampOf(it); return s && CHECK_V + (it.meta && it.meta.motion && HEIF_EXTS.includes(etExt(it)) ? 'v' : '') + ':' + s; };
 // Entries (faceBase() → { t }) to drop from a store: photos gone from the phone or, for folders, older than 180 days
 function storeGone(st) {
   const full = state.phone && !phone.pulling && phone.byMid.size, old = Date.now() - 180 * 864e5;

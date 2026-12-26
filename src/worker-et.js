@@ -5,10 +5,10 @@ self.window = self;
 self.document = self.document || {};
 
 import { init, run } from './etcore.mjs';
-import { stripMotionJpeg, stripMotionHeicSef } from './motion.js';
+import { stripMotionJpeg, stripMotionHeicSef, repointVideo } from './motion.js';
 import { RAW_ARGS, rawRows } from './raw.js';
 import { READ_TAGS } from './readtags.js';
-import { checkFiles } from './check.js';
+import { checkFiles, VIDEO_FIX } from './check.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
 const TINY_JPEG_B64 =
@@ -60,7 +60,12 @@ async function readRaw(file, ext, name, modified) {
 }
 
 // stripMotion: remove the video of a motion photo first (see motion.js); ExifTool then removes the XMP flags.
+// Every file written: the address of the video of a Samsung motion photo is put right (VIDEO_FIX alone: nothing else changes).
 async function write(file, ext, args, stripMotion) {
+  if (args.includes(VIDEO_FIX)) {
+    args = args.filter(a => a !== VIDEO_FIX);
+    if (!args.length) { const buf = await file.arrayBuffer(); repointVideo(new Uint8Array(buf)); return { buf, warnings: '' }; }
+  }
   if (stripMotion) {
     const b = new Uint8Array(await file.arrayBuffer());
     // No video left (removed by another program): the file is kept as is, only its flags go
@@ -73,6 +78,7 @@ async function write(file, ext, args, stripMotion) {
   if (!buf || !buf.byteLength) {
     throw new Error((r.stderr || r.stdout || 'ExifTool n\'a pas produit de fichier').trim());
   }
+  repointVideo(new Uint8Array(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength));
   return { buf, warnings: (r.stderr || '').trim() };
 }
 

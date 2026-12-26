@@ -164,6 +164,28 @@ export function motionVideo(b) {
   return r ? b.slice(r[0], r[1]) : null;
 }
 
+// Samsung block that gives the address of the video ("mpv2" + offset + size) when that address is wrong: ExifTool moves the
+// video when the metadata before it change size, not the address. → { at: place of the address, off: right one }, else null.
+export function movedVideo(b) {
+  const sef = parseSef(b, b.length), e = sef && sef.entries.find(x => x.type === SEF_VIDEO);
+  if (!e || e.dataPos + 12 > b.length || ascii(b, e.dataPos, 4) !== 'mpv2') return null;
+  const at = e.dataPos + 4, was = u32be(b, at), size = u32be(b, at + 4);
+  if (was + 8 <= b.length && ascii(b, was + 4, 4) === 'ftyp') return null;
+  let off = -1;
+  if (b[0] === 0xff) { const eoi = jpegEnd(b), r = eoi > 0 ? findMp4(b, eoi, sef.start) : null; if (r) off = r[0]; }
+  else {
+    const x = topBoxes(b).find(x => x.type === 'mpvd'), head = x && u32be(b, x.pos) === 1 ? 16 : 8;
+    if (x && x.size - head === size && ascii(b, x.pos + head + 4, 4) === 'ftyp') off = x.pos + head;
+  }
+  return off > 0 && off + size <= sef.start ? { at, off } : null;
+}
+// Puts that address right, in place. → true when it was wrong
+export function repointVideo(b) {
+  const m = movedVideo(b); if (!m) return false;
+  b.set([m.off >>> 24, (m.off >>> 16) & 255, (m.off >>> 8) & 255, m.off & 255], m.at);
+  return true;
+}
+
 // JPEG motion photo → still JPEG. Returns null when the file holds nothing to cut (no video, no Samsung motion
 // block): only the XMP flags, removed by ExifTool, may still announce a motion.
 export function stripMotionJpeg(b) {
