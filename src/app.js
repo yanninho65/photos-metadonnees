@@ -731,6 +731,15 @@ function plannedNames() {
   return plan;
 }
 
+// Names of a photo: the file's, and the one it will take when a renaming waits (kept while nothing changes)
+let newNames = null;
+function newNameOf(it) {
+  if (it.rename == null) return it.name;
+  if (!newNames || newNames.v !== dataVer || newNames.rev !== libRev || newNames.items !== state.items) newNames = { v: dataVer, rev: libRev, items: state.items, plan: plannedNames() };
+  return newNames.plan.get(it.id) || it.name;
+}
+const bothNames = (it) => { const n = newNameOf(it); return n === it.name ? [n] : [it.name, n]; };
+
 // ---------------------------------------------------------------------------
 // DOM helpers
 // ---------------------------------------------------------------------------
@@ -1615,7 +1624,7 @@ const NAME_ORDER = new Intl.Collator('fr', { numeric: true });
 const dateKey = (it) => cur(it, 'date') || it.fileDate || '';
 // Fields searched by the search box (chips above it, several at once; none = all), remembered in pm.searchIn.
 const SEARCH_IN = {
-  name: { label: 'Nom', of: it => [it.name] },
+  name: { label: 'Nom', of: bothNames },
   title: { label: 'Titre et légende', of: it => [cur(it, 'title'), cur(it, 'desc')] },
   tags: { label: 'Mots-clés', of: it => keywordsOf(it) },
   people: { label: 'Personnes', of: it => peopleOf(it) },
@@ -1634,12 +1643,12 @@ function dayWords(day) {
 let searchIn = new Set(); // read in boot()
 // Folded search text of a photo, kept until the photo or the searched fields change.
 function searchFolded(it, scope) {
-  const k = (it.v || 0) + '|' + scope;
+  const k = (it.v || 0) + '|' + scope + (it.rename == null ? '' : '|' + newNameOf(it));
   if (!it.sf || it.sf[0] !== k) it.sf = [k, fold(searchText(it))];
   return it.sf[1];
 }
 function searchText(it) {
-  if (!searchIn.size) return [it.name, cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
+  if (!searchIn.size) return [...bothNames(it), cur(it, 'title'), cur(it, 'desc'), ...(cur(it, 'author') || []), ...(cur(it, 'tags') || []),
     ...Object.values(cur(it, 'place') || {})].join(' ');
   return [...searchIn].flatMap(k => SEARCH_IN[k].of(it)).join(' ');
 }
@@ -1668,11 +1677,18 @@ function filteredItems() {
   const m = viewMemo();
   return m.list || (m.list = computeFiltered());
 }
+const searchTest = (f) => { const scope = [...searchIn].join() + '|' + peopleRoot(); return (it) => searchFolded(it, scope).includes(f); };
+// Shown by the search box, and no longer found since it was edited
+function searchStale(items) {
+  const f = fold(state.filter.trim()); if (!f || review()) return false;
+  const lost = items.filter(it => !searchTest(f)(it)); if (!lost.length) return false;
+  const shown = new Set(gridList.order); return lost.some(it => shown.has(it));
+}
 function computeFiltered() {
   const f = fold(state.filter.trim());
   let list = sortedScope();
   if (review()) return list; // a proposal: all its photos
-  if (f) { const scope = [...searchIn].join() + '|' + peopleRoot(); list = list.filter(it => searchFolded(it, scope).includes(f)); }
+  if (f) list = list.filter(searchTest(f));
   if (facetFiltering()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // changed since (not by an edit): stays shown until "Actualiser"
@@ -1689,7 +1705,7 @@ function sortedScope() {
   const list = state.pick ? state.items.filter(it => state.pick.ids.has(it.id)) : state.phone ? phoneScope() : state.items;
   // After a change, the old order is kept when the same photos have the same sort keys (most edits)
   const by = sortField(state.sort);
-  const keys = list.map(it => (by === 'date' ? dateKey(it) : by === 'size' ? it.size || 0 : '') + '\u0000' + it.rel + '/' + it.name);
+  const keys = list.map(it => (by === 'date' ? dateKey(it) : by === 'size' ? it.size || 0 : '') + '\u0000' + it.rel + '/' + newNameOf(it));
   if (!(m && m.items === state.items && m.pick === state.pick && m.raw.length === list.length
     && list.every((it, i) => it === m.raw[i] && keys[i] === m.keys[i]))) {
     m = { items: state.items, pick: state.pick, raw: list === state.items ? [...list] : list, keys, list: sortList(list) };
@@ -1706,13 +1722,13 @@ function sortList(list) {
     const recent = state.sort === 'recent';
     const rows = list.map(it => { const k = dateKey(it) || (recent ? '' : '9999'); return { it, k, plain: k === '' || k === '9999' || SORT_DATE_RE.test(k) }; });
     const cmp = (x, y) => x.plain && y.plain ? (x.k < y.k ? -1 : x.k > y.k ? 1 : 0) : C(x.k, y.k);
-    rows.sort(recent ? (a, b) => cmp(b, a) || C(b.it.name, a.it.name) : (a, b) => cmp(a, b) || C(a.it.name, b.it.name));
+    rows.sort(recent ? (a, b) => cmp(b, a) || C(newNameOf(b.it), newNameOf(a.it)) : (a, b) => cmp(a, b) || C(newNameOf(a.it), newNameOf(b.it)));
     return rows.map(r => r.it);
   }
   list = [...list];
-  if (sortField(state.sort) === 'size') { const k = sortIsDesc(state.sort) ? -1 : 1; list.sort((a, b) => k * ((a.size || 0) - (b.size || 0)) || NAME_ORDER.compare(a.name, b.name)); return list; }
+  if (sortField(state.sort) === 'size') { const k = sortIsDesc(state.sort) ? -1 : 1; list.sort((a, b) => k * ((a.size || 0) - (b.size || 0)) || NAME_ORDER.compare(newNameOf(a), newNameOf(b))); return list; }
   {
-    const key = new Map(list.map(it => [it, it.rel + '/' + it.name]));
+    const key = new Map(list.map(it => [it, it.rel + '/' + newNameOf(it)]));
     const k = state.sort === 'namez' ? -1 : 1;
     list.sort((a, b) => k * NAME_ORDER.compare(key.get(a), key.get(b)));
   }
@@ -2155,7 +2171,7 @@ const RULE_FIELDS = {
   type: { label: 'Type', kind: 'enum', values: ['Photo', 'Photo animée', 'Vidéo'], get: it => isVideo(it) ? 'Vidéo' : it.meta && it.meta.motion && cur(it, 'motion') !== false ? 'Photo animée' : 'Photo' },
   format: { label: 'Format', kind: 'text', get: it => formatOf(it) },
   size: { label: 'Taille', kind: 'mo', get: it => (it.size || 0) / 1048576 },
-  name: { label: 'Nom du fichier', kind: 'text', get: it => it.name },
+  name: { label: 'Nom du fichier', kind: 'text', get: newNameOf, all: bothNames },
   folder: { label: 'Dossier', kind: 'text', get: it => it.rel || rootName() },
 };
 const RULES_EMPTY = () => ({ any: false, list: [] });
@@ -2163,7 +2179,11 @@ facet.rules = RULES_EMPTY();
 const ruleActive = (r) => !!(RULE_FIELDS[r.f] && (RULE_NOVALUE.has(r.op) || String(r.v ?? '').trim() !== ''));
 const ruleCount = () => facet.rules.list.filter(ruleActive).length;
 function ruleTest(it, r) {
-  const F = RULE_FIELDS[r.f], raw = F.get(it), v = fold(String(r.v ?? '').trim());
+  const F = RULE_FIELDS[r.f], l = F.all ? F.all(it) : [F.get(it)], hit = (x) => ruleHit(F, x, r);
+  return r.op === 'not' || r.op === 'isnot' ? l.every(hit) : l.some(hit); // several values: found by any of them
+}
+function ruleHit(F, raw, r) {
+  const v = fold(String(r.v ?? '').trim());
   if (F.kind === 'list') {
     const list = raw.map(fold);
     switch (r.op) {
@@ -3667,9 +3687,9 @@ function afterEdit(items) {
   for (const it of items) touch(it);
   const edited = new Set(items);
   refreshCards(state.items.filter(i => i.rename != null || edited.has(i)));
-  // Filtered or grouped grid: an edited photo that no longer matches leaves at once (it stays selected, so the panel
+  // Filtered, searched or grouped grid: an edited photo that no longer matches leaves at once (it stays selected, so the panel
   // can go on editing it); a photo whose groups changed moves.
-  if (facetActive()) { if (facetStale()) refreshFacet(); else renderFacetbar(); }
+  if ((facetActive() && facetStale()) || searchStale(items)) refreshFacet(); else if (facetActive()) renderFacetbar();
   renderPanel(); updateSaveButton(); if (map) refreshMapMarkers();
   queueFolderMap();
 }
@@ -4493,7 +4513,8 @@ function sectionPlace(items) {
     try {
       const r = await etGeo({ type: 'geoReverse', lat: gg.lat, lon: gg.lon });
       if (!r || !r.GeolocationCity) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
-      fillPlace({ city: frName(r.GeolocationCountryCode, r.GeolocationCity), state: frName(r.GeolocationCountryCode, r.GeolocationRegion), country: r.GeolocationCountry, countryCode: r.GeolocationCountryCode });
+      const cc = r.GeolocationCountryCode;
+      fillPlace({ city: geoName(cc, r.GeolocationCity), state: geoName(cc, r.GeolocationRegion), country: landName(cc, r.GeolocationCountry), countryCode: cc });
       toast(`Ville la plus proche : ${r.GeolocationCity} (${r.GeolocationDistance} km). Vérifiez puis cliquez sur « Appliquer ».`);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -4509,7 +4530,7 @@ function sectionPlace(items) {
     const query = q.value.trim(); if (!query) return;
     const token = ++searchToken;
     results.textContent = 'Recherche…';
-    const { online, offline, error } = await searchPlaces(query);
+    const { online, offline, error } = await searchPlaces(query, true);
     if (token !== searchToken) return;
     results.textContent = '';
     if (online.length) {
@@ -4676,7 +4697,8 @@ async function fetchJson(url, ms = 8000) {
 function placeResult(lat, lon, a) {
   // a: { name, number, street, district, city, state, country, cc, kind }
   const street = [a.number, a.street].filter(Boolean).join(' ');
-  const name = a.name && a.name !== a.street && a.name !== a.city && a.name !== street ? a.name : '';
+  const area = !a.city && !street && (a.name === a.state || a.name === a.country); // a region or a country itself
+  const name = a.name && !area && a.name !== a.street && a.name !== a.city && a.name !== street ? a.name : '';
   const sublocation = [name, street].filter(Boolean).join(', ') || (a.city && a.district !== a.city ? a.district || '' : '');
   const title = sublocation || a.city || a.state || a.country || `${lat}, ${lon}`;
   const sub = [a.city !== title ? a.city : '', a.state !== title ? a.state : '', a.country !== title ? a.country : ''].filter(Boolean).join(', ');
@@ -4684,30 +4706,45 @@ function placeResult(lat, lon, a) {
   return { lat: round6(+lat), lon: round6(+lon), title, sub, zoom,
     place: { sublocation, city: a.city || '', state: a.state || '', country: a.country || '', countryCode: (a.cc || '').toUpperCase() } };
 }
-async function geocodeOnline(query) {
+// Address of an answer of Nominatim / Photon, as placeResult() takes it
+const nomiAddress = (r) => { const ad = r.address || {};
+  return { id: (r.osm_type || '').charAt(0).toUpperCase() + r.osm_id, lat: r.lat, lon: r.lon, name: r.name, number: ad.house_number, street: ad.road || ad.pedestrian || ad.footway || ad.square,
+    district: ad.suburb || ad.neighbourhood || ad.quarter || ad.city_district,
+    city: ad.city || ad.town || ad.village || ad.municipality || ad.hamlet, state: ad.state || ad.region || ad.province,
+    country: ad.country, cc: ad.country_code }; };
+const photonAddress = (f) => { const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
+  return { id: (p.osm_type || '') + p.osm_id, lat, lon, name: p.name, number: p.housenumber, street: p.street, district: p.district || p.locality,
+    city: p.city || (p.type === 'city' ? p.name : ''), state: p.state, country: p.country, cc: p.countrycode }; };
+const NOMINATIM = 'https://nominatim.openstreetmap.org/', NOMI_LANG = { fr: 'fr', en: 'en', local: 'und' }, PHOTON_LANG = { fr: 'fr', en: 'en', local: 'default' }; // und: no such translation → the name on the spot
+// names: city and region in the language chosen for their country (one more request per language, 1 s apart: Nominatim's rule)
+async function geocodeOnline(query, names) {
   if (navigator.onLine === false) throw new Error('hors ligne');
+  const photon = async (lang) => ((await fetchJson(`https://photon.komoot.io/api/?limit=6&lang=${PHOTON_LANG[lang]}&q=` + encodeURIComponent(query))).features || []).map(photonAddress);
+  let list, again;
   try {
-    const list = await fetchJson('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=fr&q=' + encodeURIComponent(query));
-    return list.map(r => { const ad = r.address || {};
-      return placeResult(r.lat, r.lon, { name: r.name, number: ad.house_number, street: ad.road || ad.pedestrian || ad.footway || ad.square,
-        district: ad.suburb || ad.neighbourhood || ad.quarter || ad.city_district,
-        city: ad.city || ad.town || ad.village || ad.municipality || ad.hamlet, state: ad.state || ad.region || ad.province,
-        country: ad.country, cc: ad.country_code }); });
-  } catch (e) {
-    const j = await fetchJson('https://photon.komoot.io/api/?limit=6&lang=fr&q=' + encodeURIComponent(query));
-    return (j.features || []).map(f => { const p = f.properties || {}, [lo, la] = f.geometry.coordinates;
-      return placeResult(la, lo, { name: p.name, number: p.housenumber, street: p.street, district: p.district || p.locality,
-        city: p.city || (p.type === 'city' ? p.name : ''), state: p.state, country: p.country, cc: p.countrycode }); });
+    list = (await fetchJson(`${NOMINATIM}search?format=jsonv2&addressdetails=1&limit=6&accept-language=fr&q=` + encodeURIComponent(query))).map(nomiAddress);
+    again = async (lang, l) => { await new Promise(r => setTimeout(r, 1000)); return (await fetchJson(`${NOMINATIM}lookup?format=jsonv2&addressdetails=1&accept-language=${NOMI_LANG[lang]}&osm_ids=` + l.map(a => a.id).join(','))).map(nomiAddress); };
+  } catch { list = await photon('fr'); again = photon; }
+  if (names) for (const lang of ['en', 'local']) {
+    const l = list.filter(a => a.cc && nameLang(a.cc) === lang); if (!l.length) continue;
+    try {
+      const by = new Map((await again(lang, l)).map(a => [a.id, a]));
+      for (const a of l) { const b = by.get(a.id); if (!b) continue;
+        a.name = a.name && a.name === a.city ? b.city || a.name : a.name && a.name === a.state ? b.state || a.name : a.name;
+        a.city = b.city || a.city; a.state = b.state || a.state; }
+    } catch (e) { console.warn('names', e); } // left in French
   }
+  return list.map(a => placeResult(a.lat, a.lon, a));
 }
 
 // Place search: addresses and named places online, cities of ExifTool's database offline, both at once.
 // → { online, offline, error } (error: the online search failed; the offline list still works without Internet).
-async function searchPlaces(query) {
+// names: the names will be written on photos (geocodeOnline()).
+async function searchPlaces(query, names = false) {
   const [on, off] = await Promise.all([
-    geocodeOnline(query).then(list => ({ list }), error => ({ list: [], error })),
+    geocodeOnline(query, names).then(list => ({ list }), error => ({ list: [], error })),
     et ? et.call({ type: 'geoSearch', query }).catch(() => []) : []]);
-  return { online: on.list, offline: off, error: on.error };
+  return { online: on.list, offline: off.map(r => ({ ...r, city: geoName(r.countryCode, r.city), region: geoName(r.countryCode, r.region), country: landName(r.countryCode, r.country) })), error: on.error };
 }
 
 function applyPlaceTemplate(items, e) {
@@ -10799,7 +10836,7 @@ async function boot() {
     const act = e.target.closest('[data-act]'); if (act) {
       more.close();
       ({ lib: () => openLibrary(), csv: exportCsv, keys: openShortcuts, undo: undoLast,
-        autotags: () => openAutoTags(), autorules: openAutoRules, dupfields: openDupFields, 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
+        autotags: () => openAutoTags(), autorules: openAutoRules, dupfields: openDupFields, langs: openNameLangs, 'order-panel': () => openOrder('panel'), 'order-simple': () => openOrder('simple'), close: () => {} })[act.dataset.act]();
     }
     const th = e.target.closest('#theme-seg button'); if (th) { lsSet('pm.theme', th.dataset.theme); applyTheme(); }
   });
@@ -11779,6 +11816,7 @@ function joinLearned(from, to) {
 //   okapp|camera|author { c, a, d: [days] } photos of this author with this camera that are right (a = '': without author, left so)
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
+//   langues       { d, by: { code: language } } language of the names of cities and regions (nameLang())
 //   infos         { on, rows: [{ k, t, br }] } infos under the name in the large view (viewInfo())
 //   ign|c·t·d|nn  { m: { photo: [seconds, choice or 0] } } « Ignorer » of Vérifier, À traiter, Doublons (ignPut())
 //   reglages|pc   { v: { pm.key: text } } settings of the page on the computer (settingsUp())
@@ -12069,6 +12107,7 @@ function placeParent(f, it) {
 const placeLeaf = (v) => { const n = v.split(',')[0].trim().replace(/\//g, '-'); return STREET.test(fold(n)) ? '' : n; };
 // Place in the tree of the keywords → path of the parent ('' = first level), null when closed.
 // o: { sub, at: parent chosen first, paths: keywords offered, leaf: name put there, id, ok, no: labels of the buttons }
+// o.self: the keyword itself is chosen, not a parent
 // o.names: new keywords are typed there → list of their paths instead of the parent. o.scopes: [[value, label]], the one chosen in o.scope
 function pickParent(title, o) {
   return new Promise(res => {
@@ -12080,12 +12119,12 @@ function pickParent(title, o) {
     const radio = (p, label) => h('label', { class: 'lbl' + (fresh.includes(p) ? ' add fresh' : ''), title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
     const okBtn = h('button', { 'data-k': 'ok', onclick: () => { foot.make(); out = o.names ? fresh : to; d.close(); } }, icon('check'), o.ok);
     const tell = () => {
-      foot.sum.textContent = o.names ? fresh.join(' ; ') || to || 'À la racine' : [to, o.leaf].filter(Boolean).join('/') || 'À la racine';
-      foot.refresh(); okBtn.disabled = !!o.names && !fresh.length && !foot.paths.length;
+      foot.sum.textContent = o.names ? fresh.join(' ; ') || to || 'À la racine' : [to, o.leaf].filter(Boolean).join('/') || (o.self ? 'Aucun mot-clé choisi' : 'À la racine');
+      foot.refresh(); okBtn.disabled = o.names ? !fresh.length && !foot.paths.length : !!o.self && !to && !foot.paths.length;
     };
     const draw = () => {
       const q = foot.q, y = box.scrollTop, matches = treeMatcher(q); fold1.refresh(); found = [...root.values()].some(matches);
-      box.replaceChildren(...[q ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
+      box.replaceChildren(...[q || o.self ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
         found ? treeList(root, { matches, isOpen: (n) => !!q.trim() || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); }, row: (n) => [radio(n.path, leafOf(n.path))] })
           : q ? h('p', { class: 'intro' }, 'Aucun mot-clé ne correspond.') : null].filter(Boolean));
       box.scrollTop = y; tell();
@@ -12095,7 +12134,7 @@ function pickParent(title, o) {
       if (o.names) { if (!fresh.includes(t)) fresh.push(t); addLevels(open, t, false); } else { to = t; addLevels(open, t); }
     };
     const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: fold1, search: (typed) => { if (typed) box.scrollTop = 0; typed && foot.adding ? tell() : draw(); },
-      add: { label: o.names ? 'Nouveau mot-clé' : 'Nouveau parent', one: !o.names, at: () => to || '', root: () => pick(''), clean: cleanPath, make, any: () => found, preview: (p) => o.leaf ? `${p}/${o.leaf}` : p },
+      add: { label: o.names || o.self ? 'Nouveau mot-clé' : 'Nouveau parent', one: !o.names, at: () => to || '', root: () => pick(''), clean: cleanPath, make, any: () => found, preview: (p) => o.leaf ? `${p}/${o.leaf}` : p },
       buttons: [h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, o.no || 'Annuler'), okBtn] });
     const seg = h('div', { class: 'pickscope' }), scope = (v) => { o.scope = v; seg.replaceChildren(segBtns(o.scopes, v, scope, { attr: 'data-scope' })); };
     if (o.scopes) scope(o.scopes[0][0]);
@@ -12105,8 +12144,9 @@ function pickParent(title, o) {
   });
 }
 // New keyword « v »: where in the tree? → its path, null when not wanted
-async function askNewTag(title, v, at) {
-  const leaf = placeLeaf(v), to = await pickParent(title, { sub: 'Nouveau nom : en faire un mot-clé ? Choisissez où le ranger.', at, id: 'newtagdlg', leaf, paths: allKnownTags().filter(t => !under(t, peopleRoot())), ok: 'Créer', no: 'Non' });
+const placeTags = () => allKnownTags().filter(t => !under(t, peopleRoot()));
+async function askNewTag(title, v, at, o = {}) {
+  const leaf = placeLeaf(v) || v.replace(/\//g, '-'), to = await pickParent(title, { sub: 'Nouveau nom : en faire un mot-clé ? Choisissez où le ranger.', at, id: 'newtagdlg', leaf, paths: placeTags(), ok: 'Créer', no: 'Non', ...o });
   return to === null ? null : [to, leaf].filter(Boolean).join('/');
 }
 // fresh: names met for the first time. No keyword for one of them, and no automatic start: asked whether to make one.
@@ -12123,16 +12163,24 @@ async function askPlaceLinks(items, fresh = newPlaces(items)) {
       if (t) { addKnownTag(t); putLink(f, v, t); for (const it of on) tagsMore(it, [t]); afterEdit(on); }
       continue;
     }
-    const pick = await new Promise(res => {
-      let a = null;
-      const d = actionSheet(`${PLACE_L[f]} « ${v} »`, found.length > 1 ? 'Ajouter automatiquement l\'un de ces mots-clés à partir de maintenant ?' : 'Ajouter automatiquement ce mot-clé à partir de maintenant ?',
-        [...found.map(t => ({ icon: 'tag', label: t, run: () => res(a = t) })), { icon: 'close', label: 'Ne plus demander', run: () => res(a = 0) }], { cancel: 'Pas maintenant' });
-      d.addEventListener('close', () => setTimeout(() => { if (a === null) res(null); }, 60));
-    });
+    const title = `${PLACE_L[f]} « ${v} »`, on = items.filter(it => fold(placeOf(it, f)) === fold(v)), name = placeLeaf(v) || v;
+    let pick;
+    do { // closed without a choice in the tree: back to the question
+      pick = await new Promise(res => {
+        let a = null;
+        const d = actionSheet(title, found.length > 1 ? 'Ajouter automatiquement l\'un de ces mots-clés à partir de maintenant ?' : 'Ajouter automatiquement ce mot-clé à partir de maintenant ?',
+          [...found.map(t => ({ icon: 'tag', label: t, run: () => res(a = t) })), { icon: 'plus', label: `Créer « ${name} »`, run: () => res(a = 'new') }, { icon: 'list', label: 'Choisir un autre mot-clé', run: () => res(a = 'tree') },
+            { icon: 'close', label: 'Ne plus demander', run: () => res(a = 0) }], { cancel: 'Pas maintenant' });
+        d.addEventListener('close', () => setTimeout(() => { if (a === null) res(null); }, 60));
+      });
+      const own = pick === 'new' || pick === 'tree' ? pick : '';
+      if (own === 'new') pick = await askNewTag(title, v, r.how === 'near' ? parentOf(found[0]) : placeParent(f, on[0]), { sub: 'Choisissez où ranger le mot-clé.', no: 'Retour' }) ?? undefined;
+      else if (own) pick = await pickParent(title, { self: true, sub: 'Choisissez ou créez le mot-clé.', at: '', id: 'newtagdlg', paths: placeTags(), ok: 'Choisir', no: 'Retour' }) || undefined;
+      if (own && pick) addKnownTag(pick);
+    } while (pick === undefined);
     if (pick === null) continue;
     putLink(f, v, pick || '');
-    const on = pick ? items.filter(it => fold(placeOf(it, f)) === fold(v)) : [];
-    if (on.length) { for (const it of on) tagsMore(it, [pick]); afterEdit(on); }
+    if (pick) { for (const it of on) tagsMore(it, [pick]); afterEdit(on); }
   }
 }
 
@@ -12486,6 +12534,40 @@ function placeSpelling() {
 const FR_NAMES = new Map('FR Brittany=Bretagne|FR Corsica=Corse|FR New Aquitaine=Nouvelle-Aquitaine|FR Normandy=Normandie|PT Lisbon=Lisbonne|GB London=Londres|GB Edinburgh=Édimbourg|GB Dover=Douvres|GB Canterbury=Cantorbéry|GB England=Angleterre|GB Scotland=Écosse|GB Wales=Pays de Galles|GB Northern Ireland=Irlande du Nord|ES Barcelona=Barcelone|ES Seville=Séville|ES Sevilla=Séville|ES Córdoba=Cordoue|ES Granada=Grenade|ES Zaragoza=Saragosse|ES Valencia=Valence|ES Andalusia=Andalousie|ES Catalonia=Catalogne|ES Balearic Islands=Îles Baléares|ES Canary Islands=Îles Canaries|IT Venice=Venise|IT Genoa=Gênes|IT Bologna=Bologne|IT Verona=Vérone|IT Padova=Padoue|IT Siena=Sienne|IT Pisa=Pise|IT Palermo=Palerme|IT Tuscany=Toscane|IT Sicily=Sicile|IT Sardinia=Sardaigne|IT Lombardy=Lombardie|IT Lazio=Latium|DE Hamburg=Hambourg|DE Köln=Cologne|DE Frankfurt am Main=Francfort-sur-le-Main|DE Nürnberg=Nuremberg|DE Dresden=Dresde|DE Aachen=Aix-la-Chapelle|DE Freiburg=Fribourg-en-Brisgau|DE Bavaria=Bavière|AT Vienna=Vienne|AT Salzburg=Salzbourg|CH Geneva=Genève|CH Basel=Bâle|CH Bern=Berne|CH Zürich=Zurich|CH Luzern=Lucerne|BE Brussels=Bruxelles|BE Antwerpen=Anvers|BE Gent=Gand|BE Brugge=Bruges|NL The Hague=La Haye|DK Copenhagen=Copenhague|GR Athens=Athènes|GR Thessaloníki=Thessalonique|PL Warsaw=Varsovie|PL Kraków=Cracovie|RO Bucharest=Bucarest|RU Moscow=Moscou|RU Saint Petersburg=Saint-Pétersbourg|MT Valletta=La Valette|EG Cairo=Le Caire|EG Alexandria=Alexandrie|DZ Algiers=Alger|MA Marrakesh=Marrakech|MA Tangier=Tanger|LB Beirut=Beyrouth|IL Jerusalem=Jérusalem|CN Beijing=Pékin|KR Seoul=Séoul|SG Singapore=Singapour|VN Hanoi=Hanoï|VN Ho Chi Minh City=Hô Chi Minh-Ville|CU Havana=La Havane|MX Mexico City=Mexico|CA Montreal=Montréal|CA Quebec=Québec|US New Orleans=La Nouvelle-Orléans|US Philadelphia=Philadelphie|US California=Californie|US Florida=Floride|US Virginia=Virginie|US West Virginia=Virginie-Occidentale|US Pennsylvania=Pennsylvanie|US Louisiana=Louisiane|US Georgia=Géorgie|US North Carolina=Caroline du Nord|US South Carolina=Caroline du Sud|US New Mexico=Nouveau-Mexique|US Hawaii=Hawaï'.split('|').map(x => x.split('=')));
 const frName = (cc, x) => FR_NAMES.get(cc + ' ' + x) || x || '';
 const landNames = new Intl.DisplayNames('fr', { type: 'region' });
+// Name of a country: the one most used on the photos, else in French
+const landName = (cc, other = '') => { const own = placeSpelling().land.get(cc); if (own) return own; try { return landNames.of(cc); } catch { return other; } };
+// Language of the names of cities and regions (countries always in French): for all, and by country. Library entry
+// autotags.langues = { d, by: { GH: 'en' } }. The offline database has the English or local name only.
+const NAME_LANGS = [['fr', 'Français'], ['en', 'Anglais'], ['local', 'Langue du pays']];
+const nameLangs = () => { const e = lib().autotags.langues; return e && !e.del ? { d: e.d || 'fr', by: e.by || {} } : { d: 'fr', by: {} }; };
+const nameLang = (cc) => { const l = nameLangs(); return l.by[(cc || '').toUpperCase()] || l.d; };
+const geoName = (cc, x) => nameLang(cc) === 'fr' ? frName(cc, x) : x || '';
+function setNameLangs(d, by) {
+  const say = (v) => NAME_LANGS.find(l => l[0] === v)[1].toLowerCase();
+  libPut('autotags', 'langues', { d, by, s: 'Langue des noms de lieux', p: [`Par défaut : ${say(d)}`, ...Object.entries(by).map(([cc, v]) => `${landNames.of(cc)} : ${say(v)}`)].join(' ; ') });
+  touch(null); // proposals and « Vérifier » follow
+}
+function openNameLangs() {
+  const d = openSheet({ calm: true, id: 'langsdlg' });
+  const draw = () => {
+    const y = d.scrollTop, L = nameLangs(), name = (cc) => landNames.of(cc);
+    const pick = (label, v, run) => h('select', { 'aria-label': label, onchange: (e) => { run(e.target.value); draw(); } }, NAME_LANGS.map(([k, t]) => h('option', { value: k, selected: k === v || null }, t)));
+    const row = (cc) => h('div', { class: 'orderrow abbrow', 'data-cc': cc }, h('span', { class: 'grow' }, name(cc)), pick(name(cc), L.by[cc], (v) => setNameLangs(L.d, { ...L.by, [cc]: v })),
+      h('button', { class: 'ghost io', title: 'Retirer', 'aria-label': `Retirer : ${name(cc)}`, onclick: () => { const by = { ...L.by }; delete by[cc]; setNameLangs(L.d, by); draw(); } }, icon('close')));
+    const add = async () => {
+      const x = await askText('Ajouter un pays', { hint: 'Pays', label: 'Ajouter', options: landList().filter(n => !L.by[landCode(n)]) }); if (!x) return;
+      const cc = landCode(x.v.trim()); if (!cc) return toast('Pays inconnu.', 'error');
+      if (!L.by[cc]) setNameLangs(L.d, { ...L.by, [cc]: L.d === 'en' ? 'fr' : 'en' });
+      draw();
+    };
+    const by = Object.keys(L.by).sort((a, b) => byFr(name(a), name(b)));
+    d.replaceChildren(sheetHead('Langue des noms de lieux', 'Villes et régions'),
+      cls(sheetSec('Par défaut', h('div', { class: 'orderrow abbrow', 'data-cc': '*' }, h('span', { class: 'grow' }, by.length ? 'Autres pays' : 'Tous les pays'), pick('Par défaut', L.d, (v) => setNameLangs(v, L.by)))), 'orderlist'),
+      cls(sheetSec('Par pays', ...by.map(row), h('button', { class: 'text', 'data-k': 'add', onclick: add }, icon('plus'), 'Ajouter un pays')), 'orderlist'), closeRow(d));
+    d.scrollTop = y;
+  };
+  draw(); d.showModal();
+}
 // --- City, region and country of a photo against its position (« Vérifier »). Answers of the worker kept by position and names.
 const placeSeen = new Map();
 const placeKey = (it) => { const g = cur(it, 'gps'), p = cur(it, 'place'); return g && p && (p.city || p.state || p.country || p.countryCode) ? [gpsKey(g), p.city, p.state].join('|') : null; };
@@ -12513,6 +12595,8 @@ function landCode(name) {
   return landCodes.get(fold(name)) || '';
 }
 const LAND_PARTS = Object.fromEntries(['FR GP MQ GF RE YT PM BL MF NC PF WF TF', 'US PR GU VI AS MP', 'GB GG JE IM GI BM KY VG FK', 'NL AW CW SX BQ', 'DK GL FO', 'NO SJ', 'FI AX', 'CN HK MO', 'AU NF CX CC'].flatMap(l => { const [a, ...r] = l.split(' '); return r.map(x => [x, a]); }));
+// Names of the countries, in French
+const landList = () => { landCode(''); return [...new Set(landCodes.values())].filter(cc => !/^(EU|EZ|UN|ZZ|QO|XA|XB)$/.test(cc)).map(cc => landNames.of(cc)).sort(byFr); };
 const landOf = (cc) => LAND_PARTS[cc] || cc;
 // Fields that do not agree with the position: those written again, the others as they are
 function findBadPlaces(list) {
@@ -12522,19 +12606,20 @@ function findBadPlaces(list) {
     const land = off(own) || (!own && off(p.countryCode.toUpperCase())), code = off(p.countryCode.toUpperCase()), city = a.city === 'away' || (land && !!p.city && a.city !== 'here'), state = a.state === 'away' || (a.state === 'sub' && z.cc === 'FR') || (land && !!p.state && a.state !== 'here');
     if (!land && !code && !city && !state) return [];
     const to = { ...p }, bad = [];
-    if (city) { to.city = frName(z.cc, z.city); bad.push(p.city); }
-    if (state) { to.state = frName(z.cc, z.region); bad.push(a.state === 'sub' ? `${p.state} (département)` : p.state); }
+    if (city) { to.city = geoName(z.cc, z.city); bad.push(p.city); }
+    if (state) { to.state = geoName(z.cc, z.region); bad.push(a.state === 'sub' ? `${p.state} (département)` : p.state); }
     if (land) { try { to.country = landNames.of(z.cc); } catch { to.country = z.country; } bad.push(p.country); }
     if (land || code) { to.countryCode = z.cc; if (!land || !p.country) bad.push(p.countryCode); }
-    return [{ it, from: `${bad.filter(Boolean).join(', ')} · position près de ${frName(z.cc, z.city)}`, to: [{ k: 'fix', label: 'Corriger le lieu', text: [to.city, to.state, to.country].filter(Boolean).join(', '), hint: 'd\'après la position', run: () => { setEdit(it, 'place', to); learnPlaces([it]); } }] }];
+    return [{ it, from: `${bad.filter(Boolean).join(', ')} · position près de ${geoName(z.cc, z.city)}`, to: [{ k: 'fix', label: 'Corriger le lieu', text: [to.city, to.state, to.country].filter(Boolean).join(', '), hint: 'd\'après la position', run: () => { setEdit(it, 'place', to); learnPlaces([it]); } }] }];
   });
 }
 function namesOf(z) {
   if (!z || !z.cc) return null;
-  const sp = placeSpelling(), own = sp.city.get(z.city + '|' + z.cc);
-  if (own) { const [city, state, country, countryCode] = JSON.parse(own); return { city, state, country, countryCode }; }
-  let country = sp.land.get(z.cc); if (!country) try { country = landNames.of(z.cc); } catch { country = z.country; }
-  return z.km > 25 ? { country, countryCode: z.cc } : { city: frName(z.cc, z.city), state: frName(z.cc, z.region), country, countryCode: z.cc };
+  const own = placeSpelling().city.get(z.city + '|' + z.cc), lang = nameLangs().by[z.cc];
+  // A language chosen for the country comes before the spelling of the photos (but a name in another script is the local one)
+  if (own && (!lang || (lang === 'local' && /[^\u0000-\u024f\u1e00-\u1eff\u2000-\u206f]/.test(own)))) { const [city, state, country, countryCode] = JSON.parse(own); return { city, state, country, countryCode }; }
+  const country = landName(z.cc, z.country);
+  return z.km > 25 ? { country, countryCode: z.cc } : { city: geoName(z.cc, z.city), state: geoName(z.cc, z.region), country, countryCode: z.cc };
 }
 function habitOf(g) {
   let best = null, at = Infinity;
@@ -13615,4 +13700,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

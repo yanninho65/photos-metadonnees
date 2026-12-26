@@ -46,6 +46,21 @@ async def main():
             if await pg.query_selector(D): break
             await pg.click('dialog.sheet[open] .sheetbtn:has-text("Ne plus demander")'); await pg.wait_for_timeout(200)
         await pg.click(D + ' [data-k=no]'); await place('table.jpg', Lieu_précis='Chez Zoé'); await pg.wait_for_timeout(500); assert not await pg.query_selector(D) and await tags('table.jpg') == []
+        # a keyword of a near name exists: another one can be made, where in the tree, or any other chosen
+        await pg.evaluate(f"(() => {{ for (const t of ['Lieu d\\'habitation/Maison', 'Famille/Parents']) {M}.libPut('tags', t); }})()"); A = 'dialog.sheet[open] .sheetbtn:has-text("%s")'
+        async def ask(photo, lieu):
+            await place(photo, Lieu_précis=lieu)
+            for _ in range(6):
+                await pg.wait_for_selector(f'dialog.sheet[open]:has-text("{lieu}"), ' + A % 'Ne plus demander')
+                if await pg.query_selector(f'dialog.sheet[open]:has-text("{lieu}")'): return
+                await pg.click(A % 'Ne plus demander'); await pg.wait_for_timeout(200)
+        await ask('versailles.jpg', 'Maison de Papa et Maman'); await pg.screenshot(path='tests/output/newtag_other.png'); await pg.click(A % 'Créer «')
+        await pg.wait_for_selector(D); assert await pg.inner_text(D + ' .picksum') == "Lieu d'habitation/Maison de Papa et Maman"; await pg.click(D + ' [data-k=no]')
+        await pg.click(A % 'Créer «'); await pg.wait_for_selector(D); await pg.screenshot(path='tests/output/newtag_tree.png'); await pg.click(D + ' [data-k=ok]'); await pg.wait_for_function(f"!document.querySelector('{D}')")
+        assert "Lieu d'habitation/Maison de Papa et Maman" in await tags('versailles.jpg'), await tags('versailles.jpg')
+        await ask('versailles.jpg', 'Maison de Zoé'); await pg.click(A % 'Choisir un autre'); await pg.wait_for_selector(D); assert await pg.is_disabled(D + ' [data-k=ok]')
+        await pg.click(D + ' [data-k=find]'); await pg.fill(D + ' input[type=search]', 'Parents'); await pg.click(D + ' label[title="Famille/Parents"]'); await pg.screenshot(path='tests/output/newtag_pick.png'); await pg.click(D + ' [data-k=ok]'); await pg.wait_for_function(f"!document.querySelector('{D}')")
+        assert 'Famille/Parents' in await tags('versailles.jpg'), await tags('versailles.jpg')
         # automatic start: nothing to ask
         await pg.evaluate(f"{M}.libPut('autotags', 'city', {{ p: 'Lieux/Villes', s: 'Ville' }})"); await place('lyon.jpg', Ville='Vienne'); await pg.wait_for_timeout(500); assert not await pg.query_selector(D) and 'Lieux/Villes/Vienne' in await tags('lyon.jpg')
         assert not errs, errs; await b.close(); print('OK newtag')
