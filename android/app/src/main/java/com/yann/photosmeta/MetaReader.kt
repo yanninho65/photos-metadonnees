@@ -88,6 +88,7 @@ object MetaReader {
                 fourcc(h, 4) == "ftyp" -> isobmff(src, out, fourcc(h, 8))
                 u8(h, 0) == 0x89 && fourcc(h, 1) == "PNG\r" -> { out["File:FileType"] = "PNG"; png(src, out) }
                 fourcc(h, 0) == "RIFF" && fourcc(h, 8) == "WEBP" -> { out["File:FileType"] = "WEBP"; webp(src, out) }
+                u8(h, 0) == 0x47 || u8(h, 4) == 0x47 -> { val n = MtsReader.unit(src.read(0, 960)); if (n > 0) { out["File:FileType"] = "M2TS"; MtsReader.read(src, n, out) } }
             }
         } catch (e: Exception) {
             out["_error"] = e.toString()

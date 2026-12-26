@@ -11,3 +11,5 @@ tests/apk.html
 tests/fixtures/faces/
 __pycache__/
 tests/parts/
+tests/fixtures/*.MTS
+/output/

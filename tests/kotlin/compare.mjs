@@ -5,6 +5,7 @@
 import { init, run } from '../../src/etcore.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { mtsMeta } from '../../src/mts.js';
 import { execFileSync } from 'node:child_process';
 
 const JAR = process.argv[2] || '/tmp/readfiles.jar';
@@ -90,7 +91,8 @@ for (const [name, data, args] of plan) {
   catch (e) { console.log(`SKIP ${name}: ${e.message.split('\n')[0]}`); }
 }
 for (const n of ['20261120_184512.heic', 'IMG_0001.heic', 'IMG_0002.heic', 'IMG_0005.mov', 'MOTION_0006.jpg', 'MOTION_0008.heic',
-  'PHOTO_0003.jpg', 'PXL_0007.MP.jpg', 'VID_0001.mp4']) files.push('tests/fixtures/' + n);
+  'PHOTO_0003.jpg', 'PXL_0007.MP.jpg', 'VID_0001.mp4', 'CAM_0009.MTS']) files.push('tests/fixtures/' + n);
+files.push(`.cache/exiftool-${JSON.parse(readFileSync('package.json')).config.exiftool}/t/images/M2TS.mts`); // a Canon
 
 const native = new Map(execFileSync('java', ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-jar', JAR, ...files], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] })
   .trim().split('\n').map(l => JSON.parse(l)).map(o => [o.file, o]));
@@ -106,8 +108,8 @@ let fails = 0, checked = 0;
 for (const f of files) {
   const data = new Uint8Array(readFileSync(f));
   const p = '/f.' + f.split('.').pop();
-  const r = await run(['-json', '-G1', '-n', '-m', '-struct', ...READ_TAGS.map(t => '-' + t), p], [{ path: p, data }]);
-  const et = JSON.parse(r.stdout)[0];
+  const r = /\.mts$/i.test(f) ? null : await run(['-json', '-G1', '-n', '-m', '-struct', ...READ_TAGS.map(t => '-' + t), p], [{ path: p, data }]);
+  const et = r ? JSON.parse(r.stdout)[0] : await mtsMeta(new Blob([data])); // camcorder videos: src/mts.js
   const n = native.get(f);
   const kt = n.meta;
   if (kt._error) { console.log(`ERROR ${f}: ${kt._error}`); fails++; }
@@ -120,7 +122,7 @@ for (const f of files) {
     if (JSON.stringify(a) !== JSON.stringify(b)) diffs.push(`  ${k}\n    exiftool: ${JSON.stringify(a)}\n    kotlin:   ${JSON.stringify(b)}`);
   }
   // ExifTool's file type, as the page tests it (photo or video)
-  const vid = (t) => /^(MP4|MOV|M4V|3GP|3G2)$/i.test(String(t || ''));
+  const vid = (t) => /^(MP4|MOV|M4V|3GP|3G2|M2TS)$/i.test(String(t || ''));
   if (vid(et['File:FileType']) !== vid(kt['File:FileType'])) diffs.push(`  File:FileType ${et['File:FileType']} / ${kt['File:FileType']}`);
   console.log(`${diffs.length ? 'FAIL' : 'ok  '} ${f} (${n.ms.toFixed(1)} ms)`);
   if (diffs.length) { fails++; console.log(diffs.join('\n')); }

@@ -6,6 +6,7 @@ import { LIB_KINDS, libEmpty, libNormalize, libMerge, libKeys, mergeDescriptors,
 import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
+import { MTS_EXTS, HEAD_BYTES, mtsToMp4, pieces, emptyMp4, metaBoxes, crc } from './mts.js';
 import { REPAIRS, VIDEO_FIX, ZONE_FIX, splitVersion, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
@@ -98,7 +99,8 @@ const etWrite = (msg) => etCall({ type: 'write', ...msg });
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const VIDEO_EXTS = ['mp4', 'mov', 'm4v', '3gp'];
+const VIDEO_EXTS = ['mp4', 'mov', 'm4v', '3gp', ...MTS_EXTS];
+const isMts = (it) => MTS_EXTS.includes(it.ext); // camcorder video: shown, renamed, converted; nothing can be written in it
 const EXTS = ['heic', 'heif', 'hif', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'dng', ...VIDEO_EXTS];
 const isVideo = (it) => VIDEO_EXTS.includes(it.ext);
 // Time zone of this computer: the local time shown for a video that only holds UTC dates.
@@ -156,6 +158,7 @@ function sel() {
 }
 
 function setEdit(item, field, value) {
+  if (isMts(item)) return;
   const orig = item.meta ? item.meta[field] : undefined;
   withAutoTags(item, field, () => { if (same(orig, value)) delete item.edits[field]; else item.edits[field] = value; });
   touch(item);
@@ -225,7 +228,7 @@ function readable(o) {
 function parseMeta(raw) {
   const { o, keys } = readable(raw || {});
   const m = {};
-  const video = /^(MP4|MOV|M4V|3GP|3G2)$/i.test(str(o['File:FileType']));
+  const video = /^(MP4|MOV|M4V|3GP|3G2|M2TS)$/i.test(str(o['File:FileType']));
   m.video = video;
   // Date: same reading order as digiKam (EXIF first, then XMP, then IPTC)
   let d = null;
@@ -1074,7 +1077,7 @@ async function snapshotOf(it) {
 // the SHARE_CACHE cache and redirects to ./?partage. The page takes them from there.
 const SHARE_CACHE = 'photos-meta-shared';
 const TYPE_EXT = { 'image/jpeg': 'jpg', 'image/heic': 'heic', 'image/heif': 'heif', 'image/png': 'png', 'image/webp': 'webp', 'image/tiff': 'tif',
-  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v', 'video/3gpp': '3gp' };
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v', 'video/3gpp': '3gp', 'video/mp2t': 'mts', 'video/m2ts': 'mts', 'video/avchd-stream': 'mts' };
 
 async function takeSharedFiles() {
   if (!('caches' in window)) return [];
@@ -1461,6 +1464,7 @@ function pumpThumbs() {
 async function waitMeta(it) { while (!it.meta && state.loading) await sleep(200); }
 
 async function makeThumb(it) {
+  if (isMts(it)) { it.thumbUrl = await videoFrame(await mtsPreview(it, 12 * 1048576), 320); it.thumbState = 2; return; }
   const file = await fileOf(it);
   if (isVideo(it)) { it.thumbUrl = await videoFrame(file, 320); it.thumbState = 2; return; }
   if (BROWSER_IMG.includes(it.ext)) {
@@ -1539,6 +1543,7 @@ async function bitmapToUrl(bmp, orientation = 1) {
 // Icons (24×24 line drawings, stroke = currentColor) and theme
 // ---------------------------------------------------------------------------
 const ICONS = {
+  film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3 9.7h5M3 14.3h5M16 9.7h5M16 14.3h5"/>',
   raw: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
   open: '<path d="M13.5 4H20v6.5M20 4l-9 9"/><path d="M10 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V14"/>',
@@ -3438,6 +3443,7 @@ function renderPanel() {
   panel.append(pv, sectionTools());
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
+  if (items.some(isMts)) panel.append(sectionMts(items.filter(isMts)));
   for (const t of userOrder('panel')) { const s = buildSection(t, items); if (s) panel.append(s); }
   updateSectionTools();
   panel.dataset.sel = items.map(i => i.id).join(',');
@@ -3465,6 +3471,7 @@ function picFrame(it, old) {
 }
 const PHONE_PIC = 2560;
 async function pictureOf(it) {
+  if (isMts(it)) return mtsPreview(it);
   if (nat().picture && natUri(it) && !isVideo(it) && !BROWSER_IMG.includes(it.ext)) {
     try { return await window.PhotosMetaApk.picture(natUri(it), PHONE_PIC); } catch (e) { console.warn('phone picture', it.name, e); }
   }
@@ -3529,7 +3536,7 @@ async function loadBigPreview(it, pv) {
 function mediaEl(it, src) {
   if (!isVideo(it)) return h('img', { src, alt: '' });
   const v = h('video', { src, controls: true, preload: 'metadata', playsinline: true, ...(it.thumbUrl ? { poster: it.thumbUrl } : {}) });
-  v.addEventListener('error', () => { if (!v.dataset.err) { v.dataset.err = 1; v.replaceWith(h('div', { class: 'ph' }, 'Ce navigateur ne peut pas lire cette vidéo (les métadonnées restent modifiables).')); } });
+  v.addEventListener('error', () => { if (!v.dataset.err) { v.dataset.err = 1; v.replaceWith(h('div', { class: 'ph' }, isMts(it) ? 'Aperçu impossible pour cette vidéo.' : 'Ce navigateur ne peut pas lire cette vidéo (les métadonnées restent modifiables).')); } });
   return v;
 }
 
@@ -3550,6 +3557,129 @@ function sectionMotion(moving, total) {
     pending === n ? null : h('div', { class: 'small muted' }, 'La vidéo intégrée est retirée ; la photo et ses métadonnées sont conservées.'));
 }
 
+// ---------------------------------------------------------------------------
+// Camcorder videos (.mts, .m2ts): preview and conversion to MP4 (src/mts.js). The original is never deleted.
+// ---------------------------------------------------------------------------
+const phonePieces = (it) => window.PhotosMetaApk && window.PhotosMetaApk.pieces && natUri(it) ? window.PhotosMetaApk.pieces(natUri(it)) : null;
+async function* mtsPieces(it) { yield* phonePieces(it) || pieces(await fileOf(it)); }
+// Its start (max bytes) as an MP4 the browser can play
+async function mtsPreview(it, max = isMobile() ? 60 * 1048576 : 250 * 1048576) {
+  const out = [];
+  const some = async function* () { let n = 0; for await (const b of mtsPieces(it)) { yield b; if ((n += b.length) >= max) return; } };
+  const { head } = await mtsToMp4(some(), async (b) => { out.push(new Blob([b])); });
+  return new Blob([head, ...out], { type: 'video/mp4' });
+}
+// MP4 of the same name and length in the same folder
+function convertedOf(it) {
+  const k = `${it.rel}/${baseName(it.name)}.mp4`.toLowerCase(), near = (o) => !it.meta || !o.meta || !it.meta.duration || !o.meta.duration || Math.abs(it.meta.duration - o.meta.duration) < 2;
+  if (!convMemo.map || convMemo.ver !== dataVer) { convMemo.ver = dataVer; convMemo.map = new Map(state.items.filter(o => o.ext === 'mp4').map(o => [`${o.rel}/${o.name}`.toLowerCase(), o])); }
+  const o = convMemo.map.get(k); return o && near(o) ? o : null;
+}
+const convMemo = { ver: -1, map: null };
+function sectionMts(l) {
+  const n = l.length, done = l.filter(convertedOf).length;
+  return section('Vidéo de caméscope', h('div', { class: 'small' }, (n > 1 ? `${n} vidéos .mts` : 'Format .mts') + ' : rien ne peut y être écrit. Convertir en MP4 garde la même image et le même son.' + (done ? n > 1 ? ` ${done} déjà converties.` : ' Déjà convertie.' : '')),
+    h('div', { class: 'row one' }, h('button', { class: 'ghost', id: 'btn-convert', onclick: () => convertAsk(l) }, icon('film'), n > 1 ? `Convertir en MP4 (${n})` : 'Convertir en MP4')));
+}
+// « Convertir » of one or of all in « Vérifier »: one question for those asked together
+let convWait = null;
+function convertSoon(it) {
+  if (!convWait) { convWait = []; Promise.resolve().then(() => { const l = convWait; convWait = null; convertAsk(l); }); }
+  convWait.push(it);
+}
+function convertAsk(l) {
+  if (state.saving) return toast('Attendez la fin de l\'enregistrement en cours.', 'error');
+  if (!l.every(it => it.dirHandle || (apkIndex() && natUri(it)))) return toast('Ouvrez le dossier de la vidéo pour la convertir.', 'error');
+  const size = l.reduce((s, it) => s + (it.size || 0), 0), n = l.length, s = n > 1 ? 's' : '';
+  actionSheet(n > 1 ? `Convertir ${n} vidéos en MP4 ?` : 'Convertir en MP4 ?', `${n > 1 ? '' : l[0].name + ' · '}Image et son recopiés sans perte, puis vérifiés. ${size ? `Il faut environ ${fmtSize(size)} de place. ` : ''}Aucun .mts n'est supprimé.`, [
+    { icon: 'folder', label: `Et ranger ${n > 1 ? 'les' : 'le'} .mts dans « ${BACKUP_DIR} »`, run: () => convertRun(l, true) },
+    { icon: 'check', label: `Et laisser ${n > 1 ? 'les .mts à leur' : 'le .mts à sa'} place`, run: () => convertRun(l, false) }]);
+}
+async function convertRun(l, aside) {
+  const app = apkIndex() && l.every(natUri);
+  if (app) try { if (!await allFilesAccess('pour créer le MP4 à côté du .mts')) return; } catch (e) { return toast(e.message, 'error'); }
+  if (state.saving) return;
+  await saveLocked(async () => {
+    const run = { stop: false }, total = l.length, made = [], errors = [], notes = []; let moved = 0;
+    state.saving = true; updateSaveButton(); jobStart('conv', total, () => { run.stop = true; }, 1);
+    try {
+      await startEngines();
+      for (const [i, it] of l.entries()) {
+        if (run.stop) break;
+        jobTell('conv', i, total);
+        try {
+          const r = await convertOne(it, app, run, (p) => setStatus(`Conversion ${i + 1} / ${total} · ${p} %`));
+          made.push(r); if (r.note) notes.push(`${it.name} : ${r.note}`);
+          if (aside) try { await asideMts(it, app); moved++; } catch (e) { notes.push(`${it.name} : resté à sa place (${e.message})`); }
+        } catch (e) { if (!run.stop) errors.push(`${it.name} : ${e.message}`); }
+      }
+    } catch (e) { errors.push(e.message); }
+    finally { state.saving = false; updateSaveButton(); jobTell('conv', made.length, total, 'end'); }
+    if (app) { idx('idxSync').catch(() => {}); await phonePull().catch(() => {}); }
+    else { const l2 = made.map(r => r.item).filter(Boolean); if (l2.length) await readAllMeta(l2); }
+    renderGrid(); renderPanel(); showCount();
+    if (made.length) toast(`${plural(made.length, 'vidéo')} convertie${made.length > 1 ? 's' : ''} en MP4${moved ? ` · ${moved} .mts dans « ${BACKUP_DIR} »` : ''}.`, 'ok');
+    else if (run.stop) toast('Conversion arrêtée : rien n\'a changé.');
+    if (notes.length) toast(notes.slice(0, 3).join(' | '));
+    if (errors.length) toast(`${plural(errors.length, 'vidéo')} non convertie${errors.length > 1 ? 's' : ''}, .mts intact${errors.length > 1 ? 's' : ''}. ${errors.slice(0, 3).join(' | ')}`, 'error');
+  });
+}
+// Date, zone, camera and position of the .mts as the page writes them in any video
+async function mtsBoxes(it) {
+  const m = it.meta || {}, e = {}; for (const k of ['date', 'offset', 'gps']) if (m[k]) e[k] = m[k];
+  const cam = m.camera ? m.camera.split(' ') : [], args = buildArgs({ id: -1, name: baseName(it.name) + '.mp4', ext: 'mp4', meta: { tags: [], author: [], descCopies: [] }, edits: e, rename: null });
+  if (cam[0]) args.push(`-Keys:Make=${cam[0]}`, `-XMP-tiff:Make=${cam[0]}`); if (cam[1]) args.push(`-Keys:Model=${cam.slice(1).join(' ')}`, `-XMP-tiff:Model=${cam.slice(1).join(' ')}`);
+  let utc = 0; const p = dtParts(m.date); if (p) { const at = partsToMs(p); utc = Math.round(at / 1000) - 60 * (m.offset ? offsetToMin(m.offset) : zoneOffsetForLocal(LOCAL_ZONE, at)); }
+  if (!args.length) return { utc, boxes: [], tail: [] };
+  const { buf } = await etCall({ type: 'write', file: new Blob([emptyMp4()]), ext: 'mp4', args });
+  return { utc, ...metaBoxes(new Uint8Array(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength)) };
+}
+// One video: written by pieces, read again and compared, and only then kept
+async function convertOne(it, app, run, told) {
+  if (!it.meta) throw new Error('métadonnées pas encore lues');
+  const end = await mtsBoxes(it), name = baseName(it.name) + '.mp4', total = it.size || (app ? 0 : (await fileOf(it)).size); let sum = 0, size = 0, out, target = name, half = 0;
+  const step = async (done, k) => { if (run.stop) throw new Error('arrêté'); if (total) told(Math.min(99, Math.round(50 * (k + done / total)))); await breathe(); };
+  if (app) { const w = window.PhotosMetaApk.newVideo(natUri(it)); await w.ready; out = { put: w.put, end: (head) => w.end(name, head), cancel: w.cancel }; }
+  else {
+    target = await uniqueIn(it.dirHandle, name); const fh = await it.dirHandle.getFileHandle(target, { create: true }), w = await fh.createWritable();
+    const gone = () => it.dirHandle.removeEntry(target).catch(() => {});
+    out = { put: (b) => w.write(b), end: async (head) => { await w.write({ type: 'write', position: 0, data: head }); await w.close(); return fh; }, cancel: async () => { try { await w.abort(); } catch { /* closed */ } await gone(); }, gone };
+  }
+  let r, got;
+  try {
+    await out.put(new Uint8Array(HEAD_BYTES));
+    r = await mtsToMp4(mtsPieces(it), async (b) => { sum = crc(sum, b); await out.put(b); }, end, (d) => step(d, 0));
+    got = await out.end(r.head);
+  } catch (e) { await out.cancel(); throw e; }
+  // Read again
+  try {
+    let c = 0; const head = [];
+    for await (let b of app ? window.PhotosMetaApk.pieces(got.uri) : pieces(await got.getFile())) {
+      if (size < HEAD_BYTES) { const k = Math.min(b.length, HEAD_BYTES - size); head.push(...b.subarray(0, k)); size += k; b = b.subarray(k); }
+      c = crc(c, b); size += b.length; if (size - half > 8 * 1048576) { half = size; await step(size, 1); }
+    }
+    if (size !== r.size || c !== sum || head.some((x, i) => x !== r.head[i])) throw new Error('le MP4 relu ne correspond pas');
+  } catch (e) { if (app) await window.PhotosMetaApk.dropNew(got.uri).catch(() => {}); else await out.gone(); throw e; }
+  const note = [r.lost ? 'passages abîmés dans le .mts, à regarder dans le MP4' : '', !it.meta.date ? 'pas de date dans le .mts' : '', r.extra.length ? `${r.extra.join(', ')} non repris` : ''].filter(Boolean).join(', ');
+  return { note, item: app ? null : addItem({ name: target, ext: 'mp4', fileHandle: got, dirHandle: it.dirHandle, rel: it.rel, dirKey: it.dirKey }) };
+}
+// The .mts into _originaux of its folder: moved, or copied, compared, then taken away
+async function asideMts(it, app) {
+  if (app) { const r = await window.PhotosMetaApk.moveMedia([natUri(it)], (it.rel ? it.rel + '/' : '') + BACKUP_DIR); if (!r.moved.length) throw new Error(r.errors[0] || 'déplacement refusé'); return; }
+  const dir = await it.dirHandle.getDirectoryHandle(BACKUP_DIR, { create: true }), name = await uniqueIn(dir, it.name), src = await fileOf(it);
+  if (typeof it.fileHandle.move === 'function') try { // keeps the date of the file
+    await it.fileHandle.move(dir, name); if ((await (await dir.getFileHandle(name)).getFile()).size === src.size) { dropItems([it]); return; }
+  } catch (e) { console.warn('move', e); if (!await it.dirHandle.getFileHandle(it.name).then(() => true, () => false)) throw e; }
+  const fh = await dir.getFileHandle(name, { create: true });
+  try {
+    let a = 0, b = 0; const w = await fh.createWritable();
+    try { for await (const x of pieces(src)) { a = crc(a, x); await w.write(x); } await w.close(); } catch (e) { try { await w.abort(); } catch { /* closed */ } throw e; }
+    const f = await fh.getFile(); for await (const x of pieces(f)) b = crc(b, x);
+    if (f.size !== src.size || a !== b) throw new Error('copie différente');
+  } catch (e) { await dir.removeEntry(name).catch(() => {}); throw e; }
+  await it.dirHandle.removeEntry(it.name); dropItems([it]);
+}
+
 // Panel sections can be collapsed (touch the title); the state is kept per section title in pm.collapsed.
 // A collapsed section shows a dot when the selection has pending changes in its fields.
 const SECTION_FIELDS = { 'Photo animée': ['motion'], 'Personnes': ['faces'], 'Date et heure de prise de vue': ['date'],
@@ -3557,6 +3687,7 @@ const SECTION_FIELDS = { 'Photo animée': ['motion'], 'Personnes': ['faces'], 'D
   'Mots-clés': ['tags'], 'Localisation': ['gps', 'place'], 'Renommer': ['rename'] };
 // One panel section by title, for these items (null when it does not apply to them).
 function buildSection(title, items) {
+  if (title !== 'Renommer' && items.some(isMts)) { items = items.filter(it => !isMts(it)); if (!items.length) return null; }
   const photos = items.filter(it => !isVideo(it));
   switch (title) {
     case 'Photo animée': { const moving = photos.filter(it => it.meta && it.meta.motion); return moving.length ? sectionMotion(moving, items.length) : null; }
@@ -6242,7 +6373,7 @@ function conflictsOf(o, m) {
 }
 // The real type of a file whose extension says something else: extension to use, or null.
 const CK_TYPES = { JPEG: ['jpg', 'jpeg'], HEIC: ['heic', 'heif', 'hif'], HEIF: ['heic', 'heif', 'hif'], PNG: ['png'], TIFF: ['tif', 'tiff'], WEBP: ['webp'], DNG: ['dng'],
-  MP4: VIDEO_EXTS, MOV: VIDEO_EXTS, M4V: VIDEO_EXTS, '3GP': VIDEO_EXTS };
+  MP4: VIDEO_EXTS, MOV: VIDEO_EXTS, M4V: VIDEO_EXTS, '3GP': VIDEO_EXTS, M2TS: MTS_EXTS };
 function realExtOf(it, raw) {
   const l = CK_TYPES[str((raw || {})['File:FileType']).toUpperCase()];
   return l && !l.includes(extOf(it.name).toLowerCase()) ? l[0] : null;
@@ -6387,6 +6518,7 @@ const ckOffset = (r) => fmtOff(offsetToMin(r));
 const CK_READ = 'Chaque logiciel lit une copie différente : ';
 const CK_FIXALL = 'La valeur choisie est écrite dans tous les champs, les autres valeurs sont remplacées.';
 const CK_INFO = {
+  mts: ['Ce n\'est pas une erreur : les caméscopes enregistrent en AVCHD (.mts, .m2ts). Aucun mot-clé, lieu, titre ou auteur ne peut être écrit dans ce format.', 'La vidéo ne peut pas être classée comme les autres, et certains téléphones et navigateurs ne la lisent pas.', 'Un MP4 est créé à côté, sans recompression : chaque image et chaque son sont recopiés tels quels, avec la date, le fuseau, l\'appareil et la position s\'ils sont dans le .mts. Le MP4 est relu et comparé avant d\'être gardé. Le .mts n\'est jamais supprimé : il reste à sa place ou va dans « _originaux », au choix.'],
   face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
   exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
@@ -6478,6 +6610,7 @@ const tagDiff = (shown, diff) => () => h('div', { class: 'ckdiff' }, h('div', {}
     lost.length ? [h('span', { class: 'muted' }, 'il manque '), h('span', { class: 'padd' }, leafList(lost))] : null, lost.length && more.length ? ' · ' : null,
     more.length ? [h('span', { class: 'muted' }, 'en trop '), h('span', { class: 'pmore' }, more.join(', '))] : null)));
 const CHECKS = [
+  { k: 'mts', label: 'Vidéo de caméscope à convertir (.mts)', find: (l) => l.filter(it => isMts(it) && !convertedOf(it)).map(it => ({ it, from: null, to: [{ k: 'fix', label: 'Convertir', text: 'Convertir en MP4', hint: 'même image, même son', run: () => convertSoon(it) }] })) },
   { k: 'cut', label: 'Fichier incomplet', tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: null, to: [] })) },
   { k: 'face', label: 'Visages non analysés', tech: true, find: (l) => l.filter(faceErrOf).map(it => ({ it, from: null, raw: [faceErrOf(it).m], to: [{ k: 'fix', label: 'Réessayer', text: 'Réessayer', hint: 'analyser de nouveau', run: () => faceAgain(it) }] })) },
   techCheck(CK_TECH[0]),
@@ -6655,7 +6788,7 @@ function problemsOf(list, part = false) {
     if (c.whole) continue;
     let f = m.found.get(c); if (!f) m.found.set(c, f = new Map());
     if (f.size) for (const it of stale) f.delete(it);
-    if (stale.length) for (const e of c.find(stale)) addTo(f, e.it, e);
+    if (stale.length) for (const e of c.find(c.k === 'mts' ? stale : stale.filter(it => !isMts(it)))) addTo(f, e.it, e); // only its conversion is of use for a .mts
   }
   return (c) => {
     if (c.whole) { if (!m.whole.has(c)) m.whole.set(c, part ? c.find(among).filter(e => m.pos.has(e.it)) : c.find(list)); return m.whole.get(c); }
@@ -6743,7 +6876,7 @@ function renderCheck() {
       h('ul', { class: 'flat' }, ...g.list.slice(0, max).map(e => row(g, e))),
       g.list.length > max ? h('button', { class: 'text', onclick: () => { ck.more.set(g.k, max + 100); renderCheck(); } }, `Afficher la suite (${g.list.length - max})`) : null);
   };
-  const todo = scope.filter(it => it.meta && !it.fchk).length, dirty = dirtyCount(), run = ck.run;
+  const todo = checkPending(scope).length, dirty = dirtyCount(), run = ck.run;
   const left = pointsOf(groups) + faces.length + ck.dups.length, pic = one && $('.preview .pimg', d);
   d.replaceChildren(...[sheetHead(title, one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : n ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
     one ? checkPic(one, faces, pic) : null,
@@ -7100,7 +7233,7 @@ async function checkLoad() {
 }
 function takeCheck(it, r) { it.fchk = r = splitVersion(r); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
 const CHECK_BYTES = 64 * 1048576; // of files in a batch (read whole in a browser); the next batch is read meanwhile
-const checkPending = (l) => l.filter(it => it.meta && !it.fchk);
+const checkPending = (l) => l.filter(it => it.meta && !it.fchk && !isMts(it));
 // ExifTool workers for the check of many files: the page's own and others beside it (less on a phone: memory, heat), ended after
 // the run. Each: call(msg); one that breaks is left out (the page's is restarted by etCall()).
 async function checkEngines(n) {
@@ -8362,7 +8495,7 @@ async function scanOne(eng, it, pic) {
 // Android app a notification shows it too and keeps it going once the app is left (AnalysisService.kt), which answers with
 // __photoMetaJob('pause' | 'go' | 'stop', why).
 const job = { gate: null, open: null, why: '', stopped: false, runs: new Map() };
-const JOBS = { faces: 'Visages', checks: 'Vérification', dups: 'Doublons', saves: 'Enregistrement' };
+const JOBS = { faces: 'Visages', checks: 'Vérification', dups: 'Doublons', conv: 'Conversion', saves: 'Enregistrement' };
 const hasJobs = () => !!(window.PhotosMetaApk && window.PhotosMetaApk.job);
 window.__photoMetaJob = (cmd, why = '') => {
   if (cmd === 'stop') { job.stopped = true; for (const k of [...job.runs.keys()]) stopRun(k); }
@@ -9938,7 +10071,7 @@ const SIMPLE_EDIT = { 'Fichier': 'Renommer', 'Date et heure': 'Date et heure de 
   'Lieu': 'Localisation', 'Ville': 'Localisation', 'Région': 'Localisation', 'Pays': 'Localisation', 'Position GPS': 'Localisation' };
 function simpleEditOf(it, label) {
   const t = SIMPLE_EDIT[label];
-  if (!t || !it.meta) return null;
+  if (!t || !it.meta || (isMts(it) && t !== 'Renommer')) return null;
   if (t === 'Photo animée' && (isVideo(it) || !it.meta.motion)) return null;
   if (t === 'Personnes' && isVideo(it)) return null;
   return t;
@@ -10090,7 +10223,7 @@ const folderLabel = (rel) => rel ? rel.split('/').pop() : 'Stockage interne';
 
 function phoneProps(r) {
   const [mid, uri, rel, name, mime, size, mtime, taken, w, hh, dur, , raw] = r;
-  const meta = parseMeta(raw || {}); meta.light = true; meta.realExt = realExtOf({ name }, raw);
+  const meta = parseMeta(raw || {}); meta.light = !MTS_EXTS.includes(extOf(name).toLowerCase()); meta.realExt = realExtOf({ name }, raw);
   if (!meta.width && w) { meta.width = w; meta.height = hh || null; }
   if (meta.video && !meta.duration && dur) meta.duration = dur / 1000;
   const relp = String(rel || '').replace(/\/$/, '');
@@ -13721,4 +13854,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

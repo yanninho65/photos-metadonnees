@@ -258,6 +258,8 @@ class MainActivity : Activity() {
 
     // --- Messages from the page (android/shim.js)
 
+    private val made = mutableSetOf<String>() // videos converted since the app was opened
+
     private fun onMessage(message: WebMessageCompat) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
             && message.type == WebMessageCompat.TYPE_ARRAY_BUFFER) {
@@ -314,6 +316,11 @@ class MainActivity : Activity() {
             "rename" -> entry(DocumentsContract.renameDocument(contentResolver, uri!!, j.getString("name")) ?: uri)
             "writeBegin" -> writer.begin(uri!!)
             "writeEnd" -> writer.end(uri!!)
+            "newBegin" -> writer.beginNew(uri!!)
+            "newSync" -> writer.sync()
+            "newEnd" -> { val e = writer.endNew(uri!!, j.getString("name"), Base64.decode(j.getString("head"), Base64.DEFAULT)); made.add(e.getString("uri")); index.requestSync(); e }
+            "newCancel" -> { writer.close(); true }
+            "newDrop" -> { if (!made.remove(uri!!.toString())) throw FsError("Fichier inconnu", "NotAllowedError"); val r = writer.dropNew(uri); index.requestSync(); r }
             "shared" -> {
                 val list = synchronized(shared) { val l = shared.toList(); shared.clear(); l }
                 JSONArray(list.mapNotNull { u ->

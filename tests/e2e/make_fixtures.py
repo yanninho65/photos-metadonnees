@@ -8,6 +8,7 @@
 - MOTION_0006.jpg                : Samsung motion photo (MP4 in the trailer's MotionPhoto_Data block)
 - PXL_0007.MP.jpg                : Google Pixel motion photo (MP4 appended after the JPEG)
 - MOTION_0008.heic               : Samsung HEIC motion photo ('mpvd' box, 'sefd' box pointing at it)
+- CAM_0009.MTS                   : camcorder video (AVCHD): 2022-12-17 11:16:52 +01:00, Sony HDR-CX115E, São Tomé
 Videos need ffmpeg on the PATH (skipped otherwise).
 Face tests need real portraits: put a few JPEG photos with faces in tests/fixtures/faces/.
 """
@@ -84,6 +85,31 @@ def make_motion_photos():
     sefd = sef([(0x0a30, b'MotionPhoto_Data', b'mpv2' + struct.pack('>II', len(heic) + 8, len(video))), utc])
     (out / 'MOTION_0008.heic').write_bytes(heic + mpvd + struct.pack('>I', len(sefd) + 8) + b'sefd' + sefd)
 
+def make_camcorder():
+    """Camcorder video (AVCHD): interlaced 1440x1080, open groups of pictures, AC-3 sound; date, zone, brand and position beside the pictures."""
+    f = out / 'CAM_0009.MTS'; fill = 'A' * 200
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=d=4:s=1440x1080:r=25', '-f', 'lavfi', '-i', 'sine=d=4:r=48000', '-vf', 'setsar=4/3', '-c:v', 'libx264',
+                    '-flags', '+ildct+ilme', '-x264opts', 'tff=1:aud=1:open-gop=1:keyint=12', '-b:v', '3M', '-bsf:v', 'h264_metadata=sei_user_data=086f3693-b7b3-4f2c-9653-21492feee5b8+' + fill,
+                    '-c:a', 'ac3', '-b:a', '256k', '-ac', '2', '-mpegts_m2ts_mode', '1', '-f', 'mpegts', str(f)], check=True)
+    ent = {0x18: b'\x02\x20\x22\x12', 0x19: b'\x17\x11\x16\x52', 0xb1: b'N\0\0\0', 0xb2: b'\0\0\0\x01', 0xb3: b'\0\x0c\0\x01', 0xb4: b'\0\x2f\0\x01', 0xb5: b'E\0\0\0', 0xb6: b'\0\x06\0\x01',
+           0xb7: b'\0\x2b\0\x01', 0xb8: b'\0\x22\0\x01', 0xe0: b'\x01\x08\x31\x00', 0xe4: b'HDR-', 0xe5: b'CX11', 0xe6: b'5E\0\0'}
+    d = bytes.fromhex('17ee8c60f84d11d98cd60800200c9a66') + b'MDPM' + bytes([len(ent)]) + b''.join(bytes([k]) + v for k, v in sorted(ent.items()))
+    nal, z = bytearray(), 0
+    for x in bytes([5, len(d)]) + d + b'\x80':
+        if z >= 2 and x <= 3: nal.append(3); z = 0
+        nal.append(x); z = 0 if x else z + 1
+    b = bytearray(f.read_bytes()); at = [] # where each byte of the pictures is in the file
+    for p in range(4, len(b), 192):
+        if ((b[p + 1] & 31) << 8 | b[p + 2]) == 0x1011 and b[p + 3] & 16: at += range(p + 4 + (1 + b[p + 4] if b[p + 3] & 32 else 0), p + 188)
+    es = bytes(b[i] for i in at); k = es.find(fill.encode()); assert k > 0
+    while k > 0:
+        a = k - 18; assert es[a] == 5, es[a:a + 4] # this message, then the end of its unit
+        end = k + 200
+        while es[end:end + 3] not in (b'\0\0\1', b'\0\0\0'): end += 1
+        for i, x in enumerate(bytes(nal).ljust(end - a, b'\0')): b[at[a + i]] = x
+        k = es.find(fill.encode(), end)
+    f.write_bytes(b)
+
 if shutil.which('ffmpeg'):
     src = ['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25', '-f', 'lavfi',
            '-i', 'sine=frequency=440', '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac']
@@ -94,6 +120,7 @@ if shutil.which('ffmpeg'):
                           '-metadata', 'com.apple.quicktime.make=Apple', '-metadata', 'com.apple.quicktime.model=iPhone 15',
                           str(out / 'IMG_0005.mov')], check=True)
     make_motion_photos()
+    make_camcorder()
 else:
     print('ffmpeg not found: video fixtures skipped')
 print('fixtures written to', out)
