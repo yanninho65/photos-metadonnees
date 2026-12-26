@@ -29,6 +29,7 @@ async def main():
         await pg.evaluate("""async (names) => { const d = new Uint8Array(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer());
           for (const n of names) __mockFs.set('DCIM/Camera/' + n, { data: d.slice(), mtime: 1777818000000 }); }""", list(METAS))
         await pg.wait_for_function(f'__photoMeta.state.items.length === {len(rows)}', timeout=30000)
+        await pg.evaluate('window.__photoMeta.putIncomplete([], [])') # nothing expected of a photo here (« Incomplet »: t_incomplete)
         # The values of the index stay those of the test: no full read of the photo chosen
         await pg.evaluate("__photoMeta.state.items.forEach(i => { i.meta.light = false; })"); await pg.evaluate(FACES)
         shot = lambda n: pg.screenshot(path=f'tests/output/photocheck_{n}.png')

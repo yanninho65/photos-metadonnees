@@ -112,7 +112,7 @@ async def main():
         await pg.click('#knownplaces li:has-text("Portugal") .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Retirer")'); await pg.wait_for_timeout(300); assert 'Portugal' not in await pg.inner_text('#knownplaces')
         await pg.evaluate("document.querySelector('#libdlg').close()")
         await pg.click('#btn-more'); await pg.click('#moredlg [data-act="autotags"]'); await pg.locator('#autotagdlg [data-k=links]').scroll_into_view_if_needed(); await shot('links'); assert 'Églises' in await pg.inner_text('#autotagdlg [data-k=links]')
-        await pg.click('#autotagdlg [data-k=links] .xrow button'); assert not await pg.evaluate(f"{M}.autoMem().links.size")
+        await pg.click('#autotagdlg [data-k=links] .xrow [data-k=droplink]'); assert not await pg.evaluate(f"{M}.autoMem().links.size")
         await pg.evaluate("document.querySelector('#autotagdlg').close()")
         # Told when the app opens
         await pg.evaluate(f"{M}.todoTell(true)"); await pg.wait_for_selector('.toast:has-text("à compléter") .tact')

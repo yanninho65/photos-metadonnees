@@ -36,11 +36,13 @@ async def main():
             assert await has(pg, 'c', 'Rome.jpg', 'tags', 'a|b') and await pg.evaluate("__photoMeta.ignGet('d', 'lyon.jpg|p4.jpg')") == 1
             # folder chosen: written at once; settings and excluded folders in it, not the key of the online backup
             await pg.evaluate("""() => { localStorage.setItem('pm.syncKey', 'SECRET'); localStorage.setItem('pm.theme', 'dark'); localStorage.setItem('pm.alb.dates', '{"DCIM/A":"2020-01-02","DCIM/B":"2021-01-02"}'); __mockIndex.excl.push('DCIM/Prive/');
-              const m = __photoMeta; m.libPut('autotags', 'dossier|same|x', { k: 'x', l: ['a', 'b'] }); m.libPut('tags', 'Lieu/Rome'); }""")
+              const m = __photoMeta; m.libPut('autotags', 'dossier|same|x', { k: 'x', l: ['a', 'b'] }); m.libPut('tags', 'Lieu/Rome'); m.putIncomplete(['date'], ['Continent']); m.putLink('city', 'Lyon', ['Lieux/Lyon', 'Fêtes/Lumières']); m.ignAdd('m', [[{ name: 'P5.jpg' }, 'date', 'date']]); }""")
             await pg.click('#btn-more'); await pg.click('#file-row [data-k="dir"]'); await pg.wait_for_selector('.toast.ok:has-text("Sauvegarde enregistrée")')
             await pg.wait_for_selector('#file-row [data-k="back"]'); await pg.locator('#file-row').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/filebackup.png')
             text = await pg.evaluate(FILE); j = json.loads(text)
             assert 'SECRET' not in text and j['settings']['v']['pm.theme'] == 'dark' and j['settings']['x'] == ['DCIM/Prive'] and j['lib']['autotags']['dossier|same|x']['l'] == ['a', 'b'] and any(k.startswith('ign|d|') for k in j['lib']['autotags']), j['settings']
+            NEW = lambda a: a['incomplet']['on'] == ['date'] and a['incomplet']['tags'] == ['Continent'] and a['lien|city|lyon']['more'] == ['Fêtes/Lumières'] and any(k.startswith('ign|m|') for k in a)
+            assert NEW(j['lib']['autotags']) # « Incomplet » and the places with several keywords: in the file
             # once a day, only when something changed; one file
             assert await pg.evaluate('__photoMeta.fileBackup()') is False
             await pg.evaluate("localStorage.setItem('pm.fileAt', '1')"); n = await pg.evaluate("__mockLog.filter(x => x.startsWith('writeEnd')).length")
@@ -54,6 +56,8 @@ async def main():
             await pg.evaluate('__photoMeta.syncNow({ quiet: true })'); await pg.wait_for_timeout(2500)
             on = await pg.evaluate("([u, k]) => fetch(u, { method: 'POST', body: JSON.stringify({ key: k, action: 'get' }) }).then(r => r.json()).then(j => j.lib.autotags)", [SCRIPT, KEY])
             assert any(k.startswith('ign|c|') for k in on) and any(k.startswith('ign|t|') for k in on) and not any(k.startswith('ign|d|') or k == 'reglages|tel' for k in on) and on['dossier|same|x'].get('del') == 1, on
+            sheet = await pg.evaluate("fetch('http://localhost:8767/sheet?name=' + encodeURIComponent('Mots-clés automatiques')).then(r => r.json())"); print([x for x in sheet if 'Lyon' in str(x) or 'Continent' in str(x)])
+            assert NEW(on) and ['Photo incomplète sans', 'Date ; Continent'] in [x[:2] for x in sheet] # online and readable in the sheet
             assert (await pg.evaluate("__photoMeta.lib().autotags['dossier|same|x'].l")) == ['a', 'b']
             # computer: finds them, sends its settings; a second one is offered them, does not write over
             async def pc():
@@ -79,7 +83,7 @@ async def main():
             assert await r.evaluate(FILE) == text and await r.evaluate('__photoMeta.fileBackup()') is False
             await r.click('dialog[open] .sheetbtn:has-text("Compléter")'); await r.wait_for_function("!window.__old && window.__photoMeta"); assert await r.evaluate("localStorage.getItem('pm.theme')") == 'dark'; await opened(r)
             assert json.loads(await r.evaluate("localStorage.getItem('pm.alb.dates')")) == {'DCIM/A': '2020-01-02', 'DCIM/B': '2022-01-02'}
-            assert await has(r, 'c', 'rome.jpg', 'tags', 'a|b') and await r.evaluate("[!!__photoMeta.lib().tags['Lieu/Oslo'], __photoMeta.ignGet('d', 'lyon.jpg|p4.jpg'), __photoMeta.lib().autotags['dossier|same|x'].k]") == [True, 1, 'x']
+            assert NEW(await r.evaluate('__photoMeta.lib().autotags')); assert await has(r, 'c', 'rome.jpg', 'tags', 'a|b') and await r.evaluate("[!!__photoMeta.lib().tags['Lieu/Oslo'], __photoMeta.ignGet('d', 'lyon.jpg|p4.jpg'), __photoMeta.lib().autotags['dossier|same|x'].k]") == [True, 1, 'x']
             # all replaced: what was added since goes
             r = await again(); await r.evaluate("__photoMeta.libPut('tags', 'Lieu/Nouveau'); localStorage.setItem('pm.theme', 'light')")
             await r.click('dialog[open] .sheetbtn:has-text("Tout remplacer")'); await r.click('dialog.ask .sheetbtn:has-text("Tout remplacer")'); await r.wait_for_function("!window.__old && window.__photoMeta"); assert await r.evaluate("localStorage.getItem('pm.theme')") == 'dark'; await opened(r)

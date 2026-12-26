@@ -57,6 +57,7 @@ async def main():
         await pg.mouse.move(x0, y0); await pg.mouse.down()
         await pg.mouse.move(x0 + box['width'] * 0.15, y0 + box['height'] * 0.2, steps=5); await pg.mouse.up()
         await pg.wait_for_timeout(300)
+        await pg.wait_for_selector('dialog.asktext[open]')
         await pg.keyboard.type('Test Person'); await pg.keyboard.press('Enter')
         await pg.wait_for_timeout(300)
         tags = await pg.evaluate("__photoMeta.state.items.find(i => i.name === %r).edits.tags" % name2)

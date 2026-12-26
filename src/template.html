@@ -187,8 +187,10 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
   .fb .lg { display: none; }
   .fb .sh { display: inline; }
 }
+@container left (max-width: 375px) { .fbar.inc .fbtns .fb { font-size: 9.5px; padding: 6px 1px; } .fbar.inc .fbtns .fb[data-k=group] { min-width: 40px; } }
 @container left (max-width: 310px) { .fbtns .fb > span:not(.ic, .fcount) { display: none; } .fbtns .fb { min-height: 44px; } }
-.fbar.bare :is([data-k=search], [data-k=filter], [data-k=group], [data-k=pick], [data-k=all]), .fbar.albums :is([data-k=pick], [data-k=all]) { display: none; }
+.fbar:not(.inc) [data-k=fill] { display: none; }
+.fbar.bare :is([data-k=fill], [data-k=search], [data-k=filter], [data-k=group], [data-k=pick], [data-k=all]), .fbar.albums :is([data-k=pick], [data-k=all]) { display: none; }
 /* Over the bar: Enregistrer… (when something changed) and, on a phone, the blue Modifier / Photos button */
 #actions { position: fixed; right: 16px; bottom: 14px; z-index: 50; display: flex; align-items: center; justify-content: flex-end; gap: 6px; pointer-events: none; }
 #actions > * { pointer-events: auto; }
@@ -232,6 +234,9 @@ body.dirty #panel { padding-bottom: 90px; }
 .fcount { background: var(--accent); color: var(--accent-ink); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11.5px; line-height: 18px; text-align: center; }
 body.mapv #mapview { margin-bottom: 84px; }
 #pickbar { display: flex; align-items: center; gap: 8px; margin: 0 22px 10px; padding: 8px 8px 8px 16px; background: var(--tonal); color: var(--accent); border-radius: 999px; font-weight: 600; }
+.sheetbtn > span:not(.ic):not(.note) { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+#incbar { display: flex; align-items: center; gap: 8px; margin: 0 22px 8px; } #incbar.hidden { display: none; }
+#incbar .fchips { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 0; } #incbar .fchip { flex: none; }
 #pickbar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pickbar button.icon { color: var(--accent); width: 34px; height: 34px; }
 .facetbar { display: flex; align-items: center; gap: 6px; margin: 0 22px 10px; padding: 6px 6px 6px 16px; background: var(--surface2); color: var(--ink); border-radius: 999px; }
@@ -454,7 +459,7 @@ a.mapcenter .ic { width: 20px; height: 20px; }
 body.big #viewer { display: flex; }
 /* App: the photo is drawn by the phone under the page (hdrPlace()) */
 :root.hdr :is(body, #viewer) { background: transparent; } :root.hdr #viewer .fwrap img { opacity: 0; }
-body.big #grid, body.big #pickbar, body.big #facetbar { display: none; }
+body.big #grid, body.big #pickbar, body.big #incbar, body.big #facetbar { display: none; }
 .vbar { display: flex; gap: 12px; align-items: center; padding: 10px 16px; color: #f1f1f3; }
 body.big header#appbar:not(:has(#btn-stop:not(.hidden))) { display: none; } /* back while an analysis can be stopped */
 #viewer .motionv { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: contain; background: #000; pointer-events: none; z-index: 2; }
@@ -489,6 +494,16 @@ body.big header#appbar:not(:has(#btn-stop:not(.hidden))) { display: none; } /* b
 .navbtn.prv { left: 10px; } .navbtn.nxt { right: 10px; }
 .faces.draw { touch-action: none; }
 .pactions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.pbtns { display: flex; flex-direction: column; gap: 6px; flex: none; margin: 8px 0 0 auto; }
+.pbtns button { padding: 4px 12px; min-height: 32px; font-size: 13px; }
+.facemenu { position: fixed; left: 0; top: 0; z-index: 60; display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: var(--raised); box-shadow: 0 8px 24px rgba(0,0,0,.35), 0 0 0 1px var(--line); max-width: calc(100vw - 16px); }
+.facemenu button { padding: 6px 12px; min-height: 40px; font-size: 14px; white-space: nowrap; line-height: 1.2; }
+.facemenu button span:not(.ic) { overflow: hidden; text-overflow: ellipsis; } .facemenu button { min-width: 0; } .facemenu [data-k=no] { flex: none; }
+.asktext [data-k=quick] { padding: 12px 0 0; }
+.drawbar { display: flex; align-items: center; gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); color: #f1f1f3; }
+.drawbar .t { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; } .drawbar .t small { display: block; color: #b5b5bb; font-weight: 400; font-size: 12px; }
+.drawbar button { flex: none; padding: 6px 10px; min-height: 40px; font-size: 13.5px; }
+body.facedraw :is(#viewer .vfoot, #viewer .navbtn, #actions) { display: none; }
 .pactions .pinfo { word-break: normal; overflow-wrap: anywhere; }
 @media (min-width: 600px) { body.big #panel .preview .pimg { display: none; } }
 
@@ -963,7 +978,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   .faceview.typing .ufpic { max-width: 56vw; }
   body.mapv #mapview { margin-bottom: 138px; }
   body.mapv:not(.hassel):not(.m-edit) #tab-edit { display: none; }
-  #pickbar, .facetbar { margin: 0 16px 10px; }
+  #pickbar, .facetbar { margin: 0 16px 10px; } #incbar { margin: 0 16px 8px; }
   .facetbar .refresh span { display: none; }
   html[data-layout="mosaic"] .plist { --c: 4; padding-left: 0; padding-right: 0; }
   html[data-layout="mosaic"][data-cols="2"] .plist { --c: 2; }
@@ -1112,6 +1127,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 <main>
   <div id="left">
     <div id="pickbar" class="hidden"></div>
+    <div id="incbar" class="hidden"></div>
     <div id="facetbar" class="facetbar hidden"></div>
     <div id="grid" class="plist"></div>
     <div id="viewer"></div>
@@ -1140,6 +1156,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   <div class="sheetacts">
     <button id="btn-lib" class="sheetbtn" data-act="lib"><i data-ic="library"></i>Bibliothèque</button>
     <button class="sheetbtn" data-act="autotags"><i data-ic="tag"></i>Mots-clés automatiques</button>
+    <button class="sheetbtn" data-act="incomplete"><i data-ic="filter"></i>Photo incomplète</button>
     <button class="sheetbtn" data-act="autorules"><i data-ic="apply"></i>Règles automatiques</button>
     <button class="sheetbtn" data-act="langs"><i data-ic="place"></i>Langue des noms de lieux</button>
     <button class="sheetbtn" data-act="dupfields"><i data-ic="copy"></i>Doublons : champs comparés</button>

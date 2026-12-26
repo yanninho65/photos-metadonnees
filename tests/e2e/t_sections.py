@@ -112,7 +112,7 @@ async def main():
         assert ed['gps']['lat'] == 48.8606 and ed['place']['sublocation'] == 'Musée du Louvre, 99 Rue de Rivoli'
 
         await pg.wait_for_timeout(300)
-        while await pg.locator('#newtagdlg').count(): await pg.click('#newtagdlg [data-k=no]'); await pg.wait_for_timeout(200) # new names: no keyword wanted
+        while await pg.locator('dialog.sheet[open] .cancel').count(): await pg.click('dialog.sheet[open] .cancel'); await pg.wait_for_timeout(200) # new names: no keyword wanted
         # Nominatim unavailable: Photon answers
         mode['nominatim'] = 'fail'
         await pg.fill(f'{loc} input[type=search]', '1600 Pennsylvania Avenue, Washington')

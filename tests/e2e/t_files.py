@@ -20,6 +20,7 @@ async def main():
         await pg.evaluate("""async (files) => { const d = new Uint8Array(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer());
           for (const [rel, n] of files) __mockFs.set(rel + n, { data: d.slice(), mtime: 1766000000000 }); }""", FILES)
         await pg.wait_for_function('__photoMeta.state.items.length === 6', timeout=30000)
+        await pg.evaluate('window.__photoMeta.putIncomplete([], [])') # nothing expected of a photo here (« Incomplet »: t_incomplete)
         P = '__photoMeta'
         shown = lambda: pg.evaluate("[...document.querySelectorAll('#actions > button')].filter(b => b.offsetParent && getComputedStyle(b).display !== 'none').map(b => b.id)")
         names = lambda: pg.evaluate(f"Object.fromEntries({P}.state.items.map(i => [i.name, i.rel]))")

@@ -88,6 +88,7 @@ async def main():
         await tap('correct one', "document.querySelector('#checkdlg [data-k=ext] button, #checkdlg .ckfix button').click()")
         await pg.evaluate("document.querySelector('#checkdlg').close()")
         await tap('scroll', "const g = document.querySelector('#grid'); g.scrollTop += 4000; g.dispatchEvent(new Event('scroll'))")
+        await tap('incomplete', "__photoMeta.setInc('*')"); await tap('incomplete: category', "__photoMeta.setInc('gps')"); await tap('incomplete: left', "__photoMeta.setInc('')")
         # All the photos at once: panel (map, neighbours in time), folder map, « À traiter »
         await pg.evaluate("__photoMeta.state.selected.clear()"); await tap('select all again', "document.querySelector('#btn-all').click()")
         await tap('edit all', "document.querySelector('#tab-edit').click()"); await pg.wait_for_timeout(3000)
