@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       background:
-        description: Also the long test with the app left (true / false / save = the save alone / night = the saves put off to the night alone / dups = the duplicates alone / hdr = the large view in HDR alone)
+        description: Also the long test with the app left (true / false / save = the save alone / night = the saves put off to the night alone / dups = the duplicates alone / hdr = the large view in HDR alone / mts = camcorder videos alone)
         default: 'true'
 
 permissions:
@@ -49,8 +49,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
             if [ "${{ inputs.background }}" = "hdr" ] || [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/hdr.py app.apk; fi
+            if [ "${{ inputs.background }}" = "mts" ] || [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/mts.py app.apk; fi
             if [ "${{ inputs.background }}" = "dups" ]; then python3 -u tests/android/dups.py app.apk; fi
             if [ "${{ inputs.background }}" = "night" ] || [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/night.py app.apk; fi
-            if [ "${{ inputs.background }}" != "hdr" ] && [ "${{ inputs.background }}" != "dups" ] && [ "${{ inputs.background }}" != "night" ]; then python3 -u tests/android/save.py app.apk; fi
+            if [ "${{ inputs.background }}" != "hdr" ] && [ "${{ inputs.background }}" != "mts" ] && [ "${{ inputs.background }}" != "dups" ] && [ "${{ inputs.background }}" != "night" ]; then python3 -u tests/android/save.py app.apk; fi
             if [ "${{ inputs.background }}" = "false" ] || [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/native.py app.apk; fi
             if [ "${{ inputs.background }}" = "true" ]; then python3 -u tests/android/background.py app.apk; fi

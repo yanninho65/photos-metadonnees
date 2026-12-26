@@ -56,6 +56,58 @@ class MediaWriter(private val ctx: Context, private val files: MediaFiles) {
         return files.entry(u)
     }
 
+    // --- New video beside another file (camcorder video converted by the page): chunks into a file of the same folder, seen by
+    // nobody until it is whole, then named. Nothing is replaced: a name already taken gets _1, _2…
+
+    private var aside: File? = null
+
+    fun beginNew(src: Uri): Boolean {
+        close()
+        val info = info(src) ?: throw MainActivity.FsError("Vidéo introuvable", "NotFoundError")
+        val from = info.data?.let { File(it) }
+        // left by a conversion the phone cut short
+        if (allFiles()) from?.parentFile?.listFiles { x -> x.name.startsWith(".conversion-") && x.name.endsWith(".tmp") && System.currentTimeMillis() - x.lastModified() > 864e5 }?.forEach { it.delete() }
+        val f = if (allFiles() && from?.parentFile?.canWrite() == true) File(from.parentFile, ".conversion-${System.nanoTime()}.tmp") else File.createTempFile("conv", ".tmp", ctx.cacheDir)
+        val need = from?.length() ?: 0L
+        if (need > 0 && (f.parentFile?.usableSpace ?: 0L) < need + (64L shl 20)) { f.delete(); throw MainActivity.FsError("Pas assez de place sur le téléphone", "QuotaExceededError") }
+        aside = from; tmp = f; out = FileOutputStream(f); uri = src
+        return true
+    }
+
+    /** The page waits for this from time to time: what it sent is on the disk. */
+    fun sync(): Boolean { if (out == null) throw MainActivity.FsError("Écriture interrompue", "InvalidStateError"); return true }
+
+    fun endNew(src: Uri, name: String, head: ByteArray): JSONObject {
+        val f = tmp; val o = out; val from = aside
+        if (f == null || o == null || uri != src) { close(); throw MainActivity.FsError("Écriture interrompue", "InvalidStateError") }
+        try {
+            o.flush(); o.fd.sync(); o.close()
+            java.io.RandomAccessFile(f, "rw").use { it.seek(0); it.write(head); it.fd.sync() }
+            if (from != null && f.parentFile == from.parentFile) {
+                val dst = DirMerge.freeFile(from.parentFile!!, name)
+                if (!f.renameTo(dst)) throw MainActivity.FsError("Écriture impossible", "NotAllowedError")
+                dst.setLastModified(from.lastModified())
+                val done = java.util.concurrent.CountDownLatch(1); var got: Uri? = null
+                MediaScannerConnection.scanFile(ctx, arrayOf(dst.path), arrayOf("video/mp4")) { _, u -> got = u; done.countDown() }
+                done.await(60, java.util.concurrent.TimeUnit.SECONDS)
+                return files.entry(got ?: Uri.fromFile(dst))
+            }
+            val rel = info(src)?.rel ?: throw MainActivity.FsError("Dossier inconnu", "NotFoundError")
+            val dst = cr.insert(MediaStore.Video.Media.getContentUri(MediaStore.getVolumeName(src)), ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, rel); put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }) ?: throw MainActivity.FsError("Écriture impossible", "NotAllowedError")
+            try {
+                (cr.openOutputStream(dst, "w") ?: throw MainActivity.FsError("Écriture impossible", "NotAllowedError")).use { w -> f.inputStream().use { it.copyTo(w, 1 shl 20) } }
+                cr.update(dst, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) { try { cr.delete(dst, null, null) } catch (_: Exception) {}; throw e }
+            return files.entry(dst)
+        } finally { close(); aside = null }
+    }
+
+    /** A conversion that did not read back as it was written: only a file made just before by endNew(). */
+    fun dropNew(u: Uri): Boolean = try { cr.delete(u, null, null) > 0 } catch (e: Exception) { Log.w(MainActivity.TAG, "drop", e); false }
+
     class Info(val name: String, val mime: String, val rel: String?, val data: String?)
 
     fun allFiles() = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()

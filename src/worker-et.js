@@ -9,6 +9,7 @@ import { stripMotionJpeg, stripMotionHeicSef, repointVideo } from './motion.js';
 import { RAW_ARGS, rawRows } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { checkFiles, VIDEO_FIX } from './check.js';
+import { MTS_EXTS, mtsMeta } from './mts.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
 const TINY_JPEG_B64 =
@@ -39,14 +40,17 @@ async function ensure(gz, libGz) {
 }
 
 
-async function readBatch(files) {
+async function readBatch(all) {
+  const files = all.filter(f => !MTS_EXTS.includes(f.ext)), mts = all.filter(f => MTS_EXTS.includes(f.ext)); // camcorder videos: mts.js
+  const cams = await Promise.all(mts.map(async f => ({ key: f.key, meta: await mtsMeta(f.file) })));
+  if (!files.length) return cams;
   const inputs = files.map((f, i) => ({ path: `/in${i}.${f.ext}`, data: f.file }));
   const args = ['-json', '-G1', '-n', '-b', '-m', '-struct', ...READ_TAGS, ...inputs.map(f => f.path)];
   const r = await run(args, inputs);
   let parsed = [];
   try { parsed = JSON.parse(r.stdout || '[]'); } catch (e) { parsed = []; }
   const byPath = new Map(parsed.map(o => [o.SourceFile, o]));
-  return files.map((f, i) => ({ key: f.key, meta: byPath.get(inputs[i].path) || null }));
+  return files.map((f, i) => ({ key: f.key, meta: byPath.get(inputs[i].path) || null })).concat(cams);
 }
 
 // Every tag of one file, for the raw metadata view (src/raw.js).

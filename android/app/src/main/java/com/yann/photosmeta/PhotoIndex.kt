@@ -290,7 +290,7 @@ class PhotoIndex private constructor(ctx: Context) {
             MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DURATION,
             MediaStore.MediaColumns.VOLUME_NAME)
         if (Build.VERSION.SDK_INT >= 30) cols.add(MediaStore.MediaColumns.GENERATION_MODIFIED)
-        var sel = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
+        var sel = MEDIA
         if (Build.VERSION.SDK_INT < 30) sel += " AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
         if (where != null) sel += " AND ($where)"
         val excl = excluded()
@@ -303,7 +303,11 @@ class PhotoIndex private constructor(ctx: Context) {
                 val id = c.getLong(0)
                 val vol = c.getString(11) ?: MediaStore.VOLUME_EXTERNAL
                 val video = c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                val coll = if (video) MediaStore.Video.Media.getContentUri(vol) else MediaStore.Images.Media.getContentUri(vol)
+                val coll = when {
+                    video -> MediaStore.Video.Media.getContentUri(vol)
+                    c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.getContentUri(vol)
+                    else -> MediaStore.Files.getContentUri(vol)
+                }
                 out.add(Row(id, ContentUris.withAppendedId(coll, id), rel, name, c.getString(2) ?: "", c.getLong(5), c.getLong(6),
                     if (cols.size > 12) c.getLong(12) else 0, if (c.isNull(7)) 0 else c.getLong(7), c.getInt(8), c.getInt(9),
                     if (c.isNull(10)) 0 else c.getLong(10)))
@@ -315,7 +319,7 @@ class PhotoIndex private constructor(ctx: Context) {
     /** Folders of the phone that hold photos or videos (excluded ones too): rel → count. */
     fun folders(): JSONObject {
         val counts = HashMap<String, Int>()
-        val sel = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
+        val sel = MEDIA
         app.contentResolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
             arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME), sel, null, null)?.use { c ->
             while (c.moveToNext()) {
@@ -437,7 +441,10 @@ class PhotoIndex private constructor(ctx: Context) {
         @Volatile private var inst: PhotoIndex? = null
         fun get(ctx: Context): PhotoIndex = inst ?: synchronized(this) { inst ?: PhotoIndex(ctx).also { inst = it } }
 
-        private val EXTS = setOf("heic", "heif", "hif", "jpg", "jpeg", "png", "tif", "tiff", "webp", "dng", "mp4", "mov", "m4v", "3gp")
+        private val EXTS = setOf("heic", "heif", "hif", "jpg", "jpeg", "png", "tif", "tiff", "webp", "dng", "mp4", "mov", "m4v", "3gp", "mts", "m2ts")
+        /** Photos and videos; camcorder videos too, which some phones do not count among them. */
+        private val MEDIA = "(${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}) OR " +
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.mts' OR ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.m2ts')"
 
         /** "DCIM/Camera/" (always ending with /; "" for the root of the storage). */
         fun normRel(r: String): String { val t = r.trim().trim('/'); return if (t.isEmpty()) "" else "$t/" }

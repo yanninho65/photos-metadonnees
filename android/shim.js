@@ -127,6 +127,30 @@
   apk.mergeDir = (rel, to) => call('mergeDir', { rel, to });         // all of a folder into « to » (exists) → { moved, errors: [text] }
   apk.renameDir = (rel, name) => call('renameDir', { rel, name });   // → new path
   apk.backupMedia = (uri, dir) => call('backupMedia', { uri, dir });
+  // New video beside another one, written by pieces: put(bytes) one after the other, end(name, head) puts the first bytes and
+  // gives the file its name → entry; cancel(). dropNew(uri): one of them, just made, that turned out wrong.
+  apk.newVideo = (src) => {
+    let free, sent = 0; const before = lock; lock = new Promise(r => { free = r; });
+    const at = before.then(() => call('newBegin', { uri: src }));
+    return {
+      ready: at.catch((e) => { free(); throw e; }),
+      async put(b) {
+        for (let o = 0; o < b.length; o += CHUNK) {
+          const x = b.slice(o, o + CHUNK); // ArrayBuffer of its own
+          if (apk.arrayBuffer) N.postMessage(x.buffer); else N.postMessage(JSON.stringify({ op: 'chunk', b64: b64(x) }));
+          if ((sent += x.length) >= 4 * CHUNK) { sent = 0; await call('newSync', { uri: src }); }
+        }
+      },
+      end: (name, head) => call('newEnd', { uri: src, name, head: b64(head) }).finally(() => free()),
+      cancel: () => call('newCancel', { uri: src }).catch(() => {}).finally(() => free()),
+    };
+  };
+  apk.dropNew = (uri) => call('newDrop', { uri });
+  // Bytes of a file of the phone, by pieces (never whole in memory)
+  apk.pieces = async function* (uri) {
+    const r = await fetch('/fs/read?u=' + encodeURIComponent(uri) + '&t=' + Date.now()); if (!r.ok) throw new DOMException('Lecture impossible', 'NotReadableError');
+    const s = r.body.getReader(); try { for (;;) { const { done, value } = await s.read(); if (done) return; yield value; } } finally { s.cancel().catch(() => {}); }
+  };
   // Phone index: requests (idxStatus, idxRows, idxFolders, idxExclude…), handle of an indexed file, events.
   apk.idx = (op, args) => call(op, args || {});
   apk.mediaHandle = (e) => new FileHandle(e);

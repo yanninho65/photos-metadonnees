@@ -7,5 +7,5 @@ if [ ! -x "$KC" ]; then
   (cd /opt/kotlinc-dl && unzip -q -o /tmp/kc.zip)
 fi
 K=android/app/src/main/java/com/yann/photosmeta
-"$KC" $K/MetaReader.kt $K/Xmp.kt tests/kotlin/ReadFiles.kt -include-runtime -d /tmp/readfiles.jar 2>&1 | grep -iv "picked up" || true
+"$KC" $K/MetaReader.kt $K/MtsReader.kt $K/Xmp.kt tests/kotlin/ReadFiles.kt -include-runtime -d /tmp/readfiles.jar 2>&1 | grep -iv "picked up" || true
 node tests/kotlin/compare.mjs /tmp/readfiles.jar

@@ -8,6 +8,7 @@
   const name = (p) => p.split('/').pop();
   const ent = (p) => { const f = fs.get(p); if (!f) throw { errName: 'NotFoundError', error: p }; return { uri: uri(p), name: name(p) || 'DCIM', dir: !!f.dir, size: f.data ? f.data.length : 0, mtime: f.mtime || 0, mime: '' }; };
   const kids = (p) => [...fs.keys()].filter(k => k !== p && k.startsWith(p ? p + '/' : '') && !k.slice(p ? p.length + 1 : 0).includes('/'));
+  const await_ = (l) => { const o = new Uint8Array(l.reduce((s, x) => s + x.length, 0)); let q = 0; for (const x of l) { o.set(x, q); q += x.length; } return o; };
   let w = null; const log = window.__mockLog = [];
   const N = {
     onmessage: null,
@@ -64,6 +65,18 @@
           case 'rename': { const k = p.split('/').slice(0, -1).concat(j.name).join('/'); fs.set(k, fs.get(p)); fs.delete(p); res = ent(k); break; }
           case 'writeBegin': w = { p, parts: [] }; res = true; break;
           case 'writeEnd': { const n = w.parts.reduce((s, x) => s + x.length, 0); const d = new Uint8Array(n); let o = 0; for (const x of w.parts) { d.set(x, o); o += x.length; } fs.set(w.p, { data: d, mtime: Date.now() }); res = ent(w.p); w = null; break; }
+          // New video beside another (MediaWriter.kt): named at its end, seen in the index
+          case 'newBegin': w = { p, parts: [] }; res = true; break;
+          case 'newSync': res = true; break;
+          case 'newCancel': w = null; res = true; break;
+          case 'newEnd': {
+            const d = new Uint8Array(await_(w.parts)), h = atob(j.head); for (let i = 0; i < h.length; i++) d[i] = h.charCodeAt(i);
+            if (window.__mockBadCopy) d[5000] ^= 1;
+            const dir = p.split('/').slice(0, -1).join('/'), k = dir + '/' + j.name, I = window.__mockIndex; fs.set(k, { data: d, mtime: Date.now() });
+            if (I && !window.__mockBadCopy) I.rows.push([++window.__mockMid || (window.__mockMid = 900), uri(k), dir + '/', j.name, 'video/mp4', d.length, 1, 1, 0, 0, 0, ++I.seq, { 'File:FileType': 'MP4' }]);
+            res = ent(k); break;
+          }
+          case 'newDrop': fs.delete(p); res = true; break;
           case 'shared': res = (window.__mockShared || []).splice(0).map(p => window.__mockMedia ? { ...ent(p), media: uri(p) } : ent(p)); break;
           // Saving over the originals (MediaStore): the system confirmation, rename in the folder, backup copy
           case 'writeAccess': window.__mockWriteAsked = (window.__mockWriteAsked || 0) + 1; res = window.__mockWriteOk !== false; break;
