@@ -71,8 +71,8 @@ export function requiredArgs(warnings) {
 // The declared version alone, raised to what the tags present ask for
 export const versionArgs = (warnings) => ['-EXIF:ExifVersion=' + warnings.map(w => (NEWER.exec(w) || [])[1] || '').reduce((a, b) => b > a ? b : a, '0232')];
 const versionFix = () => ({ left: {}, lost: [] });
-// A result kept from before mendExif(): the repair told then would have lost the EXIF
-export const headUnknown = (r) => !r.h && (r.warn.exif || []).some(w => /^Malformed APP1/.test(w));
+// A result kept from before mendExif() looked at every segment (h < 2): the repair told then would have lost the EXIF
+export const headUnknown = (r) => (r.h || 0) < 2 && (r.warn.exif || []).some(w => /^Malformed APP1/.test(w));
 // A result kept from before 'version' was a kind of its own (its warnings were among 'required')
 export function splitVersion(r) {
   const l = r.warn.required || [], v = l.filter(w => NEWER.test(w)); if (!v.length) return r;
@@ -101,11 +101,17 @@ async function preparedOf({ file, known }) {
 export async function mendExif(file) {
   const raw = file instanceof Uint8Array, size = raw ? file.length : file.size;
   const part = async (a, n) => raw ? file.slice(a, a + n) : new Uint8Array(await file.slice(a, a + n).arrayBuffer());
-  const isHead = (b, p) => txt(b, p, 6) === 'Exif\0\0', h = await part(0, 64);
-  if (h[0] !== 0xff || h[1] !== 0xd8) return null;
-  let p = 2; if (h[3] === 0xe0) p += 2 + ((h[4] << 8) | h[5]); // JFIF first
-  if (p + 16 > h.length || h[p] !== 0xff || h[p + 1] !== 0xe1 || !isHead(h, p + 4) || !isHead(h, p + 10)) return null;
-  const end = p + 2 + ((h[p + 2] << 8) | h[p + 3]); if (end > size) return null;
+  const isHead = (b, p) => txt(b, p, 6) === 'Exif\0\0', h0 = await part(0, 2);
+  if (h0[0] !== 0xff || h0[1] !== 0xd8) return null;
+  // The first EXIF block, wherever it is among the segments before the picture (JFIF, XMP, ICC… may come first)
+  let p = 2, h = null;
+  for (let k = 0; k < 64 && p + 16 <= size; k++) {
+    const s = await part(p, 16); if (s[0] !== 0xff || s[1] === 0xda || s[1] === 0xd9) return null;
+    if (s[1] === 0xe1 && isHead(s, 4)) { h = s; break; }
+    p += 2 + ((s[2] << 8) | s[3]);
+  }
+  if (!h || !isHead(h, 10)) return null;
+  const end = p + 2 + ((h[2] << 8) | h[3]); if (end > size) return null;
   let t = await part(p + 10, end - p - 10); while (isHead(t, 0)) t = t.subarray(6);
   const le = t[0] === 0x49; if (!/^(II\*\0|MM\0\*)$/.test(txt(t, 0, 4))) return null;
   const v = new DataView(t.buffer, t.byteOffset, t.length), ifd = v.getUint32(4, le), n = ifd + 2 <= t.length ? v.getUint16(ifd, le) : 0, last = ifd + 2 + 12 * n;
@@ -131,7 +137,7 @@ const bySource = async (run, args, files) => new Map(jsonAll(await run([...args,
 export async function checkFiles(run, files) {
   const all = await Promise.all(files.map(async (f, i) => {
     const x = { key: f.key, ext: f.ext, src: { path: `/chk${i}.${f.ext}`, data: null } };
-    try { const { cut, data, head } = await prepared(f); x.src.data = data; x.head = head; x.r = { cut, warn: {}, fix: {}, req: [], h: 1 }; } catch (e) { fail(x, e); }
+    try { const { cut, data, head } = await prepared(f); x.src.data = data; x.head = head; x.r = { cut, warn: {}, fix: {}, req: [], h: 2 }; } catch (e) { fail(x, e); }
     return x;
   }));
   const ok = all.filter(x => x.r && !x.r.cut), moved = new Set(), zoned = new Map();

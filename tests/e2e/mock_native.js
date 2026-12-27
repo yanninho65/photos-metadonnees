@@ -137,7 +137,7 @@
       if (!f) return new Response('nf', { status: 404 });
       return new Response(f.data, { headers: { 'x-modified': String(f.mtime) } });
     }
-    // window.__mockNative = { faces: lanes, picture, check }: what the app does itself (MediaFiles.kt); __mockFaces(path) → answer
+    // window.__mockNative = { faces: lanes, picture, check, crop }: what the app does itself (MediaFiles.kt); __mockFaces(path) → answer
     if (/^\/fs\/(faces|check|picture)$/.test(url.pathname)) {
       const p = path(url.searchParams.get('u')), f = fs.get(p); (window.__mockAsks = window.__mockAsks || []).push(url.pathname.slice(4) + ' ' + p);
       if (url.pathname === '/fs/faces') return new Response(JSON.stringify(f && window.__mockFaces ? await window.__mockFaces(p) : { error: 'illisible' }));
@@ -145,6 +145,16 @@
       const j = new TextEncoder().encode(JSON.stringify(window.__mockCheck ? window.__mockCheck(p, f.data) : { old: false }));
       const g = window.__mockCheck && window.__mockCheck(p, f.data).gap, n = new Uint8Array(4); new DataView(n.buffer).setUint32(0, j.length, true);
       return new Response(new Blob(g ? [n, j, f.data.subarray(0, g[0]), f.data.subarray(g[2])] : [n, j, f.data]));
+    }
+    // Picture of a named face (MediaFiles.crop()), drawn here as the phone does it
+    if (url.pathname === '/fs/crop') {
+      const p = path(url.searchParams.get('u')), f = fs.get(p); (window.__mockAsks = window.__mockAsks || []).push('crop ' + p);
+      if (!f) throw new TypeError('Failed to fetch');
+      const [x, y, w, h] = url.searchParams.get('r').split(',').map(Number), s = Number(url.searchParams.get('s')) || 128;
+      const bmp = await createImageBitmap(new Blob([f.data]), { imageOrientation: 'from-image' }), W = bmp.width, H = bmp.height, S = Math.max(w * W, h * H) * 1.5;
+      const c = new OffscreenCanvas(s, s), g = c.getContext('2d'); g.fillStyle = '#777'; g.fillRect(0, 0, s, s);
+      g.drawImage(bmp, (x + w / 2) * W - S / 2, (y + h / 2) * H - S / 2, S, S, 0, 0, s, s);
+      return new Response(await c.convertToBlob({ type: 'image/jpeg', quality: 0.8 }), { headers: { 'content-type': 'image/jpeg' } });
     }
     return of(u, o);
   };

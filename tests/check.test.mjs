@@ -74,7 +74,19 @@ for (const f of ['PHOTO_0003.jpg', 'MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'IMG_00
     const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([make(times)]), ext: 'jpg' }]);
     assert.ok(r.warn.head && r.fix.head && !(r.warn.exif), 'told by the check');
   }
-  assert.ok(headUnknown({ warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 1, warn: {} }));
+  // Another segment first (XMP of a Samsung motion photo, ICC profile): found there too
+  const xmp = Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>'), icc = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01'), Buffer.alloc(40)]);
+  const app = (m, b) => { const l = Buffer.alloc(4); l[0] = 0xff; l[1] = m; l.writeUInt16BE(b.length + 2, 2); return Buffer.concat([l, b]); };
+  for (const first of [app(0xe1, xmp), app(0xe2, icc), Buffer.concat([app(0xe2, icc), app(0xe1, xmp)])]) {
+    const m = make(2), src = new Uint8Array(Buffer.concat([m.subarray(0, 2), first, m.subarray(2)]));
+    assert.ok(/Malformed APP1/.test(JSON.stringify(await read(CHECK_ARGS, src))), 'not read by ExifTool as it is');
+    const fix = new Uint8Array(await (await mendExif(new Blob([src]))).arrayBuffer()), t = await read(['-json', '-G1', '-EXIF:all'], fix);
+    assert.equal(t['ExifIFD:DateTimeOriginal'], '2023:12:25 16:15:17', 'read once put right');
+    assert.deepEqual(Buffer.from(fix.subarray(0, 2 + first.length)), Buffer.from(src.subarray(0, 2 + first.length)), 'segment before kept');
+    const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([src]), ext: 'jpg' }]);
+    assert.ok(r.warn.head && r.fix.head && !(r.warn.exif), 'told by the check, segment before');
+  }
+  assert.ok(headUnknown({ warn: { exif: ['Malformed APP1 EXIF segment'] } }) && headUnknown({ h: 1, warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 2, warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 1, warn: {} }));
 }
 // Tags newer than the declared EXIF version: that number alone is changed
 {
