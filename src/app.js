@@ -1569,6 +1569,7 @@ const ICONS = {
   star: '<path d="M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4-3.9 5.6-.8z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+  still: '<path d="M8 9.5v9l6-3.8M9.6 6.5l8.9 5.5-1.8 1.1M4 4l16 16"/>',
   charge: '<path d="M13 3 5.5 13.5h6L11 21l7.5-10.5h-6z"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle class="f" cx="4.5" cy="6" r="1.4"/><circle class="f" cx="4.5" cy="12" r="1.4"/><circle class="f" cx="4.5" cy="18" r="1.4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -3631,9 +3632,35 @@ function mediaEl(it, src) {
 }
 
 // --- Motion photo: remove the short video, keep the still photo
+// Video of a motion photo in a file of its own beside the photo (which does not change), as it is in the photo: nothing encoded
+// again. It takes all the fields of the photo that a video can hold, and keeps its own (Apple's, Samsung's).
+const VIDEO_FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place'];
+async function motionFile(it) {
+  if (!it.meta) throw new Error('métadonnées pas encore lues');
+  const v = motionVideo(new Uint8Array(await (await fileOf(it)).arrayBuffer())); if (!v) throw new Error('aucune vidéo trouvée dans cette photo');
+  const ext = String.fromCharCode(...v.subarray(8, 12)) === 'qt  ' ? 'mov' : 'mp4', args = videoArgs(it, ext, VIDEO_FIELDS), name = `${baseName(it.name)}.${ext}`;
+  if (!args.length) return { name, ext, data: v };
+  const { buf } = await etWrite({ file: new Blob([v]), ext, args }); return { name, ext, data: new Uint8Array(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength) };
+}
+async function extractOne(it, app) {
+  const { name, ext, data } = await motionFile(it), head = data.slice(0, 16), rest = data.subarray(16), { out, target } = await videoBeside(it, name, app); let got;
+  try { await out.put(head); await out.put(rest); got = await out.end(head); } catch (e) { await out.cancel(); throw e; }
+  await readBack(out, got, app, head, data.length, crc(0, rest), async () => {});
+  return { note: '', item: app ? null : addItem({ name: target, ext, fileHandle: got, dirHandle: it.dirHandle, rel: it.rel, dirKey: it.dirKey }) };
+}
+async function extractMotion(l) {
+  if (state.saving) return toast('Attendez la fin de l\'enregistrement en cours.', 'error');
+  if (!(apkIndex() && l.every(natUri)) && !l.every(it => it.dirHandle)) { // photos opened without their folder
+    if (window.PhotosMetaApk) return toast('Ouvrez le dossier de la photo pour en extraire la vidéo.', 'error');
+    try { for (const it of l) { const f = await motionFile(it); download(new Blob([f.data], { type: f.ext === 'mov' ? 'video/quicktime' : 'video/mp4' }), f.name); } } catch (e) { toast('Extraction impossible : ' + e.message, 'error'); }
+    return;
+  }
+  await newVideos(l, { why: 'pour créer la vidéo à côté de la photo', doing: 'Extraction', one: extractOne, min: 3, stopped: 'Extraction arrêtée.',
+    ok: (n) => `${plural(n, 'vidéo')} extraite${n > 1 ? 's' : ''} à côté de ${n > 1 ? 'leur' : 'la'} photo.`, bad: (n) => `${plural(n, 'vidéo')} non extraite${n > 1 ? 's' : ''}.` });
+}
+function setMotion(l, v) { for (const it of l) setEdit(it, 'motion', v); afterEdit(l); }
 function sectionMotion(moving, total) {
   const pending = moving.filter(it => cur(it, 'motion') === false).length;
-  const set = (v) => { for (const it of moving) setEdit(it, 'motion', v); afterEdit(moving); };
   const n = moving.length, s = n > 1 ? 's' : '';
   const what = total === 1 ? 'Cette photo est une photo animée (une courte vidéo accompagne la photo).'
     : n === total ? `Les ${n} photos sélectionnées sont des photos animées.` : `${n} des ${total} fichiers sélectionnés sont des photos animées.`;
@@ -3641,9 +3668,9 @@ function sectionMotion(moving, total) {
     h('div', { class: 'small' }, pending === n
       ? (n > 1 ? `Le mouvement des ${n} photos sera supprimé à l'enregistrement : il ne restera que les photos fixes.`
         : 'Le mouvement sera supprimé à l\'enregistrement : il ne restera que la photo fixe.') : what),
-    h('div', { class: 'row wrap' }, pending === n
-      ? h('button', { class: 'ghost', onclick: () => set(true) }, 'Garder le mouvement')
-      : h('button', { class: 'ghost danger', onclick: () => set(false) }, n > 1 ? `Supprimer le mouvement (${n} photo${s})` : 'Supprimer le mouvement')),
+    h('div', { class: 'row wrap' }, h('button', { class: 'ghost', id: 'btn-extract', title: 'Extraire la vidéo à côté de la photo', onclick: () => extractMotion(moving) }, icon('install'), n > 1 ? `Extraire les vidéos (${n})` : 'Extraire la vidéo'), pending === n
+      ? h('button', { class: 'ghost', onclick: () => setMotion(moving, true) }, 'Garder le mouvement')
+      : h('button', { class: 'ghost danger', onclick: () => setMotion(moving, false) }, n > 1 ? `Supprimer le mouvement (${n} photo${s})` : 'Supprimer le mouvement')),
     pending === n ? null : h('div', { class: 'small muted' }, 'La vidéo intégrée est retirée ; la photo et ses métadonnées sont conservées.'));
 }
 
@@ -3685,22 +3712,26 @@ function convertAsk(l) {
     { icon: 'folder', label: `Et ranger ${n > 1 ? 'les' : 'le'} .mts dans « ${BACKUP_DIR} »`, run: () => convertRun(l, true) },
     { icon: 'check', label: `Et laisser ${n > 1 ? 'les .mts à leur' : 'le .mts à sa'} place`, run: () => convertRun(l, false) }]);
 }
-async function convertRun(l, aside) {
+const convertRun = (l, aside) => newVideos(l, { why: 'pour créer le MP4 à côté du .mts', doing: 'Conversion', one: convertOne, after: aside ? asideMts : null, stopped: 'Conversion arrêtée : rien n\'a changé.',
+  ok: (n, moved) => `${plural(n, 'vidéo')} convertie${n > 1 ? 's' : ''} en MP4${moved ? ` · ${moved} .mts dans « ${BACKUP_DIR} »` : ''}.`,
+  bad: (n) => `${plural(n, 'vidéo')} non convertie${n > 1 ? 's' : ''}, .mts intact${n > 1 ? 's' : ''}.` });
+// One new video beside each of these files: one(it, app, run, told) → { note, item }; after(it, app): then, what is done with the file
+async function newVideos(l, { why, doing, one, after, ok, bad, stopped, min = 1 }) {
   const app = apkIndex() && l.every(natUri);
-  if (app) try { if (!await allFilesAccess('pour créer le MP4 à côté du .mts')) return; } catch (e) { return toast(e.message, 'error'); }
+  if (app) try { if (!await allFilesAccess(why)) return; } catch (e) { return toast(e.message, 'error'); }
   if (state.saving) return;
   await saveLocked(async () => {
     const run = { stop: false }, total = l.length, made = [], errors = [], notes = []; let moved = 0;
-    state.saving = true; updateSaveButton(); jobStart('conv', total, () => { run.stop = true; }, 1);
+    state.saving = true; updateSaveButton(); jobStart('conv', total, () => { run.stop = true; }, min);
     try {
       await startEngines();
       for (const [i, it] of l.entries()) {
         if (run.stop) break;
         jobTell('conv', i, total);
         try {
-          const r = await convertOne(it, app, run, (p) => setStatus(`Conversion ${i + 1} / ${total} · ${p} %`));
+          const r = await one(it, app, run, (p) => setStatus(`${doing} ${i + 1} / ${total} · ${p} %`));
           made.push(r); if (r.note) notes.push(`${it.name} : ${r.note}`);
-          if (aside) try { await asideMts(it, app); moved++; } catch (e) { notes.push(`${it.name} : resté à sa place (${e.message})`); }
+          if (after) try { await after(it, app); moved++; } catch (e) { notes.push(`${it.name} : resté à sa place (${e.message})`); }
         } catch (e) { if (!run.stop) errors.push(`${it.name} : ${e.message}`); }
       }
     } catch (e) { errors.push(e.message); }
@@ -3708,48 +3739,57 @@ async function convertRun(l, aside) {
     if (app) { idx('idxSync').catch(() => {}); await phonePull().catch(() => {}); }
     else { const l2 = made.map(r => r.item).filter(Boolean); if (l2.length) await readAllMeta(l2); }
     renderGrid(); renderPanel(); showCount();
-    if (made.length) toast(`${plural(made.length, 'vidéo')} convertie${made.length > 1 ? 's' : ''} en MP4${moved ? ` · ${moved} .mts dans « ${BACKUP_DIR} »` : ''}.`, 'ok');
-    else if (run.stop) toast('Conversion arrêtée : rien n\'a changé.');
+    if (made.length) toast(ok(made.length, moved), 'ok');
+    else if (run.stop) toast(stopped);
     if (notes.length) toast(notes.slice(0, 3).join(' | '));
-    if (errors.length) toast(`${plural(errors.length, 'vidéo')} non convertie${errors.length > 1 ? 's' : ''}, .mts intact${errors.length > 1 ? 's' : ''}. ${errors.slice(0, 3).join(' | ')}`, 'error');
+    if (errors.length) toast(`${bad(errors.length)} ${errors.slice(0, 3).join(' | ')}`, 'error');
   });
 }
-// Date, zone, camera and position of the .mts as the page writes them in any video
-async function mtsBoxes(it) {
-  const m = it.meta || {}, e = {}; for (const k of ['date', 'offset', 'gps']) if (m[k]) e[k] = m[k];
-  const cam = m.camera ? m.camera.split(' ') : [], args = buildArgs({ id: -1, name: baseName(it.name) + '.mp4', ext: 'mp4', meta: { tags: [], author: [], descCopies: [] }, edits: e, rename: null });
+// These fields of a file, and its camera, as the page writes them in any video
+function videoArgs(it, ext, fields) {
+  const m = it.meta || {}, e = {}; for (const k of fields) { const v = cur(it, k); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) e[k] = v; }
+  const cam = m.camera ? m.camera.split(' ') : [], args = buildArgs({ id: -1, name: baseName(it.name) + '.' + ext, ext, meta: { tags: [], author: [], descCopies: [] }, edits: e, rename: null });
   if (cam[0]) args.push(`-Keys:Make=${cam[0]}`, `-XMP-tiff:Make=${cam[0]}`); if (cam[1]) args.push(`-Keys:Model=${cam.slice(1).join(' ')}`, `-XMP-tiff:Model=${cam.slice(1).join(' ')}`);
+  return args;
+}
+async function mtsBoxes(it) {
+  const m = it.meta || {}, args = videoArgs(it, 'mp4', ['date', 'offset', 'gps']);
   let utc = 0; const p = dtParts(m.date); if (p) { const at = partsToMs(p); utc = Math.round(at / 1000) - 60 * (m.offset ? offsetToMin(m.offset) : zoneOffsetForLocal(LOCAL_ZONE, at)); }
   if (!args.length) return { utc, boxes: [], tail: [] };
   const { buf } = await etCall({ type: 'write', file: new Blob([emptyMp4()]), ext: 'mp4', args });
   return { utc, ...metaBoxes(new Uint8Array(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength)) };
 }
+// New video in the folder of a file: put(bytes) after bytes, end(its first bytes, written last) → the file, cancel()
+async function videoBeside(it, name, app) {
+  if (app) { const w = window.PhotosMetaApk.newVideo(natUri(it)); await w.ready; return { target: name, out: { put: w.put, end: (head) => w.end(name, head), cancel: w.cancel } }; }
+  const target = await uniqueIn(it.dirHandle, name), fh = await it.dirHandle.getFileHandle(target, { create: true }), w = await fh.createWritable();
+  const gone = () => it.dirHandle.removeEntry(target).catch(() => {});
+  return { target, out: { put: (b) => w.write(b), end: async (head) => { await w.write({ type: 'write', position: 0, data: head }); await w.close(); return fh; }, cancel: async () => { try { await w.abort(); } catch { /* closed */ } await gone(); }, gone } };
+}
+// Read again: the first bytes, the size and the sum of the rest are those written, else the video is taken away
+async function readBack(out, got, app, head, total, sum, step) {
+  try {
+    let c = 0, size = 0, half = 0; const first = [];
+    for await (let b of app ? window.PhotosMetaApk.pieces(got.uri) : pieces(await got.getFile())) {
+      if (size < head.length) { const k = Math.min(b.length, head.length - size); first.push(...b.subarray(0, k)); size += k; b = b.subarray(k); }
+      c = crc(c, b); size += b.length; if (size - half > 8 * 1048576) { half = size; await step(size); }
+    }
+    if (size !== total || c !== sum || first.some((x, i) => x !== head[i])) throw new Error('la vidéo relue ne correspond pas');
+  } catch (e) { if (app) await window.PhotosMetaApk.dropNew(got.uri).catch(() => {}); else await out.gone(); throw e; }
+}
 // One video: written by pieces, read again and compared, and only then kept
 async function convertOne(it, app, run, told) {
   if (!it.meta) throw new Error('métadonnées pas encore lues');
-  const end = await mtsBoxes(it), name = baseName(it.name) + '.mp4', total = it.size || (app ? 0 : (await fileOf(it)).size); let sum = 0, size = 0, out, target = name, half = 0;
+  const end = await mtsBoxes(it), name = baseName(it.name) + '.mp4', total = it.size || (app ? 0 : (await fileOf(it)).size); let sum = 0, out, target;
   const step = async (done, k) => { if (run.stop) throw new Error('arrêté'); if (total) told(Math.min(99, Math.round(50 * (k + done / total)))); await breathe(); };
-  if (app) { const w = window.PhotosMetaApk.newVideo(natUri(it)); await w.ready; out = { put: w.put, end: (head) => w.end(name, head), cancel: w.cancel }; }
-  else {
-    target = await uniqueIn(it.dirHandle, name); const fh = await it.dirHandle.getFileHandle(target, { create: true }), w = await fh.createWritable();
-    const gone = () => it.dirHandle.removeEntry(target).catch(() => {});
-    out = { put: (b) => w.write(b), end: async (head) => { await w.write({ type: 'write', position: 0, data: head }); await w.close(); return fh; }, cancel: async () => { try { await w.abort(); } catch { /* closed */ } await gone(); }, gone };
-  }
+  ({ out, target } = await videoBeside(it, name, app));
   let r, got;
   try {
     await out.put(new Uint8Array(HEAD_BYTES));
     r = await mtsToMp4(mtsPieces(it), async (b) => { sum = crc(sum, b); await out.put(b); }, end, (d) => step(d, 0));
     got = await out.end(r.head);
   } catch (e) { await out.cancel(); throw e; }
-  // Read again
-  try {
-    let c = 0; const head = [];
-    for await (let b of app ? window.PhotosMetaApk.pieces(got.uri) : pieces(await got.getFile())) {
-      if (size < HEAD_BYTES) { const k = Math.min(b.length, HEAD_BYTES - size); head.push(...b.subarray(0, k)); size += k; b = b.subarray(k); }
-      c = crc(c, b); size += b.length; if (size - half > 8 * 1048576) { half = size; await step(size, 1); }
-    }
-    if (size !== r.size || c !== sum || head.some((x, i) => x !== r.head[i])) throw new Error('le MP4 relu ne correspond pas');
-  } catch (e) { if (app) await window.PhotosMetaApk.dropNew(got.uri).catch(() => {}); else await out.gone(); throw e; }
+  await readBack(out, got, app, r.head, r.size, sum, (n) => step(n, 1));
   const note = [r.lost ? 'passages abîmés dans le .mts, à regarder dans le MP4' : '', !it.meta.date ? 'pas de date dans le .mts' : '', r.extra.length ? `${r.extra.join(', ')} non repris` : ''].filter(Boolean).join(', ');
   return { note, item: app ? null : addItem({ name: target, ext: 'mp4', fileHandle: got, dirHandle: it.dirHandle, rel: it.rel, dirKey: it.dirKey }) };
 }
@@ -8202,8 +8242,10 @@ function stopMotion() {
 }
 function motionBtn() {
   const b = $('#viewer .vacts [data-k=motion]'); if (!b) return;
-  const it = viewerItem(), on = !!motionPlay.it;
-  b.classList.toggle('hidden', !(it && !isVideo(it) && it.meta && it.meta.motion)); b.classList.toggle('on', on);
+  const it = viewerItem(), on = !!motionPlay.it, has = !!(it && !isVideo(it) && it.meta && it.meta.motion), off = has && cur(it, 'motion') === false;
+  for (const x of $$('#viewer .vacts .mo')) x.classList.toggle('hidden', !has);
+  const s = $('#viewer .vacts [data-k=still]'); s.classList.toggle('on', off); s.title = off ? 'Garder le mouvement' : 'Supprimer le mouvement'; s.setAttribute('aria-label', s.title);
+  b.classList.toggle('on', on);
   b.title = on ? 'Arrêter' : 'Lire la photo animée'; b.setAttribute('aria-label', b.title); b.replaceChildren(icon(on ? 'close' : 'play'));
 }
 async function playMotion() {
@@ -8240,13 +8282,15 @@ function fitViewer() {
 // Under the picture: a strip of the photos around the one shown, as in the phone's gallery (tap, or slide: the photo in the
 // middle is opened), and the buttons of the view.
 function viewerFoot() {
-  const btn = (k, ic, label, title, onclick) => h('button', { class: 'fb', 'data-k': k, title, 'aria-label': label, onclick }, icon(ic));
+  const btn = (k, ic, label, title, onclick) => h('button', { class: 'fb' + (['motion', 'extract', 'still'].includes(k) ? ' mo' : ''), 'data-k': k, title, 'aria-label': label, onclick }, icon(ic));
   return h('div', { class: 'vfoot' }, strip.make(), h('div', { class: 'vacts' },
     btn('grid', 'grid', 'Vignettes', 'Revenir aux vignettes (Échap)', () => setView('grid')),
     btn('simple', 'eye', 'Simple', 'Toutes les données modifiables de la photo (V)', () => openSimple(viewerItem())),
     btn('raw', 'raw', 'Détail', 'Toutes les métadonnées du fichier, onglet par onglet (I)', () => openRaw(viewerItem())),
     btn('draw', 'person', 'Ajouter une personne', 'Ajouter une personne : tracer un cadre sur la photo', () => startDraw(viewerItem())),
     btn('motion', 'play', 'Lire la photo animée', 'Lire la photo animée', playMotion),
+    btn('extract', 'install', 'Extraire la vidéo', 'Extraire la vidéo à côté de la photo', () => extractMotion([viewerItem()])),
+    btn('still', 'still', 'Supprimer le mouvement', 'Supprimer le mouvement', () => { const it = viewerItem(); setMotion([it], cur(it, 'motion') === false); motionBtn(); }),
     btn('info', 'info', 'Infos', 'Infos affichées sous le nom', openViewInfo)));
 }
 // Under the name, what the user chose among the rows of Simple, in his order: { on, rows: [{ k, t: with its title, br: on a new

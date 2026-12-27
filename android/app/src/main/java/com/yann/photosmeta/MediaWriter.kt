@@ -80,6 +80,8 @@ class MediaWriter(private val ctx: Context, private val files: MediaFiles) {
     /** The page waits for this from time to time: what it sent is on the disk. */
     fun sync(): Boolean { if (out == null) throw MainActivity.FsError("Écriture interrompue", "InvalidStateError"); return true }
 
+    private fun videoMime(name: String) = if (name.endsWith(".mov", true)) "video/quicktime" else "video/mp4"
+
     fun endNew(src: Uri, name: String, head: ByteArray): JSONObject {
         val f = tmp; val o = out; val from = aside
         if (f == null || o == null || uri != src) { close(); throw MainActivity.FsError("Écriture interrompue", "InvalidStateError") }
@@ -91,13 +93,13 @@ class MediaWriter(private val ctx: Context, private val files: MediaFiles) {
                 if (!f.renameTo(dst)) throw MainActivity.FsError("Écriture impossible", "NotAllowedError")
                 dst.setLastModified(from.lastModified())
                 val done = java.util.concurrent.CountDownLatch(1); var got: Uri? = null
-                MediaScannerConnection.scanFile(ctx, arrayOf(dst.path), arrayOf("video/mp4")) { _, u -> got = u; done.countDown() }
+                MediaScannerConnection.scanFile(ctx, arrayOf(dst.path), arrayOf(videoMime(name))) { _, u -> got = u; done.countDown() }
                 done.await(60, java.util.concurrent.TimeUnit.SECONDS)
                 return files.entry(got ?: Uri.fromFile(dst))
             }
             val rel = info(src)?.rel ?: throw MainActivity.FsError("Dossier inconnu", "NotFoundError")
             val dst = cr.insert(MediaStore.Video.Media.getContentUri(MediaStore.getVolumeName(src)), ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, videoMime(name))
                 put(MediaStore.MediaColumns.RELATIVE_PATH, rel); put(MediaStore.MediaColumns.IS_PENDING, 1)
             }) ?: throw MainActivity.FsError("Écriture impossible", "NotAllowedError")
             try {
