@@ -448,6 +448,7 @@ python3 tests/e2e/t_faceperf.py http://localhost:8765/apk.html # Personnes with 
   raw.githubusercontent.com work for `t_facescan.py`). OSM tiles may be blocked in the sandbox (not needed).
 - `tests/e2e/ask.py`: `auto_ask(pg, answer)` answers the page's questions (`dialog.ask`); a test that clicks them itself must not use it.
 - Tests share `tests/output/`: two run at once may overwrite each other's files (run a failure again alone).
+- Weekly pass, `tests/weekly/` (files in `tests/output/`, never real photos): `make_files.py` (damaged / unusual files `dmg_in/`, speed files `bench/`; needs `tests/fixtures/faces/sample1-6.jpg`), `t_damage.py OUT [page]` (3 saves by the page) then `damage_report.py OUT` (blocks, size, picture, motion video, date by ExifTool and Pillow, tags gone; exit 1 on a problem), `node tests/weekly/repairs.mjs` (each repair of Vérifier loses only what it tells), `bench.py PAGE OUT.json` (faces, file check, folder read) and `bench.py --compare A.json B.json` (times; exit 1 if faces or check results differ).
 - Refactoring check: `t_same.py` compares `base.html` (published page) and `new.html` served with `fixtures/` → must print `EQUIVALENT`.
 - ExifTool update: change `config.exiftool`, build (checks version), tests, push, run `pages.yml`.
 
