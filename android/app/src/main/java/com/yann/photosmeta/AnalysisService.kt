@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Handler
@@ -25,7 +24,7 @@ import kotlin.concurrent.thread
  * Keeps the long analyses (faces, file check, duplicates) and the saving of photos (SAVES: never paused, cannot go on without the
  * page, which holds the changes) going once the app is left: a foreground service with a notification
  * that shows how far they are and stops them. The work itself is done by the page, which tells its progress
- * (op 'job'): the app's own WebView (DAY), or one that is never shown (NightFaces) at night (NIGHT) or when the app
+ * (op 'job'): the app's own WebView (DAY), or one that is never shown (NightFaces) while charging (NIGHT) or when the app
  * was closed in the middle of an analysis. The app's page is kept awake by PageView. If Android ends the whole app, it
  * starts this service again (START_STICKY, intent null), which goes on off screen with what was kept (KEEP). Pauses when the phone is hot or the battery low.
  */
@@ -45,7 +44,8 @@ class AnalysisService : Service() {
         try { startForeground(ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }
         catch (e: Exception) { // today's 6 hours are used up
             Log.w(TAG, "foreground", e)
-            if (action == NIGHT) PhotoIndex.get(this).scheduleNext(2, System.currentTimeMillis())
+            // Without this service, in short sessions; once the work that started it is over
+            if (action == NIGHT) { val index = PhotoIndex.get(this); main.postDelayed({ index.scheduleCharge(60_000L, 2, System.currentTimeMillis()) }, 5000) }
             finish(false)
             return START_NOT_STICKY
         }
@@ -61,7 +61,7 @@ class AnalysisService : Service() {
         return START_STICKY
     }
 
-    /** The page in a WebView never shown; what: "faces|checks|dups", or "" for the night settings. */
+    /** The page in a WebView never shown; what: "faces|checks|dups", or "" for the settings; night: the work of a charge. */
     private fun offScreen(what: String, night: Boolean) {
         hidden = true; stopped = false
         thread(name = "analysis") {
@@ -74,6 +74,8 @@ class AnalysisService : Service() {
                     catch (e: Exception) { Log.w(TAG, "off screen", e); false }
                 round++
             }
+            // The next one: the rest soon (unplugged, app opened: as soon as it charges again), else after a while
+            if (night) PhotoIndex.get(this).scheduleCharge(if (stopped) PhotoIndex.HOLD_MS else if (more || stop()) PhotoIndex.AGAIN_MS else PhotoIndex.REST_MS)
             hidden = false
             val left = synchronized(jobs) { jobs.keys.retainAll(ofPage); jobs.isNotEmpty() } // the app opened meanwhile may be saving
             if (!MainActivity.visible) synchronized(resume) { resume.clear() } // done: nothing left for the page to go on with
@@ -110,10 +112,7 @@ class AnalysisService : Service() {
     // Only the phone's photos can be found again without the app's page
     private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.filter { it != SAVES }.joinToString("|") } else "") }
 
-    private fun charging(): Boolean {
-        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
-        return i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-    }
+    private fun charging() = PhotoIndex.get(this).plugged()
 
     private fun show() { if (!ended) try { notes.notify(ID, note()) } catch (e: Exception) { Log.w(TAG, "notify", e) } }
 
@@ -283,7 +282,7 @@ class AnalysisService : Service() {
             } catch (e: Exception) { Log.w(TAG, "start", e) }
         }
 
-        /** The night's analysis with a notification, without the 10 minutes limit; false when Android does not allow it. */
+        /** The analysis of a charge with a notification, without the 10 minutes limit; false when Android does not allow it. */
         fun startNight(ctx: Context): Boolean {
             if (running || !unrestricted(ctx)) return false
             return try { ctx.startForegroundService(Intent(ctx, AnalysisService::class.java).setAction(NIGHT)); true }

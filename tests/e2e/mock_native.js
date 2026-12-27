@@ -23,7 +23,7 @@
         switch (j.op) {
           case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex, nightSave: !!window.__mockNightSave, native: window.__mockNative || {} }; break;
           // Phone index (window.__mockIndex = { rows: [[id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta]], gone: [[id, seq]], excl: [], seq })
-          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, media: I.media || 'v1', bg: I.bg !== false, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
+          case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, media: I.media || 'v1', bg: I.bg !== false, level: I.level ?? 50, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
           case 'idxRows': {
             const I = window.__mockIndex;
             const all = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]), rows = all.slice(0, j.limit), more = all.length > rows.length;
@@ -48,6 +48,7 @@
             window.__mockReindexed = (window.__mockReindexed || []).concat(j.uris); res = I.seq; break;
           }
           case 'idxSync': case 'idxBackground': case 'idxReset': case 'askPerm': case 'appSettings': res = true; break;
+          case 'idxLevel': window.__mockIndex.level = j.level; res = true; break;
           case 'job': (window.__mockJobs = window.__mockJobs || []).push(j); res = true; break;
           case 'jobResume': res = window.__mockResume || []; window.__mockResume = []; break;
           case 'askBattery': case 'askNotif': res = true; break;

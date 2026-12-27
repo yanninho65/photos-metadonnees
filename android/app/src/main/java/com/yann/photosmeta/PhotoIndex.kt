@@ -4,19 +4,20 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
 import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -87,32 +88,45 @@ class PhotoIndex private constructor(ctx: Context) {
 
     fun background(): Boolean = kv("bg") != "0"
 
-    /** Nightly update while charging (WorkManager); on by default. */
+    /** Update and analyses while charging (WorkManager); on by default. */
     fun setBackground(on: Boolean) { setKv("bg", if (on) "1" else "0"); scheduleBackground() }
+
+    /** Battery level (%) from which the work put off to a charge may start; 0 = any. */
+    fun level(): Int = kv("level")?.toIntOrNull() ?: 50
+    fun setLevel(v: Int) { setKv("level", v.coerceIn(0, 100).toString()) }
+    private fun battery() = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    fun plugged(): Boolean = (battery()?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    fun charged(): Boolean {
+        val i = battery() ?: return true
+        val now = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        return now < 0 || now * 100 >= level() * i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+    }
 
     fun scheduleBackground() {
         val wm = WorkManager.getInstance(app)
-        if (!background()) { wm.cancelUniqueWork(WORK); wm.cancelAllWorkByTag(NEXT); return }
-        wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<IndexWorker>(1, TimeUnit.DAYS).setConstraints(nightOnly()).build())
+        wm.cancelUniqueWork(OLD); wm.cancelAllWorkByTag("$OLD-next") // older versions: once a day, at night
+        if (background()) scheduleCharge(0, how = ExistingWorkPolicy.KEEP) else wm.cancelUniqueWork(WORK)
     }
-    private fun nightOnly() = Constraints.Builder().setRequiresCharging(true).setRequiresDeviceIdle(true).build()
+    private fun charging() = Constraints.Builder().setRequiresCharging(true).build()
 
-    /** One more session of the same night, after a pause (IndexWorker); t0: start of the night. */
-    fun scheduleNext(session: Int, t0: Long) {
+    /**
+     * The next update and analyses, as soon as the phone charges, after a pause (ms). session > 1: goes on with the work left,
+     * t0 = start of the first one. how: APPEND_OR_REPLACE from the work itself (REPLACE would cancel it), REPLACE from elsewhere.
+     */
+    fun scheduleCharge(after: Long, session: Int = 1, t0: Long = 0, how: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
         if (!background()) return
-        WorkManager.getInstance(app).enqueueUniqueWork("$NEXT-$session", ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(nightOnly()).setInitialDelay(3, TimeUnit.MINUTES)
-                .setInputData(workDataOf("session" to session, "t0" to t0)).addTag(NEXT).build())
+        WorkManager.getInstance(app).enqueueUniqueWork(WORK, how,
+            OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(charging()).setInitialDelay(after, TimeUnit.MILLISECONDS)
+                .setInputData(workDataOf("session" to session, "t0" to t0)).build())
     }
 
-    /** Saves put off to the night by the page: not before when (ms), 0 = none. */
+    /** Saves put off to a charge by the page: not before when (ms), 0 = none. */
     fun saves(): Long = kv("savesAt")?.toLongOrNull() ?: 0
     fun setSaves(at: Long) { setKv("savesAt", at.toString()) }
-    /** Stopped by the user in the middle of the night: not again before the next one. */
-    fun holdSaves() { setKv("savesHold", (System.currentTimeMillis() + 12 * 3600_000L).toString()) }
+    /** Stopped by the user in the middle: not again before a while. */
+    fun holdSaves() { setKv("savesHold", (System.currentTimeMillis() + HOLD_MS).toString()) }
 
-    /** Plans them, whatever the night analyses' setting is. after: pause before trying again. Never replaces the work that calls it (slot). */
+    /** Plans them, whatever the analyses' setting is. after: pause before trying again. Never replaces the work that calls it (slot). */
     fun scheduleSaves(after: Long = 0) {
         val wm = WorkManager.getInstance(app)
         val at = saves()
@@ -120,27 +134,27 @@ class PhotoIndex private constructor(ctx: Context) {
         if (at <= 0) { for (s in 0..1) wm.cancelUniqueWork("$SAVES-$s"); return }
         val s = 1 - slot
         wm.enqueueUniqueWork("$SAVES-$s", ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(nightOnly()).setInitialDelay(maxOf(maxOf(at, hold) - System.currentTimeMillis(), after, 0L), TimeUnit.MILLISECONDS)
+            OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(charging()).setInitialDelay(maxOf(maxOf(at, hold) - System.currentTimeMillis(), after, 0L), TimeUnit.MILLISECONDS)
                 .setInputData(workDataOf("slot" to s)).build())
     }
 
     fun status(): JSONObject {
         val count = db.rawQuery("SELECT COUNT(*) FROM media", null).use { if (it.moveToFirst()) it.getLong(0) else 0 }
         return JSONObject().put("count", count).put("running", running).put("done", done).put("total", total)
-            .put("last", kv("last")?.toLongOrNull() ?: 0).put("bg", background()).put("perm", canRead())
+            .put("last", kv("last")?.toLongOrNull() ?: 0).put("bg", background()).put("level", level()).put("perm", canRead())
             .put("seq", kv("seq")?.toLongOrNull() ?: 0).put("media", try { MediaStore.getVersion(app) } catch (e: Exception) { "" })
             .put("facesAt", kv("facesAt")?.toLongOrNull() ?: 0).put("facesN", kv("facesN")?.toLongOrNull() ?: 0)
             .put("checksAt", kv("checksAt")?.toLongOrNull() ?: 0).put("checksN", kv("checksN")?.toLongOrNull() ?: 0)
             .put("dupsAt", kv("dupsAt")?.toLongOrNull() ?: 0).put("dupsN", kv("dupsN")?.toLongOrNull() ?: 0)
     }
 
-    /** Last night analysis of faces (NightFaces): when, and how many photos. */
+    /** Last analysis of faces while charging (NightFaces): when, and how many photos. */
     fun noteFaces(n: Int, add: Boolean) = note("faces", n, add)
-    /** Last night check of the files: when, and how many. */
+    /** Last check of the files while charging: when, and how many. */
     fun noteChecks(n: Int, add: Boolean) = note("checks", n, add)
-    /** Last night preparation of the duplicates: when, and how many photos. */
+    /** Last preparation while charging of the duplicates: when, and how many photos. */
     fun noteDups(n: Int, add: Boolean) = note("dups", n, add)
-    // add: a later session of the same night, counted with the others
+    // add: a later session of the same charge, counted with the others
     private fun note(k: String, n: Int, add: Boolean) {
         setKv("${k}At", System.currentTimeMillis().toString())
         setKv("${k}N", (n + (if (add) kv("${k}N")?.toIntOrNull() ?: 0 else 0)).toString())
@@ -433,8 +447,13 @@ class PhotoIndex private constructor(ctx: Context) {
 
     companion object {
         const val TAG = "PhotosMetaIndex"
-        private const val WORK = "photos-index"
-        private const val NEXT = "photos-index-next"
+        private const val WORK = "photos-charge"
+        private const val OLD = "photos-index"
+        /** Pause before looking again: battery too low, app on screen or phone unplugged, everything done, stopped by the user. */
+        const val LOW_MS = 10 * 60_000L
+        const val AGAIN_MS = 5 * 60_000L
+        const val REST_MS = 3 * 3600_000L
+        const val HOLD_MS = 6 * 3600_000L
         private const val SAVES = "photos-saves"
         /** Slot of the saves' work now running: the next one takes the other. */
         @Volatile var slot = 0
@@ -460,44 +479,58 @@ class PhotoIndex private constructor(ctx: Context) {
 }
 
 /**
- * Nightly update of the index (while charging and idle), scheduled by PhotoIndex.scheduleBackground(); then, with the
- * time left (a worker gets 10 minutes), the faces and the file check (NightFaces), unless the app is on screen. While
- * there is work left and it goes forward, another session follows after a pause, at most SESSIONS a night. When the user
- * allowed it, AnalysisService does that work in one go instead.
+ * Update of the index as soon as the phone charges and its battery has reached the level asked (PhotoIndex.level()), then, with
+ * the time left (a worker gets 10 minutes), the saves put off, the faces and the file check (NightFaces), unless the app is on
+ * screen. While there is work left and it goes forward, another session follows after a pause, at most SESSIONS in a row. When the
+ * user allowed it, AnalysisService does that work in one go instead. Two kinds: the update (one after the other, scheduleCharge())
+ * and the saves (« slot », scheduleSaves()).
  */
 class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val t0 = System.currentTimeMillis()
-        val session = inputData.getInt("session", 1)
-        val night = inputData.getLong("t0", t0)
-        if (session > 1 && t0 - night > NIGHT_MS) return Result.success() // left over from another night
         val index = PhotoIndex.get(applicationContext)
-        val mine = inputData.getInt("slot", -1) // ≥ 0: saves put off to the night
+        val mine = inputData.getInt("slot", -1) // ≥ 0: saves put off
         if (mine >= 0) { PhotoIndex.slot = mine; if (index.saves() <= 0) return Result.success() }
-        if (!busy.compareAndSet(false, true)) { if (mine >= 0) index.scheduleSaves(AGAIN_MS); return Result.success() }
+        var session = inputData.getInt("session", 1)
+        var first = inputData.getLong("t0", 0)
+        if (session <= 1 || t0 - first > NIGHT_MS) { session = 1; first = t0 } // left over from another charge: a new one
+        // Stopped by Android (phone unplugged): it starts this same work again at the next charge
+        fun next(after: Long, session: Int = 1) {
+            if (mine < 0 && !isStopped) index.scheduleCharge(after, session, first, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+        fun saves(after: Long) { if (index.saves() > 0) index.scheduleSaves(after) }
+        Log.i(PhotoIndex.TAG, "work: slot $mine, session $session, level ${index.charged()}, plugged ${index.plugged()}, busy ${busy.get()}, visible ${MainActivity.visible}")
+        if (!index.charged()) { next(PhotoIndex.LOW_MS, session); if (mine >= 0) saves(PhotoIndex.LOW_MS); return Result.success() }
+        if (!busy.compareAndSet(false, true)) { next(PhotoIndex.AGAIN_MS, session); if (mine >= 0) saves(PhotoIndex.AGAIN_MS); return Result.success() }
+        var after = PhotoIndex.REST_MS
+        var then = 1
         try {
-            if (mine >= 0 && AnalysisService.running) return Result.success()
+            if (AnalysisService.running) { after = PhotoIndex.AGAIN_MS; if (mine >= 0) return Result.success() }
             index.sync()
-            if (AnalysisService.running) return Result.success() // an analysis is already going on
-            // Allowed by the user (battery without restriction): one long analysis with a notification
+            if (AnalysisService.running) { after = PhotoIndex.AGAIN_MS; return Result.success() } // an analysis is already going on
+            // Allowed by the user (battery without restriction): one long analysis with a notification, which plans the next one at its end
             if (session == 1 && index.canRead() && !MainActivity.visible && AnalysisService.startNight(applicationContext)) return Result.success()
-            val stop = { isStopped || MainActivity.visible }
+            val stop = { isStopped || MainActivity.visible || !index.plugged() }
             val left = 9 * 60_000L - (System.currentTimeMillis() - t0)
             var more = left <= 90_000L // the index took all the time
             if (!more && !stop()) {
                 try { more = NightFaces.run(applicationContext, left, session > 1, stop) } catch (e: Exception) { Log.w(PhotoIndex.TAG, "night", e) }
             }
-            if (more && session < SESSIONS && !stop()) index.scheduleNext(session + 1, night)
+            if (stop()) after = PhotoIndex.AGAIN_MS
+            else if (more && session < SESSIONS) {
+                after = 3 * 60_000L; then = session + 1
+                if (mine >= 0) index.scheduleCharge(after, then, first)
+            }
         } finally {
             busy.set(false)
+            next(after, then)
             // What was not written (app opened, phone unplugged) or not due yet; also looked at again after AnalysisService
-            if (index.saves() > 0) index.scheduleSaves(AGAIN_MS)
+            saves(PhotoIndex.AGAIN_MS)
         }
         return Result.success()
     }
     companion object {
         private const val SESSIONS = 6
-        private const val AGAIN_MS = 15 * 60_000L
         private const val NIGHT_MS = 10 * 3600_000L
         private val busy = AtomicBoolean(false)
     }

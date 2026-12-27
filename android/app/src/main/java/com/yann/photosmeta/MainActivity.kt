@@ -360,10 +360,11 @@ class MainActivity : Activity() {
             "idxFolders" -> index.folders()
             "idxExclude" -> { index.setExcluded(j.getString("rel"), j.optBoolean("on", true)); true }
             "idxBackground" -> { index.setBackground(j.optBoolean("on", true)); true }
+            "idxLevel" -> { index.setLevel(j.getInt("level")); true }
             "idxReset" -> { index.reset(); true }
             "idxReindex" -> index.reindex(uriList(j))
             "idxFind" -> RawJson(index.find(j))
-            // The page keeps photos to save tonight (0: none any more)
+            // The page keeps photos to save at the next charge (0: none any more)
             "nightSaves" -> { index.setSaves(j.optLong("at")); index.scheduleSaves(); true }
             else -> throw FsError("Opération inconnue : $op", "NotSupportedError")
         }
