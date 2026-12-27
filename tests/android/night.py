@@ -21,7 +21,8 @@ def until(js, want, n=60):
         except Exception as e: v = repr(e)
         if v == want: return v
         time.sleep(3)
-    print(sh('logcat', '-d', '-t', '300')[-6000:], flush=True); raise AssertionError((js, v, want))
+    print(log(), flush=True); raise AssertionError((js, v, want))
+def log(): return sh('logcat', '-d', '-s', 'PhotosMetaIndex', 'PhotosMetaNight', 'PhotosMetaJob', 'AndroidRuntime', 'chromium', *[f'WM-{t}' for t in ('WorkerWrapper', 'SystemJobService', 'SystemJobScheduler', 'Processor', 'GreedyScheduler', 'ForceStopRunnable')])[-9000:]
 def start(): sh('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 def written(): return int(sh('shell', 'grep -l Essai-nuit /sdcard/DCIM/Night/*.jpg | wc -l').strip() or 0)
 def night():
@@ -61,7 +62,7 @@ for _ in range(120):
     if n >= 3: break
     time.sleep(1)
 print('written', n, flush=True)
-if n < 3: print(sh('logcat', '-d', '-t', '500')[-8000:], flush=True)
+if n < 3: print(log(), flush=True)
 assert n >= 3
 # Unplugged in the middle: the photo being written is finished, the rest waits for the next charge
 sh('shell', 'dumpsys', 'battery', 'unplug'); time.sleep(20); a = written(); time.sleep(20); b = written(); print('unplugged: written', n, a, b, flush=True); assert a == b < N - 1, (a, b)
@@ -80,7 +81,7 @@ if left:
         if written() == N - 1: break
         time.sleep(3)
 print('written', written(), flush=True)
-if written() != N - 1: print(sh('logcat', '-d', '-t', '500')[-8000:], flush=True)
+if written() != N - 1: print(log(), flush=True)
 assert written() == N - 1; time.sleep(8); start(); until('__photoMeta.nq.items.size', 0)
 bad = [f for f in sh('shell', 'ls -l /sdcard/DCIM/Night').splitlines() if re.search(r'\s0\s\d{4}-', f)]; assert not bad, bad
 assert until(f"{mine}.length + '/' + {mine}.filter(i => i.meta.title === 'Essai-nuit').length", f'{N - 1}/{N - 1}')

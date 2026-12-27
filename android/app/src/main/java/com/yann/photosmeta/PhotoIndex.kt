@@ -499,6 +499,7 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
             if (mine < 0 && !isStopped) index.scheduleCharge(after, session, first, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
         fun saves(after: Long) { if (index.saves() > 0) index.scheduleSaves(after) }
+        Log.i(PhotoIndex.TAG, "work: slot $mine, session $session, level ${index.charged()}, plugged ${index.plugged()}, busy ${busy.get()}, visible ${MainActivity.visible}")
         if (!index.charged()) { next(PhotoIndex.LOW_MS, session); if (mine >= 0) saves(PhotoIndex.LOW_MS); return Result.success() }
         if (!busy.compareAndSet(false, true)) { next(PhotoIndex.AGAIN_MS, session); if (mine >= 0) saves(PhotoIndex.AGAIN_MS); return Result.success() }
         var after = PhotoIndex.REST_MS
