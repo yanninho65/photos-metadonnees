@@ -23,6 +23,12 @@ async def main():
         await pg.click(D + ' [data-k=foldall]'); await pg.click(D + ' [data-k=foldall]'); assert await nodes(P) == ['Fête', 'Lieux/France'], 'folded with the tree'
         await menu(P + ' .node[data-path="Fête"]', 'Renommer'); await pg.fill(P + ' .inline input', 'Fêtes'); await pg.keyboard.press('Enter'); await pg.click('dialog.sheet[open] .cancel'); await pg.wait_for_timeout(300); assert await nodes(P) == ['Fêtes', 'Lieux/France'], await nodes(P)
         await pg.click(D + ' .dock [data-k=search]'); await pg.keyboard.type('noel'); await pg.wait_for_timeout(300); assert not await pg.locator(P).count(); await pg.evaluate(f"{M}.back()"); await pg.click(D + ' .facetbar button.icon')
+        # A pinned keyword inside another one: folded apart
+        await pg.click(D + ' [data-k=foldall]') if await pg.get_attribute(D + ' [data-k=foldall]', 'title') == 'Tout replier' else None
+        await menu(D + ' .card2:not(#pinnedtags) .node[data-path="Lieux"]', 'Épingler'); await pg.tap(P + ' .node[data-path="Lieux"] .tw'); assert await nodes(P) == ['Fêtes', 'Lieux/France', 'Lieux', 'Lieux/France'], await nodes(P)
+        await pg.tap(P + ' .node[data-path="Lieux/France"] .tw >> nth=0'); assert await nodes(P) == ['Fêtes', 'Lieux/France', 'Lieux/France/Paris', 'Lieux', 'Lieux/France'], await nodes(P)
+        await pg.click(D + ' [data-k=foldall]'); assert len(await nodes(P)) == 7, 'all unfolded'; await pg.click(D + ' [data-k=foldall]'); assert len(await nodes(P)) == 3, 'all folded'
+        await menu(P + ' .node[data-path="Lieux"]', 'Désépingler')
         await menu(P + ' .node[data-path="Fêtes"]', 'Désépingler'); await menu(P + ' .node[data-path="Lieux/France"]', 'Désépingler'); assert not await pg.locator(P).count()
         await pg.evaluate("document.querySelector('#libdlg').close()")
         # Vérifier → photo → Agrandir

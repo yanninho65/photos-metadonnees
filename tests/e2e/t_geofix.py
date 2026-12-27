@@ -8,7 +8,7 @@ def add(name, lat, lon):
     i = len(rows) + 1
     rows.append([i, 'mock:DCIM/Camera/' + name, 'DCIM/Camera/', name, 'image/jpeg', 5000, 1766000000 + i, 0, 64, 48, 0, i, {'IFD0:Model': 'Galaxy S26', 'ExifIFD:DateTimeOriginal': f'2026:03:0{i} 10:00:00',
         'GPS:GPSLatitude': abs(lat), 'GPS:GPSLatitudeRef': 'N' if lat > 0 else 'S', 'GPS:GPSLongitude': abs(lon), 'GPS:GPSLongitudeRef': 'E' if lon > 0 else 'W'}])
-add('a.jpg', 5.556, -0.1969); add('b.jpg', 5.556, -0.1969); add('c.jpg', 38.72, -9.14)
+add('a.jpg', 5.556, -0.1969); add('b.jpg', 5.556, -0.1969); add('c.jpg', 38.72, -9.14); add('d.jpg', 5.6698, -0.0166); add('e.jpg', 30.0, -40.0)
 S, F = '#panel section[data-title="Localisation"]', '#geofixdlg'
 async def main():
     async with async_playwright() as p:
@@ -17,7 +17,7 @@ async def main():
             ctx = await b.new_context(**({'viewport': {'width': 384, 'height': 832}, 'is_mobile': True, 'has_touch': True} if phone else {'viewport': {'width': 1400, 'height': 850}})); errs = []
             await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script='window.__mockIndex = ' + json.dumps({'rows': rows, 'gone': [], 'excl': [], 'seq': len(rows)}) + ';')
             await ctx.route('**/*openstreetmap.org/**', lambda r: r.abort())
-            pg = await ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); await pg.goto(URL); await pg.wait_for_function(f'window.{M} && {M}.state.items.length === 3')
+            pg = await ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); await pg.goto(URL); await pg.wait_for_function(f'window.{M} && {M}.state.items.length === 5')
             await pg.evaluate(f"(async () => {{ await {M}.engines(); await {M}.loadGpsZones({M}.state.items); localStorage.setItem('pm.todoDays', 'all'); localStorage.setItem('pm.phone.sections', '1'); }})()")
             it = lambda n: f"{M}.state.items.find(i => i.name === '{n}.jpg')"
             names = lambda n: pg.evaluate(f"(() => {{ const n = {M}.namesOf({M}.gpsZoneOf({it(n)})); return [n.city, n.state, n.country, n.countryCode]; }})()")
@@ -56,6 +56,24 @@ async def main():
             await pg.evaluate(f"{M}.renamePlace('city', {M}.autoMem().seen.city.filter(x => x.v === 'Accraville'), 'Accra Ville', [])"); assert (await names('b'))[0] == 'Accra Ville'
             await pg.evaluate(f"{M}.openLibrary('places')"); await pg.click(L + ' li:has-text("Accra Ville") .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Retirer")'); await pg.wait_for_timeout(200); assert len(await fixes()) == 1
             await pg.click(L + ' li .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Corriger")'); await pg.click(F + ' [data-k=back]'); await pg.wait_for_timeout(200); assert await fixes() == [] and not await pg.locator(L).count()
+            # Region and country for all their cities: Tema follows Accra; a city's own correction comes first; kept on opening again
+            await pg.evaluate("document.querySelector('#libdlg').close()"); await pg.evaluate(f"{M}.setEdit({it('a')}, 'place', null); {M}.setEdit({it('b')}, 'place', null); {M}.setEdit({it('c')}, 'place', null); {M}.touch && {M}.touch(null)")
+            d0 = await names('d'); print(d0); assert d0[1] == 'Greater Accra', d0; e0 = await names('e'); print('far', e0)
+            ask = lambda n, far='false': pg.evaluate(f"{M}.askGeoFix([{M}.gpsZoneOf({it(n)})], {M}.namesOf({M}.gpsZoneOf({it(n)})), () => {{}}, {far})")
+            await ask('b'); await pg.fill(F + ' input >> nth=1', 'Grand Accra'); await pg.click(F + ' label:has([data-k=all-state])'); await shot('wide'); await pg.click(F + ' [data-k=ok]')
+            l = await fixes(); print(l); assert l == ['Greater Accra (toutes les villes) → Grand Accra']; assert (await names('d'))[:3] == [d0[0], 'Grand Accra', 'Ghana'] and (await names('b'))[:3] == ['Accra', 'Grand Accra', 'Ghana']
+            await ask('d'); assert await pg.is_checked(F + ' [data-k=all-state]'); await pg.fill(F + ' input >> nth=0', 'Temaville'); await pg.click(F + ' label:has([data-k=all-country])'); await pg.fill(F + ' input >> nth=2', 'Le Ghana'); await pg.click(F + ' [data-k=ok]')
+            assert (await names('d'))[:3] == ['Temaville', 'Grand Accra', 'Le Ghana'] and (await names('b'))[:3] == ['Accra', 'Grand Accra', 'Le Ghana'] and len(await fixes()) == 3
+            await pg.evaluate(f"{M}.openLibrary('places')"); assert await pg.locator(L + ' li').count() == 3; await shot('library2')
+            await pg.click(L + ' li:has-text("Greater Accra · toutes") .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Corriger")'); await pg.fill('.asktext input', 'GAR'); await pg.click('.asktext [data-k=ok]'); await pg.wait_for_timeout(200)
+            assert (await names('d'))[1] == 'GAR' and (await names('b'))[1] == 'GAR', 'the city keeps only what was corrected for it'
+            await pg.evaluate("document.querySelector('#libdlg').close()")
+            # Unticked: for this city alone from now on; then back to the names of the GPS
+            await ask('b'); await pg.click(F + ' label:has([data-k=all-state])'); await pg.click(F + ' [data-k=ok]'); assert (await names('b'))[1] == 'GAR' and (await names('d'))[1] == 'Greater Accra'
+            for n in 'bd': await ask(n); await pg.click(F + ' [data-k=back]')
+            assert await fixes() == [] and await names('d') == d0
+            if e0[0] is None: # far from any city: the country alone
+                await ask('e', 'true'); assert await pg.locator(F + ' input[type=text]').count() == 1; await pg.fill(F + ' input >> nth=0', 'Au large'); await pg.click(F + ' [data-k=ok]'); assert (await names('e'))[2] == 'Au large'
             assert not errs, errs; await ctx.close()
         await b.close(); print('OK')
 asyncio.run(main())
