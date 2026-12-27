@@ -2804,8 +2804,9 @@ function pathTree(paths) {
   }
   return root;
 }
+const hasKids = (n, matches) => { for (const k of n.kids.values()) if (matches(k)) return true; return false; }; // sub-nodes shown
 // Paths of the nodes that have sub-nodes (for « Tout déplier »)
-function treeBranches(root, matches = () => true) { const out = []; const walk = (m) => { for (const n of m.values()) if (n.kids.size && matches(n)) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
+function treeBranches(root, matches = () => true) { const out = []; const walk = (m) => { for (const n of m.values()) if (matches(n) && hasKids(n, matches)) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
 // Search in a tree: a node matches when its path or one of its sub-nodes does
 function treeMatcher(q) { const ql = q.trim().toLocaleLowerCase('fr'); const m = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(m); return m; }
 const treeKeys = (m) => [...m.keys()].sort(byFr);
@@ -2820,7 +2821,7 @@ function treeView(open, q = '', all = false) {
 // o: { matches(n), view (treeView()), redraw() after a fold, row(n, open, hasKids) → elements after the twisty, node(n, hasKids) → { cls, attrs, after(row) } }
 function treeList(m, o) {
   return h('ul', { class: 'tree' }, treeKeys(m).map(k => m.get(k)).filter(o.matches).map(n => {
-    const kids = n.kids.size > 0, open = kids && o.view.has(n.path);
+    const kids = hasKids(n, o.matches), open = kids && o.view.has(n.path);
     const na = o.node ? o.node(n, kids) : {};
     const row = h('div', { class: 'node' + (na.cls || ''), ...(na.attrs || {}) },
       h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? (e) => { e.stopPropagation(); o.view.set(n.path, !open); o.redraw(); } : null },
@@ -12056,6 +12057,7 @@ const upCls = (t) => upTags().has(t) ? ' uptag' : '';
 const setUpTag = (path, on) => on ? libPut('autotags', 'parent|' + path, { p: path, s: 'Ajouté avec ses sous-mots-clés' }) : libDel('autotags', 'parent|' + path);
 // Keywords shown first in the library
 const setPin = (path, on) => on ? libPut('autotags', 'epingle|' + path, { p: path, s: 'Mot-clé épinglé' }) : libDel('autotags', 'epingle|' + path);
+const pinTags = (paths, on) => libBatch(() => { for (const p of paths) { if (on) addKnownTag(p); setPin(p, on); } });
 // tags, each new one (not in had) after the keywords that come with it
 function withUpTags(tags, had = []) {
   if (!upTags().size) return tags;
@@ -12134,11 +12136,12 @@ async function askMoveTags(froms) {
 }
 // Keywords checked: what to do with them, over the bar (as for the faces in Personnes)
 function libPickBar() {
-  const ps = pickedTags(), n = ps.length, off = !n || null;
+  const ps = pickedTags(), n = ps.length, off = !n || null, pinned = n > 0 && ps.every(p => autoMem().pins.has(p));
   return h('div', { class: 'ufbar libpick' }, h('b', { class: 'cnt' }, n > 1 ? `${n} mots-clés sélectionnés` : n ? `« ${leafOf(ps[0])} »` : 'Touchez des mots-clés'),
     h('div', { class: 'row acts' }, h('button', { disabled: off, onclick: () => askMoveTags(pickedTags()) }, icon('move'), 'Déplacer'),
-      h('button', { class: 'ghost danger', disabled: off, onclick: removePickedTags }, icon('trash'), 'Supprimer'),
-      h('button', { class: 'ghost', onclick: () => { libUi.pick = null; renderLibrary(); } }, icon('close'), 'Annuler')));
+      h('button', { class: 'ghost', 'data-k': 'pin', disabled: off, onclick: () => { libUi.pick = null; pinTags(ps, !pinned); renderLibrary(); } }, icon('pin'), pinned ? 'Désépingler' : 'Épingler'),
+      h('button', { class: 'ghost danger io', disabled: off, title: 'Supprimer', 'aria-label': 'Supprimer', onclick: removePickedTags }, icon('trash')),
+      h('button', { class: 'ghost io', title: 'Annuler', 'aria-label': 'Annuler', onclick: () => { libUi.pick = null; renderLibrary(); } }, icon('close'))));
 }
 
 function libTags(body) {
@@ -12159,7 +12162,10 @@ function libTags(body) {
     let open = libUi.openPin.get(n.path); if (!open) libUi.openPin.set(n.path, open = new Set());
     return { m: new Map([[n.path, n]]), side: { k: 'p|' + n.path, pin: n.path, open, q: () => '' } };
   });
-  libUi.folds = [[treeBranches(root, treeMatcher(libUi.filter)), viewOf(sideA)], ...pinned.map(x => [treeBranches(x.m), viewOf(x.side)])];
+  // A pinned keyword is shown once: neither in the tree below nor in the pinned one it is in; same for a level that holds only such ones
+  const away = new Map(), isAway = (n) => { let v = away.get(n.path); if (v == null) away.set(n.path, v = pins.has(n.path) || (!exact.has(n.path) && n.kids.size > 0 && [...n.kids.values()].every(isAway))); return v; };
+  const shownIn = (side) => { const m = treeMatcher(side.q()); return side === sideB || !pins.size ? m : (n) => m(n) && (n.path === side.pin || !isAway(n)); };
+  libUi.folds = [[treeBranches(root, shownIn(sideA)), viewOf(sideA)], ...pinned.map(x => [treeBranches(x.m, shownIn(x.side)), viewOf(x.side)])];
   const total = (n) => [...n.kids.values()].reduce((s, k) => s + 1 + total(k), 0);
   const nUsed = (path) => (usage.get(path) || new Set()).size;
 
@@ -12194,7 +12200,7 @@ function libTags(body) {
       { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename', side.k) },
       { icon: 'move', label: 'Déplacer / ranger sous…', run: () => askMoveTags([n.path]) },
       { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add', side.k) },
-      { icon: 'pin', label: autoMem().pins.has(n.path) ? 'Désépingler' : 'Épingler en haut', run: () => libBatch(() => { const on = !autoMem().pins.has(n.path); if (on) addKnownTag(n.path); setPin(n.path, on); }) },
+      { icon: 'pin', label: autoMem().pins.has(n.path) ? 'Désépingler' : 'Épingler en haut', run: () => pinTags([n.path], !autoMem().pins.has(n.path)) },
       { icon: 'tag', label: upTags().has(n.path) ? 'Ne plus ajouter avec ses sous-mots-clés' : 'Ajouter avec ses sous-mots-clés', run: () => toggleUpTag(n.path) },
       { icon: 'selectall', label: 'Sélectionner plusieurs', run: () => startPick(n.path) },
       kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
@@ -12203,7 +12209,7 @@ function libTags(body) {
   };
   // Right list: where to drop, no check boxes
   const editingAt = (n, side) => isEditing('tags', n.path) && libUi.edit.side === side.k;
-  const draw = (m, side) => treeList(m, { matches: treeMatcher(side.q()), view: viewOf(side), redraw: renderLibrary,
+  const draw = (m, side) => treeList(m, { matches: shownIn(side), view: viewOf(side), redraw: renderLibrary,
     node: (n, hasKids) => {
       const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
       return { cls: pick && (pick.has(n.path) || covered) ? ' on' : '',
@@ -12234,7 +12240,7 @@ function libTags(body) {
   const usedCount = [...exact].filter(t => usage.has(t)).length;
   const seg = segBtns([['all', `Tous (${exact.size})`], ['used', `Dans le dossier ouvert (${usedCount})`, state.items.length ? null : 'Ouvrez d\'abord un dossier', !state.items.length]],
     scope, (v) => { libUi.scope = v; renderLibrary(); });
-  const tree = source.length ? h('div', { class: 'card2' }, root.size && treeKeys(root).some(k => treeMatcher(libUi.filter)(root.get(k))) ? draw(root, sideA) : libNone(''))
+  const some = [...root.values()].some(shownIn(sideA)), tree = source.length ? !some && pins.size ? '' : h('div', { class: 'card2' }, some ? draw(root, sideA) : libNone(''))
     : h('p', { class: 'intro' }, scope === 'used' ? 'Aucun mot-clé sur les photos du dossier ouvert.' : 'Aucun mot-clé pour l\'instant : ouvrez un dossier ou ajoutez-en.');
   const zone = () => { const z = h('div', { class: 'rootzone' }, 'Déposer ici un mot-clé pour le mettre au premier niveau'); dropOn(z, ''); return z; };
   let main = body;
@@ -12249,10 +12255,12 @@ function libTags(body) {
   main.append(seg, pins.size ? h('div', { class: 'card2', id: 'pinnedtags' }, h('div', { class: 'phead' }, icon('pin'), h('b', { class: 'grow' }, 'Épinglés')), ...pinned.map(x => draw(x.m, x.side))) : '', tree, source.length ? zone() : '');
   if (isMobile() && !libUi.pick) onLongPress(main, (row) => startPick(row.dataset.path), '.node'); // as on a photo
   const roots = tagRuleRoots();
-  if (roots.length) main.append(h('div', { class: 'card2 rules' },
-    h('div', { class: 'phead' }, h('b', { class: 'grow' }, `Changements enregistrés (${roots.length})`)),
-    h('p', { class: 'small muted', style: 'margin: 0 6px 4px' }, 'Proposés quand une photo porte encore l\'ancien mot-clé. Ajouter de nouveau un ancien mot-clé oublie son changement.'),
-    h('ul', { class: 'flat' }, roots.map(r => h('li', {}, h('span', { class: 'grow' }, ruleText(r, tagRule(r))),
+  // Folded by its own button only, remembered (pm.rulesFold)
+  const shut = lsGet('pm.rulesFold', '') === '1', say = shut ? 'Déplier' : 'Replier', fold1 = () => { lsSet('pm.rulesFold', shut ? '0' : '1'); renderLibrary(); };
+  if (roots.length) main.append(h('div', { class: 'card2 rules' + (shut ? ' closed' : '') },
+    h('div', { class: 'phead' }, h('button', { class: 'icon pfold', title: say, 'aria-label': say, 'aria-expanded': String(!shut), onclick: fold1 }, icon('chevdown')), h('b', { class: 'grow', onclick: fold1 }, `Changements enregistrés (${roots.length})`)),
+    shut ? null : h('p', { class: 'small muted', style: 'margin: 0 6px 4px' }, 'Proposés quand une photo porte encore l\'ancien mot-clé. Ajouter de nouveau un ancien mot-clé oublie son changement.'),
+    shut ? null : h('ul', { class: 'flat' }, roots.map(r => h('li', {}, h('span', { class: 'grow' }, ruleText(r, tagRule(r))),
       h('button', { class: 'ghost small', onclick: () => forgetTagRule(r) }, 'Oublier'))))));
 }
 

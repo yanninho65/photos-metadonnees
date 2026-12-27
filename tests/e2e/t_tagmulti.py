@@ -81,7 +81,7 @@ async def main():
         assert await pg.is_checked(box('Brouillon'))
         await pg.check(box('Vieux'))
         answers.extend([True, True])  # delete, also in the open folder
-        await pg.click('#libdlg .libpick button:has-text("Supprimer")')
+        await pg.click('#libdlg .libpick button[title="Supprimer"]')
         await pg.wait_for_selector('dialog.sheet[open] .sheethead:has-text("Enregistrer ces changements ?")')
         await pg.click('dialog.sheet[open] .sheetbtn.cancel')
         assert await pg.evaluate(tags_js('IMG_0001.heic')) == ['Année/2018']
@@ -91,7 +91,7 @@ async def main():
         # Annuler leaves the mode
         await pg.click('#libdlg .dock button[title="Sélectionner plusieurs mots-clés"]')
         await pg.check(box('Garder'))
-        await pg.click('#libdlg .libpick button:has-text("Annuler")')
+        await pg.click('#libdlg .libpick button[title="Annuler"]')
         assert await pg.locator('#libdlg .libpick').count() == 0 and await pg.locator('#libdlg .node .more').count() > 0
         await pg.screenshot(path='tests/output/tagmulti_done.png')
         assert not logs, logs
