@@ -338,6 +338,8 @@ html[data-layout="mosaic"] .plist > :not(.card) { padding-left: 12px; padding-ri
 .cap .dt, .cap .tg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap:empty { display: none; }
 .cap .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Auto: every value in full, whatever the view and the size */
+#grid .cap.full > * { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 /* Number of lines chosen (limitLines()): --n lines for each value */
 #grid .cap.lim > :not(.nn) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--n, 1); line-clamp: var(--n, 1); overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 50px 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; }

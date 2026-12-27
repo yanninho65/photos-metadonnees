@@ -1565,6 +1565,7 @@ const ICONS = {
   group: '<rect x="3.5" y="3.5" width="17" height="6" rx="2"/><path d="M5 14h14M5 17.5h14M5 21h9"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  pin: '<path d="M9 3.5h6l-.8 6 3.3 3.5v1.5h-11V13l3.3-3.5zM12 14.5V21"/>',
   star: '<path d="M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4-3.9 5.6-.8z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
@@ -2804,28 +2805,35 @@ function pathTree(paths) {
   return root;
 }
 // Paths of the nodes that have sub-nodes (for « Tout déplier »)
-function treeBranches(root) { const out = []; const walk = (m) => { for (const n of m.values()) if (n.kids.size) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
+function treeBranches(root, matches = () => true) { const out = []; const walk = (m) => { for (const n of m.values()) if (n.kids.size && matches(n)) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
 // Search in a tree: a node matches when its path or one of its sub-nodes does
 function treeMatcher(q) { const ql = q.trim().toLocaleLowerCase('fr'); const m = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(m); return m; }
 const treeKeys = (m) => [...m.keys()].sort(byFr);
-// o: { matches(n), isOpen(n), onToggle(n), row(n, open, hasKids) → elements after the twisty, node(n, hasKids) → { cls, attrs, after(row) } }
+// What is open in a tree: the Set of its open nodes; while searching (q) or with all, everything but what was folded since
+const treeShut = new WeakMap(); // Set of the open nodes → { key, shut }
+function treeView(open, q = '', all = false) {
+  const key = (all ? '1' : '0') + q.trim();
+  if (key === '0') { treeShut.delete(open); return { has: (p) => open.has(p), set: (p, on) => { on ? open.add(p) : open.delete(p); } }; }
+  let s = treeShut.get(open); if (!s || s.key !== key) treeShut.set(open, s = { key, shut: new Set() });
+  return { has: (p) => !s.shut.has(p), set: (p, on) => { on ? s.shut.delete(p) : s.shut.add(p); } };
+}
+// o: { matches(n), view (treeView()), redraw() after a fold, row(n, open, hasKids) → elements after the twisty, node(n, hasKids) → { cls, attrs, after(row) } }
 function treeList(m, o) {
   return h('ul', { class: 'tree' }, treeKeys(m).map(k => m.get(k)).filter(o.matches).map(n => {
-    const kids = n.kids.size > 0, open = kids && o.isOpen(n);
+    const kids = n.kids.size > 0, open = kids && o.view.has(n.path);
     const na = o.node ? o.node(n, kids) : {};
     const row = h('div', { class: 'node' + (na.cls || ''), ...(na.attrs || {}) },
-      h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? (e) => { e.stopPropagation(); o.onToggle(n); } : null },
+      h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? (e) => { e.stopPropagation(); o.view.set(n.path, !open); o.redraw(); } : null },
         kids ? icon(open ? 'chevdown' : 'chevron') : null),
       ...o.row(n, open, kids));
     if (na.after) na.after(row);
     return h('li', {}, row, open ? treeList(n.kids, o) : null);
   }));
 }
-// Fold button of a tree: paths() = its nodes that have sub-nodes, open = Set of the open ones; .refresh() after a change
-function treeFoldBtn(paths, open, redraw) {
+// Fold button of a tree: paths() = its nodes shown that have sub-nodes, view() = its treeView(); drawn by .refresh(), after each change
+function treeFoldBtn(paths, view, redraw) {
   const box = h('span', { class: 'tfold' });
-  box.refresh = () => { const ps = paths(); box.replaceChildren(foldBtn(ps.some(p => !open.has(p)), (o) => { for (const p of ps) o ? open.add(p) : open.delete(p); redraw(); })); };
-  box.refresh();
+  box.refresh = () => { const ps = paths(), v = view(); box.replaceChildren(foldBtn(ps.some(p => !v.has(p)), (o) => { for (const p of ps) v.set(p, o); redraw(); })); return box; };
   return box;
 }
 // "Regrouper par mot-clé": branches of the keyword tree to group by (any level; none checked = every keyword).
@@ -2851,13 +2859,12 @@ function groupTagSection(redraw) {
   };
   let q = groupTreeUi.q;
   const treeBox = h('div', { class: 'picktree grouptree', onscroll: () => { groupTreeUi.top = treeBox.scrollTop; } });
-  const foldAll = treeFoldBtn(() => treeBranches(root), groupTreeOpen, () => { saveOpen(); render(); });
+  const foldAll = treeFoldBtn(() => treeBranches(root, treeMatcher(q)), () => treeView(groupTreeOpen, q), () => { saveOpen(); render(); });
   const render = () => {
     foldAll.refresh();
     const top = treeBox.scrollTop; treeBox.textContent = '';
     const matches = treeMatcher(q);
-    const tree = () => treeList(root, { matches, isOpen: (n) => !!q.trim() || groupTreeOpen.has(n.path),
-      onToggle: (n) => { flipIn(groupTreeOpen, n.path); saveOpen(); render(); },
+    const tree = () => treeList(root, { matches, view: treeView(groupTreeOpen, q), redraw: () => { saveOpen(); render(); },
       row: (n) => { const cov = covered(n.path);
         return [h('label', { class: 'lbl', title: n.path }, h('input', { type: 'checkbox', checked: R.includes(n.path) || cov || null, disabled: cov || null, onchange: () => toggle(n.path) }),
           h('span', { class: 'nm' }, leafOf(n.path)), h('span', { class: 'cnt' }, String(count.get(n.path) || 0)))]; } });
@@ -3136,12 +3143,12 @@ function folderSection(own, chosen, onPick) {
       kids && (all || alone) ? h('small', { class: 'muted' }, all ? '+ sous-dossiers' : 'dossier seul') : null), h('span', { class: 'cnt' }, String(alone && kids ? own.get(p) || 0 : count.get(p) || 0)));
   };
   const box = h('div', { class: 'picktree grouptree', onscroll: () => { folderTree.top = box.scrollTop; } });
-  const foldAll = treeFoldBtn(() => treeBranches(root), open, () => render());
+  const foldAll = treeFoldBtn(() => treeBranches(root, treeMatcher(folderTree.q)), () => treeView(open, folderTree.q), () => render());
   const render = () => {
     foldAll.refresh();
     const top = box.scrollTop, matches = treeMatcher(folderTree.q), hit = [...root.values()].some(matches);
     box.replaceChildren(...[count.has('') && !folderTree.q.trim() ? h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), line('', relName(''), false)))) : null,
-      hit ? treeList(root, { matches, isOpen: (n) => !!folderTree.q.trim() || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); render(); }, row: (n, o, kids) => [line(n.path, leafOf(n.path), kids)] })
+      hit ? treeList(root, { matches, view: treeView(open, folderTree.q), redraw: render, row: (n, o, kids) => [line(n.path, leafOf(n.path), kids)] })
         : root.size ? h('p', { class: 'intro' }, 'Aucun dossier.') : null].filter(Boolean));
     box.scrollTop = top;
   };
@@ -3328,7 +3335,7 @@ function captions() {
   if (!capMemo) { const v = lsJson('pm.caps', null), on = new Set(Array.isArray(v) ? v : CAPTIONS_DEFAULT); capMemo = Object.keys(CAPTIONS).filter(k => on.has(k)); }
   return capMemo;
 }
-// Most lines of text under a photo (pm.capLines: 1-6; 0 = auto, one line per value, two for the name). Values beyond are
+// Most lines of text under a photo (pm.capLines: 1-6; 0 = auto, every value in full). With a number, values beyond are
 // left out; spare lines go to the longest texts. rows: [element, text]
 const CAP_LINES = 6;
 const capLines = () => { const n = Number(lsGet('pm.capLines', '0')); return n >= 1 && n <= CAP_LINES ? Math.floor(n) : 0; };
@@ -3371,7 +3378,7 @@ function fillCard(card, it, plan) {
       it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
         title: cur(it, 'motion') === false ? 'Photo animée : le mouvement sera supprimé à l\'enregistrement' : 'Photo animée' }, '◉ Animée') : null,
       isVideo(it) ? h('span', { class: 'vid', title: 'Vidéo' }, '▶' + (it.meta && it.meta.duration ? ' ' + fmtDuration(it.meta.duration) : '')) : null),
-    h('div', { class: 'cap' + (max ? ' lim' : '') }, ...(max ? (rows) => limitLines(rows, max) : (rows) => rows)(captions().flatMap(k => {
+    h('div', { class: 'cap ' + (max ? 'lim' : 'full') }, ...(max ? (rows) => limitLines(rows, max) : (rows) => rows)(captions().flatMap(k => {
       if (k === 'name') return [[h('div', { class: 'nm', title: it.rel ? it.rel + '/' + it.name : it.name }, newName && newName !== it.name ? h('s', {}, it.name) : it.name), it.name]];
       if (k === 'date') { const v = it.meta ? fmtShort(cur(it, 'date')) : 'lecture…'; return [[h('div', { class: 'dt' }, v), v]]; }
       const v = CAPTIONS[k].get(it);
@@ -3511,7 +3518,7 @@ function renderPanel() {
     const beside = !isMobile() || isWide(), bigOn = state.view === 'big' && beside;
     pv.append(h('div', { class: 'pactions' }, h('div', { class: 'pinfo' }, info.join(' · ')), h('div', { class: 'pbtns' },
       h('button', { class: 'ghost', title: isVideo(it) ? 'Afficher la vidéo en grand à gauche, à la place des vignettes' : 'Afficher la photo en grand à gauche, à la place des vignettes',
-        onclick: () => { if (beside) setView(bigOn ? 'grid' : 'big'); else { setView('big'); setMobileTab(false); } } },
+        onclick: () => { if (beside) setView(bigOn ? 'grid' : 'big'); else { setView('big'); if (state.pick && state.pick.one) faceUi.back = true; setMobileTab(false); } } },
         bigOn ? 'Vignettes' : 'Agrandir'), isVideo(it) ? null : drawFaceBtn(it))));
     if (floorInfo) pv.lastChild.style.minHeight = floorInfo + 'px';
     if (!it.bigSrc) loadBigPreview(it, pv);
@@ -4640,14 +4647,13 @@ function openTagPicker(items = sel(), text = '') {
     before = null; fresh = t; addPath(t); openTo(t); savePickOpen();
     if ((has.get(t) || 0) === N) want.delete(t); else want.set(t, true);
   };
-  const foldAll = treeFoldBtn(() => treeBranches(pathTree(paths)), pickOpen, () => { savePickOpen(); render(); });
+  const foldAll = treeFoldBtn(() => treeBranches(pathTree(paths), treeMatcher(foot.q)), () => treeView(pickOpen, foot.q), () => { savePickOpen(); render(); });
   const render = () => {
     foldAll.refresh();
     const top = treeBox.scrollTop, q = foot.q;
     boxes.clear(); treeBox.textContent = '';
     const root = pathTree(paths), matches = treeMatcher(q);
-    const draw = (m) => treeList(m, { matches, isOpen: (n) => !!q.trim() || pickOpen.has(n.path),
-      onToggle: (n) => { flipIn(pickOpen, n.path); savePickOpen(); render(); },
+    const draw = (m) => treeList(m, { matches, view: treeView(pickOpen, q), redraw: () => { savePickOpen(); render(); },
       row: (n) => {
         const box = h('input', { type: 'checkbox', onchange: () => {
           if (at !== n.path || !before) before = { w: want.get(n.path) };
@@ -4746,13 +4752,20 @@ function sectionPlace(items) {
     if (dirtyKeys.length) askPlaceLinks(items, fresh);
   };
   const clearGps = () => { for (const it of items) setEdit(it, 'gps', null); afterEdit(items); };
+  const gpsNames = h('div', { class: 'row hidden', id: 'gpsnames' }); // names found by « Noms du GPS »
   const reverse = async () => {
     const gg = readGps(); if (!gg) return toast('Indiquez d\'abord des coordonnées.', 'error');
     try {
       const r = await etGeo({ type: 'geoReverse', lat: gg.lat, lon: gg.lon });
       if (!r || !r.GeolocationCity) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
-      const cc = r.GeolocationCountryCode;
-      fillPlace({ city: geoName(cc, r.GeolocationCity), state: geoName(cc, r.GeolocationRegion), country: landName(cc, r.GeolocationCountry), countryCode: cc });
+      const z = { city: r.GeolocationCity, region: r.GeolocationRegion || '', cc: r.GeolocationCountryCode, country: r.GeolocationCountry };
+      const show = () => {
+        const f = geoFixOf(z), n = f ? geoFixNames(f) : { city: geoName(z.cc, z.city), state: geoName(z.cc, z.region), country: landName(z.cc, z.country), countryCode: z.cc };
+        fillPlace(n);
+        gpsNames.replaceChildren(h('span', { class: 'small grow' }, placeText(n) || 'Aucun nom'), h('button', { class: 'ghost', 'data-k': 'geofix', title: 'Corriger ces noms, pour toutes les prochaines fois', onclick: () => askGeoFix([z], n, show) }, icon('edit'), 'Corriger'));
+        gpsNames.classList.remove('hidden');
+      };
+      show();
       toast(`Ville la plus proche : ${r.GeolocationCity} (${r.GeolocationDistance} km). Vérifiez puis cliquez sur « Appliquer ».`);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -4843,7 +4856,7 @@ function sectionPlace(items) {
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: 'Appliquer la localisation' }, 'Appliquer'),
       h('button', { class: 'ghost', title: 'Remplir les noms de lieu d\'après la position', onclick: reverse }, 'Noms du GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, icon('plus'), 'Modèle'),
-      h('button', { class: 'ghost danger io', title: 'Supprimer la position', 'aria-label': 'Supprimer la position', onclick: clearGps }, icon('trash'))));
+      h('button', { class: 'ghost danger io', title: 'Supprimer la position', 'aria-label': 'Supprimer la position', onclick: clearGps }, icon('trash'))), gpsNames);
   lazyMap(mapBox, items, (la, lo) => { lat.value = la; lon.value = lo; gpsDirty(); });
   return sec;
 }
@@ -8014,7 +8027,7 @@ function appBack() {
 function setMobileTab(edit) {
   const p = state.pick;
   if (!edit && p && editOpen()) {
-    if (p.one) { p.one = false; document.body.classList.remove('m-edit'); leavePick(true); return; }
+    if (p.one && state.view !== 'big') { p.one = false; document.body.classList.remove('m-edit'); leavePick(true); return; }
     if (p.kept) { state.selected.clear(); for (const id of p.kept) state.selected.add(id); p.kept = null; document.body.classList.remove('m-edit'); syncSelection(); }
   }
   document.body.classList.toggle('m-edit', !!edit);
@@ -11095,7 +11108,7 @@ async function pickFolder(o) {
   const treeBox = h('div', { class: 'picktree' });
   const go = (p) => { d.close(); o.go(p); };
   const okBtn = h('button', { onclick: () => { if (foot.make() && to != null) go(to); } }, 'Déplacer');
-  const foldAll = treeFoldBtn(() => treeBranches(root), moveOpen, () => render());
+  const foldAll = treeFoldBtn(() => treeBranches(root, treeMatcher(foot.q)), () => treeView(moveOpen, foot.q), () => render());
   const pick = (p) => { to = p; if (p) openTo(p); render(); };
   const create = (p) => { // the folder joins the tree, chosen
     if (system(p)) { toast('Dossier réservé à Android.', 'error'); return false; }
@@ -11113,8 +11126,7 @@ async function pickFolder(o) {
     treeBox.textContent = '';
     if (!q.trim() && !o.off('')) treeBox.append(h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', folderLabel(''))))));
     found = [...root.values()].some(matches);
-    if (found) treeBox.append(treeList(root, { matches, isOpen: (n) => !!q.trim() || moveOpen.has(n.path),
-      onToggle: (n) => { flipIn(moveOpen, n.path); render(); }, row: (n) => [radio(n.path, leafOf(n.path))] }));
+    if (found) treeBox.append(treeList(root, { matches, view: treeView(moveOpen, q), redraw: render, row: (n) => [radio(n.path, leafOf(n.path))] }));
     else treeBox.append(h('p', { class: 'intro' }, 'Aucun dossier.'));
     treeBox.scrollTop = top; tell();
   };
@@ -11636,7 +11648,10 @@ function renderLibrary() {
   $('.libstatus', d).textContent = libStatusLine();
   $('.libbody', d).replaceWith(body);
   const pick = libTab === 'tags' && libUi.pick ? libPickBar() : null;
-  if (live) { $('.libpick', old)?.remove(); if (pick) old.prepend(pick); }
+  if (live) {
+    $('.libpick', old)?.remove(); if (pick) old.prepend(pick);
+    $('[data-k="foldall"]', old)?.replaceWith($('[data-k="foldall"]', floatBar({ buttons: [libFoldBtn()] }))); // what it folds follows the search
+  }
   else { old?.remove(); const dock = sec ? h('div', { class: 'dock' }, pick, libBar()) : null; if (dock) $('.libwrap', d).append(dock); }
   if (!isField(document.activeElement, LIB_TYPED)) d.classList.remove('typing'); // the field went with the list
   libScrollTo(y);
@@ -11666,9 +11681,9 @@ const LIB_BAR = {
 };
 const libAddBtn = (title, onclick) => ({ k: 'add', icon: 'plus', lg: 'Ajouter', title, onclick });
 function libFoldBtn() {
-  const ps = libUi.branches || [], any = ps.some(p => !libUi.open.has(p));
+  const folds = libUi.folds, any = folds.some(([ps, v]) => ps.some(p => !v.has(p)));
   return { k: 'foldall', icon: any ? 'unfoldall' : 'foldall', lg: any ? 'Tout déplier' : 'Tout replier', sh: any ? 'Déplier' : 'Replier', title: any ? 'Tout déplier' : 'Tout replier',
-    onclick: () => { for (const p of ps) any ? libUi.open.add(p) : libUi.open.delete(p); renderLibrary(); } };
+    onclick: () => { for (const [ps, v] of folds) for (const p of ps) v.set(p, any); renderLibrary(); } };
 }
 function libBar() {
   const btns = [{ k: 'home', icon: 'back', lg: 'Bibliothèque', sh: 'Retour', title: 'Revenir à la bibliothèque', onclick: () => libGo('home') },
@@ -11844,7 +11859,7 @@ const photosWithPerson = (n) => libUse('person', it => {
 
 // --- Library editor: every list can be renamed, edited, reorganized and deleted from.
 // Changes made here can also be applied, as pending edits, to the photos of the open folder.
-const libUi = { open: new Set(), open2: new Set(), q2: '', edit: null, filter: '', search: false, drag: null, scope: 'all', pick: null, branches: [] }; // pick: Set of checked keywords (multi-selection)
+const libUi = { open: new Set(), open2: new Set(), openPin: new Set(), q2: '', edit: null, filter: '', search: false, drag: null, scope: 'all', pick: null, folds: [] }; // pick: Set of checked keywords (multi-selection)
 // Two lists of keywords side by side (computer)
 const libSplit = () => libTab === 'tags' && !isMobile() && innerWidth >= 900 && lsGet('pm.libSplit', '0') === '1';
 async function addTagsAsked() {
@@ -11902,6 +11917,7 @@ async function rewriteTags(change, what, rule, sure) {
         const l = [...new Set((e.tags || []).map(f).filter(Boolean))]; if (!same(l, e.tags || [])) putIncomplete(e.on || [], l);
       } else if (e.tag && f(e.tag) !== e.tag) { const n = f(e.tag); n ? put('autotags', k, { tag: n, p: e.p.replace(e.tag, n) }) : libDel('autotags', k); }
       if (k.startsWith('parent|') && f(e.p) !== e.p) { libDel('autotags', k); if (f(e.p)) setUpTag(f(e.p), true); }
+      if (k.startsWith('epingle|') && f(e.p) !== e.p) { setPin(e.p, false); if (f(e.p)) setPin(f(e.p), true); }
       if (k.startsWith('debut|') && f(e.p) && f(e.p) !== e.p) put('autotags', k, { p: f(e.p) });
       if (k.startsWith('regle|') && (e.do || []).some(a => a.f === 'tags' && f(a.v) !== a.v)) {
         const l = e.do.map(a => a.f === 'tags' ? { ...a, v: f(a.v) } : a).filter(a => a.v); l.length ? putRule({ id: k, any: e.any, if: e.if, do: l }) : libDel('autotags', k);
@@ -11911,7 +11927,7 @@ async function rewriteTags(change, what, rule, sure) {
   });
   const apart = tagApart();
   if (apart.length) setTagApart(apart.map(([a, b]) => [f(a), f(b), a === b]).filter(([a, b, one]) => a && b && (one || a !== b)).map(([a, b]) => [a, b]));
-  for (const o of [libUi.open, libUi.open2]) for (const p of [...o]) { const n = f(p); if (n && n !== p) o.add(n); }
+  for (const o of [libUi.open, libUi.open2, libUi.openPin]) for (const p of [...o]) { const n = f(p); if (n && n !== p) o.add(n); }
   refreshLibrary();
   await askUpTagsOff(off);
   if (rule) askSaveTagRule(rule);
@@ -12038,6 +12054,8 @@ const upTags = () => autoMem().up;
 const upTagsOf = (t) => upTags().size ? levels(t, false).filter(p => upTags().has(p)) : [];
 const upCls = (t) => upTags().has(t) ? ' uptag' : '';
 const setUpTag = (path, on) => on ? libPut('autotags', 'parent|' + path, { p: path, s: 'Ajouté avec ses sous-mots-clés' }) : libDel('autotags', 'parent|' + path);
+// Keywords shown first in the library
+const setPin = (path, on) => on ? libPut('autotags', 'epingle|' + path, { p: path, s: 'Mot-clé épinglé' }) : libDel('autotags', 'epingle|' + path);
 // tags, each new one (not in had) after the keywords that come with it
 function withUpTags(tags, had = []) {
   if (!upTags().size) return tags;
@@ -12131,8 +12149,12 @@ function libTags(body) {
   const scope = state.items.length ? libUi.scope : 'all';
   const source = [...exact].filter(t => scope === 'all' || usage.has(t));
   const root = pathTree(source);
-  const sideA = { k: 'a', open: libUi.open, q: () => libUi.filter }, sideB = { k: 'b', open: libUi.open2, q: () => libUi.q2 };
-  libUi.branches = treeBranches(root);
+  const sideA = { k: 'a', open: libUi.open, q: () => libUi.filter }, sideB = { k: 'b', open: libUi.open2, q: () => libUi.q2 }, sideP = { k: 'p', open: libUi.openPin, q: () => '' };
+  const viewOf = (side) => treeView(side.open, side.q(), side === sideA && scope === 'used');
+  // Pinned keywords, first (not while searching): path → node of the tree
+  const pins = new Map(), findPins = (m) => { for (const n of m.values()) { if (autoMem().pins.has(n.path)) pins.set(n.path, n); findPins(n.kids); } };
+  if (autoMem().pins.size && !libUi.filter.trim()) findPins(root);
+  libUi.folds = [[treeBranches(root, treeMatcher(libUi.filter)), viewOf(sideA)], [treeBranches(pins), viewOf(sideP)]];
   const total = (n) => [...n.kids.values()].reduce((s, k) => s + 1 + total(k), 0);
   const nUsed = (path) => (usage.get(path) || new Set()).size;
 
@@ -12167,6 +12189,7 @@ function libTags(body) {
       { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename', side.k) },
       { icon: 'move', label: 'Déplacer / ranger sous…', run: () => askMoveTags([n.path]) },
       { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add', side.k) },
+      { icon: 'pin', label: autoMem().pins.has(n.path) ? 'Désépingler' : 'Épingler en haut', run: () => libBatch(() => { const on = !autoMem().pins.has(n.path); if (on) addKnownTag(n.path); setPin(n.path, on); }) },
       { icon: 'tag', label: upTags().has(n.path) ? 'Ne plus ajouter avec ses sous-mots-clés' : 'Ajouter avec ses sous-mots-clés', run: () => toggleUpTag(n.path) },
       { icon: 'selectall', label: 'Sélectionner plusieurs', run: () => startPick(n.path) },
       kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
@@ -12175,13 +12198,12 @@ function libTags(body) {
   };
   // Right list: where to drop, no check boxes
   const editingAt = (n, side) => isEditing('tags', n.path) && libUi.edit.side === side.k;
-  const draw = (m, side) => treeList(m, { matches: treeMatcher(side.q()), isOpen: (n) => side.open.has(n.path) || !!side.q().trim() || (side === sideA && scope === 'used'),
-    onToggle: (n) => { flipIn(side.open, n.path); renderLibrary(); },
+  const draw = (m, side) => treeList(m, { matches: treeMatcher(side.q()), view: viewOf(side), redraw: renderLibrary,
     node: (n, hasKids) => {
       const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
       return { cls: pick && (pick.has(n.path) || covered) ? ' on' : '',
         attrs: { 'data-path': n.path, draggable: isMobile() || editing || (pick && !pick.has(n.path)) ? null : 'true',
-          onclick: (e) => { if (!editing && (!pick || side === sideB) && hasKids && e.target.closest('.lbl')) { flipIn(side.open, n.path); renderLibrary(); } } },
+          onclick: (e) => { if (!editing && (!pick || side === sideB) && hasKids && e.target.closest('.lbl')) { const v = viewOf(side); v.set(n.path, !v.has(n.path)); renderLibrary(); } } },
         after: (row) => {
           row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', n.path); });
           row.addEventListener('dragend', () => { libUi.drag = null; });
@@ -12190,14 +12212,15 @@ function libTags(body) {
     },
     row: (n, open, hasKids) => {
       let label;
-      const pick = side === sideA && libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
+      const pick = side !== sideB && libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
       if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group') + upCls(n.path), title: n.path },
         h('input', { type: 'checkbox', checked: pick.has(n.path) || covered || null, disabled: covered || null, onchange: (e) => togglePick(n.path, e.target.checked) }),
         h('span', { class: 'nm' }, leafOf(n.path)), hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
       else if (editing && isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
       else if (editing) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
-        inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Sous-mot-clé' }));
+        inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); viewOf(side).set(n.path, true); }, { placeholder: 'Sous-mot-clé' }));
       else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group') + upCls(n.path), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename', side.k) }, leafOf(n.path),
+        side === sideP && pins.has(n.path) && parentOf(n.path) ? h('small', { class: 'muted' }, ' ' + parentOf(n.path).split('/').join(' › ')) : null,
         hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
       return [label,
         editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
@@ -12212,12 +12235,13 @@ function libTags(body) {
   let main = body;
   if (libSplit()) {
     const all = pathTree(exact), box = h('div', { class: 'card2' }), search = h('input', { type: 'search', value: libUi.q2, placeholder: 'Rechercher', 'aria-label': 'Rechercher dans la liste de droite', 'data-k': 'right' });
-    const right = () => box.replaceChildren(draw(all, sideB)); right();
+    const foldAll = treeFoldBtn(() => treeBranches(all, treeMatcher(libUi.q2)), () => viewOf(sideB), renderLibrary);
+    const right = () => { foldAll.refresh(); box.replaceChildren(draw(all, sideB)); }; right();
     search.addEventListener('input', () => { libUi.q2 = search.value; right(); });
     main = h('div', { class: 'libcol' }, ...body.childNodes);
-    body.append(main, h('div', { class: 'libcol', id: 'libright' }, h('div', { class: 'coltop' }, h('div', { class: 'row find' }, searchBox(search), treeFoldBtn(() => treeBranches(all), libUi.open2, renderLibrary)), zone()), box));
+    body.append(main, h('div', { class: 'libcol', id: 'libright' }, h('div', { class: 'coltop' }, h('div', { class: 'row find' }, searchBox(search), foldAll), zone()), box));
   }
-  main.append(seg, tree, source.length ? zone() : '');
+  main.append(seg, pins.size ? h('div', { class: 'card2', id: 'pinnedtags' }, h('div', { class: 'phead' }, icon('pin'), h('b', { class: 'grow' }, 'Épinglés')), draw(pins, sideP)) : '', tree, source.length ? zone() : '');
   if (isMobile() && !libUi.pick) onLongPress(main, (row) => startPick(row.dataset.path), '.node'); // as on a photo
   const roots = tagRuleRoots();
   if (roots.length) main.append(h('div', { class: 'card2 rules' },
@@ -12255,6 +12279,8 @@ function renamePlace(f, known, to, items) { // known: entries of autoMem().seen[
     const { t, ...e } = lib().autotags[x.key]; libDel('autotags', x.key);
     libPut('autotags', seenKey(f, { [f]: to, city: x.w[0], country: x.w[2] }), { ...e, p: to });
   } });
+  if (f !== 'sublocation') libBatch(() => { for (const x of known) for (const e of autoMem().geo.values()) // corrections of the GPS follow
+    if (fold(e[f] || '') === fold(x.v) && (f === 'country' || fold(e.country || '') === fold(x.w[2] || ''))) putGeoFix(e.z, { ...geoFixNames(e), [f]: to }, { city: e.was }); });
   setPlaceIn(items, f, to); if (items.length) afterEdit(items);
 }
 
@@ -12280,6 +12306,8 @@ function joinLearned(from, to) {
 //   parent|path   { p } keyword added with any of its sub-keywords (upTags())
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
+//   epingle|path  { p } keyword shown first in Bibliothèque ▸ Mots-clés (setPin())
+//   geo|cc|city|region  names written instead of those of a position (askGeoFix())
 //   langues       { d, by: { code: language } } language of the names of cities and regions (nameLang())
 //   incomplet     { on: [keys of MISSING], tags: [keywords] } what a complete photo has (incDefs())
 //   infos         { on, rows: [{ k, t, br }] } infos under the name in the large view (viewInfo())
@@ -12292,15 +12320,17 @@ let autoMemo = null;
 function autoMem() {
   const L = lib();
   if (autoMemo && autoMemo.L === L && autoMemo.rev === libRev) return autoMemo;
-  const m = { L, rev: libRev, links: new Map(), up: new Set(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [], cams: new Map(), camOk: new Map() };
+  const m = { L, rev: libRev, links: new Map(), up: new Set(), pins: new Set(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [], cams: new Map(), camOk: new Map(), geo: new Map() };
   for (const [k, e] of Object.entries(L.autotags)) {
     if (e.del) continue;
     const i = k.indexOf('|'), kind = i < 0 ? k : k.slice(0, i), rest = k.slice(i + 1);
     if (kind === 'lien') m.links.set(rest, e);
     else if (kind === 'parent') m.up.add(e.p);
+    else if (kind === 'epingle') m.pins.add(e.p);
     else if (kind === 'vu') { const f = rest.slice(0, rest.indexOf('|')); if (m.seen[f]) m.seen[f].push({ key: k, v: e.p, w: e.w || [] }); }
     else if (kind === 'regle') m.rules.push({ id: k, any: !!e.any, if: e.if || [], do: e.do || [] });
     else if (kind === 'evt') m.events.push({ id: k, a: dtMs(e.a), b: dtMs(e.b), tag: e.tag || '', no: !!e.no });
+    else if (kind === 'geo') m.geo.set(rest, e);
     else if (kind === 'coin') m.corners.push(e);
     else if (kind === 'appar') { if ((e.who || []).length) m.cams.set(rest, e); }
     else if (kind === 'okapp') m.camOk.set(rest, new Set(e.d || []));
@@ -12586,7 +12616,7 @@ function pickParent(title, o) {
     const paths = o.paths, open = new Set(), fresh = []; let root = null, to = o.at, out = null, found = true;
     const grow = () => { root = pathTree(paths); }; if (to && !paths.includes(to)) paths.push(to); grow(); if (to) addLevels(open, to);
     const d = openSheet({ calm: true, cls: 'tagpick', id: o.id, onClose: () => res(out) });
-    const box = h('div', { class: 'picktree' }), fold1 = treeFoldBtn(() => treeBranches(root), open, () => draw());
+    const box = h('div', { class: 'picktree' }), fold1 = treeFoldBtn(() => treeBranches(root, treeMatcher(foot.q)), () => treeView(open, foot.q), () => draw());
     const pick = (p) => { to = p; if (p) addLevels(open, p); draw(); };
     const radio = (p, label) => h('label', { class: 'lbl' + (fresh.includes(p) ? ' add fresh' : ''), title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
     const okBtn = h('button', { 'data-k': 'ok', onclick: () => { foot.make(); out = o.names ? fresh : to; d.close(); } }, icon('check'), o.ok);
@@ -12597,7 +12627,7 @@ function pickParent(title, o) {
     const draw = () => {
       const q = foot.q, y = box.scrollTop, matches = treeMatcher(q); fold1.refresh(); found = [...root.values()].some(matches);
       box.replaceChildren(...[q || o.self ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
-        found ? treeList(root, { matches, isOpen: (n) => !!q.trim() || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); }, row: (n) => [radio(n.path, leafOf(n.path))] })
+        found ? treeList(root, { matches, view: treeView(open, q), redraw: draw, row: (n) => [radio(n.path, leafOf(n.path))] })
           : q ? h('p', { class: 'intro' }, 'Aucun mot-clé ne correspond.') : null].filter(Boolean));
       box.scrollTop = y; tell();
     };
@@ -13073,18 +13103,46 @@ function findBadPlaces(list) {
   return list.flatMap(it => {
     const k = placeKey(it), a = k && placeSeen.get(k), z = a && gpsZoneOf(it); if (!z || !z.cc || z.km > 20 || !a.cc.length) return [];
     const p = { ...EMPTY_PLACE, ...cur(it, 'place') }, near = a.cc.map(landOf), off = (cc) => !!cc && !near.includes(landOf(cc)), own = landCode(p.country);
-    const land = off(own) || (!own && off(p.countryCode.toUpperCase())), code = off(p.countryCode.toUpperCase()), city = a.city === 'away' || (land && !!p.city && a.city !== 'here'), state = a.state === 'away' || (a.state === 'sub' && z.cc === 'FR') || (land && !!p.state && a.state !== 'here');
+    const mine = (name) => geoChosen(z.cc, name), code = off(p.countryCode.toUpperCase()), land = !mine(p.country) && (off(own) || (!own && code));
+    const city = !mine(p.city) && (a.city === 'away' || (land && !!p.city && a.city !== 'here')), state = !mine(p.state) && (a.state === 'away' || (a.state === 'sub' && z.cc === 'FR') || (land && !!p.state && a.state !== 'here'));
     if (!land && !code && !city && !state) return [];
-    const to = { ...p }, bad = [];
-    if (city) { to.city = geoName(z.cc, z.city); bad.push(p.city); }
-    if (state) { to.state = geoName(z.cc, z.region); bad.push(a.state === 'sub' ? `${p.state} (département)` : p.state); }
-    if (land) { try { to.country = landNames.of(z.cc); } catch { to.country = z.country; } bad.push(p.country); }
+    const to = { ...p }, bad = [], fix = geoFixOf(z);
+    if (city) { to.city = fix ? fix.city : geoName(z.cc, z.city); bad.push(p.city); }
+    if (state) { to.state = fix ? fix.state : geoName(z.cc, z.region); bad.push(a.state === 'sub' ? `${p.state} (département)` : p.state); }
+    if (land) { try { to.country = fix ? fix.country : landNames.of(z.cc); } catch { to.country = z.country; } bad.push(p.country); }
     if (land || code) { to.countryCode = z.cc; if (!land || !p.country) bad.push(p.countryCode); }
     return [{ it, from: `${bad.filter(Boolean).join(', ')} · position près de ${geoName(z.cc, z.city)}`, to: [{ k: 'fix', label: 'Corriger le lieu', text: [to.city, to.state, to.country].filter(Boolean).join(', '), hint: 'd\'après la position', run: () => { setEdit(it, 'place', to); learnPlaces([it]); } }] }];
   });
 }
+// Names of a position corrected by the user (« Corriger »): autotags['geo|cc|city|region'] (names of the offline database) =
+// { c: country code, city, state, country: what is written instead ('' = nothing), z: { city, region, cc, country }, was: names proposed before }
+const geoFixId = (z) => [z.cc, z.city, z.region].map(x => fold(x || '')).join('|');
+const geoFixOf = (z) => autoMem().geo.get(geoFixId(z)) || null;
+const geoFixNames = (e) => ({ city: e.city || '', state: e.state || '', country: e.country || '', countryCode: e.c });
+const placeText = (n) => [n.city, n.state, n.country].filter(Boolean).join(', ');
+// A name the user chose for this country: never an error
+const geoChosen = (cc, name) => !!name && [...autoMem().geo.values()].some(e => e.c === cc && [e.city, e.state, e.country].some(v => v && fold(v) === fold(name)));
+function putGeoFix(z, n, was) {
+  const w = placeText(was) || z.city;
+  libPut('autotags', 'geo|' + geoFixId(z), { c: z.cc, city: n.city, state: n.state, country: n.country, z: { city: z.city, region: z.region, cc: z.cc, country: z.country }, was: w, s: 'Lieu du GPS corrigé', p: `${w} → ${placeText(n) || 'rien'}` });
+}
+// zs: places of the offline database that give these names; done() once saved or taken off
+function askGeoFix(zs, names, done) {
+  const d = openSheet({ id: 'geofixdlg' }), { F, body } = placeInputs(['city', 'state', 'country'], names), old = zs.filter(geoFixOf);
+  const end = (run) => { libBatch(run); touch(null); d.close(); done(); };
+  const go = () => end(() => {
+    const n = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.trim()]));
+    for (const z of zs) { const e = geoFixOf(z); putGeoFix(z, n, e ? { city: e.was } : names); }
+  });
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); go(); } });
+  d.append(sheetHead('Corriger le lieu du GPS', (old.length ? geoFixOf(old[0]).was : placeText(names)) + ' sera toujours écrit ainsi'), body,
+    h('div', { class: 'frow' }, old.length ? h('button', { class: 'ghost io', 'data-k': 'back', title: 'Revenir aux noms du GPS', 'aria-label': 'Revenir aux noms du GPS', onclick: () => end(() => old.forEach(z => libDel('autotags', 'geo|' + geoFixId(z)))) }, icon('undo')) : '',
+      h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Enregistrer')));
+  d.showModal(); refocus(F.city, false);
+}
 function namesOf(z) {
   if (!z || !z.cc) return null;
+  const fix = z.km <= 25 && geoFixOf(z); if (fix) return geoFixNames(fix);
   const own = placeSpelling().city.get(z.city + '|' + z.cc), lang = nameLangs().by[z.cc];
   // A language chosen for the country comes before the spelling of the photos (but a name in another script is the local one)
   if (own && (!lang || (lang === 'local' && /[^\u0000-\u024f\u1e00-\u1eff\u2000-\u206f]/.test(own)))) { const [city, state, country, countryCode] = JSON.parse(own); return { city, state, country, countryCode }; }
@@ -13377,7 +13435,9 @@ async function openTodo(y0 = 0) {
     const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { const back = todoBack(); d.close(); todoSee(g, back); })),
       photoStrip(g.items, (it) => todoOut(g, it), (it) => { flipIn(todo.out, `${g.k}|${g.key}|${it.id}`); draw(true); }),
       h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ok', disabled: !m || null, onclick: () => { let l = []; libBatch(() => { l = todoDo(g); }); if (!g.all) afterEdit(l); draw(); } }, icon('check'), `Accepter (${m})`),
-        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { ignAdd('t', g.items.map(it => [it, g.k, g.key])); draw(); } }, 'Ignorer'))); };
+        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { ignAdd('t', g.items.map(it => [it, g.k, g.key])); draw(); } }, 'Ignorer'),
+        g.k === 'place' ? h('button', { class: 'ghost', 'data-k': 'geofix', title: 'Corriger ces noms, pour toutes les prochaines fois', onclick: () => {
+          const zs = [...new Map(g.items.map(gpsZoneOf).filter(z => z.km <= 25).map(z => [geoFixId(z), z])).values()]; askGeoFix(zs, namesOf(gpsZoneOf(g.items[0])), draw); } }, icon('edit'), 'Corriger') : null)); };
     const sec = (k) => { const l = groups.filter(g => g.k === k), max = todo.more.get(k) || 10; return !l.length ? null : sheetSec(TODO[k].label, ...l.slice(0, max).map(card), l.length > max ? h('button', { class: 'text', onclick: () => { todo.more.set(k, max + 30); draw(); } }, `Afficher la suite (${l.length - max})`) : null); };
     const off = ignAny('t') ? scope.filter(it => ignGet('t', ignName(it))).length : 0;
     d.replaceChildren(...[sheetHead('À traiter', n ? `${plural(n, 'photo')} sur ${scope.length}` : `Rien à compléter sur ${plural(scope.length, 'photo')}`),
@@ -13537,7 +13597,7 @@ async function openTagAudit(q = '') {
   };
   const unusedSec = ({ unused: every }) => {
     // While searching, only what is seen can be ticked
-    const unused = new Set([...every].filter(p => hit(p))), root = pathTree(unused), finding = find.on;
+    const unused = new Set([...every].filter(p => hit(p))), root = pathTree(unused), view = treeView(open, find.q);
     const all = unused.size && [...unused].every(p => picked.has(p));
     const flip = (p, on) => { if (on) for (const t of unused) { if (under(t, p)) picked.add(t); } else { for (const t of every) if (under(t, p) || under(p, t)) picked.delete(t); } draw(); };
     return sheetSec('Sans photo',
@@ -13545,8 +13605,8 @@ async function openTagAudit(q = '') {
       !unused.size ? h('p', { class: 'small muted' }, 'Aucun') : null,
       unused.size ? h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(unused.size, 'mot') + (unused.size > 1 ? '-clés' : '-clé')),
         h('button', { class: 'ghost small', 'data-k': 'all', onclick: () => { if (all) for (const p of unused) for (const t of levels(p)) picked.delete(t); else for (const t of unused) picked.add(t); draw(); } }, all ? 'Tout désélectionner' : 'Tout sélectionner'),
-        finding ? null : treeFoldBtn(() => treeBranches(root), open, draw)) : null,
-      unused.size ? treeList(root, { matches: () => true, isOpen: (n) => finding || open.has(n.path), onToggle: (n) => { flipIn(open, n.path); draw(); },
+        treeFoldBtn(() => treeBranches(root), () => view, draw).refresh()) : null,
+      unused.size ? treeList(root, { matches: () => true, view, redraw: draw,
         row: (n) => [unused.has(n.path) ? h('label', { class: 'lbl pk', title: n.path }, h('input', { type: 'checkbox', checked: picked.has(n.path) || null, onchange: (e) => flip(n.path, e.target.checked) }), h('span', { class: 'nm' }, leafOf(n.path)))
           : h('span', { class: 'lbl group' }, leafOf(n.path))] }) : null);
   };
@@ -13952,6 +14012,12 @@ function libPlaces(body) {
           { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le lieu « ${n} » ?`)) libDel('places', n); } },
         ])));
     }))) : libNone('Aucun modèle de lieu.'), tagList('dl-placetags'));
+  const fixes = [...autoMem().geo.values()].filter(e => libHits([e.p]).length).sort((a, b) => byFr(a.was, b.was));
+  if (fixes.length) body.append(h('h3', { class: 'libsub' }, 'Lieux du GPS corrigés'), h('div', { class: 'card2', id: 'geofixes' }, h('ul', { class: 'flat' }, fixes.map(e => h('li', {},
+    h('span', { class: 'grow' }, h('b', {}, placeText(e) || 'Aucun nom'), h('div', { class: 'small muted' }, e.was)),
+    moreBtn('Actions', () => actionSheet(e.was, null, [
+      { icon: 'edit', label: 'Corriger', run: () => askGeoFix([e.z], geoFixNames(e), renderLibrary) },
+      { icon: 'trash', label: 'Retirer la correction', danger: true, run: () => { libDel('autotags', 'geo|' + geoFixId(e.z)); touch(null); renderLibrary(); } }])))))));
   knownPlaces(body);
 }
 const libPlaceF = () => PLACE_F.includes(libUi.placeF) ? libUi.placeF : 'city';
@@ -13962,17 +14028,21 @@ function openPlaceView() {
     note: plural(libUse('in|' + f, it => placeOf(it, f) ? [1] : []).get(1)?.length || 0, 'photo'),
     run: () => { setPlaceField(f); $('.libsub', libDialog)?.scrollIntoView({ block: 'start' }); } })));
 }
+// Fields of a place to type, the names known proposed → { F: { field: input }, body }
+function placeInputs(ks, values = {}) {
+  const F = Object.fromEntries(ks.map(k => [k, h('input', { type: 'text', list: 'dl-np-' + k, value: values[k] || '' })])), known = (k) => [...new Set(autoMem().seen[k].map(x => x.v))].sort(byFr);
+  return { F, body: h('div', { class: 'askbody' }, ks.map(k => h('label', { class: 'fl' }, PLACE_L[k], F[k], h('datalist', { id: 'dl-np-' + k }, known(k).slice(0, 2000).map(v => h('option', { value: v })))))) };
+}
 // New known place, with what it is in
 function addKnownPlace(f) {
-  const d = openSheet({ id: 'newplacedlg' }), ks = PLACE_F.slice(PLACE_F.indexOf(f)), known = (k) => [...new Set(autoMem().seen[k].map(x => x.v))].sort(byFr);
-  const F = Object.fromEntries(ks.map(k => [k, h('input', { type: 'text', list: 'dl-np-' + k })]));
+  const d = openSheet({ id: 'newplacedlg' }), ks = PLACE_F.slice(PLACE_F.indexOf(f)), { F, body } = placeInputs(ks);
   const go = () => {
     const pl = { ...EMPTY_PLACE }; for (const k of ks) pl[k] = F[k].value.trim(); if (!pl[f]) return F[f].focus();
     const land = autoMem().seen.country.find(x => fold(x.v) === fold(pl.country)); if (land) pl.countryCode = land.w[3] || '';
     learnPlaceNames([pl], true); d.close(); setPlaceField(f);
   };
   d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); go(); } });
-  d.append(sheetHead(`Ajouter : ${PLACE_L[f].toLowerCase()}`), h('div', { class: 'askbody' }, ks.map(k => h('label', { class: 'fl' }, PLACE_L[k], F[k], h('datalist', { id: 'dl-np-' + k }, known(k).slice(0, 2000).map(v => h('option', { value: v })))))),
+  d.append(sheetHead(`Ajouter : ${PLACE_L[f].toLowerCase()}`), body,
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Ajouter')));
   d.showModal(); F[f].focus();
 }
@@ -14184,4 +14254,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

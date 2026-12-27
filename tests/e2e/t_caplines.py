@@ -44,7 +44,8 @@ async def main():
                 for n in (6, 0):
                     await pg.click(f'#caplines-seg [data-n="{n}"]')
                     got = [r['rows'] for r in await pg.evaluate(ROWS)]; print(name, 'tags', len(tags), n, got)
-                    assert all(r == [want if n else 1] for r in got), got
+                    assert all(r == [want] if n or want == 1 else r[0] > 6 for r in got), got
+                    cut = [r['cut'] for r in await pg.evaluate(ROWS)]; assert n or not any(cut), 'Auto: nothing cut'
             await pg.click('#caplines-seg [data-n="6"]')
             tops = await pg.eval_on_selector_all('#caplines-seg button', 'l => new Set(l.map(e => e.offsetTop)).size'); assert tops == 1, 'one line'
             await pg.screenshot(path=f'tests/output/caplines_{name}.png')
