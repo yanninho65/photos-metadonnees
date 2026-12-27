@@ -4560,8 +4560,10 @@ function addTags(items, tags) {
   afterEdit(items);
 }
 function removeTag(items, t) {
+  const had = items.filter(it => (cur(it, 'tags') || []).includes(t));
   for (const it of items) setEdit(it, 'tags', (cur(it, 'tags') || []).filter(x => x !== t));
   afterEdit(items);
+  askUpTagsOff(had.map(it => [it, [t]]));
 }
 
 // --- Keyword picker (#tagpickdlg): every known keyword (library, folder, selection) as a collapsible tree with
@@ -4601,8 +4603,10 @@ function openTagPicker(items = sel(), text = '') {
     done = true;
     const plan = planned(), adds = [...plan].filter(([, v]) => v).map(([t]) => t), dels = new Set([...plan].filter(([, v]) => !v).map(([t]) => t));
     if (!adds.length && !dels.size) return;
+    const off = [];
     for (const it of items) {
-      const list = (cur(it, 'tags') || []).filter(t => !dels.has(t));
+      const own = cur(it, 'tags') || [], list = own.filter(t => !dels.has(t));
+      if (list.length < own.length) off.push([it, own.filter(t => dels.has(t))]);
       for (const t of adds) if (!list.includes(t)) list.push(t);
       setEdit(it, 'tags', list);
     }
@@ -4610,6 +4614,7 @@ function openTagPicker(items = sel(), text = '') {
     afterEdit(items);
     toast([adds.length ? `${mots(adds.length)} ajouté${adds.length > 1 ? 's' : ''}` : '', dels.size ? `${mots(dels.size)} retiré${dels.size > 1 ? 's' : ''}` : '']
       .filter(Boolean).join(', ') + ` (${plural(N, 'photo')})`);
+    askUpTagsOff(off, adds);
   };
   const d = openSheet({ calm: true, cls: 'tagpick', id: 'tagpickdlg', onClose: () => {
     if (!done && want.size) askSheet('Appliquer les changements cochés ?', mots(want.size), { label: 'Appliquer' }, 'Ne pas appliquer').then(ok => { if (ok) apply(); });
@@ -11870,8 +11875,10 @@ async function rewriteTags(change, what, rule, sure) {
   for (const it of state.items) for (const t of cur(it, 'tags') || []) keys.add(t);
   const changes = [...keys].map(t => [t, f(t)]).filter(([t, n]) => n !== t);
   const touched = state.items.filter(it => (cur(it, 'tags') || []).some(t => f(t) !== t));
+  const off = [];
   if (touched.length && (sure || await askPhotosToo(`${what} aussi dans les photos ?`, touched.length))) {
     for (const it of touched) {
+      const gone = (cur(it, 'tags') || []).filter(t => !f(t)); if (gone.length) off.push([it, gone]);
       const list = [];
       for (const t of cur(it, 'tags') || []) { const n = f(t); if (n && !list.includes(n)) list.push(n); }
       setEdit(it, 'tags', list);
@@ -11906,6 +11913,7 @@ async function rewriteTags(change, what, rule, sure) {
   if (apart.length) setTagApart(apart.map(([a, b]) => [f(a), f(b), a === b]).filter(([a, b, one]) => a && b && (one || a !== b)).map(([a, b]) => [a, b]));
   for (const o of [libUi.open, libUi.open2]) for (const p of [...o]) { const n = f(p); if (n && n !== p) o.add(n); }
   refreshLibrary();
+  await askUpTagsOff(off);
   if (rule) askSaveTagRule(rule);
 }
 // --- Saved keyword changes. A rename, move, ungroup or deletion made in the library can be saved
@@ -12036,6 +12044,26 @@ function withUpTags(tags, had = []) {
   const out = new Set(), old = new Set(had || []);
   for (const t of tags) { if (!old.has(t)) for (const p of upTagsOf(t)) out.add(p); out.add(t); }
   return out.size === tags.length ? tags : [...out];
+}
+// Sub-keywords taken off photos ([photo, keywords]): the keywords that came with them and have no other sub-keyword left
+// on the photo are taken off too, if agreed. keep: just chosen by the user
+async function askUpTagsOff(list, keep = []) {
+  if (!upTags().size) return;
+  const off = new Map(), names = new Set();
+  for (const [it, gone] of list) {
+    let left = cur(it, 'tags') || []; const ups = new Set(gone.flatMap(upTagsOf)), out = [];
+    for (const u of [...ups].sort((a, b) => b.length - a.length)) { // deepest first
+      if (keep.includes(u) || !left.includes(u) || left.some(t => t !== u && under(t, u))) continue;
+      left = left.filter(t => t !== u); out.push(u); names.add(u);
+    }
+    if (out.length) off.set(it, out);
+  }
+  if (!off.size) return;
+  await new Promise(res => setTimeout(res, 80)); // the window that asked for it closes first
+  const l = [...names].sort(byFr);
+  if (!await askSheet(`Retirer aussi ${l.map(t => `« ${leafOf(t)} »`).join(', ')} ?`, `Aucun autre sous-mot-clé sur ${plural(off.size, 'photo')}.`, { label: 'Retirer aussi' }, 'Garder')) return;
+  for (const [it, out] of off) putTags(it, (cur(it, 'tags') || []).filter(t => !out.includes(t)));
+  afterEdit([...off.keys()]);
 }
 async function toggleUpTag(path) {
   if (upTags().has(path)) return setUpTag(path, false);
@@ -13990,7 +14018,11 @@ const GROUP_EDIT = {
       } else if (whole) { // its sub-keywords stay
         const kids = allKnownTags().some(t => t !== g.key && under(t, g.key));
         return void rewriteTags(t => t === g.key ? null : t, '', kids ? null : { path: g.key, to: null, kids: null }, true);
-      } else swapTag(items, g.key, null);
+      } else {
+        const had = items.filter(it => (cur(it, 'tags') || []).includes(g.key));
+        swapTag(items, g.key, null); afterEdit(items);
+        return void askUpTagsOff(had.map(it => [it, [g.key]]));
+      }
       afterEdit(items);
     } },
   person: { name: g => g.key, all: g => state.items.filter(it => peopleOf(it).includes(g.key)), options: () => knownPeople(),

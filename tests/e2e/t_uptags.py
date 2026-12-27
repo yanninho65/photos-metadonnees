@@ -55,6 +55,18 @@ async def main():
         await pg.click('#tagpickdlg button:has-text("Appliquer")'); await pg.wait_for_selector('#tagpickdlg', state='detached')
         assert {'Restaurant', 'Restaurant/McDo'} <= set(await tags(2))
 
+        # A sub-keyword taken off: the parent too, if agreed, only when no other sub-keyword is left
+        async def ask(label): await pg.click(f'dialog.ask button:has-text("{label}")'); await pg.wait_for_selector('dialog.ask', state='detached'); await pg.wait_for_timeout(200)
+        x = lambda t: pg.click(f'{SEC} .chip[title="{t}"] .x')
+        await add('Restaurant/KFC'); await x('Restaurant/KFC'); await pg.wait_for_timeout(300)
+        assert await pg.locator('dialog.ask').count() == 0 and 'Restaurant' in await tags(2)
+        await x('Restaurant/McDo'); await pg.wait_for_selector('dialog.ask'); await pg.screenshot(path='tests/output/uptags_ask.png')
+        await ask('Garder'); assert 'Restaurant' in await tags(2)
+        await add('Restaurant/McDo'); await x('Restaurant/McDo'); await ask('Retirer aussi'); assert not [t for t in await tags(2) if 'Resto' in t or 'Restaurant' in t]
+        await add('Restaurant/McDo'); await pg.click(f'{SEC} .pickbtn'); await pg.click(box('Restaurant/McDo')); await pg.click('#tagpickdlg button:has-text("Appliquer")')
+        await ask('Retirer aussi'); assert 'Restaurant' not in await tags(2) and await pg.locator('#tagpickdlg').count() == 0
+        await add('Restaurant/McDo')
+
         # En commun
         await pg.click('.card >> nth=1'); await add('Commun'); await pg.keyboard.press('Escape')
         await pg.evaluate("document.activeElement.blur()"); await pg.keyboard.press('Control+a')
@@ -78,6 +90,11 @@ async def main():
         await pg.click('dialog.ask .sheetbtn:has-text("Changer aussi")')
         await pg.click('dialog button:has-text("Ne pas enregistrer")')
         assert await pg.evaluate("[...__photoMeta.autoMem().up]") == ['Resto']
+        # Sub-keyword deleted in the library: asked too
+        await library(); await pg.click('#libdlg [title="Tout déplier"]') if await pg.locator('#libdlg .node[data-path="Resto/McDo"]').count() == 0 else None
+        await menu('Resto/McDo', 'Supprimer'); await pg.click('dialog.ask .sheetbtn:has-text("Supprimer")'); await pg.click('dialog.ask .sheetbtn:has-text("Changer aussi")')
+        await ask('Retirer aussi'); await pg.click('dialog button:has-text("Ne pas enregistrer")')
+        assert 'Resto' not in await tags(0) and 'Resto' not in await tags(2)
         await library(); await menu('Resto', 'Ne plus ajouter')
         assert await pg.locator('#libdlg .lbl.uptag').count() == 0 and await pg.evaluate("__photoMeta.autoMem().up.size") == 0
         assert not logs, logs
