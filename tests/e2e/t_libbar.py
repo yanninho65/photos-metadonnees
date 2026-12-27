@@ -43,7 +43,7 @@ async def main():
         assert await pg.evaluate(f"{M}.back()") and await pg.is_hidden(D + ' .fsearch') and await pg.is_visible(D)
         # Places: view, add
         await pg.evaluate(f"{M}.openLibrary('places')"); await pg.click(D + ' .dock [data-k=view]'); await pg.wait_for_timeout(200); t = await pg.inner_text('dialog.sheet[open]'); assert 'Ville (30)' in t and '36000' in t.replace('\\u202f', '').replace(' ', '').replace('\u202f', ''), t; await shot('view')
-        await pg.click('dialog.sheet[open] .sheetbtn:has-text("Pays")'); await pg.wait_for_timeout(100); assert await pg.inner_text('#known-seg .on') == 'Pays (1)'
+        await pg.click('dialog.sheet[open] .sheetbtn:has-text("Pays (")'); await pg.wait_for_timeout(100); assert await pg.inner_text('#known-seg .on') == 'Pays (1)'
         await pg.click(D + ' .dock [data-k=add]'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Ville")'); await pg.wait_for_selector('#newplacedlg input >> nth=0'); await pg.fill('#newplacedlg input >> nth=0', 'Accra'); await pg.fill('#newplacedlg input >> nth=2', 'Ghana'); await pg.click('#newplacedlg [data-k=ok]')
         assert 'Accra' in await pg.inner_text('#knownplaces')
         await pg.click(D + ' .dock [data-k=add]'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Modèle de lieu")'); await pg.fill('.newform label:has-text("Nom") input', 'Maison'); await pg.click('.newform button:has-text("Enregistrer")'); assert await pg.evaluate(f"!!{M}.lib().places.Maison")

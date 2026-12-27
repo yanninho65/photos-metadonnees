@@ -2808,7 +2808,7 @@ const hasKids = (n, matches) => { for (const k of n.kids.values()) if (matches(k
 // Paths of the nodes that have sub-nodes (for « Tout déplier »)
 function treeBranches(root, matches = () => true) { const out = []; const walk = (m) => { for (const n of m.values()) if (matches(n) && hasKids(n, matches)) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
 // Search in a tree: a node matches when its path or one of its sub-nodes does
-function treeMatcher(q) { const ql = q.trim().toLocaleLowerCase('fr'); const m = (n) => !ql || n.path.toLocaleLowerCase('fr').includes(ql) || [...n.kids.values()].some(m); return m; }
+function treeMatcher(q) { const ql = fold(q.trim()); const m = (n) => !ql || fold(n.path).includes(ql) || [...n.kids.values()].some(m); return m; }
 const treeKeys = (m) => [...m.keys()].sort(byFr);
 // What is open in a tree: the Set of its open nodes; while searching (q) or with all, everything but what was folded since
 const treeShut = new WeakMap(); // Set of the open nodes → { key, shut }
@@ -11676,7 +11676,8 @@ const LIB_BAR = {
   places: () => [FB.view('Lieux, villes, régions ou pays', { on: false, onclick: openPlaceView }),
     libAddBtn('Ajouter un lieu', () => actionSheet('Ajouter', null, [...PLACE_F.map(f => ({ icon: 'place', label: PLACE_L[f], run: () => addKnownPlace(f) })),
       { icon: 'plus', label: 'Modèle de lieu', run: () => newTemplate('places') }])),
-    { k: 'compare', icon: 'tag', lg: 'Comparer', title: 'Comparer avec les mots-clés', onclick: openLinks }],
+    libPlaceF() === 'bloc' ? libFoldBtn() : null,
+    { k: 'compare', icon: 'tag', lg: 'Comparer', title: 'Comparer avec les mots-clés', onclick: openLinks }].filter(Boolean),
   filters: () => [libAddBtn('Nouveau filtre', () => { if (!state.items.length) return toast('Ouvrez d\'abord un dossier.'); closeLibrary(); openFilters(); })],
   sync: () => syncUrl() ? [{ k: 'sync', icon: 'sync', lg: 'Synchroniser', title: 'Synchroniser maintenant', onclick: () => syncNow() }] : [],
 };
@@ -11860,7 +11861,7 @@ const photosWithPerson = (n) => libUse('person', it => {
 
 // --- Library editor: every list can be renamed, edited, reorganized and deleted from.
 // Changes made here can also be applied, as pending edits, to the photos of the open folder.
-const libUi = { open: new Set(), open2: new Set(), openPin: new Map(), q2: '', edit: null, filter: '', search: false, drag: null, scope: 'all', pick: null, folds: [] }; // pick: Set of checked keywords (multi-selection)
+const libUi = { open: new Set(), open2: new Set(), openPin: new Map(), openBloc: new Set(), q2: '', edit: null, filter: '', search: false, drag: null, scope: 'all', pick: null, folds: [] }; // pick: Set of checked keywords (multi-selection)
 // Two lists of keywords side by side (computer)
 const libSplit = () => libTab === 'tags' && !isMobile() && innerWidth >= 900 && lsGet('pm.libSplit', '0') === '1';
 async function addTagsAsked() {
@@ -14051,22 +14052,115 @@ function libPlaces(body) {
     }))) : libNone('Aucun modèle de lieu.'), tagList('dl-placetags'));
   const fixes = [...autoMem().geo.values()].filter(e => libHits([e.p]).length).sort((a, b) => byFr(a.was, b.was));
   if (fixes.length) body.append(h('h3', { class: 'libsub' }, 'Lieux du GPS corrigés'), h('div', { class: 'card2', id: 'geofixes' }, h('ul', { class: 'flat' }, fixes.map(e => h('li', {},
-    h('span', { class: 'grow' }, h('b', {}, placeText(e.z.city ? geoFixed(e.z, { ...placeBase(e.z), city: e.z.city }) : e) || 'Aucun nom'), h('div', { class: 'small muted' }, e.was + (e.z.city ? '' : ' · toutes les villes'))),
-    moreBtn('Actions', () => actionSheet(e.was, null, [
-      { icon: 'edit', label: 'Corriger', run: async () => {
-        if (e.z.city) return askGeoFix([e.z], geoFixed(e.z, { ...placeBase(e.z), city: e.z.city }), renderLibrary);
-        const k = e.f[0], x = await askText(k === 'state' ? 'Corriger la région' : 'Corriger le pays', { sub: `${e.was} · toutes les villes`, value: e[k], hint: PLACE_L[k], label: 'Enregistrer', empty: true });
-        if (x) { putWideFix(k, e.z, x.v.trim()); touch(null); renderLibrary(); } } },
-      { icon: 'trash', label: 'Retirer la correction', danger: true, run: () => { dropGeoFix(e.z); touch(null); renderLibrary(); } }])))))));
-  knownPlaces(body);
+    h('span', { class: 'grow' }, h('b', {}, placeText(e.z.city ? geoFixNow(e) : e) || 'Aucun nom'), h('div', { class: 'small muted' }, e.was + (e.z.city ? '' : ' · toutes les villes'))),
+    moreBtn('Actions', () => geoFixMenu(e)))))));
+  libPlaceF() === 'bloc' ? placeBlocks(body) : knownPlaces(body);
 }
-const libPlaceF = () => PLACE_F.includes(libUi.placeF) ? libUi.placeF : 'city';
+// What a correction of the GPS writes now (a region's or a country's: with the wider names)
+const geoFixNow = (e) => { const b = placeBase(e.z); return geoFixed(e.z, { ...b, city: b.city || '*' }); };
+const geoFixMenu = (e) => actionSheet(e.was, `Correction du GPS${e.z.city ? '' : ' · toutes les villes'} → ${placeText(e.z.city ? geoFixNow(e) : e) || 'aucun nom'}`, [
+  { icon: 'edit', label: 'Corriger', run: async () => {
+    if (e.z.city) return askGeoFix([e.z], geoFixNow(e), renderLibrary);
+    const k = e.f[0], x = await askText(k === 'state' ? 'Corriger la région' : 'Corriger le pays', { sub: `${e.was} · toutes les villes`, value: e[k], hint: PLACE_L[k], label: 'Enregistrer', empty: true });
+    if (x) { putWideFix(k, e.z, x.v.trim()); touch(null); renderLibrary(); } } },
+  { icon: 'trash', label: 'Retirer la correction', danger: true, run: () => { dropGeoFix(e.z); touch(null); renderLibrary(); } }]);
+const PLACE_VIEWS = ['bloc', ...PLACE_F]; // « Blocs »: country > region > city; else the names of one field
+const libPlaceF = () => PLACE_VIEWS.includes(libUi.placeF) ? libUi.placeF : 'bloc';
 function setPlaceField(f) { libUi.placeF = f; libUi.placeN = 0; renderLibrary(); }
+const placeSeg = () => { const seen = autoMem().seen, on = libPlaceF(); // the count of the chosen one only: one line on a phone
+  return segBtns(PLACE_VIEWS.map(k => [k, k === 'bloc' ? 'Blocs' : k === on ? `${PLACE_L[k]} (${seen[k].length})` : PLACE_L[k]]), on, setPlaceField, { id: 'known-seg' }); };
 function openPlaceView() {
-  const seen = autoMem().seen;
-  actionSheet('Vue', null, PLACE_F.map(f => ({ icon: f === libPlaceF() ? 'check' : 'place', label: `${PLACE_L[f]} (${seen[f].length})`,
-    note: plural(libUse('in|' + f, it => placeOf(it, f) ? [1] : []).get(1)?.length || 0, 'photo'),
-    run: () => { setPlaceField(f); $('.libsub', libDialog)?.scrollIntoView({ block: 'start' }); } })));
+  const seen = autoMem().seen, ic = (f) => f === libPlaceF() ? 'check' : 'place', go = (f) => () => { setPlaceField(f); $('.libsub', libDialog)?.scrollIntoView({ block: 'start' }); };
+  actionSheet('Vue', null, [{ icon: ic('bloc'), label: 'Blocs : pays, région, ville', run: go('bloc') }, ...PLACE_F.map(f => ({ icon: ic(f), label: `${PLACE_L[f]} (${seen[f].length})`,
+    note: plural(libUse('in|' + f, it => placeOf(it, f) ? [1] : []).get(1)?.length || 0, 'photo'), run: go(f) }))]);
+}
+// --- Blocks: the city, region and country that go together, as a tree country > region > city. Path of a level = its names,
+// « / » in a name written « ∕ », '' = no name (BLOCK_NONE). From the photos, the known cities, the corrections of the GPS and the place templates.
+const BLOCK_F = ['country', 'state', 'city'], BLOCK_NONE = { country: 'Sans pays', state: 'Sans région', city: 'Sans ville' };
+const blockPath = (o, n = 3) => BLOCK_F.slice(0, n).map(f => (o[f] || '').trim().replace(/\//g, '∕') || BLOCK_NONE[f]).join('/');
+const blockNames = (path) => Object.fromEntries(path.split('/').map((x, i) => [BLOCK_F[i], x === BLOCK_NONE[BLOCK_F[i]] ? '' : x.replace(/∕/g, '/')]));
+const blockDepth = (o) => o.city ? 3 : o.state ? 2 : 1;
+const blockUse = () => libUse('bloc', it => { const o = Object.fromEntries(BLOCK_F.map(f => [f, placeOf(it, f)])); return o.city || o.state || o.country ? levels(blockPath(o)) : []; });
+// path → what writes it by itself: corrections of the GPS and place templates
+function blockLeads() {
+  const m = new Map();
+  for (const e of autoMem().geo.values()) { const n = geoFixNow(e); if (e.z.city ? placeText(n) : e[e.f[0]]) addTo(m, blockPath(n, e.z.city ? 3 : e.f[0] === 'state' ? 2 : 1), { fix: e, name: e.was }); }
+  for (const name of libKeys(lib(), 'places')) { const e = lib().places[name]; if (e.city || e.state || e.country) addTo(m, blockPath(e, blockDepth(e)), { tpl: name, name }); }
+  return m;
+}
+const cityNames = (x) => ({ city: x.v, state: x.w[1] || '', country: x.w[2] || '', countryCode: x.w[3] || '' }); // of an entry of autoMem().seen.city
+function placeBlocks(body) {
+  const use = blockUse(), leads = blockLeads(), paths = new Set([...use.keys(), ...leads.keys(), ...autoMem().seen.city.map(x => blockPath(cityNames(x)))]);
+  const root = pathTree(paths), matches = treeMatcher(libUi.filter), view = treeView(libUi.openBloc, libUi.filter);
+  libUi.folds = [[treeBranches(root, matches), view]];
+  const led = (path) => [...leads].flatMap(([p, l]) => under(p, path) ? l : []);
+  const list = (path) => { const l = led(path); actionSheet(`Ce qui mène à « ${blockLabel(path)} »`, 'Corrections du GPS et modèles de lieu', l.map(x => ({ icon: x.fix ? 'target' : 'place', label: x.name, note: x.fix ? 'correction' : 'modèle', run: () => x.fix ? geoFixMenu(x.fix) : tplMenu(x.tpl) }))); };
+  const menu = (n) => {
+    const l = use.get(n.path) || [], k = led(n.path).length, known = autoMem().seen.city.filter(x => under(blockPath(cityNames(x)), n.path));
+    actionSheet(blockLabel(n.path), n.path.split('/').slice(0, -1).reverse().map(x => x.replace(/∕/g, '/')).join(', ') || null, [
+      { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => showPhotos(l, `Lieu « ${blockLabel(n.path)} »`) },
+      { icon: 'edit', label: 'Modifier', run: () => editBlock(n.path) },
+      k ? { icon: 'target', label: 'Ce qui y mène', note: String(k), run: () => list(n.path) } : null,
+      !l.length && known.length ? { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => libBatch(() => known.forEach(x => libDel('autotags', x.key))) } : null]);
+  };
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), [...root.values()].some(matches) ? h('div', { class: 'card2', id: 'placeblocks' }, treeList(root, { matches, view, redraw: renderLibrary,
+    node: (n, kids) => ({ attrs: { 'data-path': n.path, onclick: (e) => { if (kids && e.target.closest('.lbl')) { view.set(n.path, !view.has(n.path)); renderLibrary(); } } } }),
+    row: (n, open) => { // folded: also what leads to the levels inside
+      const k = (open ? leads.get(n.path) || [] : led(n.path)).length, none = n.path.split('/').pop() === BLOCK_NONE[BLOCK_F[n.path.split('/').length - 1]];
+      return [h('span', { class: 'lbl' + (none ? ' group' : ''), title: n.path.split('/').join(' › ') }, blockLabel(n.path)),
+        k ? h('button', { class: 'use lead', title: 'Ce qui y mène : corrections du GPS et modèles', 'aria-label': `Ce qui y mène (${k})`, onclick: (e) => { e.stopPropagation(); list(n.path); } }, icon('target'), String(k)) : null,
+        useChip((use.get(n.path) || []).length, () => showPhotos(use.get(n.path), `Lieu « ${blockLabel(n.path)} »`)), moreBtn('Actions', () => menu(n))].filter(Boolean); } })) : libNone('Aucun lieu.'));
+}
+const blockLabel = (path) => leafOf(path).replace(/∕/g, '/');
+const tplMenu = (name) => actionSheet(name, 'Modèle de lieu', [
+  { icon: 'edit', label: 'Modifier', run: () => { libUi.filter = ''; libUi.search = false; startEdit('places', name); $('.libbody .tform', libDialog)?.scrollIntoView({ block: 'center' }); } },
+  { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le lieu « ${name} » ?`)) libDel('places', name); } }]);
+// New names for a block: its photos (to be saved), the known cities, the corrections and the templates that lead to it.
+// A region keeps its cities, a country its regions.
+function editBlock(path) {
+  const was = blockNames(path), depth = path.split('/').length, keys = BLOCK_F.slice(0, depth).reverse(), items = blockUse().get(path) || [];
+  const d = openSheet({ id: 'blockdlg' }), { F, body } = placeInputs(keys, was), gps = items.filter(it => cur(it, 'gps'));
+  const always = h('input', { type: 'checkbox', 'data-k': 'always' });
+  if (gps.length) body.append(h('label', { class: 'switch' }, h('span', { class: 't' }, 'Toujours écrire ainsi d\'après le GPS'), always));
+  const go = async () => {
+    const v = Object.fromEntries(keys.map(k => [k, F[k].value.trim()])), ch = keys.filter(k => v[k] !== was[k]), on = always.checked;
+    if (!ch.length && !on) return d.close();
+    const zs = new Map(); d.close();
+    if (on) { try { await loadGpsZones(gps); } catch (e) { return toast(e.message, 'error'); } for (const it of gps) { const z = gpsZoneOf(it); if (z && z.cc) zs.set(geoFixId(z), z); } }
+    const own = keys[0], cc = (o) => !ch.includes('country') ? o.countryCode || '' : v.country ? landCode(v.country) || o.countryCode || '' : '';
+    const to = (o) => ({ ...o, ...v, countryCode: cc(o) }), leads = [...blockLeads()].flatMap(([p, l]) => under(p, path) ? l : []), known = autoMem().seen.city.filter(x => under(blockPath(cityNames(x)), path)), fresh = newPlaces(items);
+    // GPS names before the corrections that follow
+    const said = new Map([...zs].map(([k, z]) => [k, placeBase(z)]));
+    libBatch(() => {
+      if (ch.includes(own) && was[own] && v[own]) { const link = linkOf(own, was[own]); if (link && link.tag && !linkOf(own, v[own])) putLink(own, v[own], linkAll(link)); } // renamed: its keyword stays
+      for (const x of known) {
+        const n = to(cityNames(x)), old = autoMem().seen.city.find(y => y.key === x.key); if (!old) continue;
+        libDel('autotags', x.key); if (n.city) libPut('autotags', seenKey('city', n), { s: 'Ville connue', p: n.city, w: ['', n.state, n.country, n.countryCode] });
+      }
+      if (ch.includes(own) && own !== 'city' && was[own]) for (const x of autoMem().seen[own]) if (x.v === was[own] && (own === 'country' || (x.w[2] || '') === was.country)) libDel('autotags', x.key);
+      for (const l of leads) {
+        if (l.tpl) { const { t, ...e } = lib().places[l.tpl]; libPut('places', l.tpl, { ...e, ...Object.fromEntries(ch.map(k => [k, v[k]])), countryCode: cc(e) }); continue; }
+        const { t, ...e } = l.fix, now = geoFixNow(e), can = e.z.city ? GEO_KEYS : e.f, f = can.filter(k => ch.includes(k) || geoFields(e, placeBase(e.z)).includes(k));
+        putGeoFix({ ...e, ...Object.fromEntries(can.map(k => [k, ch.includes(k) ? v[k] : now[k] || ''])), f });
+      }
+      if (on) for (const [id, z] of zs) {
+        if (own !== 'city') { for (const k of keys) if (geoWide[k](z)) putWideFix(k, z, v[k]); continue; }
+        if (z.km > 25) continue;
+        const e = autoMem().geo.get(id), f = keys.filter(k => k !== 'city' || ch.includes('city') || (e && e.f && e.f.includes('city')));
+        putGeoFix({ c: z.cc, ...v, f, z: { city: z.city, region: z.region, cc: z.cc, country: z.country }, was: e ? e.was : placeText(said.get(id)) || z.city });
+      }
+    });
+    for (const it of items) setEdit(it, 'place', to({ ...EMPTY_PLACE, ...cur(it, 'place') }));
+    if (items.length) { learnPlaces(items, true); afterEdit(items); }
+    const next = blockPath({ ...was, ...v }, depth); // open as before under its new names
+    touch(null); for (const p of [...libUi.openBloc]) if (under(p, path)) libUi.openBloc.add(next + p.slice(path.length)); addLevels(libUi.openBloc, next, false); renderLibrary();
+    toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu modifié', 'ok');
+    if (items.length) askPlaceLinks(items, fresh);
+  };
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'text') { e.preventDefault(); go(); } });
+  d.append(sheetHead(`Modifier « ${blockLabel(path)} »`, items.length ? `${plural(items.length, 'photo')} à enregistrer ensuite` : 'Aucune photo'), body,
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Modifier')));
+  d.showModal(); refocus(F[keys[0]], false);
 }
 // Fields of a place to type, the names known proposed → { F: { field: input }, body }
 function placeInputs(ks, values = {}) {
@@ -14098,7 +14192,7 @@ function knownPlaces(body) {
     renamePlace(f, [x], to, l.length && await askPhotosToo(`Remplacer « ${x.v} » par « ${to} » aussi dans les photos ?`, l.length) ? l : []);
   };
   body.append(h('h3', { class: 'libsub' }, 'Lieux connus'),
-    segBtns(PLACE_F.map(k => [k, `${PLACE_L[k]} (${mem.seen[k].length})`]), f, setPlaceField, { id: 'known-seg' }),
+    placeSeg(),
     hit.length ? h('div', { class: 'card2', id: 'knownplaces' }, h('ul', { class: 'flat' }, hit.slice(0, max).map(x => {
       const l = photos(x), link = linkOf(f, x.v), ed = isEditing('vu', x.key);
       return h('li', {}, ed ? inlineInput(x.v, (v) => rename(x, v)) : h('span', { class: 'grow' }, h('b', {}, x.v), h('div', { class: 'small muted' }, [x.w[0], x.w[1], x.w[2], link && link.tag ? '→ ' + linkAll(link).join(' ; ') : ''].filter(Boolean).join(' · '))),
