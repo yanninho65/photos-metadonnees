@@ -140,8 +140,9 @@ object NightFaces {
             val now = System.currentTimeMillis()
             if (paused()) alive.set(now)
             if (stop() || now > limit) {
-                // Not in the middle of a photo: the page ends the one it is writing
-                if (wrote.get()) { AnalysisService.hiddenPage?.invoke("window.__photoMetaJob && __photoMetaJob('stop')"); done.await(15, TimeUnit.SECONDS) }
+                // Not in the middle of a photo: the page ends the one it is writing (a video may take a while); an analysis keeps what it has found
+                val wait = if (wrote.get()) 120L else if (MainActivity.visible) 0L else 5L
+                if (wait > 0) { AnalysisService.hiddenPage?.invoke("window.__photoMetaJob && __photoMetaJob('stop')"); done.await(wait, TimeUnit.SECONDS) }
                 break
             }
             if (now - alive.get() > 10 * 60_000L) { Log.w(TAG, "no answer"); more.set(true); break }
@@ -155,6 +156,7 @@ object NightFaces {
         try { closed.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
         io.execute { writer.close() }
         io.shutdown()
+        try { io.awaitTermination(60, TimeUnit.SECONDS) } catch (_: InterruptedException) {} // a file being copied is copied to its end
         if (!answered.get() && night) index.noteFaces(0, add)
         return more.get()
     }

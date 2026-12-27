@@ -94,8 +94,10 @@ class PhotoIndex private constructor(ctx: Context) {
     /** Battery level (%) from which the work put off to a charge may start; 0 = any. */
     fun level(): Int = kv("level")?.toIntOrNull() ?: 50
     fun setLevel(v: Int) { setKv("level", v.coerceIn(0, 100).toString()) }
+    private fun battery() = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    fun plugged(): Boolean = (battery()?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     fun charged(): Boolean {
-        val i = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return true
+        val i = battery() ?: return true
         val now = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         return now < 0 || now * 100 >= level() * i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
     }
@@ -507,7 +509,7 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
             if (AnalysisService.running) { after = PhotoIndex.AGAIN_MS; return Result.success() } // an analysis is already going on
             // Allowed by the user (battery without restriction): one long analysis with a notification, which plans the next one at its end
             if (session == 1 && index.canRead() && !MainActivity.visible && AnalysisService.startNight(applicationContext)) return Result.success()
-            val stop = { isStopped || MainActivity.visible }
+            val stop = { isStopped || MainActivity.visible || !index.plugged() }
             val left = 9 * 60_000L - (System.currentTimeMillis() - t0)
             var more = left <= 90_000L // the index took all the time
             if (!more && !stop()) {

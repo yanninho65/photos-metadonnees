@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Handler
@@ -113,10 +112,7 @@ class AnalysisService : Service() {
     // Only the phone's photos can be found again without the app's page
     private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.filter { it != SAVES }.joinToString("|") } else "") }
 
-    private fun charging(): Boolean {
-        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
-        return i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-    }
+    private fun charging() = PhotoIndex.get(this).plugged()
 
     private fun show() { if (!ended) try { notes.notify(ID, note()) } catch (e: Exception) { Log.w(TAG, "notify", e) } }
 

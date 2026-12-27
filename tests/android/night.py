@@ -1,4 +1,4 @@
-"""Real Android (emulator): photos put off to the next charge are written without the app on screen once the battery has reached the level asked, one deleted meanwhile is passed over, the app killed and
+"""Real Android (emulator): photos put off to the next charge are written without the app on screen once the battery has reached the level asked, one deleted meanwhile is passed over, unplugged in the middle: clean stop, the rest at the next charge, the app killed and
 updated in between; the app opened in the middle of it stops it cleanly, the rest is kept.
 Usage: python3 tests/android/night.py app.apk   (adb device ready). Started by .github/workflows/android-test.yml."""
 import json, os, random, re, subprocess, sys, tempfile, time, urllib.request
@@ -26,7 +26,7 @@ def start(): sh('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 def written(): return int(sh('shell', 'grep -l Essai-nuit /sdcard/DCIM/Night/*.jpg | wc -l').strip() or 0)
 def night():
     """Phone charging: the works WorkManager has planned are started"""
-    sh('shell', 'dumpsys', 'battery', 'set', 'ac', '1'); ids = sorted(set(re.findall(r'JOB #u0a\d+/(\d+):[^\n]*' + PKG, sh('shell', 'dumpsys', 'jobscheduler'))), key=int)
+    sh('shell', 'dumpsys', 'battery', 'set', 'ac', '1'); sh('shell', 'dumpsys', 'battery', 'set', 'status', '2'); time.sleep(2); ids = sorted(set(re.findall(r'JOB #u0a\d+/(\d+):[^\n]*' + PKG, sh('shell', 'dumpsys', 'jobscheduler'))), key=int)
     print('jobs', ids, [sh('shell', 'cmd', 'jobscheduler', 'run', '-f', PKG, i).strip()[:60] for i in ids], flush=True); return ids
 sh('root'); time.sleep(3); sh('wait-for-device')
 with tempfile.TemporaryDirectory() as d:
@@ -62,7 +62,15 @@ for _ in range(120):
     time.sleep(1)
 print('written', n, flush=True)
 if n < 3: print(sh('logcat', '-d', '-t', '500')[-8000:], flush=True)
-assert n >= 3; start()
+assert n >= 3
+# Unplugged in the middle: the photo being written is finished, the rest waits for the next charge
+sh('shell', 'dumpsys', 'battery', 'unplug'); time.sleep(20); a = written(); time.sleep(20); b = written(); print('unplugged: written', n, a, b, flush=True); assert a == b < N - 1, (a, b)
+bad = [f for f in sh('shell', 'ls -l /sdcard/DCIM/Night').splitlines() if re.search(r'\s0\s\d{4}-', f)]; assert not bad, bad
+assert night()
+for _ in range(120):
+    if written() >= b + 3: break
+    time.sleep(1)
+assert written() >= b + 3, 'plugged in again'; start()
 until('window.__photoMeta ? __photoMeta.state.items.length > 0 : 0', True); time.sleep(20)
 a = written(); left = page('__photoMeta.nq.items.size'); cut = page("!!document.querySelector('dialog.sheet[open]')"); print('opened: written', a, 'left', left, 'question', cut, flush=True); assert a + left == N - 1 and not cut, (a, left, cut)
 if left:
