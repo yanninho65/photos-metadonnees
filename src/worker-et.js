@@ -8,7 +8,7 @@ import { init, run } from './etcore.mjs';
 import { stripMotionJpeg, stripMotionHeicSef, repointVideo } from './motion.js';
 import { RAW_ARGS, rawRows } from './raw.js';
 import { READ_TAGS } from './readtags.js';
-import { checkFiles, mendExif, HEAD_FIX, VIDEO_FIX } from './check.js';
+import { checkFiles, mendExif, writeError, HEAD_FIX, VIDEO_FIX } from './check.js';
 import { MTS_EXTS, mtsMeta } from './mts.js';
 
 // A 1x1 JPEG used as a carrier file for place lookups.
@@ -84,6 +84,7 @@ async function write(file, ext, args, stripMotion) {
   const inPath = `/src.${ext}`;
   const outPath = `/dst.${ext}`;
   const r = await run(['-m', ...args, '-o', outPath, inPath], [{ path: inPath, data: file }], [outPath]);
+  const failed = writeError(r); if (failed) throw new Error(failed); // its output is not the file asked for
   const buf = r.outputs[outPath];
   if (!buf || !buf.byteLength) {
     throw new Error((r.stderr || r.stdout || 'ExifTool n\'a pas produit de fichier').trim());

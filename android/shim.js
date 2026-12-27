@@ -5,7 +5,7 @@
 //   requests  JSON {id, op, ...}            → replies JSON {id, ok, result | error, errName}
 //   writes    writeBegin, binary chunks (ArrayBuffer, or base64 'chunk' messages), writeEnd
 //   reads     GET /fs/read?u=<content uri>  (served by the app: the original file, GPS included)
-//   native    GET /fs/faces, /fs/picture, /fs/check (MediaFiles.kt): done by the phone itself, see apk.nativeFaces…
+//   native    GET /fs/faces, /fs/picture, /fs/check, /fs/crop (MediaFiles.kt): done by the phone itself, see apk.nativeFaces…
 //   events    JSON {event: 'shared' | 'perm' | 'idx' | 'notif' (notifications blocked), ...} sent by the app
 //   index     idx* requests (phone index, PhotoIndex.kt); thumbnails GET /fs/thumb?u=<content uri>&v=<date>
 (() => {
@@ -156,8 +156,10 @@
   apk.mediaHandle = (e) => new FileHandle(e);
   // Work done by the phone itself, much faster than in the page (apk.native: what this version of the app can do). Each
   // fails when the phone cannot: the page then does it as in a browser.
-  const get = async (what, uri, s) => { const r = await fetch(`/fs/${what}?u=${encodeURIComponent(uri)}${s ? '&s=' + s : ''}&t=${Date.now()}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
+  const get = async (what, uri, s, more = '') => { const r = await fetch(`/fs/${what}?u=${encodeURIComponent(uri)}${s ? '&s=' + s : ''}${more}&t=${Date.now()}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
   apk.picture = async (uri, max) => (await get('picture', uri, max)).blob();  // upright JPEG, max pixels on its long side
+  // Picture of a named face, size × size JPEG (MediaFiles.crop()); r = face on the picture shown upright, parts of its width and height
+  apk.crop = async (uri, r, size) => (await get('crop', uri, size, '&r=' + [r.x, r.y, r.w, r.h].map(v => (+v).toFixed(5)).join(','))).blob();
   // The photo of the large view drawn by the phone under the page, in HDR (HdrView.kt). hdrLoad → { w, h, whole } or null; keep: keys
   // of the photos still wanted; full: the whole picture of one already read (zoom)
   apk.hdrLoad = (uri, key, keep, full) => call('hdrLoad', { uri, key, keep, full: !!full });

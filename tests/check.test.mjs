@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, mendExif, headUnknown, warningsOf, splitVersion, versionArgs } from '../src/check.js';
+import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, mendExif, headUnknown, warningsOf, splitVersion, versionArgs, writeError } from '../src/check.js';
 
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const json = (r) => JSON.parse(r.stdout || '[]')[0] || {};
@@ -74,7 +74,37 @@ for (const f of ['PHOTO_0003.jpg', 'MOTION_0006.jpg', 'PXL_0007.MP.jpg', 'IMG_00
     const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([make(times)]), ext: 'jpg' }]);
     assert.ok(r.warn.head && r.fix.head && !(r.warn.exif), 'told by the check');
   }
-  assert.ok(headUnknown({ warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 1, warn: {} }));
+  // Another segment first (XMP of a Samsung motion photo, ICC profile): found there too
+  const xmp = Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>'), icc = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01'), Buffer.alloc(40)]);
+  const app = (m, b) => { const l = Buffer.alloc(4); l[0] = 0xff; l[1] = m; l.writeUInt16BE(b.length + 2, 2); return Buffer.concat([l, b]); };
+  for (const first of [app(0xe1, xmp), app(0xe2, icc), Buffer.concat([app(0xe2, icc), app(0xe1, xmp)])]) {
+    const m = make(2), src = new Uint8Array(Buffer.concat([m.subarray(0, 2), first, m.subarray(2)]));
+    assert.ok(/Malformed APP1/.test(JSON.stringify(await read(CHECK_ARGS, src))), 'not read by ExifTool as it is');
+    const fix = new Uint8Array(await (await mendExif(new Blob([src]))).arrayBuffer()), t = await read(['-json', '-G1', '-EXIF:all'], fix);
+    assert.equal(t['ExifIFD:DateTimeOriginal'], '2023:12:25 16:15:17', 'read once put right');
+    assert.deepEqual(Buffer.from(fix.subarray(0, 2 + first.length)), Buffer.from(src.subarray(0, 2 + first.length)), 'segment before kept');
+    const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([src]), ext: 'jpg' }]);
+    assert.ok(r.warn.head && r.fix.head && !(r.warn.exif), 'told by the check, segment before');
+  }
+  assert.ok(headUnknown({ warn: { exif: ['Malformed APP1 EXIF segment'] } }) && headUnknown({ h: 1, warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 2, warn: { exif: ['Malformed APP1 EXIF segment'] } }) && !headUnknown({ h: 1, warn: {} }));
+}
+// ExifTool stopped by an error (thumbnail announced past the end of the file): what it leaves is the file with one more EXIF header
+// (« Exif Exif », date lost for the Gallery), never to be written; the repair of Vérifier writes it
+for (const [path, name] of files.filter(f => /fixture|motion/.test(f[1]))) {
+  const t = new Uint8Array(readFileSync('tests/fixtures/PHOTO_0003.jpg'));
+  const b = Buffer.from((await run(['-m', '-ThumbnailImage<=/t.jpg', '-o', '/o.jpg', '/i.jpg'], [{ path: '/i.jpg', data: new Uint8Array(readFileSync(path)) }, { path: '/t.jpg', data: t }], ['/o.jpg'])).outputs['/o.jpg']);
+  const i = b.indexOf('Exif\0\0') + 6, le = b[i] === 0x49;
+  const r16 = (p) => le ? b.readUInt16LE(p) : b.readUInt16BE(p), r32 = (p) => le ? b.readUInt32LE(p) : b.readUInt32BE(p);
+  const f0 = i + r32(i + 4), f1 = i + r32(f0 + 2 + 12 * r16(f0)); let hit = false;
+  for (let k = 0; k < r16(f1); k++) { const e = f1 + 2 + 12 * k; if (r16(e) === 0x201) { le ? b.writeUInt32LE(9e6, e + 8) : b.writeUInt32BE(9e6, e + 8); hit = true; } }
+  assert.ok(hit, name + ' thumbnail');
+  const src = new Uint8Array(b), w = await run(['-m', '-EXIF:DateTimeOriginal=2024:01:02 03:04:05', '-o', '/w.jpg', '/c.jpg'], [{ path: '/c.jpg', data: src }], ['/w.jpg']);
+  assert.ok(/ExifTool n'a pas pu/.test(writeError(w)), name + ' error told: ' + w.stdout);
+  if (w.outputs['/w.jpg']) assert.ok(Buffer.from(w.outputs['/w.jpg']).includes('Exif\0\0Exif\0\0'), name + ' what is left');
+  const ok = await run(['-m', '-EXIF:DateTimeOriginal=2024:01:02 03:04:05', '-o', '/w.jpg', '/c.jpg'], [{ path: '/c.jpg', data: new Uint8Array(readFileSync(path)) }], ['/w.jpg']);
+  assert.equal(writeError(ok), '', name + ' written');
+  const [{ r }] = await checkFiles(run, [{ key: 1, file: new Blob([src]), ext: 'jpg' }]);
+  assert.ok(r.fix.exif && !(r.fix.exif.left.exif), name + ' repaired by Vérifier: ' + JSON.stringify(r));
 }
 // Tags newer than the declared EXIF version: that number alone is changed
 {

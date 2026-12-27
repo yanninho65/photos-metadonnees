@@ -6358,7 +6358,7 @@ function renderPending() {
   const d = pendDlg; if (!d) return;
   const keep = d.scrollTop; d.textContent = '';
   const plan = plannedNames();
-  const byLabel = (l) => l.sort((a, b) => itemLabel(a).localeCompare(itemLabel(b), 'fr', { numeric: true })).map(it => [it, pendingOf(it, plan)]);
+  const byLabel = (l) => l.map(it => [itemLabel(it), it]).sort((a, b) => NAME_ORDER.compare(a[0], b[0])).map(([, it]) => [it, pendingOf(it, plan)]);
   const items = laterItems(), changes = byLabel(items), run = saveRun; pendDrawn = Date.now();
   const waits = [...nq.items].filter(it => !isDirty(it) && !(run && run.left.has(it))); // for the night
   const total = changes.reduce((n, [, c]) => n + c.length, 0);
@@ -9345,6 +9345,16 @@ function cropWatch(el, it) {
   });
   el._it = it; cropIO.observe(el);
 }
+// The same pictures made by the phone (MediaFiles.crop(): only what is needed decoded, the file not read by the page); null: the page draws them
+async function phoneCrops(it, faces) {
+  if (!nat().crop || !natUri(it) || isVideo(it)) return null;
+  try {
+    return await Promise.all(faces.map(async f => {
+      const b = await window.PhotosMetaApk.crop(natUri(it), mapRect(storedToDisp, dispOrient(it), f), 128);
+      return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b); });
+    }));
+  } catch (e) { console.warn('phone crop', it.name, e); return null; }
+}
 async function cropNext() {
   if (cropBusy) return;
   cropBusy = true;
@@ -9357,15 +9367,18 @@ async function cropNext() {
       while (faceBusy || faceWant) await sleep(150); // detection first
       const kept = !!it.bigUrl;
       try {
-        const img = new Image(); img.src = await bigPreviewUrl(it); await img.decode();
-        const put = [];
-        for (const f of want) {
-          const b = cropBox(it, f, img.naturalWidth, img.naturalHeight);
-          const c = document.createElement('canvas'); c.width = c.height = 128;
-          const g = c.getContext('2d'); g.fillStyle = '#777'; g.fillRect(0, 0, 128, 128);
-          g.drawImage(img, b.x, b.y, b.S, b.S, 0, 0, 128, 128);
-          const k = cropKey(it, f), u = c.toDataURL('image/jpeg', 0.8);
-          faceCrops.set(k, u); if (!k.startsWith('id:')) put.push([k, u]);
+        const put = [], keep = (f, u) => { const k = cropKey(it, f); faceCrops.set(k, u); if (!k.startsWith('id:')) put.push([k, u]); };
+        const phone = await phoneCrops(it, want);
+        if (phone) want.forEach((f, i) => keep(f, phone[i]));
+        else {
+          const img = new Image(); img.src = await bigPreviewUrl(it); await img.decode();
+          for (const f of want) {
+            const b = cropBox(it, f, img.naturalWidth, img.naturalHeight);
+            const c = document.createElement('canvas'); c.width = c.height = 128;
+            const g = c.getContext('2d'); g.fillStyle = '#777'; g.fillRect(0, 0, 128, 128);
+            g.drawImage(img, b.x, b.y, b.S, b.S, 0, 0, 128, 128);
+            keep(f, c.toDataURL('image/jpeg', 0.8));
+          }
         }
         if (put.length) try { const s = (await faceTx('crop', 'readwrite')).objectStore('crop'); for (const [k, u] of put) s.put(u, k); } catch { /* cache only */ }
         const done = new Set(want.map(f => cropKey(it, f)));

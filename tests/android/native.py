@@ -1,5 +1,5 @@
 """Real Android (emulator): what the app does itself (MediaFiles.kt, FaceEngine.kt) gives the same as the page: faces (frames,
-descriptors), HEIC and raw pictures, a file cut short, files prepared for the check. Prints the time per photo of both.
+descriptors), HEIC and raw pictures, a file cut short, files prepared for the check, pictures of named faces. Prints the time per photo of both.
 Usage: python3 tests/android/native.py app.apk   (after npm run build, make_fixtures.py; pip install pillow pillow-heif websocket-client)."""
 import glob, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 import pillow_heif, websocket
@@ -61,5 +61,24 @@ page(CHECK % ''); C = page(CHECK % ''); D = page(CHECK % 'PhotosMetaApk.native.c
 print(f"check: phone {C['ms']:.0f} ms a photo, page {D['ms']:.0f}")
 for name in D['r']:
     if C['r'][name] != D['r'][name]: bad.append('check ' + name); print(name, C['r'][name], D['r'][name])
+# Pictures of named faces (MediaFiles.crop()) = those the page draws, the turned photo included
+CROP = """(async () => { const P = __photoMeta, A = PhotosMetaApk, r = { x: 0.3, y: 0.2, w: 0.2, h: 0.25 }, out = {};
+  const url = (b) => new Promise(ok => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); });
+  for (const n of ['big0.jpg', 'turned.jpg', 'big1.jpg']) { const u = P.state.items.find(i => i.name === n).src.media;
+    let t = performance.now(); const a = await url(await A.crop(u, r, 128)), phone = performance.now() - t; t = performance.now();
+    const bmp = await createImageBitmap(await (await fetch('/fs/read?u=' + encodeURIComponent(u))).blob(), { imageOrientation: 'from-image' }), W = bmp.width, H = bmp.height, S = Math.max(r.w * W, r.h * H) * 1.5;
+    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#777'; g.fillRect(0, 0, 128, 128);
+    g.drawImage(bmp, (r.x + r.w / 2) * W - S / 2, (r.y + r.h / 2) * H - S / 2, S, S, 0, 0, 128, 128); out[n] = { a, c: c.toDataURL('image/jpeg', 0.8), phone, page: performance.now() - t }; }
+  return out; })()"""
+import base64, io
+from PIL import ImageChops, ImageStat
+E = page(CROP)
+if not isinstance(E, dict) or 'big0.jpg' not in E: print(E); bad.append('crop')
+else:
+    for name, e in E.items():
+        a, c = (Image.open(io.BytesIO(base64.b64decode(e[k].split(',')[1]))).convert('L') for k in ('a', 'c'))
+        diff = ImageStat.Stat(ImageChops.difference(a, c)).mean[0]
+        print(f"crop {name}: phone {e['phone']:.0f} ms, page {e['page']:.0f} ms, difference {diff:.1f}")
+        if a.size != c.size or diff > 8: bad.append('crop ' + name)
 print(sh('logcat', '-d', '-s', 'PhotosMeta', 'PhotosMetaFaces', 'AndroidRuntime')[-3500:])
 print('FAILED: ' + ', '.join(bad) if bad else 'OK native'); sys.exit(bool(bad))

@@ -53,7 +53,7 @@ class MediaFiles(private val ctx: Context) {
 
     /**
      * GET /fs/… of the page; null for any other address. The WebView asks here for one address at a time: what takes
-     * long (thumb, picture, faces, check) is done by the threads of each kind, the answer being read when it is ready.
+     * long (thumb, picture, faces, check, crop) is done by the threads of each kind, the answer being read when it is ready.
      */
     fun intercept(u: Uri): WebResourceResponse? {
         if (u.host != MainActivity.HOST) return null
@@ -63,6 +63,7 @@ class MediaFiles(private val ctx: Context) {
             "/fs/picture" -> later(PICTURES, "image/jpeg", u) { jpeg(decode(it, size(u, 2560)), 90) }
             "/fs/faces" -> later(FACES, "application/json", u) { faces(it, size(u, 1280)).toByteArray().inputStream() }
             "/fs/check" -> later(CHECKS, "application/octet-stream", u) { forCheck(it) }
+            "/fs/crop" -> later(PICTURES, "image/jpeg", u) { crop(it, u) }
             else -> null
         }
     }
@@ -158,10 +159,12 @@ class MediaFiles(private val ctx: Context) {
     }
 
     /** The picture upright, at most max pixels wide or high, by Android's own decoders (HEIC by the processor's video part). */
-    private fun decode(u: Uri, max: Int): Bitmap {
+    private fun decode(u: Uri, max: Int): Bitmap = decode(u, max) { w, h -> max.toDouble() / maxOf(w, h) }
+    /** The same, reduced by scale(width, height) when below 1; thumb: size of Android's thumbnail when it cannot be decoded (0: fails). */
+    private fun decode(u: Uri, thumb: Int, scale: (Int, Int) -> Double): Bitmap {
         val bmp = try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, u)) { d, info, _ ->
-                val k = max.toDouble() / maxOf(info.size.width, info.size.height)
+                val k = scale(info.size.width, info.size.height)
                 if (k < 1) d.setTargetSize(maxOf(1, Math.round(info.size.width * k).toInt()), maxOf(1, Math.round(info.size.height * k).toInt()))
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
@@ -169,7 +172,8 @@ class MediaFiles(private val ctx: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "decode $u", e)
-            try { cr.loadThumbnail(u, Size(max, max), null) } catch (x: Exception) { throw IOException(e.message ?: e.toString(), e) }
+            if (thumb <= 0) throw IOException(e.message ?: e.toString(), e)
+            try { cr.loadThumbnail(u, Size(thumb, thumb), null) } catch (x: Exception) { throw IOException(e.message ?: e.toString(), e) }
         }
         if (cr.getType(u)?.contains("dng") != true) return bmp
         // Raw pictures come as the sensor saw them
@@ -177,6 +181,26 @@ class MediaFiles(private val ctx: Context) {
         val deg = when (o) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
         if (deg == 0f || (deg != 180f && bmp.height > bmp.width)) return bmp
         return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+    }
+
+    /**
+     * Picture of a named face (Personnes ▸ Identifiées), as cropNext() of the page draws it: square of 1.5 × the face around its
+     * centre, s × s pixels, grey where it leaves the picture. r = face on the picture shown upright (x, y, w, h: parts of its
+     * width and height). Only what the square needs is decoded (never more than CROP_MAX pixels on the long side).
+     */
+    private fun crop(uri: Uri, u: Uri): InputStream {
+        val r = (u.getQueryParameter("r") ?: "").split(',').mapNotNull { it.toDoubleOrNull() }
+        if (r.size != 4 || r[2] <= 0 || r[3] <= 0) throw IOException("cadre")
+        val s = size(u, 128)
+        // Side of the square at least 1.5 × the larger part of the shorter side: the crop never comes out smaller than s
+        val bmp = decode(uri, 0) { w, h -> minOf(s / (1.5 * maxOf(r[2], r[3]) * minOf(w, h)), CROP_MAX.toDouble() / maxOf(w, h)) }
+        val bw = bmp.width.toDouble(); val bh = bmp.height.toDouble()
+        val side = maxOf(r[2] * bw, r[3] * bh) * 1.5; val k = (s / side).toFloat()
+        val x = ((r[0] + r[2] / 2) * bw - side / 2).toFloat(); val y = ((r[1] + r[3] / 2) * bh - side / 2).toFloat()
+        val t = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        Canvas(t).apply { drawColor(0xFF777777.toInt()); drawBitmap(bmp, null, RectF(-x * k, -y * k, (bw.toFloat() - x) * k, (bh.toFloat() - y) * k), Paint(Paint.FILTER_BITMAP_FLAG)) }
+        bmp.recycle()
+        return jpeg(t, 80)
     }
 
     /** { w, h, hits: [{ box, desc, thumb }] } as src/worker-face.js; { error, engine } when the photo cannot be read or the networks do not start. */
@@ -232,8 +256,9 @@ class MediaFiles(private val ctx: Context) {
         private val PICTURES = pool(2, "pictures")
         private val FACES = pool(FaceEngine.LANES, "faces")
         private val CHECKS = pool(3, "checks")
+        private const val CROP_MAX = 4096
         /** What the page may ask of the phone itself (op 'hello'): faces = photos at the same time. */
-        fun native(): JSONObject = JSONObject().put("faces", FaceEngine.LANES).put("picture", true).put("check", true).put("hdr", true)
+        fun native(): JSONObject = JSONObject().put("faces", FaceEngine.LANES).put("picture", true).put("check", true).put("hdr", true).put("crop", true)
         val COLS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
             Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
     }

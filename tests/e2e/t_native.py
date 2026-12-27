@@ -44,6 +44,19 @@ async def main():
         for ex in ('', 'window.__mockNative = { check: true }; const ascii = (b, p, n) => String.fromCharCode(...b.subarray(p, p + n)); ' + js + scan):
             pg = await page(ex); out.append(await pg.evaluate(chk)); print('check asks', await pg.evaluate("(window.__mockAsks || []).length"))
         assert out[0] == out[1] and all(out[0].values()), out
+        # Pictures of named faces (Identifiées): made by the phone, the same as those the page draws
+        crop = """(async () => { const P = __photoMeta, it = P.state.items.find(i => i.name === 'sample1.jpg');
+          P.setEdit(it, 'faces', [{ name: 'Ann', x: 0.3, y: 0.2, w: 0.2, h: 0.25 }]); P.afterEdit([it]); P.openPeople('named');
+          for (let i = 0; i < 300; i++) { const im = document.querySelector('#facesdlg .card.fcard.named .thumb img[src^="data:"]');
+            if (im) return { src: im.src, asks: (window.__mockAsks || []).filter(a => a.startsWith('crop')).length }; await new Promise(r => setTimeout(r, 100)); }
+          return null; })()"""
+        got = []
+        for ex in ('', 'window.__mockNative = { crop: true };'): pg = await page(ex); got.append(await pg.evaluate(crop))
+        import base64, io
+        from PIL import Image, ImageChops, ImageStat
+        a, c = (Image.open(io.BytesIO(base64.b64decode(g['src'].split(',')[1]))).convert('L') for g in got)
+        diff = ImageStat.Stat(ImageChops.difference(a, c)).mean[0]; print('crop asks', got[0]['asks'], got[1]['asks'], 'difference', round(diff, 1))
+        assert got[0]['asks'] == 0 and got[1]['asks'] >= 1 and a.size == c.size == (128, 128) and diff < 6, (got[0]['asks'], got[1]['asks'], diff)
         assert not errs, errs; await b.close()
     for n in ('bad.jpg', 'bad2.jpg'): os.remove('tests/fixtures/' + n)
     print('OK native')
