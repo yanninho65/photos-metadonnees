@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Work without the app on screen (IndexWorker, AnalysisService): the saves the user put off to the night, faces, the check of the files (« Vérifier »), then the duplicates made ready (« Doublons »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
+ * Work without the app on screen (IndexWorker, AnalysisService): the saves the user put off to a charge, faces, the check of the files (« Vérifier »), then the duplicates made ready (« Doublons »). The page (assets/index.html?nuit=1&fin=<ms>) in a WebView that is never shown, with only
  * what it needs of the bridge (index rows, original files). It takes the photos not done yet, newest first,
  * keeps the results in its own storage (shared with the app's WebView) and answers op 'night' when done.
  */
@@ -71,7 +71,7 @@ object NightFaces {
                     "idxFolders" -> index.folders()
                     "idxRows" -> MainActivity.RawJson(index.rows(j.optLong("after"), j.optInt("limit", 1000).coerceIn(1, 5000)))
                     "job" -> { AnalysisService.report(app, j, true); true }
-                    // Saves the user put off to the night (page: nqNight())
+                    // Saves the user put off to a charge (page: nqNight())
                     "nightSaves" -> { index.setSaves(j.optLong("at")); wrote.set(false); true }
                     "idxFind" -> MainActivity.RawJson(index.find(j))
                     "idxReindex" -> index.reindex(uris(j))
@@ -93,7 +93,7 @@ object NightFaces {
                         more.set(j.optBoolean("more") && s + n + c + d > 0); answered.set(true); done.countDown()
                         true
                     }
-                    else -> throw IllegalStateException("Opération indisponible la nuit : $op")
+                    else -> throw IllegalStateException("Opération indisponible sans l'application : $op")
                 }
                 if (r is MainActivity.RawJson) reply(proxy, "{\"id\":$id,\"ok\":true,\"result\":${r.text}}")
                 else reply(proxy, JSONObject().put("id", id).put("ok", true).put("result", r ?: JSONObject.NULL).toString())

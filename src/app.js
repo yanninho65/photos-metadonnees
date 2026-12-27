@@ -149,7 +149,7 @@ let nextId = 1;
 const FIELDS = ['date', 'offset', 'title', 'desc', 'rating', 'author', 'rights', 'tags', 'gps', 'place', 'faces', 'motion', 'fix'];
 function cur(item, f) { return Object.prototype.hasOwnProperty.call(item.edits, f) ? item.edits[f] : (item.meta ? item.meta[f] : undefined); }
 function hasEdits(item) { return Object.keys(item.edits).length > 0 || item.rename != null; }
-// Changes still to be validated: those waiting for the night (item.nq, see « Cette nuit ») are not
+// Changes still to be validated: those waiting for the next charge (item.nq, see « Prochaine charge ») are not
 function isDirty(item) { return hasEdits(item) && !(item.nq && nqSame(item)); }
 function dirtyCount() { return state.items.filter(isDirty).length; }
 // The selected photos, in the order of state.items (ids grow with it): from the ids when they are few
@@ -1569,7 +1569,7 @@ const ICONS = {
   star: '<path d="M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4-3.9 5.6-.8z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
-  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+  charge: '<path d="M13 3 5.5 13.5h6L11 21l7.5-10.5h-6z"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle class="f" cx="4.5" cy="6" r="1.4"/><circle class="f" cx="4.5" cy="12" r="1.4"/><circle class="f" cx="4.5" cy="18" r="1.4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   grip: '<path d="M4.5 9.5h15M4.5 14.5h15"/>',
@@ -3374,7 +3374,7 @@ function fillCard(card, it, plan) {
     h('div', { class: 'thumb' }, img,
       h('span', { class: 'chk', title: 'Ajouter à la sélection / retirer de la sélection' }, isTicked(it.id) ? '✓' : ''),
       isDirty(it) ? h('span', { class: 'badge', title: 'Modifications non enregistrées' }, '●')
-        : hasEdits(it) ? h('span', { class: 'badge', title: 'À enregistrer cette nuit' }, icon('moon')) : null,
+        : hasEdits(it) ? h('span', { class: 'badge', title: 'À enregistrer à la prochaine charge' }, icon('charge')) : null,
       cur(it, 'gps') ? h('span', { class: 'pin', title: 'Coordonnées GPS' }, '⌖') : null,
       it.meta && it.meta.motion ? h('span', { class: 'vid motion' + (cur(it, 'motion') === false ? ' off' : ''),
         title: cur(it, 'motion') === false ? 'Photo animée : le mouvement sera supprimé à l\'enregistrement' : 'Photo animée' }, '◉ Animée') : null,
@@ -6092,23 +6092,20 @@ async function revertAll() {
 }
 
 // ---------------------------------------------------------------------------
-// « Cette nuit »: changes validated by the user but written at night, phone charging (Android app)
+// « Prochaine charge »: changes validated by the user but written once the phone charges, from a battery level on (Android app; « night » in the code)
 // ---------------------------------------------------------------------------
-// kv 'night:<MediaStore id>' = { k: id, t, due: not before (ms), edits, rename, n, base: keywords the edits started from, chk: it.fchk for
+// kv 'night:<MediaStore id>' = { k: id, t, due: not before (ms), late: put off after a failure, edits, rename, n, base: keywords the edits started from, chk: it.fchk for
 // the repairs, ver: MediaStore version (another one: the ids may have changed), uri, name, rel, size, day, err: why it failed the last time,
 // gone: photo not found since (ms) }. The photo keeps the same changes in it.edits, with it.nq = { e, v, ok }: not « dirty » as long as they
 // are those of the entry; changed again, it is to be validated again, and the entry waits as it was. Written by nqNight() (page of the night).
-const NQ = 'night:', NQ_HOUR = 22, NQ_END = 6, NQ_KEEP = 30 * 864e5;
+const NQ = 'night:', NQ_LATE = 4 * 3600e3, NQ_KEEP = 30 * 864e5;
 const nq = { items: new Set(), io: Promise.resolve(), loose: false, timer: 0 }; // loose: entries whose photo is not in the page
 const nqId = (it) => it.mid != null ? it.mid : it.src && it.src.media ? Number(it.src.media.split('/').pop()) || null : null;
 const nqAll = () => idb('readonly', s => s.getAll(IDBKeyRange.bound(NQ, NQ + '\uffff')));
 const nqWrite = (put, del = []) => nq.io = nq.io.catch(() => {}).then(() => idb('readwrite', s => { for (const k of del) s.delete(NQ + k); for (const e of put) s.put(e, NQ + e.k); }));
-// Tonight from NQ_HOUR on; validated during the night: at once
-function nqDue(now = Date.now(), next = false) {
-  const d = new Date(now), h = d.getHours(); if (!next && (h >= NQ_HOUR || h < NQ_END)) return now;
-  if (next && h >= NQ_HOUR) d.setDate(d.getDate() + 1);
-  return d.setHours(NQ_HOUR, 0, 0, 0);
-}
+// When an entry may be written: at once, or later after a failure. Entries of the older versions waited for 22:00 (due, without late): at once too
+const nqAt = (e) => e.late ? e.due : Math.min(e.due, e.t);
+const nqLate = (e) => ({ ...e, due: Date.now() + NQ_LATE, late: 1 });
 const nqSig = (edits, rename, n) => JSON.stringify([FIELDS.filter(f => f in edits).map(f => [f, edits[f]]), rename ?? null, n ?? null]);
 function nqSame(it) {
   const q = it.nq; if (q.v !== it.v) { q.v = it.v; q.ok = nqSig(it.edits, it.rename, it.renameN) === q.sig; }
@@ -6138,7 +6135,7 @@ async function nqPut(items) {
   const st = phone.status && phone.status.media ? phone.status : await idx('idxStatus').catch(() => ({})), t = Date.now(), put = [];
   for (const it of items) {
     const old = it.nq && it.nq.e, tags = it.edits.tags && it.meta ? { base: it.meta.tags } : {};
-    const e = { k: nqId(it), t, due: nqDue(t), edits: JSON.parse(JSON.stringify(it.edits)), rename: it.rename, n: it.renameN, bak: $('#opt-backup').checked, ver: st.media, ...tags,
+    const e = { k: nqId(it), t, due: t, edits: JSON.parse(JSON.stringify(it.edits)), rename: it.rename, n: it.renameN, bak: $('#opt-backup').checked, ver: st.media, ...tags,
       ...(it.edits.fix && it.fchk ? { chk: it.fchk } : {}), ...(state.phone || !old ? nqWhere(it) : { uri: old.uri, name: old.name, rel: old.rel, size: old.size, day: old.day }) };
     it.nq = { e, sig: nqSig(e.edits, e.rename, e.n) }; nq.items.add(it); put.push(e);
   }
@@ -6157,10 +6154,10 @@ function nqFollow() {
   }
   if (put.length || del.length) nqWrite(put, del).catch(x => console.warn('night', x));
   if (del.length || put.length) nqTell();
-  const b = $('#act-night'), n = nq.items.size, t = `Enregistrement de nuit : ${plural(n, 'photo')}`;
+  const b = $('#act-night'), n = nq.items.size, t = `À la prochaine charge : ${plural(n, 'photo')}`;
   b.classList.toggle('hidden', !n); if (n) { $('.n', b).textContent = n; b.title = t; b.setAttribute('aria-label', t); }
 }
-// The app plans the night's save: not before « at » (0: nothing to do)
+// The app plans the save: not before « at » (0: nothing to do)
 function nqTell() {
   clearTimeout(nq.timer); if (NIGHT || !apkIndex()) return;
   nq.timer = setTimeout(async () => {
@@ -6170,8 +6167,8 @@ function nqTell() {
     } catch (e) { console.warn('night', e); }
   }, 300);
 }
-// Next time there is something to do at night, saves and analyses kept for it (0: never)
-const nqNext = (l) => { const t = [...l.filter(e => !e.gone), ...Object.values(nightPlan()).filter(p => p.on)].map(e => e.due); return t.length ? t.reduce((a, b) => Math.min(a, b)) : 0; };
+// Next time there is something to do while charging, saves and analyses kept for it (0: never)
+const nqNext = (l) => { const t = [...l.filter(e => !e.gone).map(nqAt), ...Object.values(nightPlan()).filter(p => p.on).map(p => Math.min(p.due, Date.now()))]; return t.length ? t.reduce((a, b) => Math.min(a, b)) : 0; };
 // Is this the photo of the entry? Same id in the same MediaStore, else the same file
 const nqIs = (e, it, ver) => (e.ver && e.ver === ver) || (it.name === e.name && it.rel === e.rel && (it.fileDate === e.day || it.size === e.size));
 // The list read again: at the opening, back in the app (written meanwhile by the night's page), photos added to the index
@@ -6207,54 +6204,54 @@ async function nqLoad() {
   if (changed.length) afterEdit(changed); else if (pendDlg) renderPending();
   nqTell(); nqReport();
 }
-// What the last night did, told once
+// What the last charge did, told once
 async function nqReport() {
   const r = await idbGet('nightdone'); if (!r || document.visibilityState !== 'visible') return;
   await idb('readwrite', s => s.delete('nightdone')).catch(() => {});
-  if (r.access) return toast('Enregistrement de nuit impossible : « Accès à tous les fichiers » n\'est plus autorisé.', 'error', { label: 'Autoriser', run: () => allFilesAccess(NQ_WHY).catch(e => toast(e.message, 'error')) });
+  if (r.access) return toast('Enregistrement en charge impossible : « Accès à tous les fichiers » n\'est plus autorisé.', 'error', { label: 'Autoriser', run: () => allFilesAccess(NQ_WHY).catch(e => toast(e.message, 'error')) });
   if (r.ok) await undoLoad();
   const s = (n) => n > 1 ? 's' : '', t = [`${plural(r.ok, 'photo')} enregistrée${s(r.ok)}`, r.gone ? `${plural(r.gone, 'photo')} introuvable${s(r.gone)} (supprimée${s(r.gone)})` : '', r.bad ? `${r.bad} en erreur` : ''].filter(Boolean).join(' · ');
-  toast(`Cette nuit : ${t}`, r.bad ? 'error' : 'ok', r.bad ? { label: 'Voir', run: openPending } : r.ok && undo.last ? { label: 'Annuler', run: undoLast } : null);
+  toast(`Pendant la charge : ${t}`, r.bad ? 'error' : 'ok', r.bad ? { label: 'Voir', run: openPending } : r.ok && undo.last ? { label: 'Annuler', run: undoLast } : null);
 }
-// Now or tonight → 'now', 'night' or null
-const NQ_WHY = 'pour enregistrer vos photos la nuit, sans vous';
+// Now or at the next charge → 'now', 'night' or null
+const NQ_WHY = 'pour enregistrer vos photos pendant la charge, sans vous';
 const nqCan = (items) => apkIndex() && !!window.PhotosMetaApk.nightSave && items.every(it => inPlaceOf(it) && nqId(it));
-// Question with the night among its answers → the value chosen, null when closed. opts: [icon, label, value]
+// Question with the next charge among its answers → the value chosen, null when closed. opts: [icon, label, value]
 const nqChoose = (title, sub, opts) => new Promise(res => {
   let r = null;
   const d = actionSheet(title, sub, opts.map(([icon, label, v]) => ({ icon, label, run: () => { r = v; res(v); } })));
   d.classList.add('ask'); d.addEventListener('close', () => setTimeout(() => { if (!r) res(null); }, 50));
 });
-const TONIGHT = ['moon', 'Cette nuit, en charge', 'night'];
-const nqAsk = (items) => nqChoose('Enregistrer les modifications ?', filesLabel(items), [['check', 'Enregistrer maintenant', 'now'], TONIGHT]);
-// A save stopped by the user: its rest for tonight?
+const AT_CHARGE = ['charge', 'À la prochaine charge', 'night'];
+const nqAsk = (items) => nqChoose('Enregistrer les modifications ?', filesLabel(items), [['check', 'Enregistrer maintenant', 'now'], AT_CHARGE]);
+// A save stopped by the user: its rest for the next charge?
 async function nqRest(items) {
   if (!items.length || !nqCan(items)) return;
-  if (await nqChoose('Garder le reste pour cette nuit ?', filesLabel(items), [TONIGHT, ['close', 'Non, laisser en attente', 'no']]) !== 'night') return;
+  if (await nqChoose('Garder le reste pour la prochaine charge ?', filesLabel(items), [AT_CHARGE, ['close', 'Non, laisser en attente', 'no']]) !== 'night') return;
   const l = items.filter(it => state.byId.get(it.id) === it && isDirty(it)); if (l.length && !state.saving) await nqLater(l);
 }
-// An analysis stopped by the user: tonight or not, whatever the settings of the night say. pm.nightPlan = { kind: { on, due } }
+// An analysis stopped by the user: at the next charge or not, whatever the settings say. pm.nightPlan = { kind: { on, due } }
 const PLAN_NO = 10 * 3600e3, PLAN_YES = 3 * 864e5; // how long the answer holds
 const nightPlan = () => Object.fromEntries(Object.entries(lsJson('pm.nightPlan', {})).filter(([, p]) => Date.now() < p.due + (p.on ? PLAN_YES : PLAN_NO)));
 const planPut = (m) => lsSet('pm.nightPlan', JSON.stringify(m));
-const nightWants = (kind, auto) => { const p = nightPlan()[kind]; return p && Date.now() >= p.due ? p.on : auto; };
+const nightWants = (kind, auto) => { const p = nightPlan()[kind]; return p && (p.on || Date.now() >= p.due) ? p.on : auto; };
 let stopped = new Map();
 function stopAsk(kind, r) {
   if (NIGHT || !state.phone || !window.PhotosMetaApk.nightSave || r.done >= r.total) return;
   if (!stopped.size) setTimeout(async () => {
     const l = [...stopped]; stopped = new Map();
-    const v = await nqChoose('Garder le reste pour cette nuit ?', l.map(([k, x]) => `${JOBS[k]} ${x.done} / ${x.total}`).join(' · '), [TONIGHT, ['close', 'Non, arrêter seulement', 'no']]); if (!v) return;
-    planPut({ ...nightPlan(), ...Object.fromEntries(l.map(([k]) => [k, { on: v === 'night', due: nqDue() }])) }); nqTell();
+    const v = await nqChoose('Garder le reste pour la prochaine charge ?', l.map(([k, x]) => `${JOBS[k]} ${x.done} / ${x.total}`).join(' · '), [AT_CHARGE, ['close', 'Non, arrêter seulement', 'no']]); if (!v) return;
+    planPut({ ...nightPlan(), ...Object.fromEntries(l.map(([k]) => [k, { on: v === 'night', due: Date.now() }])) }); nqTell();
   }, 0);
   stopped.set(kind, { done: r.done, total: r.total });
 }
 async function nqLater(items) {
   try {
-    if (!await allFilesAccess(NQ_WHY)) return toast('Sans cet accès, l\'enregistrement de nuit n\'est pas possible.', 'error');
+    if (!await allFilesAccess(NQ_WHY)) return toast('Sans cet accès, l\'enregistrement pendant la charge n\'est pas possible.', 'error');
     await nqPut(items);
-  } catch (e) { return toast('Impossible de garder ces modifications pour la nuit : ' + e.message, 'error'); }
+  } catch (e) { return toast('Impossible de garder ces modifications pour la prochaine charge : ' + e.message, 'error'); }
   afterEdit(items);
-  toast(`${plural(items.length, 'photo')} à enregistrer cette nuit, en charge`, 'ok', { label: 'Voir', run: openPending });
+  toast(`${plural(items.length, 'photo')} à enregistrer à la prochaine charge`, 'ok', { label: 'Voir', run: openPending });
 }
 // Entry of a photo written, whose name was not to change
 async function nqWritten(uri) {
@@ -6263,17 +6260,17 @@ async function nqWritten(uri) {
   await nqWrite([], [e.k]).catch(() => {}); if (it) { clearEdits(it); nqOff(it); }
 }
 // The night's page: writes what is due, oldest first → { s: photos written, left }. A photo deleted since is passed over, one that fails
-// waits for the next night with its error.
+// waits for a later charge with its error.
 async function nqNight(until) {
   const apk = window.PhotosMetaApk; let s = 0, all = [];
-  const tell = async () => { all = await nqAll(); const at = nqNext(all); await idx('nightSaves', { at }); return { s, left: all.some(e => !e.gone && e.due <= Date.now()) }; };
-  all = await nqAll(); if (!all.some(e => e.due <= Date.now())) return tell();
+  const tell = async () => { all = await nqAll(); const at = nqNext(all); await idx('nightSaves', { at }); return { s, left: all.some(e => !e.gone && nqAt(e) <= Date.now()) }; };
+  all = await nqAll(); if (!all.some(e => nqAt(e) <= Date.now())) return tell();
   await cutLoad();
   const st = await idx('idxStatus').catch(() => ({})), done = { ...(await idbGet('nightdone') || { ok: 0, gone: 0 }), t: Date.now(), access: 0 };
   await saveLocked(async (lock) => {
     if (navigator.locks && !lock) return;
-    const due = all.filter(e => e.due <= Date.now()).sort((a, b) => a.t - b.t);
-    if (!await apk.allFiles()) { done.access = 1; await nqWrite(due.map(e => ({ ...e, due: nqDue(Date.now(), true) }))); return; }
+    const due = all.filter(e => nqAt(e) <= Date.now()).sort((a, b) => a.t - b.t);
+    if (!await apk.allFiles()) { done.access = 1; await nqWrite(due.map(nqLate)); return; }
     const add = (r) => { const p = phoneProps(r); return state.items.find(x => x.mid === p.mid) || addItem(p); };
     const find = async (l, how) => { const out = []; for (let i = 0; i < l.length; i += 400) out.push(...(await idx('idxFind', { [how]: l.slice(i, i + 400) })).rows.map(add)); return out; };
     const cutId = cut.now ? [Number(String(cut.now.k).split('/').pop())] : [], byId = new Map((await find([...due.map(e => e.k), ...cutId], 'ids')).map(it => [it.mid, it]));
@@ -6310,7 +6307,7 @@ async function nqNight(until) {
         } catch (x) {
           console.warn('night', it.name, x);
           const here = await idx('idxFind', { ids: [it.mid] }).then(r => r.rows.length, () => 1);
-          if (here) await nqWrite([{ ...e, err: String(x.message || x), due: nqDue(Date.now(), true) }]); else { done.gone++; await nqWrite([{ ...e, gone: Date.now() }]); }
+          if (here) await nqWrite([{ ...nqLate(e), err: String(x.message || x) }]); else { done.gone++; await nqWrite([{ ...e, gone: Date.now() }]); }
         }
         saveRun && saveRun.left.delete(it);
         if (wrote.length >= 100) await reindex();
@@ -6427,7 +6424,7 @@ function renderPending() {
     const body = h('div', { class: 'pendbody' });
     if (pendBy === 'photo') {
       for (const [it, chs] of changes) {
-        body.append(group(it.id, h('div', { class: 'grow' }, nameBtn(it), night && it.nq.e.err ? h('div', { class: 'small perr' }, 'Échec la nuit dernière : ' + it.nq.e.err) : null), chs.length,
+        body.append(group(it.id, h('div', { class: 'grow' }, nameBtn(it), night && it.nq.e.err ? h('div', { class: 'small perr' }, 'Échec de l\'enregistrement : ' + it.nq.e.err) : null), chs.length,
             [night ? h('button', { class: 'more', title: 'Enregistrer cette photo maintenant', 'aria-label': 'Enregistrer cette photo maintenant', disabled: state.saving || null, onclick: () => saveAll([it]) }, icon('check')) : null,
               h('button', { class: 'ghost small', title: 'Tout annuler pour ce fichier', onclick: () => { dropEdits(it); done([it]); } }, 'Tout annuler')],
           () => chs.map(ch => h('li', {},
@@ -6468,8 +6465,8 @@ function renderPending() {
   }
   if (total) d.append(list(changes));
   if (waits.length) {
-    const closed = pendPart('night', 'pendnight', `Cette nuit · ${plural(waits.length, 'fichier')}`,
-      h('button', { class: 'more', title: 'Retirer toute la liste', 'aria-label': 'Retirer toute la liste', onclick: async () => { if (await askSheet('Abandonner les enregistrements de cette nuit ?', plural(waits.length, 'photo'), { icon: 'undo', label: 'Les abandonner', danger: true })) { waits.forEach(clearEdits); done(waits); } } }, icon('undo')),
+    const closed = pendPart('night', 'pendnight', `Prochaine charge · ${plural(waits.length, 'fichier')}`,
+      h('button', { class: 'more', title: 'Retirer toute la liste', 'aria-label': 'Retirer toute la liste', onclick: async () => { if (await askSheet('Abandonner les enregistrements de la prochaine charge ?', plural(waits.length, 'photo'), { icon: 'undo', label: 'Les abandonner', danger: true })) { waits.forEach(clearEdits); done(waits); } } }, icon('undo')),
       h('button', { class: 'ghost small', disabled: state.saving || null, onclick: () => { d.close(); saveAll(waits); } }, 'Maintenant'));
     if (!closed) d.append(list(byLabel(waits), true));
   }
@@ -10211,7 +10208,7 @@ function renderRaw() {
     h('button', { class: 'more', title: 'Photo précédente (←)', disabled: idx <= 0, onclick: () => rawStep(-1) }, '‹'),
     h('button', { class: 'more', title: 'Photo suivante (→)', disabled: idx < 0 || idx >= list.length - 1, onclick: () => rawStep(1) }, '›'),
     h('button', { class: 'more', title: 'Fermer (Échap)', onclick: () => d.close() }, icon('close'))));
-  if (it && hasEdits(it)) d.append(h('div', { class: 'warn rawnote' }, `Valeurs actuellement dans le fichier : les modifications en attente n'y seront écrites ${isDirty(it) ? 'qu\'avec « Enregistrer »' : 'que cette nuit'}.`));
+  if (it && hasEdits(it)) d.append(h('div', { class: 'warn rawnote' }, `Valeurs actuellement dans le fichier : les modifications en attente n'y seront écrites ${isDirty(it) ? 'qu\'avec « Enregistrer »' : 'qu\'à la prochaine charge'}.`));
   const search = h('input', { type: 'search', class: 'grow', value: rawUi.q, placeholder: 'Chercher', 'aria-label': 'Chercher dans les métadonnées' });
   search.addEventListener('input', () => {
     const was = rawUi.q.trim();
@@ -10854,20 +10851,24 @@ function phoneStay(change) {
   phoneGo(change); if (at() === was) grid.scrollTop = y;
 }
 
-// Paramètres ▸ Téléphone ▸ Analyses de nuit: what is done at night, and what the last night did.
+// Paramètres ▸ Téléphone ▸ Prochaine charge: from which battery level on, what is done then, and what was done the last time.
+const CHARGE_LEVELS = [0, 20, 30, 40, 50, 60, 70, 80, 90];
 async function openNight() {
   const d = openSheet({ id: 'nightdlg' });
   const draw = () => {
     const st = phone.status || {}, last = (n, w, done, at) => `${plural(n || 0, w)} ${done}${n > 1 ? 's' : ''} · ${fmtStamp(at)}`;
     const sw = (label, note, on, onchange) => h('label', { class: 'switch' }, h('span', { class: 't' }, label, h('small', {}, note)), h('input', { type: 'checkbox', checked: on || null, onchange }));
     const pref = (k) => (e) => { lsSet(k, e.target.checked ? '1' : '0'); };
-    d.replaceChildren(...[sheetHead('Analyses de nuit'), h('div', { class: 'sheetsec fsec' },
-      sw('Mise à jour des photos', 'téléphone en charge', !!st.bg, (e) => { const on = e.target.checked; idx('idxBackground', { on }).then(() => { phone.status = { ...phone.status, bg: on }; }, err => toast(err.message, 'error')); }),
+    d.replaceChildren(...[sheetHead('Prochaine charge'), h('div', { class: 'sheetsec fsec' },
+      st.level == null ? null : h('label', { class: 'switch' }, h('span', { class: 't' }, 'Batterie minimale', h('small', {}, 'enregistrements et analyses')),
+        h('select', { id: 'charge-level', onchange: (e) => { const level = Number(e.target.value); idx('idxLevel', { level }).then(() => { phone.status = { ...phone.status, level }; }, err => toast(err.message, 'error')); } },
+          CHARGE_LEVELS.map(v => h('option', { value: v, selected: v === st.level || null }, v ? `${v} %` : 'Aucune')))),
+      sw('Mise à jour des photos', 'à chaque charge', !!st.bg, (e) => { const on = e.target.checked; idx('idxBackground', { on }).then(() => { phone.status = { ...phone.status, bg: on }; }, err => toast(err.message, 'error')); }),
       sw('Analyse des visages', st.facesAt ? last(st.facesN, 'photo', 'analysée', st.facesAt) : 'avec la mise à jour', faceAutoOn(), pref('pm.faceAuto')),
       sw('Contrôle des fichiers', st.checksAt ? last(st.checksN, 'fichier', 'contrôlé', st.checksAt) : 'après les visages', checkAutoOn(), pref('pm.checkAuto')),
       sw('Préparation des doublons', st.dupsAt ? last(st.dupsN, 'photo', 'préparée', st.dupsAt) : 'après le contrôle', dupAutoOn(), pref('pm.dupAuto')),
       st.battery === false || st.notif === false ? h('div', { class: 'row wrap' },
-        st.battery === false ? h('button', { class: 'ghost', id: 'btn-battery', onclick: () => idx('askBattery').catch(e => toast(e.message, 'error')) }, icon('check'), 'Autoriser toute la nuit') : null,
+        st.battery === false ? h('button', { class: 'ghost', id: 'btn-battery', onclick: () => idx('askBattery').catch(e => toast(e.message, 'error')) }, icon('check'), 'Autoriser sans interruption') : null,
         st.notif === false ? h('button', { class: 'ghost', id: 'btn-notif', onclick: askNotif }, icon('check'), 'Autoriser la notification') : null) : null), closeRow(d)]);
   };
   draw(); d.showModal();
@@ -10912,7 +10913,7 @@ async function drawPhoneSettings() {
     const st = phone.status || {}, close = () => $('#moredlg').close();
     box.replaceChildren(h('div', { class: 'flabel' }, 'Téléphone'),
       h('div', { class: 'small muted' }, st.running ? `Lecture ${st.done} / ${st.total}` : `${plural(st.count || 0, 'fichier')} · ${st.last ? fmtStamp(st.last) : '—'}`),
-      h('button', { class: 'sheetbtn', id: 'btn-night', onclick: () => { close(); openNight(); } }, icon('moon'), 'Analyses de nuit', h('span', { class: 'note' }, st.bg ? `${[faceAutoOn(), checkAutoOn(), dupAutoOn()].filter(Boolean).length} / 3` : 'désactivées')),
+      h('button', { class: 'sheetbtn', id: 'btn-night', onclick: () => { close(); openNight(); } }, icon('charge'), 'Prochaine charge', h('span', { class: 'note' }, st.level ? `dès ${st.level} %` : '')),
       todo, file,
       h('div', { class: 'fsub' }, 'Dossiers exclus'),
       phone.excluded.length ? h('div', { class: 'xlist' }, ...phone.excluded.map(e => h('div', { class: 'xrow' }, h('span', { class: 't' }, e),
@@ -11350,7 +11351,7 @@ function openSettings() {
   leaveField(); $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
 }
 
-// Night (Android app, IndexWorker after the index update): the page is loaded off screen with ?nuit=1&fin=<ms>; it
+// Phone charging (Android app, IndexWorker after the index update; « night » in the code): the page is loaded off screen with ?nuit=1&fin=<ms>; it
 // analyses the faces of the photos not analysed yet, newest first, then checks the files, until then; tells
 // the app (op 'night').
 async function nightRun() {
@@ -11401,8 +11402,8 @@ async function nightRun() {
       left = job.stopped ? 0 : left + (faces ? await facesLeft() : 0) + (checks ? checkTodo().length : 0) + (dupLeft ? 1 : 0);
     }
   } catch (e) { why = String((e && e.message) || e); console.warn('night', e); }
-  // Analyses kept for tonight: done, or nothing more can be (else what is left goes on with the next session)
-  if ((!left || !(s + n + c + d)) && !job.stopped) { const m = nightPlan(), l = Object.keys(m).filter(k => m[k].on && m[k].due <= Date.now()); if (l.length) { for (const k of l) delete m[k]; planPut(m); await idx('nightSaves', { at: nqNext(await nqAll().catch(() => [])) }).catch(() => {}); } }
+  // Analyses kept for this charge: done, or nothing more can be (else what is left goes on with the next session)
+  if ((!left || !(s + n + c + d)) && !job.stopped) { const m = nightPlan(), l = Object.keys(m).filter(k => m[k].on); if (l.length) { for (const k of l) delete m[k]; planPut(m); await idx('nightSaves', { at: nqNext(await nqAll().catch(() => [])) }).catch(() => {}); } }
   try { await idx('night', { s, n, c, d, more: left > 0, why }); } catch { /* the app stopped waiting */ }
 }
 
@@ -12447,7 +12448,7 @@ async function settingsNow() {
   const v = {}; for (const k of Object.keys(localStorage).filter(isSetting).sort()) v[k] = lsGet(k, '');
   if (!apkIndex()) return { v };
   const [f, st] = await Promise.all([idx('idxFolders'), idx('idxStatus')]);
-  return { v, x: (f.excluded || []).map(e => String(e).replace(/\/$/, '')).sort(), bg: st.bg !== false };
+  return { v, x: (f.excluded || []).map(e => String(e).replace(/\/$/, '')).sort(), bg: st.bg !== false, ...(st.level != null ? { level: st.level } : {}) };
 }
 const settingsOnline = () => { const e = !window.PhotosMetaApk && lib().autotags[SET_ID]; return e && !e.del && e.v ? e : null; };
 // Sent when they changed. A device that never took nor sent any does not write over those found online: the user chooses.
@@ -12474,6 +12475,7 @@ async function settingsTake(s, all) {
   for (const rel of s.x || []) if (!was.has(rel)) await idx('idxExclude', { rel, on: true });
   if (all && s.x) for (const rel of was) if (!s.x.includes(rel)) await idx('idxExclude', { rel, on: false });
   if (s.bg != null && all) await idx('idxBackground', { on: !!s.bg });
+  if (s.level != null && all) await idx('idxLevel', { level: s.level });
 }
 const busyForRestore = () => { if (!dirtyCount() && !state.saving) return false; toast('Enregistrez d\'abord les modifications en attente.', 'error'); return true; };
 async function pageAgain() { clearTimeout(libTimer); await libStore(); location.reload(); }
@@ -14388,4 +14390,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, nqDue, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

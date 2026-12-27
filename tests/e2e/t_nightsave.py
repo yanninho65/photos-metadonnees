@@ -1,4 +1,4 @@
-"""Saves put off to the night (Android app): the choice at « Enregistrer », the list (added to, changed, one photo saved at once, taken back), kept
+"""Saves put off to the next charge (Android app): the choice at « Enregistrer », the list (added to, changed, one photo saved at once, taken back), kept
 when the app is closed or updated; the night's page writes them: photo deleted since, changed since, one in error, MediaStore made anew; result told, undone.
 Usage: python3 tests/e2e/t_nightsave.py http://localhost:8765/apk.html"""
 import asyncio, json, os, sys, time
@@ -34,22 +34,28 @@ async def main():
         await pg.evaluate("async () => { localStorage.setItem('pm.faceAuto', '0'); localStorage.setItem('pm.checkAuto', '0'); localStorage.setItem('pm.dupAuto', '0'); const d = new Uint8Array(await (await fetch('fixtures/PHOTO_0003.jpg')).arrayBuffer()); for (const r of __mockIndex.rows) __mockFs.set(r[1].slice(5), { data: d.slice(), mtime: 1766000000000 }); }")
         first = [d for k, d in (await pg.evaluate(STATE))['fs']][0]
         # Tonight: 1-6; nothing written, nothing left to validate
-        await edit(pg, [1, 2, 3, 4, 5, 6], 'title', 'titre-nuit'); await pg.click('#btn-save'); await pg.wait_for_selector(ASK % 'Cette nuit'); await pg.screenshot(path='tests/output/night_ask.png')
-        await pg.click(ASK % 'Cette nuit'); await pg.wait_for_function('__photoMeta.nq.items.size === 6'); await pg.wait_for_timeout(500)
+        await edit(pg, [1, 2, 3, 4, 5, 6], 'title', 'titre-nuit'); await pg.click('#btn-save'); await pg.wait_for_selector(ASK % 'prochaine charge'); await pg.screenshot(path='tests/output/night_ask.png')
+        await pg.click(ASK % 'prochaine charge'); await pg.wait_for_function('__photoMeta.nq.items.size === 6'); await pg.wait_for_timeout(500)
         assert not await pg.evaluate("document.body.classList.contains('dirty')"); assert await pg.is_visible('#act-night') and await pg.inner_text('#act-night .n') == '6'
         at = await pg.evaluate('window.__mockSavesAt'); print('planned', time.ctime(at / 1000)); assert at
         assert not await pg.evaluate("__mockLog.some(l => l.startsWith('writeBegin'))")
         await pg.screenshot(path='tests/output/night_grid.png')
         # One saved at once meanwhile, another photo added later
         await edit(pg, [7], 'title', 'titre-jour'); await save(pg, 'maintenant'); await pg.wait_for_function("__mockLog.some(l => l.startsWith('writeEnd'))"); assert len(await entries(pg)) == 6
-        await edit(pg, [8], 'tags', ['Lieux/Ici']); await save(pg, 'Cette nuit'); assert len(await entries(pg)) == 7
+        await edit(pg, [8], 'tags', ['Lieux/Ici']); await save(pg, 'prochaine charge'); assert len(await entries(pg)) == 7
+        # Entries of an older version (due at 22:00, no « late »): same list, to write at once; battery level kept
+        assert await pg.evaluate('__mockSavesAt <= Date.now()')
+        await pg.evaluate('''async () => { const l = await __photoMeta.nqAll(), t = Date.now() + 5 * 864e5; await __photoMeta.idb('readwrite', s => { for (const e of l) s.put({ ...e, due: t }, 'night:' + e.k); }); }''')
+        await pg.evaluate("document.querySelector('#btn-more').click()"); await pg.click('#btn-night'); assert await pg.input_value('#charge-level') == '50'
+        await pg.select_option('#charge-level', '70'); await pg.wait_for_function('__mockIndex.level === 70'); await pg.screenshot(path='tests/output/night_level.png')
+        assert (await pg.evaluate('__photoMeta.settingsNow()'))['level'] == 70; await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
         # App closed (or updated): found again; a change is validated again, given up = back to the night's
-        await closed(pg); assert has(7, 'titre-jour') and not has(1, 'titre-nuit'); pg = await opened(); await pg.wait_for_function('__photoMeta.nq.items.size === 7')
+        await closed(pg); assert has(7, 'titre-jour') and not has(1, 'titre-nuit'); pg = await opened(); await pg.wait_for_function('__photoMeta.nq.items.size === 7'); await pg.wait_for_timeout(500); assert await pg.evaluate('__mockSavesAt > 0 && __mockSavesAt <= Date.now()')
         assert not await pg.evaluate("document.body.classList.contains('dirty')")
         await edit(pg, [1], 'desc', 'encore'); assert await pg.evaluate("__photoMeta.state.items.filter(__photoMeta.isDirty).length") == 1
         await pg.click('#btn-revert'); await pg.click('dialog.ask[open] .sheetbtn:not(.cancel)'); await pg.wait_for_timeout(300)
         assert await pg.evaluate("JSON.stringify(__photoMeta.state.items.find(i => i.mid === 1).edits)") == '{"title":"titre-nuit"}'
-        await edit(pg, [1], 'desc', 'encore'); await save(pg, 'Cette nuit'); assert dict((k, e) for k, e, *_ in await entries(pg))[1] == {'title': 'titre-nuit', 'desc': 'encore'}
+        await edit(pg, [1], 'desc', 'encore'); await save(pg, 'prochaine charge'); assert dict((k, e) for k, e, *_ in await entries(pg))[1] == {'title': 'titre-nuit', 'desc': 'encore'}
         # The list: one change taken back, one photo saved now
         await pg.wait_for_timeout(300); await pg.click('#act-night'); await pg.wait_for_selector('#pendnight'); await pg.screenshot(path='tests/output/night_list.png'); print(await pg.inner_text('#pendnight'))
         await pg.click('#pendlg .card2:has-text("P01.jpg") button:has-text("Tout annuler")'); await pg.wait_for_function('__photoMeta.nq.items.size === 6')
@@ -68,26 +74,26 @@ async def main():
         print('night', r); assert r['s'] == 4 and not r['more'], r
         assert has(1, 'titre-nuit') and has(5, 'titre-nuit') and has(6, 'titre-nuit') and has(8, 'Autre/Ailleurs') and has(8, 'Lieux/Ici'); assert r['at'] == 0, r
         # In the morning: told, undone at once
-        pg = await opened(9); t = await pg.inner_text('.toast:has-text("Cette nuit")'); print(t); assert '4 photos enregistrées' in t and '1 photo introuvable' in t
+        pg = await opened(9); t = await pg.inner_text('.toast:has-text("Pendant la charge")'); print(t); assert '4 photos enregistrées' in t and '1 photo introuvable' in t
         assert not await pg.evaluate('__photoMeta.nq.items.size'); assert not await pg.is_visible('#act-night')
-        await pg.click('.toast:has-text("Cette nuit") button'); await pg.click(ASK % 'Remettre'); await pg.wait_for_selector('.toast:has-text("Enregistrement annulé")', timeout=60000)
+        await pg.click('.toast:has-text("Pendant la charge") button'); await pg.click(ASK % 'Remettre'); await pg.wait_for_selector('.toast:has-text("Enregistrement annulé")', timeout=60000)
         await closed(pg); assert not has(1, 'titre-nuit') and dict(keep['fs'])['DCIM/1'] == first
         # One in error: kept with its reason for the next night; ids changed by a new MediaStore; time over in the middle; not due
-        pg = await opened(9); await edit(pg, [1, 5, 6], 'title', 'seconde'); await save(pg, 'Cette nuit'); await closed(pg)
+        pg = await opened(9); await edit(pg, [1, 5, 6], 'title', 'seconde'); await save(pg, 'prochaine charge'); await closed(pg)
         r = await night(BAD, 0); print('error', r); assert r['s'] == 2 and r['at'] > 0 and not r['more'], r
-        pg = await opened(9); t = await pg.inner_text('.toast:has-text("Cette nuit")'); assert '1 en erreur' in t, t; await pg.click('.toast:has-text("Cette nuit") button'); await pg.wait_for_selector('.perr'); print(await pg.inner_text('.perr')); await pg.screenshot(path='tests/output/night_err.png')
-        await closed(pg); r = await night('', 0); assert r['s'] == 0, r # tomorrow only
+        pg = await opened(9); t = await pg.inner_text('.toast:has-text("Pendant la charge")'); assert '1 en erreur' in t, t; await pg.click('.toast:has-text("Pendant la charge") button'); await pg.wait_for_selector('.perr'); print(await pg.inner_text('.perr')); await pg.screenshot(path='tests/output/night_err.png')
+        await closed(pg); r = await night('', 0); assert r['s'] == 0, r # a while later only
         keep['idx']['media'] = 'v2'
         for x in keep['idx']['rows']: x[0] += 100; x[1] = f"mock:DCIM/{x[0]}"
         keep['fs'] = [[f"DCIM/{int(k.split('/')[1]) + 100}", d] for k, d in keep['fs']]
         r = await night('', 1); print('new ids', r); assert r['s'] == 1 and has(105, 'seconde') and not has(108, 'seconde'), r
         # The app in the background all night: its page follows; a new change made on top stays
-        pg = await opened(9); await edit(pg, [101, 106], 'title', 'troisieme'); await save(pg, 'Cette nuit'); await edit(pg, [106], 'desc', 'apres')
+        pg = await opened(9); await edit(pg, [101, 106], 'title', 'troisieme'); await save(pg, 'prochaine charge'); await edit(pg, [106], 'desc', 'apres')
         keep.update(await pg.evaluate(STATE)); r = await night('', 0); assert r['s'] == 2, r
         await pg.evaluate("__photoMeta.nqLoad()"); await pg.wait_for_function('!__photoMeta.nq.items.size')
         assert await pg.evaluate("JSON.stringify(__photoMeta.state.items.filter(i => Object.keys(i.edits).length).map(i => [i.mid, i.edits]))") == '[[106,{"desc":"apres"}]]'
         # No access any more: nothing lost
-        await pg.click('#btn-save'); await pg.click(ASK % 'Cette nuit'); await pg.wait_for_function('__photoMeta.nq.items.size === 1'); await pg.wait_for_timeout(300); await closed(pg)
+        await pg.click('#btn-save'); await pg.click(ASK % 'prochaine charge'); await pg.wait_for_function('__photoMeta.nq.items.size === 1'); await pg.wait_for_timeout(300); await closed(pg)
         r = await night('window.__mockAll = false;', 0); assert r['s'] == 0 and r['at'] > 0, r
         pg = await opened(9); assert 'impossible' in await pg.inner_text('.toast.error'); assert await pg.evaluate('__photoMeta.nq.items.size') == 1
         # Trash, then restored: its changes come back
@@ -95,7 +101,7 @@ async def main():
         await pg.evaluate("__mockFs.set('DCIM/106', __file); __row[11] = ++__mockIndex.seq; __mockIndex.gone = []; __mockIndex.rows.push(__row); window.PhotosMetaApk.onIndex({ running: false })"); await pg.wait_for_function('__photoMeta.nq.items.size === 1')
         # A save stopped in the middle: its rest asked for tonight; « Non » leaves it pending
         await edit(pg, [101, 102, 103, 105, 107, 108, 109, 110], 'title', 'arret')
-        for how in ('Non', 'Cette nuit'):
+        for how in ('Non', 'prochaine charge'):
             await pg.click('#btn-save'); await pg.click(ASK % 'maintenant'); await pg.wait_for_function("/^Arrêter · [1-9]/.test(document.querySelector('#btn-save').innerText)", timeout=60000, polling=5); await pg.click('#btn-save')
             await pg.wait_for_selector('dialog.ask[open]:has-text("Garder le reste")', timeout=60000); await pg.screenshot(path='tests/output/night_stop.png'); n = await pg.evaluate("__photoMeta.state.items.filter(__photoMeta.isDirty).length"); print('stopped, left', n); assert n
             await pg.click(ASK % how); await pg.wait_for_timeout(600)
@@ -107,7 +113,7 @@ async def main():
             await pg.wait_for_selector('#btn-stop:not(.hidden)'); await pg.click('#btn-stop'); await pg.click(ASK % how); await pg.wait_for_timeout(500); return await plan()
         m = await stop('Non'); print(m); assert m['checks']['on'] is False
         await pg.wait_for_selector('#btn-stop.hidden', state='attached', timeout=60000)
-        m = await stop('Cette nuit'); assert m['checks']['on'] is True and await pg.evaluate('__mockSavesAt') > 0
+        m = await stop('prochaine charge'); assert m['checks']['on'] is True and await pg.evaluate('__mockSavesAt') > 0
         await closed(pg); r = await night('', 0); print('kept for tonight', r); pg = await opened(9); assert not await plan(); await closed(pg); assert r['why'] == 'ok' and r['s'] == 4 and not r['more'], r
         r = await night('', 0); assert r['why'] == 'off', r
         assert not errs, errs

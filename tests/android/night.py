@@ -1,4 +1,4 @@
-"""Real Android (emulator): photos put off to the night are written without the app on screen, one deleted meanwhile is passed over, the app killed and
+"""Real Android (emulator): photos put off to the next charge are written without the app on screen once the battery has reached the level asked, one deleted meanwhile is passed over, the app killed and
 updated in between; the app opened in the middle of it stops it cleanly, the rest is kept.
 Usage: python3 tests/android/night.py app.apk   (adb device ready). Started by .github/workflows/android-test.yml."""
 import json, os, random, re, subprocess, sys, tempfile, time, urllib.request
@@ -25,7 +25,7 @@ def until(js, want, n=60):
 def start(): sh('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity')
 def written(): return int(sh('shell', 'grep -l Essai-nuit /sdcard/DCIM/Night/*.jpg | wc -l').strip() or 0)
 def night():
-    """Phone charging and idle: the works WorkManager has planned are started"""
+    """Phone charging: the works WorkManager has planned are started"""
     sh('shell', 'dumpsys', 'battery', 'set', 'ac', '1'); ids = sorted(set(re.findall(r'JOB #u0a\d+/(\d+):[^\n]*' + PKG, sh('shell', 'dumpsys', 'jobscheduler'))), key=int)
     print('jobs', ids, [sh('shell', 'cmd', 'jobscheduler', 'run', '-f', PKG, i).strip()[:60] for i in ids], flush=True); return ids
 sh('root'); time.sleep(3); sh('wait-for-device')
@@ -42,11 +42,14 @@ page("['faceAuto', 'checkAuto', 'dupAuto'].forEach(k => localStorage.setItem('pm
 # Put off by the real buttons, then due at once
 def queue(n):
     page(f"(() => {{ const l = {mine}.slice(0, {n}); for (const it of l) __photoMeta.setEdit(it, 'title', 'Essai-nuit'); __photoMeta.afterEdit(l); document.querySelector('#btn-save').click(); }})()")
-    until("(() => { const b = [...document.querySelectorAll('dialog.ask[open] .sheetbtn')].find(b => b.textContent.includes('Cette nuit')); if (b) b.click(); return !!b; })()", True)
+    until("(() => { const b = [...document.querySelectorAll('dialog.ask[open] .sheetbtn')].find(b => b.textContent.includes('prochaine charge')); if (b) b.click(); return !!b; })()", True)
     until('__photoMeta.nq.items.size', n)
-queue(N); time.sleep(2); print('planned works', len(night())); time.sleep(5); assert written() == 0, 'not before the evening'
+page("window.PhotosMetaApk.idx('idxLevel', { level: 60 })"); sh('shell', 'dumpsys', 'battery', 'set', 'level', '40')
+queue(N); time.sleep(2); sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3); print('planned works', len(night())); time.sleep(20); assert written() == 0, 'battery too low'
+sh('shell', 'dumpsys', 'battery', 'set', 'level', '60'); start(); time.sleep(5)
+# As an older version left them: due in the evening only
 due = """(async () => { const l = await __photoMeta.nqAll(); const db = await new Promise(r => { const q = indexedDB.open('photos-meta'); q.onsuccess = () => r(q.result); });
-  await new Promise(r => { const t = db.transaction('kv', 'readwrite'); for (const e of l) t.objectStore('kv').put({ ...e, due: 1 }, 'night:' + e.k); t.oncomplete = r; }); await window.PhotosMetaApk.idx('nightSaves', { at: 1 }); return l.length; })()"""
+  await new Promise(r => { const t = db.transaction('kv', 'readwrite'); for (const e of l) t.objectStore('kv').put({ ...e, due: Date.now() + 864e5 }, 'night:' + e.k); t.oncomplete = r; }); await window.PhotosMetaApk.idx('nightSaves', { at: 1 }); return l.length; })()"""
 assert page(due) == N
 sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
 # Updated meanwhile (the app is ended), one photo deleted
