@@ -161,6 +161,7 @@ function sel() {
 function setEdit(item, field, value) {
   if (isMts(item)) return;
   const orig = item.meta ? item.meta[field] : undefined;
+  if (field === 'tags' && value && !same(orig, value)) value = withUpTags(value, cur(item, 'tags'));
   withAutoTags(item, field, () => { if (same(orig, value)) delete item.edits[field]; else item.edits[field] = value; });
   touch(item);
 }
@@ -4441,7 +4442,11 @@ function sectionTags(items) {
   const counts = new Map();
   for (const it of items) for (const t of (cur(it, 'tags') || [])) tally(counts, t);
   const chips = h('div', { class: 'chips' });
-  const sorted = [...counts.entries()].sort((a, b) => byFr(a[0], b[0]));
+  const all = [...counts.entries()].sort((a, b) => byFr(a[0], b[0])), shared = all.filter(([, n]) => n === items.length);
+  // Several photos: only the keywords they all have (pm.tagsShared), chip beside the title
+  const only = items.length > 1 && lsGet('pm.tagsShared', '0') === '1', sorted = only ? shared : all;
+  const onlyBtn = items.length > 1 && all.length ? fchip(only, 'En commun', (e) => { e.stopPropagation(); lsSet('pm.tagsShared', only ? '0' : '1'); renderPanel(); },
+    { k: 'shared', n: shared.length, title: only ? 'Afficher tous les mots-clés de la sélection' : 'N\'afficher que les mots-clés présents sur toutes les photos sélectionnées' }) : null;
   for (const [t, n] of sorted) {
     const partial = n < items.length;
     chips.append(h('span', { class: 'chip' + (partial ? ' partial' : ''), title: partial ? `Présent sur ${n} photo(s) sur ${items.length} — cliquer pour l'ajouter à toutes` : t,
@@ -4450,7 +4455,7 @@ function sectionTags(items) {
       partial ? h('span', { class: 'cnt' }, ` ${n}/${items.length}`) : null,
       h('button', { class: 'x', title: 'Retirer', onclick: (e) => { e.stopPropagation(); removeTag(items, t); } }, '×')));
   }
-  if (!sorted.length) chips.append(h('span', { class: 'muted small' }, 'Aucun mot-clé'));
+  if (!sorted.length) chips.append(h('span', { class: 'muted small' }, only && all.length ? 'Aucun mot-clé en commun' : 'Aucun mot-clé'));
   const dl = tagList('dl-tags');
   const input = h('input', { type: 'text', list: 'dl-tags', placeholder: 'Mot-clé', class: 'grow' });
   const add = () => {
@@ -4460,10 +4465,11 @@ function sectionTags(items) {
     setTimeout(() => refocus($('section.tags input', editHost()), typing), 0);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-  const sec = section('Mots-clés', chips, h('div', { class: 'row one' }, input, h('button', { onclick: add }, 'Ajouter'),
+  const sec = section('Mots-clés', editUi.dlg && onlyBtn ? h('div', { class: 'row one' }, onlyBtn) : null, chips, h('div', { class: 'row one' }, input, h('button', { onclick: add }, 'Ajouter'),
       h('button', { class: 'ghost pickbtn', title: 'Choisir dans la liste des mots-clés (touche L)', 'aria-label': 'Choisir dans la liste', onclick: () => openTagPicker(items, input.value.trim()) }, icon('list'))), dl, tagProposals(items),
     h('div', { class: 'small muted' }, 'Hiérarchie : « / ». Plusieurs mots-clés : « ; ».'));
   sec.classList.add('tags');
+  if (onlyBtn && !editUi.dlg) { onlyBtn.addEventListener('keydown', (e) => e.stopPropagation()); $('.send', sec).before(onlyBtn); }
   return sec;
 }
 // Proposal: keywords of the other photos taken at the same place or on the same day as the selected ones; a tap adds one to
@@ -4543,6 +4549,7 @@ function tagPropRows(items) {
       onclick: () => addTags(e.items, [e.t]) }, icon('plus'), h('span', {}, leafOf(e.t)), items.length > 1 ? h('span', { class: 'cnt' }, String(e.items.length)) : null)))); })].filter(Boolean);
 }
 function addTags(items, tags) {
+  tags = withUpTags(tags);
   for (const it of items) {
     const list = [...(cur(it, 'tags') || [])];
     for (const t of tags) if (!list.includes(t)) list.push(t);
@@ -4574,9 +4581,17 @@ function openTagPicker(items = sel(), text = '') {
   for (const t of has.keys()) { addPath(t); openTo(t); } // the selection's keywords are visible at once
   const want = new Map(); // keyword -> true (add to every photo) | false (remove from every photo)
   let at = '', before = null, fresh = '', done = false; // at: keyword touched last, parent of the one added; before: its tick before that touch
-  const look = (t) => want.has(t) ? (want.get(t) ? 'on' : 'off') : (has.get(t) || 0) === N ? 'on' : has.get(t) ? 'mixed' : 'off';
+  // What will be applied: the ticks, and the keywords that come with their sub-keywords (upTags()), which stay on
+  const planned = () => {
+    const w = new Map(want);
+    for (const [t, v] of want) if (v) for (const u of upTagsOf(t)) { if (has.get(u) === N) w.delete(u); else w.set(u, true); }
+    return w;
+  };
+  const forced = (t) => upTags().has(t) && [...want].some(([x, v]) => v && x !== t && under(x, t));
+  const look = (t) => forced(t) ? 'on' : want.has(t) ? (want.get(t) ? 'on' : 'off') : (has.get(t) || 0) === N ? 'on' : has.get(t) ? 'mixed' : 'off';
   // all: on → off → on · none: off → on → off · some: mixed → on → off → mixed
   const cycle = (t) => {
+    if (forced(t)) return;
     const n = has.get(t) || 0, w = want.get(t);
     if (w === undefined) want.set(t, n !== N);
     else if (w === true && n > 0 && n < N) want.set(t, false);
@@ -4584,7 +4599,7 @@ function openTagPicker(items = sel(), text = '') {
   };
   const apply = () => {
     done = true;
-    const adds = [...want].filter(([, v]) => v).map(([t]) => t), dels = new Set([...want].filter(([, v]) => !v).map(([t]) => t));
+    const plan = planned(), adds = [...plan].filter(([, v]) => v).map(([t]) => t), dels = new Set([...plan].filter(([, v]) => !v).map(([t]) => t));
     if (!adds.length && !dels.size) return;
     for (const it of items) {
       const list = (cur(it, 'tags') || []).filter(t => !dels.has(t));
@@ -4605,10 +4620,11 @@ function openTagPicker(items = sel(), text = '') {
   const show = (t) => {
     const st = look(t), b = boxes.get(t); if (!b) return;
     b.checked = st === 'on'; b.indeterminate = st === 'mixed';
-    b.parentNode.classList.toggle('add', want.get(t) === true); b.parentNode.classList.toggle('del', want.get(t) === false);
+    const f = forced(t);
+    b.parentNode.classList.toggle('add', f ? has.get(t) !== N : want.get(t) === true); b.parentNode.classList.toggle('del', !f && want.get(t) === false);
   };
   const updateSum = () => {
-    const l = (on) => [...want].filter(([, v]) => v === on).map(([t]) => t), a = l(true), r = l(false);
+    const plan = planned(), l = (on) => [...plan].filter(([, v]) => v === on).map(([t]) => t), a = l(true), r = l(false);
     foot.sum.textContent = want.size ? [a.length ? `${a.length} à ajouter : ${a.join(', ')}` : '', r.length ? `${r.length} à retirer : ${r.join(', ')}` : ''].filter(Boolean).join(' · ') : 'Aucun changement';
     foot.refresh(); okBtn.disabled = !want.size && !foot.paths.length;
   };
@@ -4630,11 +4646,11 @@ function openTagPicker(items = sel(), text = '') {
       row: (n) => {
         const box = h('input', { type: 'checkbox', onchange: () => {
           if (at !== n.path || !before) before = { w: want.get(n.path) };
-          at = n.path; cycle(at); show(at); for (const [p, b] of boxes) b.parentNode.classList.toggle('at', p === at); updateSum();
+          at = n.path; cycle(at); levels(at).forEach(show); for (const [p, b] of boxes) b.parentNode.classList.toggle('at', p === at); updateSum();
         } });
         boxes.set(n.path, box);
         const k = has.get(n.path) || 0;
-        return [h('label', { class: 'lbl' + (n.path === at ? ' at' : '') + (n.path === fresh ? ' fresh' : ''), title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null)];
+        return [h('label', { class: 'lbl' + (n.path === at ? ' at' : '') + (n.path === fresh ? ' fresh' : '') + upCls(n.path), title: n.path }, box, h('span', { class: 'nm' }, leafOf(n.path)), k && k < N ? h('span', { class: 'cnt' }, `${k}/${N}`) : null)];
       } });
     found = root.size > 0 && [...root.values()].some(matches);
     if (found) treeBox.append(draw(root)); else treeBox.append(h('p', { class: 'intro' }, paths.size ? 'Aucun mot-clé ne correspond.' : 'Aucun mot-clé connu pour l\'instant.'));
@@ -6623,7 +6639,7 @@ function findAutoTags(k, list) {
     const vals = autoVals(it, r); if (!vals.length) continue;
     const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
     // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
-    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !said.flat().some(v => autoHas(t, r, v))) : [];
+    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !said.flat().some(v => autoHas(t, r, v))) : [];
     if (!miss.length && !bad.length) continue;
     const add = miss.map(v => autoPath(own, r, v)), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
     out.push({ it, add, bad, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
@@ -11878,6 +11894,7 @@ async function rewriteTags(change, what, rule, sure) {
       } else if (k === INC_ID) {
         const l = [...new Set((e.tags || []).map(f).filter(Boolean))]; if (!same(l, e.tags || [])) putIncomplete(e.on || [], l);
       } else if (e.tag && f(e.tag) !== e.tag) { const n = f(e.tag); n ? put('autotags', k, { tag: n, p: e.p.replace(e.tag, n) }) : libDel('autotags', k); }
+      if (k.startsWith('parent|') && f(e.p) !== e.p) { libDel('autotags', k); if (f(e.p)) setUpTag(f(e.p), true); }
       if (k.startsWith('debut|') && f(e.p) && f(e.p) !== e.p) put('autotags', k, { p: f(e.p) });
       if (k.startsWith('regle|') && (e.do || []).some(a => a.f === 'tags' && f(a.v) !== a.v)) {
         const l = e.do.map(a => a.f === 'tags' ? { ...a, v: f(a.v) } : a).filter(a => a.v); l.length ? putRule({ id: k, any: e.any, if: e.if, do: l }) : libDel('autotags', k);
@@ -12007,6 +12024,27 @@ function applyTagRules(groups, checked) {
 
 const under = (t, path) => t === path || t.startsWith(path + '/');
 const cleanPath = (s) => s.split('/').map(x => x.trim()).filter(Boolean).join('/');
+// Keywords that come with their sub-keywords (Bibliothèque ▸ ⋮, library autotags['parent|path']): adding « A/B » adds « A » too.
+// Only when a sub-keyword is added (setEdit(), addTags(), picker): the keyword can still be taken off a photo by itself.
+const upTags = () => autoMem().up;
+const upTagsOf = (t) => upTags().size ? levels(t, false).filter(p => upTags().has(p)) : [];
+const upCls = (t) => upTags().has(t) ? ' uptag' : '';
+const setUpTag = (path, on) => on ? libPut('autotags', 'parent|' + path, { p: path, s: 'Ajouté avec ses sous-mots-clés' }) : libDel('autotags', 'parent|' + path);
+// tags, each new one (not in had) after the keywords that come with it
+function withUpTags(tags, had = []) {
+  if (!upTags().size) return tags;
+  const out = new Set(), old = new Set(had || []);
+  for (const t of tags) { if (!old.has(t)) for (const p of upTagsOf(t)) out.add(p); out.add(t); }
+  return out.size === tags.length ? tags : [...out];
+}
+async function toggleUpTag(path) {
+  if (upTags().has(path)) return setUpTag(path, false);
+  libBatch(() => { addKnownTag(path); setUpTag(path, true); });
+  const l = state.items.filter(it => it.meta && !isMts(it) && !(cur(it, 'tags') || []).includes(path) && (cur(it, 'tags') || []).some(t => under(t, path)));
+  if (!l.length || !await askPhotosToo(`Ajouter « ${leafOf(path)} » aux photos qui ont déjà un de ses sous-mots-clés ?`, l.length)) return;
+  for (const it of l) tagsMore(it, [path]);
+  afterEdit(l);
+}
 // Renames/moves keywords (pairs [from, to]; no from inside another), each with its sub-keywords.
 // A target that already exists is merged with the moved keyword. what(pairs) = text for the confirmation.
 function moveTags(pairs, what, sure) {
@@ -12101,6 +12139,7 @@ function libTags(body) {
       { icon: 'rename', label: 'Renommer', run: () => startEdit('tags', n.path, 'rename', side.k) },
       { icon: 'move', label: 'Déplacer / ranger sous…', run: () => askMoveTags([n.path]) },
       { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add', side.k) },
+      { icon: 'tag', label: upTags().has(n.path) ? 'Ne plus ajouter avec ses sous-mots-clés' : 'Ajouter avec ses sous-mots-clés', run: () => toggleUpTag(n.path) },
       { icon: 'selectall', label: 'Sélectionner plusieurs', run: () => startPick(n.path) },
       kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
       { icon: 'trash', label: kids ? 'Supprimer avec ses sous-mots-clés' : 'Supprimer', danger: true, run: () => remove(n) },
@@ -12124,13 +12163,13 @@ function libTags(body) {
     row: (n, open, hasKids) => {
       let label;
       const pick = side === sideA && libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
-      if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group'), title: n.path },
+      if (pick) label = h('label', { class: 'lbl pk' + (exact.has(n.path) ? '' : ' group') + upCls(n.path), title: n.path },
         h('input', { type: 'checkbox', checked: pick.has(n.path) || covered || null, disabled: covered || null, onchange: (e) => togglePick(n.path, e.target.checked) }),
         h('span', { class: 'nm' }, leafOf(n.path)), hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
       else if (editing && isEditing('tags', n.path, 'rename')) label = inlineInput(leafOf(n.path), (v) => relocateTag(n.path, (parentOf(n.path) ? parentOf(n.path) + '/' : '') + v), { placeholder: 'Nouveau nom' });
       else if (editing) label = h('span', { class: 'grow' }, h('div', { class: 'small muted' }, `Nouveau sous-mot-clé de « ${leafOf(n.path)} » :`),
         inlineInput('', (v) => { addKnownTag(n.path + '/' + cleanPath(v)); libUi.open.add(n.path); }, { placeholder: 'Sous-mot-clé' }));
-      else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group'), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename', side.k) }, leafOf(n.path),
+      else label = h('span', { class: 'lbl' + (exact.has(n.path) ? '' : ' group') + upCls(n.path), title: n.path, ondblclick: () => startEdit('tags', n.path, 'rename', side.k) }, leafOf(n.path),
         hasKids ? h('span', { class: 'cnt' }, ` ${total(n)}`) : null);
       return [label,
         editing ? null : useChip(nUsed(n.path), () => showPhotos(photosWithTag(n.path), `Mot-clé « ${n.path} »`)),
@@ -12210,6 +12249,7 @@ function joinLearned(from, to) {
 //   debut|k     { p } keyword under which trips / events are put
 //   appar|camera { c, who: [authors] } whose camera it is, told by the user (camScan())
 //   okapp|camera|author { c, a, d: [days] } photos of this author with this camera that are right (a = '': without author, left so)
+//   parent|path   { p } keyword added with any of its sub-keywords (upTags())
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
 //   langues       { d, by: { code: language } } language of the names of cities and regions (nameLang())
@@ -12224,11 +12264,12 @@ let autoMemo = null;
 function autoMem() {
   const L = lib();
   if (autoMemo && autoMemo.L === L && autoMemo.rev === libRev) return autoMemo;
-  const m = { L, rev: libRev, links: new Map(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [], cams: new Map(), camOk: new Map() };
+  const m = { L, rev: libRev, links: new Map(), up: new Set(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [], cams: new Map(), camOk: new Map() };
   for (const [k, e] of Object.entries(L.autotags)) {
     if (e.del) continue;
     const i = k.indexOf('|'), kind = i < 0 ? k : k.slice(0, i), rest = k.slice(i + 1);
     if (kind === 'lien') m.links.set(rest, e);
+    else if (kind === 'parent') m.up.add(e.p);
     else if (kind === 'vu') { const f = rest.slice(0, rest.indexOf('|')); if (m.seen[f]) m.seen[f].push({ key: k, v: e.p, w: e.w || [] }); }
     else if (kind === 'regle') m.rules.push({ id: k, any: !!e.any, if: e.if || [], do: e.do || [] });
     else if (kind === 'evt') m.events.push({ id: k, a: dtMs(e.a), b: dtMs(e.b), tag: e.tag || '', no: !!e.no });
@@ -13367,7 +13408,7 @@ function tagAudit() {
   for (const t of libKeys(lib(), 'tags')) addLevels(nodes, t);
   const old = tagRuleGroups(state.items);
   for (const t of usage.keys()) if (!old.size || !ruleFor(t)) nodes.add(t); // an old keyword is settled by its saved change
-  const kept = [peopleRoot(), ...autoRules().map(r => r.p)];
+  const kept = [peopleRoot(), ...upTags(), ...autoRules().map(r => r.p)];
   const unused = new Set([...nodes].filter(t => !used.has(t) && !kept.some(p => tagIn(p, t))));
   const n = (t) => (usage.get(t) || new Set()).size, off = (a, b) => apart.some(([p, q]) => (tagIn(a, p) && tagIn(b, q)) || (tagIn(a, q) && tagIn(b, p)));
   const byName = new Map(), dups = [];
