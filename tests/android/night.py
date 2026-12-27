@@ -57,9 +57,10 @@ sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
 print(sh('install', '-r', APK).strip()); sh('shell', 'rm', '/sdcard/DCIM/Night/NIGHT_007.jpg'); sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
 time.sleep(5); assert night()
 # The app opened in the middle: it ends the photo being written, the rest waits
-for _ in range(120):
+for i in range(120):
     n = written()
     if n >= 3: break
+    if i % 20 == 19: night() # planned anew by WorkManager after the update
     time.sleep(1)
 print('written', n, flush=True)
 if n < 3: print(log(), flush=True)
@@ -68,8 +69,9 @@ assert n >= 3
 sh('shell', 'dumpsys', 'battery', 'unplug'); time.sleep(20); a = written(); time.sleep(20); b = written(); print('unplugged: written', n, a, b, flush=True); assert a == b < N - 1, (a, b)
 bad = [f for f in sh('shell', 'ls -l /sdcard/DCIM/Night').splitlines() if re.search(r'\s0\s\d{4}-', f)]; assert not bad, bad
 assert night()
-for _ in range(120):
+for i in range(120):
     if written() >= b + 3: break
+    if i % 20 == 19: night()
     time.sleep(1)
 assert written() >= b + 3, 'plugged in again'; start()
 until('window.__photoMeta ? __photoMeta.state.items.length > 0 : 0', True); time.sleep(20)

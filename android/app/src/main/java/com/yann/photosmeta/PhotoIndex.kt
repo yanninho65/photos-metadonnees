@@ -451,7 +451,7 @@ class PhotoIndex private constructor(ctx: Context) {
         private const val OLD = "photos-index"
         /** Pause before looking again: battery too low, app on screen or phone unplugged, everything done, stopped by the user. */
         const val LOW_MS = 10 * 60_000L
-        const val AGAIN_MS = 15 * 60_000L
+        const val AGAIN_MS = 5 * 60_000L
         const val REST_MS = 3 * 3600_000L
         const val HOLD_MS = 6 * 3600_000L
         private const val SAVES = "photos-saves"
