@@ -9,7 +9,7 @@ async def main():
         await pg.goto((pathlib.Path(__file__).resolve().parents[2] / 'dist' / 'Photos-metadonnees.html').as_uri())
         await pg.wait_for_function('window.__photoMeta')
         r = await pg.evaluate("""async () => { await __photoMeta.engines();
-            const g = await __photoMeta.et().call({type:'geoReverse', lat: 48.85, lon: 2.35}); return g && g.GeolocationCity; }""")
+            const [g] = await __photoMeta.et().call({type:'geoZones', points: [[48.85, 2.35]]}); return g && g.city; }""")
         print('file:// engine + geo:', r, errs)
         await pg.close()
         # 2) http + OPFS with a full-size HEIC

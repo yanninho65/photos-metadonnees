@@ -1102,7 +1102,7 @@ async function loadFolder(dir) {
   renderGrid(); renderPanel(); updateSaveButton();
   if (!state.items.length) { setStatus('Aucune photo ni vidéo dans ce dossier.'); return; }
   await readAllMeta(state.items);
-  ignTake(); cutOffer();
+  ignTake(); cutOffer().then(() => districtOffer());
 }
 
 // The file of an item: a folder item reads its handle, a shared item holds a File.
@@ -1695,7 +1695,7 @@ const SEARCH_IN = {
   tags: { label: 'Mots-clés', of: it => keywordsOf(it) },
   people: { label: 'Personnes', of: it => peopleOf(it) },
   author: { label: 'Auteur', of: it => cur(it, 'author') || [] },
-  place: { label: 'Lieu', of: it => Object.values(cur(it, 'place') || {}) },
+  place: { label: 'Lieu', of: it => [...Object.values(cur(it, 'place') || {}), quarterOn(it)] },
   date: { label: 'Date', of: it => [dayWords(dateKey(it).slice(0, 10))] },
   folder: { label: 'Dossier', of: it => [it.rel] },
 };
@@ -2053,6 +2053,7 @@ const MISSING = [
   { k: 'people', sec: 'Personnes et mots-clés', label: 'Personnes', test: it => !peopleOf(it).length },
   { k: 'tags', sec: 'Personnes et mots-clés', label: 'Mots-clés', test: it => !keywordsOf(it).length },
   { k: 'sublocation', sec: 'Lieu', label: 'Lieu', test: it => !placeOf(it, 'sublocation') },
+  { k: 'quarter', sec: 'Lieu', label: 'Quartier', test: it => !quarterOn(it) },
   { k: 'city', sec: 'Lieu', label: 'Ville', test: it => !placeOf(it, 'city') },
   { k: 'state', sec: 'Lieu', label: 'Région', test: it => !placeOf(it, 'state') },
   { k: 'country', sec: 'Lieu', label: 'Pays', test: it => !placeOf(it, 'country') },
@@ -2176,13 +2177,16 @@ const placeGroup = (k, withCountry) => (it) => {
 // Name of the open folder (or of the shared photos), for the photos at its top level.
 const rootName = () => state.root ? state.root.name : state.shared ? 'Photos partagées' : 'Dossier';
 // Paths of folders / keywords shown whole or by their last name (switch of the Vue sheet, whole by default).
-const FULL_PATHS = { folder: 'Chemin complet des dossiers', tag: 'Chemin complet des mots-clés' };
-const fullPath = (kind) => lsGet('pm.fullPath.' + kind, '1') === '1';
+const FULL_PATHS = { folder: 'Chemin complet des dossiers', tag: 'Chemin complet des mots-clés', place: 'Arborescence des lieux' };
+// Levels of a place, the widest first; one switch for all, off by default
+const PLACE_LEVELS = { continent: it => contField(it, 'c'), subcontinent: it => contField(it, 's'), country: it => placeOf(it, 'country'), state: it => placeOf(it, 'state'), department: it => deptOn(it), city: it => placeOf(it, 'city'), quarter: it => quarterOn(it), sublocation: it => placeOf(it, 'sublocation') };
+const pathKind = (kind) => PLACE_LEVELS[kind] ? 'place' : kind;
+const fullPath = (kind) => { const k = pathKind(kind); return lsGet('pm.fullPath.' + k, k === 'place' ? '0' : '1') === '1'; };
 const dirText = (rel) => rel && !fullPath('folder') ? leafOf(rel) : rel || '';
 // Groups named by a path, by last name when asked: as many parents as needed to tell two groups of the same name apart
 // (g.full = whole path, g.sort = the name shown).
 function shortPaths(kind, groups) {
-  if (!FULL_PATHS[kind] || fullPath(kind)) return groups;
+  if (PLACE_LEVELS[kind] || !FULL_PATHS[kind] || fullPath(kind)) return groups;
   const sep = kind === 'tag' ? ' › ' : '/', rows = groups.map(g => ({ g, p: kind === 'folder' && !g.key ? [g.label] : g.label.split(sep), n: 1 }));
   for (let same = rows; same.length;) {
     const by = new Map(); for (const x of rows) addTo(by, fold(x.p.slice(-x.n).join(sep)), x);
@@ -2204,6 +2208,7 @@ const GROUPS = {
     const v = placeOf(it, 'sublocation'); if (!v) return [];
     const c = placeOf(it, 'city') || placeOf(it, 'country');
     return [{ key: v.toLowerCase() + '\u0001' + c.toLowerCase(), label: c ? `${v} — ${c}` : v }]; } },
+  quarter: { label: 'Quartier', icon: 'place', none: 'Sans quartier', keys: it => quartersOn(it).map(q => { const c = placeOf(it, 'city'); return { key: q.toLowerCase() + '\u0001' + c.toLowerCase(), label: `${q}, ${c}`, q }; }) },
   city: { label: 'Ville', icon: 'place', none: 'Sans ville', keys: placeGroup('city', true) },
   state: { label: 'Région', icon: 'place', none: 'Sans région', keys: placeGroup('state', true) },
   department: { label: 'Département', icon: 'place', none: 'Sans département', keys: it => { const d = deptOn(it); return d ? [{ key: d, label: d }] : []; } },
@@ -2231,6 +2236,11 @@ const GROUPS = {
   format: { label: 'Format', icon: 'raw', none: 'Sans format', keys: it => [{ key: formatOf(it), label: formatOf(it) }] },
   folder: { label: 'Dossier', icon: 'folder', none: '', keys: it => [{ key: it.rel || '', label: it.rel || rootName(), sort: it.rel || '' }] },
 };
+// « Arborescence des lieux »: Europe › France › Île-de-France › Paris › Paris
+for (const [k, levels] of Object.keys(PLACE_LEVELS).map((k, i, l) => [k, l.slice(0, i + 1)])) {
+  const plain = GROUPS[k].keys;
+  GROUPS[k].keys = it => { const l = plain(it); if (!l.length || !fullPath(k)) return l; return l.map(g => { const label = levels.map(x => x === k && g.q || PLACE_LEVELS[x](it)).filter(Boolean).join(' › '); return { ...g, key: label.toLowerCase(), label }; }); };
+}
 
 // "Afficher seulement": photos WITH a value (minimum rating, period, day / month / year each optional (0 = any), keyword
 // or person, brands and cameras (null = any, else a list), around a place).
@@ -2312,6 +2322,7 @@ const RULE_FIELDS = {
   desc: { label: 'Légende', kind: 'text', get: it => cur(it, 'desc') || '' },
   rights: { label: 'Copyright', kind: 'text', get: it => cur(it, 'rights') || '' },
   sublocation: { label: 'Lieu', kind: 'text', get: it => placeOf(it, 'sublocation') },
+  quarter: { label: 'Quartier', kind: 'list', get: it => quartersOn(it) },
   city: { label: 'Ville', kind: 'text', get: it => placeOf(it, 'city') },
   state: { label: 'Région', kind: 'text', get: it => placeOf(it, 'state') },
   department: { label: 'Département', kind: 'text', get: it => deptOn(it) },
@@ -2426,7 +2437,7 @@ const groupRootsSig = () => groupedBy('tag') && facet.tagRoots.length ? facet.ta
 // for a loop over the photos by withGroupCtx() instead of for every photo.
 const gkIds = new Map(); let gkCtx = null;
 function groupCtxId() {
-  const s = facet.group + '|' + facet.sub + '|' + incSig() + '|' + groupRootsSig() + '|' + peopleRoot() + '|' + rootName();
+  const s = facet.group + '|' + facet.sub + '|' + incSig() + '|' + groupRootsSig() + '|' + peopleRoot() + '|' + rootName() + '|' + fullPath('city');
   let i = gkIds.get(s); if (i == null) gkIds.set(s, i = gkIds.size + 1);
   return i;
 }
@@ -3410,6 +3421,7 @@ const CAPTIONS = {
   tags: { label: 'Mots-clés', get: it => keywordsOf(it).map(leafOf).join(' · ') },
   people: { label: 'Personnes', get: it => peopleOf(it).join(' · ') },
   sublocation: { label: 'Lieu', get: it => placeOf(it, 'sublocation') },
+  quarter: { label: 'Quartier', get: it => quarterOn(it) },
   city: { label: 'Ville', get: it => placeOf(it, 'city') },
   country: { label: 'Pays', get: it => placeOf(it, 'country') },
   size: { label: 'Taille', get: it => fmtSize(it.size) },
@@ -4372,14 +4384,14 @@ function setZone(select, z) {
   if (select.value !== z) { select.append(h('option', { value: z }, zoneLabel(z))); select.value = z; }
 }
 
-// Time zone of a photo's GPS position (nearest city of ExifTool's database), cached by position (~1 km).
+// Time zone of a photo's GPS position (nearest city of ExifTool's database), cached by position (~1 km, ~100 m in Paris: arrondissements).
 const gpsZoneCache = new Map();
 const gpsKeys = new WeakMap(); // position → its key (a position is replaced, never changed)
-const gpsKey = (g) => { let k = gpsKeys.get(g); if (!k) gpsKeys.set(g, k = `${g.lat.toFixed(2)},${g.lon.toFixed(2)}`); return k; };
+const gpsKey = (g) => { let k = gpsKeys.get(g); if (!k) { const n = g.lat > 48.8 && g.lat < 48.92 && g.lon > 2.2 && g.lon < 2.5 ? 3 : 2; gpsKeys.set(g, k = `${g.lat.toFixed(n)},${g.lon.toFixed(n)}`); }; return k; };
 function gpsZoneOf(it) { const g = cur(it, 'gps'); return g ? gpsZoneCache.get(gpsKey(g)) : undefined; }
-// (kv geoCells: the offline search of tens of thousands of positions is done once, at night on the phone)
+// (kv geoCells2: the offline search of tens of thousands of positions is done once, at night on the phone)
 let geoP = null;
-const geoLoad = () => geoP || (geoP = idbGet('geoCells').then(o => { for (const [k, v] of Object.entries(o || {})) if (!gpsZoneCache.has(k)) gpsZoneCache.set(k, v); }));
+const geoLoad = () => geoP || (geoP = idbGet('geoCells2').then(o => { for (const [k, v] of Object.entries(o || {})) if (!gpsZoneCache.has(k)) gpsZoneCache.set(k, v); }));
 async function loadGpsZones(items) {
   await geoLoad();
   const need = [...new Set(items.map(it => cur(it, 'gps')).filter(Boolean).map(gpsKey))].filter(k => !gpsZoneCache.has(k));
@@ -4387,7 +4399,7 @@ async function loadGpsZones(items) {
   await startEngines();
   const res = await et.call({ type: 'geoZones', points: need.map(k => k.split(',').map(Number)) });
   need.forEach((k, i) => gpsZoneCache.set(k, (res && res[i]) || null));
-  idbSet('geoCells', Object.fromEntries(gpsZoneCache));
+  idbSet('geoCells2', Object.fromEntries(gpsZoneCache));
 }
 
 // What applying zone `z` would give a photo: { date, offset } (null without a date or source zone).
@@ -4834,7 +4846,7 @@ const MAP_ZOOM = 16; // one photo: street level
 function sectionPlace(items) {
   // Several photos: the name stays over each field (its text can be the values' count)
   const multi = items.length > 1;
-  const NAMES = { lat: 'Latitude', lon: 'Longitude', alt: 'Altitude (m)', sublocation: 'Lieu précis', city: 'Ville', state: 'Région / État', country: 'Pays', countryCode: 'Code pays', dept: 'Département' };
+  const NAMES = { lat: 'Latitude', lon: 'Longitude', alt: 'Altitude (m)', sublocation: 'Lieu précis', city: 'Ville', state: 'Région / État', country: 'Pays', countryCode: 'Code pays', dept: 'Département', quarter: 'Quartier' };
   const named = (k, el) => multi ? h('label', { class: 'fl' + (k === 'sublocation' ? ' full' : '') }, NAMES[k], el) : el;
   const mk = (k, get, cls = '') => fillField(h('input', { type: 'text', class: cls }), NAMES[k], fileValues(items, get));
   const gpsOf = (k) => (it) => { const g = cur(it, 'gps'); return g ? g[k] : ''; };
@@ -4843,6 +4855,20 @@ function sectionPlace(items) {
   fields.city.addEventListener('focus', () => { etGeo({ type: 'geoSearch', query: 'paris' }).catch(() => {}); }, { once: true }); // the offline cities are read while it is typed
   // Département (France): not a field of the file, given by the city or by its keyword
   const dep = fillField(h('input', { type: 'text', 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; });
+  // Quartier: the keyword under the one of the city (quarterOn()); offered: those of the city, then the districts around the position
+  const qrt = fillField(h('input', { type: 'text', 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; });
+  qrt.dataset.suggest = 'dl-none'; qrt.title = 'Plusieurs quartiers : « ; »'; // several values: the part after the last « ; » is completed
+  const putQrt = (v) => { qrt.value = v; qrt.dataset.d = '1'; }, qrtHad = multi ? fileValues(items, quarterOn) : []; let around = [];
+  const offerQrt = () => {
+    const l = [...new Set([...around, ...knownQuarters(fields.city.value.trim() || placeOf(items[0], 'city'))])].filter(v => !qrtHad.some(x => x.v === v)).map(v => ({ v, text: v }));
+    attachSuggest(qrt, [...qrtHad, ...l]); qrt.more = () => l;
+  };
+  offerQrt(); fields.city.addEventListener('change', offerQrt);
+  qrt.addEventListener('focus', async () => {
+    const g = readGps() || cur(items[0], 'gps'); if (!g) return;
+    try { const l = await etGeo({ type: 'geoParts', lat: g.lat, lon: g.lon }), z = gpsZoneOf(items[0]); around = l.map(x => z && x === z.part ? quarterName(z) : geoName((z && z.cc) || 'FR', x)); } catch (e) { console.warn('districts', e); }
+    offerQrt(); if (document.activeElement === qrt && !qrt.dataset.d) qrt.dispatchEvent(new Event('focus'));
+  }, { once: true });
   const gpsDirty = () => { lat.dataset.d = '1'; };
   // Different positions: latitude, longitude and altitude are taken together
   const firstAt = new Map(); // position → first photo that has it
@@ -4874,7 +4900,7 @@ function sectionPlace(items) {
   lat.addEventListener('change', moveTemp); lon.addEventListener('change', moveTemp);
 
   const apply = async () => {
-    let changed = false, fresh = null; const before = new Map(items.map(it => [it, cur(it, 'place')])), dept = dep.dataset.d ? dep.value.trim() : '';
+    let changed = false, fresh = null; const before = new Map(items.map(it => [it, cur(it, 'place')])), dept = dep.dataset.d ? dep.value.trim() : '', quarter = qrt.dataset.d ? qrt.value.trim() : null;
     if (lat.dataset.d) {
       const gg = readGps();
       if (!gg) return toast('Coordonnées invalides (latitude −90 à 90, longitude −180 à 180).', 'error');
@@ -4895,10 +4921,16 @@ function sectionPlace(items) {
       }
       changed = true;
     }
-    if (!changed && !dept) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
+    if (!changed && !dept && quarter == null) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
     // Before anything is drawn or learnt: a city is never kept with the region of the one before
     const typed = new Set(dirtyKeys); if (['city', 'state'].some(k => typed.has(k))) await fillAbove(items, typed, before);
     if (dept) await giveDept(items, dept);
+    splitDistricts(items);
+    if (quarter != null) {
+      if (quarter && !cityRule()) toast('Pour garder le quartier, choisissez le début du mot-clé « Ville » dans Paramètres ▸ Mots-clés automatiques.', 'error');
+      else if (quarter && !items.some(it => placeOf(it, 'city'))) toast('Indiquez d\'abord la ville.', 'error');
+      else { for (const it of items) if (putQuarter(it, quarter)) changed = true; }
+    }
     if (dirtyKeys.length || dept) { fresh = newPlaces(items); learnPlaces(items, true); }
     if (changed) afterEdit(items);
     if (fresh) askPlaceLinks(items, fresh);
@@ -4917,17 +4949,16 @@ function sectionPlace(items) {
   const reverse = async () => {
     const gg = readGps(); if (!gg) return toast('Indiquez d\'abord des coordonnées.', 'error');
     try {
-      const r = await etGeo({ type: 'geoReverse', lat: gg.lat, lon: gg.lon });
-      if (!r || !r.GeolocationCity) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
-      const z = { city: r.GeolocationCity, region: r.GeolocationRegion || '', cc: r.GeolocationCountryCode, country: r.GeolocationCountry };
+      const [z] = await etGeo({ type: 'geoZones', points: [[gg.lat, gg.lon]] });
+      if (!z || !z.city) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
       const show = () => {
         const n = geoFixed(z, { city: geoName(z.cc, z.city), state: geoName(z.cc, z.region), country: landName(z.cc, z.country), countryCode: z.cc });
-        fillPlace(n);
+        fillPlace(n); if (cityRule() && !qrt.value.trim() && z.part) putQrt(quarterName(z));
         gpsNames.replaceChildren(h('span', { class: 'small grow' }, placeText(n) || 'Aucun nom'), h('button', { class: 'ghost', 'data-k': 'geofix', title: 'Corriger ces noms, pour toutes les prochaines fois', onclick: () => askGeoFix([z], n, show) }, icon('edit'), 'Corriger'));
         gpsNames.classList.remove('hidden');
       };
       show();
-      toast(`Ville la plus proche : ${r.GeolocationCity} (${r.GeolocationDistance} km). Vérifiez puis cliquez sur « Appliquer ».`);
+      toast(`Ville la plus proche : ${geoName(z.cc, z.city)} (${String(z.km).replace('.', ',')} km). Vérifiez puis cliquez sur « Appliquer ».`);
     } catch (e) { toast(e.message, 'error'); }
   };
   const fillPlace = (o) => { for (const [k, v] of Object.entries(o)) if (fields[k] && v != null) { fields[k].value = v; fields[k].dataset.d = '1'; } tellCont(); };
@@ -4950,7 +4981,7 @@ function sectionPlace(items) {
       for (const r of online) {
         results.append(h('button', { class: 'res', onclick: async () => {
           lat.value = r.lat; lon.value = r.lon; alt.value = ''; gpsDirty();
-          fillPlace(r.place);
+          fillPlace(r.quarter && r.place.sublocation === r.quarter ? { ...r.place, sublocation: '' } : r.place); if (cityRule() && r.quarter && r.place.city) putQrt(districtOf(r.quarter) ? districtName(r.quarter) : r.quarter);
           picked(`${r.title} sélectionné. Cliquez sur « Appliquer la localisation ».`);
           if (map) map.setView([r.lat, r.lon], r.zoom, { animate: false });
           try { const [z] = await etGeo({ type: 'geoZones', points: [[r.lat, r.lon]] }); if (z && z.zone) lastZone = z.zone; } catch { /* zone is optional */ }
@@ -4960,9 +4991,11 @@ function sectionPlace(items) {
     if (offline.length) {
       if (online.length) results.append(h('div', { class: 'rhead' }, 'Villes'));
       for (const r of offline) {
-        results.append(h('button', { class: 'res', onclick: () => {
+        results.append(h('button', { class: 'res', onclick: async () => {
           lat.value = r.lat; lon.value = r.lon; alt.value = ''; gpsDirty();
           fillPlace({ city: r.city, state: r.region, country: r.country, countryCode: r.countryCode });
+          const [z] = await etGeo({ type: 'geoZones', points: [[r.lat, r.lon]] }).catch(() => []); // a district: its city, and it as the quarter
+          if (z && z.part && cityRule() && geoName(z.cc, z.part) === r.city) { fillPlace({ city: geoName(z.cc, z.city) }); putQrt(quarterName(z)); }
           lastZone = r.timeZone;
           picked(`${r.city} sélectionné. Fuseau du lieu : ${r.timeZone}. Cliquez sur « Appliquer la localisation ».`);
         } }, h('b', {}, r.city), ` — ${[r.region, r.country].filter(Boolean).join(', ')}`));
@@ -4992,7 +5025,7 @@ function sectionPlace(items) {
     if (!name) return;
     const e = lib().places[name];
     if (e && !e.del && !await askReplace(`le modèle « ${name} »`)) return;
-    const data = { ...pl, ...(e && !e.del && e.r ? { r: e.r } : {}), ...(e && !e.del && e.tag ? { tag: e.tag } : {}) }; if (gg) data.gps = gg;
+    const data = { ...pl, ...(qrt.value.trim() ? { quarter: qrt.value.trim() } : {}), ...(e && !e.del && e.r ? { r: e.r } : {}), ...(e && !e.del && e.tag ? { tag: e.tag } : {}) }; if (gg) data.gps = gg;
     libPut('places', name, data);
     if (gg) actionSheet('Reconnaître ce lieu automatiquement ?', 'Les photos prises dans ce rayon seront proposées dans « À traiter ».',
       RADII.map(r => ({ icon: 'target', label: radiusText(r), run: () => libPut('places', name, { ...data, r }) })), { cancel: 'Non' });
@@ -5013,7 +5046,7 @@ function sectionPlace(items) {
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
     h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)),
-    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : [named(k, el)]), tagListOf('dl-ldept', deptNames())), contLine,
+    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)]), tagListOf('dl-ldept', deptNames())), contLine,
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: 'Appliquer la localisation' }, 'Appliquer'),
       h('button', { class: 'ghost', title: 'Remplir les noms de lieu d\'après la position', onclick: reverse }, 'Noms du GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, icon('plus'), 'Modèle'),
@@ -5115,7 +5148,7 @@ function placeResult(lat, lon, a) {
   const title = sublocation || a.city || a.state || a.country || `${lat}, ${lon}`;
   const sub = [a.city !== title ? a.city : '', a.state !== title ? a.state : '', a.country !== title ? a.country : ''].filter(Boolean).join(', ');
   const zoom = street || name ? 18 : a.city ? 13 : a.state ? 7 : 5;
-  return { lat: round6(+lat), lon: round6(+lon), title, sub, zoom,
+  return { lat: round6(+lat), lon: round6(+lon), title, sub, zoom, quarter: a.city && a.district && a.district !== a.city ? a.district : '',
     place: { sublocation, city: a.city || '', state: a.state || '', country: a.country || '', countryCode: (a.cc || '').toUpperCase() } };
 }
 // Address of an answer of Nominatim / Photon, as placeResult() takes it
@@ -5162,7 +5195,7 @@ async function searchPlaces(query, names = false) {
 function applyPlaceTemplate(items, e) {
   const pl = { sublocation: e.sublocation || '', city: e.city || '', state: e.state || '', country: e.country || '', countryCode: e.countryCode || '' };
   for (const it of items) {
-    setEdit(it, 'place', pl);
+    setEdit(it, 'place', pl); if (e.quarter) putQuarter(it, e.quarter);
     if (e.gps && isFinite(e.gps.lat) && isFinite(e.gps.lon)) setEdit(it, 'gps', { lat: e.gps.lat, lon: e.gps.lon, alt: e.gps.alt ?? null });
   }
   afterEdit(items);
@@ -6766,22 +6799,18 @@ const autoSig = () => autoRules().map(r => r.k + '=' + r.p).concat([...autoMem()
 // « / » and « | » separate the levels of a keyword: not kept inside a value
 const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
 const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(v));
-// « Paris 15 Vaugirard », « Lyon 03 »: a district the GPS gives as a city → its city, whose keyword it goes under (Ville/Paris/Paris 15 Vaugirard); '' for any other
-const districtTown = (v) => (/^(paris|lyon|marseille)[\s,(-]+\d{1,2}(?!\d)/i.exec(String(v).trim()) || ['', ''])[1];
-const autoTown = (r, v) => r.k === 'city' ? districtTown(v) : '';
-// Said at its place: a district under its city, or where the user linked it
-const autoAt = (t, r, v) => { const town = autoTown(r, v); return autoHas(t, r, v) && (!town || autoHas(parentOf(t), r, town) || linkAll(linkOf(r.k, v)).includes(t)); };
-const autoIs = (t, r, v) => autoAt(t, r, v) && fold(leafOf(t)) === fold(v);
-// Keyword of a value no photo keyword says: the one the user linked or put deeper in the tree (Ville/New York/Brooklyn; only one, none at start/value), a district under its city, else start/value
+// Arrondissement of Paris written as a city (« Paris 15 Vaugirard », « Paris XV », « Paris XVe ») → { n, … }, else null. Written in Roman figures (Yann's choice)
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+const districtOf = (v) => { const m = /^(paris[\s,(-]+)(?:(\d{1,2})(?!\d)|([ivx]+)(?=(?:er|e|è?me|ᵉ)?(?!\p{L})))/iu.exec(String(v).trim()), n = m ? m[2] ? +m[2] : ROMAN.indexOf(m[3].toUpperCase()) : 0; return n > 0 && n <= 20 ? { n, head: m[1], roman: m[3] || '' } : null; };
+const autoIs = (t, r, v) => autoHas(t, r, v) && fold(leafOf(t)) === fold(v);
+// Keyword of a value no photo keyword says: the one the user linked or put deeper in the tree (Ville/New York/Brooklyn; only one, none at start/value), else start/value
 function autoHome(r, v) {
-  const rules = autoRules(), town = autoTown(r, v), flat = `${r.p}/${v}`;
-  const l = autoOwn([...(PLACE_L[r.k] ? linkAll(linkOf(r.k, v)) : []), ...(tagWords().get(nameWords(v).join(' ')) || [])], r, rules).filter(t => autoIs(t, r, v)), put = [...new Set(l)];
-  if (put.length && (town || put.length === 1) && !put.some(t => fold(t) === fold(flat))) return put[0];
-  return town ? `${autoHome(r, town.slice(0, 1).toUpperCase() + town.slice(1).toLowerCase())}/${v}` : flat;
+  const flat = `${r.p}/${v}`, l = [...new Set(autoOwn([...(PLACE_L[r.k] ? linkAll(linkOf(r.k, v)) : []), ...(tagWords().get(nameWords(v).join(' ')) || [])], r, autoRules()).filter(t => autoIs(t, r, v)))];
+  return l.length === 1 ? l[0] : flat;
 }
 // Keyword of a value: the level of a deeper keyword that says it, else its place in the tree
 function autoPath(own, r, v) {
-  const t = own.find(x => autoAt(x, r, v)); if (!t) return autoHome(r, v);
+  const t = own.find(x => autoHas(x, r, v)); if (!t) return autoHome(r, v);
   const l = t.split('/'), n = r.p.split('/').length; return l.slice(0, n + 1 + l.slice(n).findIndex(x => fold(x) === fold(v))).join('/');
 }
 const autoUnder = (t, p) => fold(t).startsWith(fold(p) + '/');
@@ -6804,10 +6833,10 @@ function withAutoTags(it, field, change) {
   mine.forEach((r, i) => {
     const now = autoVals(it, r), has = (l, v) => l.some(x => fold(x) === fold(v));
     const gone = before[i].filter(v => !has(now, v)), come = now.filter(v => !has(before[i], v)); if (!gone.length && !come.length) return;
-    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v)) || gone.some(v => autoTown(r, v) && fold(leafOf(t)) === fold(v))));
+    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v))));
     tags = tags.filter(t => !off.has(t));
     for (const v of come) {
-      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => field in it.edits ? autoAt(t, r, v) : autoHas(t, r, v))])];
+      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => autoHas(t, r, v))])];
       const own = autoOwn(tags, r, rules);
       // Field back to the file's value: its keywords as they were
       if (own.some(t => autoIs(t, r, v)) || (own.some(t => autoHas(t, r, v)) && !(field in it.edits))) continue;
@@ -6826,10 +6855,9 @@ function findAutoTags(k, list) {
     const vals = autoVals(it, r); if (!vals.length) continue;
     const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
     // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
-    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !isGivenTag(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !said.flat().some(v => autoHas(t, r, v) || fold(leafOf(t)) === fold(autoTown(r, v)))) : [];
-    const flat = own.filter(t => !linked.has(t) && !bad.includes(t) && vals.some(v => autoHas(t, r, v) && !autoAt(t, r, v))); bad.push(...flat); // a district beside its city
+    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !isGivenTag(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !said.flat().some(v => autoHas(t, r, v))) : [];
     if (!miss.length && !bad.length) continue;
-    const add = miss.map(v => autoPath(own, r, v)), seg = !flat.length && bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
+    const add = miss.map(v => autoPath(own, r, v)), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
     out.push({ it, add, bad, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
       { k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } },
       ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${seg[0]}`, hint: 'garder le mot-clé', run: () => r.F.put(it, seg[0]) }] : [])] });
@@ -8659,7 +8687,7 @@ function openViewSheet() {
   if ($('#viewdlg')) return;
   const d = openSheet({ id: 'viewdlg' });
   // Whole paths or last names: with the grouping when it is by folder or keyword, else after the captions (folder shown there)
-  const paths = () => ({ extra: [facet.group, facet.sub].filter(k => FULL_PATHS[k]).map(k => pathSwitch(k, renderGrid)) });
+  const paths = () => ({ extra: [...new Set([facet.group, facet.sub].map(pathKind))].filter(k => FULL_PATHS[k]).map(k => pathSwitch(k, renderGrid)) });
   const capPath = () => !groupedBy('folder') && captions().includes('folder') ? [pathSwitch('folder', renderGrid)] : [];
   const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, albumList() ? { tail: [albumCapSec(draw)] } : { big: true, ...paths(), caps: [...captionSecs(draw), ...capPath()] })); applyThumbs(); d.scrollTop = y; };
   draw();
@@ -10301,7 +10329,7 @@ function exportCsv() {
     ['Mots-clés', it => keywordsOf(it).join(' ; ')], ['Personnes', it => peopleOf(it).join(' ; ')],
     ['Latitude', it => cur(it, 'gps') ? cur(it, 'gps').lat : ''], ['Longitude', it => cur(it, 'gps') ? cur(it, 'gps').lon : ''],
     ['Altitude', it => cur(it, 'gps') && cur(it, 'gps').alt != null ? cur(it, 'gps').alt : ''],
-    ['Lieu', it => placeOf(it, 'sublocation')], ['Ville', it => placeOf(it, 'city')], ['Région', it => placeOf(it, 'state')],
+    ['Lieu', it => placeOf(it, 'sublocation')], ['Quartier', it => quarterOn(it)], ['Ville', it => placeOf(it, 'city')], ['Région', it => placeOf(it, 'state')],
     ['Pays', it => placeOf(it, 'country')], ['Code pays', it => placeOf(it, 'countryCode')], ['Marque', it => brandOf(it)], ['Appareil', it => camOf(it)],
     ['Largeur', it => (it.meta && it.meta.width) || ''], ['Hauteur', it => (it.meta && it.meta.height) || ''],
     ['Durée (s)', it => (it.meta && it.meta.duration) ? Math.round(it.meta.duration) : ''], ['Photo animée', it => it.meta && it.meta.motion ? 'oui' : ''],
@@ -10514,6 +10542,7 @@ function simpleRows(it) {
     ['Mots-clés', keywordsOf(it).map(t => t.split('/').join(' › ')), pend('tags')],
     ['Personnes', peopleOf(it), pend('faces')],
     ['Lieu', placeOf(it, 'sublocation'), pend('place')],
+    ['Quartier', quarterOn(it), pend('tags')],
     ['Ville', placeOf(it, 'city'), pend('place')],
     ['Région', placeOf(it, 'state'), pend('place')],
     ['Pays', [placeOf(it, 'country'), placeOf(it, 'countryCode')].filter(Boolean).join(' · '), pend('place')],
@@ -10521,7 +10550,7 @@ function simpleRows(it) {
   ];
 }
 const SIMPLE_ROWS = ['Fichier', 'Dossier', 'Date et heure', 'Fuseau horaire', 'Marque', 'Appareil', 'Type', 'Taille', 'Dimensions', 'Note', 'Titre', 'Légende',
-  'Auteur', 'Copyright', 'Mots-clés', 'Personnes', 'Lieu', 'Ville', 'Région', 'Pays', 'Position GPS'];
+  'Auteur', 'Copyright', 'Mots-clés', 'Personnes', 'Lieu', 'Quartier', 'Ville', 'Région', 'Pays', 'Position GPS'];
 // Simple-view row -> panel section that edits it (rows without one are not editable).
 const SIMPLE_EDIT = { 'Fichier': 'Renommer', 'Date et heure': 'Date et heure de prise de vue', 'Fuseau horaire': 'Fuseau horaire',
   'Type': 'Photo animée', 'Note': 'Titre et légende', 'Titre': 'Titre et légende', 'Légende': 'Titre et légende',
@@ -11736,7 +11765,7 @@ async function boot() {
     apk.ready.then(() => document.body.classList.toggle('indexed', apkIndex()));
     apk.onIndex = onIndexEvent; apk.onNotif = () => toast('Notifications bloquées par Android.', '', { label: 'Autoriser', run: askNotif });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { takeStored(); nqLoad(); } });
-    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); await xvLoad(); autoPlan(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
+    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); await xvLoad(); autoPlan(); await districtOffer(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
   }
   // Start the engines early so the first folder opens faster (phone: after the photos of the index).
   const engines = () => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'));
@@ -12742,6 +12771,7 @@ function joinLearned(from, to) {
 //   departements  { a } start of the keywords a/département (deptCfg())
 //   departement|land|city|region { v, c, r, l } département the user gave a city, '' = none (deptOf())
 //   langues       { d, by: { code: language } } language of the names of cities and regions (nameLang())
+//   quartiers     { no: 1 } arrondissements of Paris written as cities: not proposed any more (districtOffer())
 //   incomplet     { on: [keys of MISSING], tags: [keywords] } what a complete photo has (incDefs())
 //   infos         { on, rows: [{ k, t, br }] } infos under the name in the large view (viewInfo())
 //   ign|c·t·d|nn  { m: { photo: [seconds, choice or 0] } } « Ignorer » of Vérifier, À traiter, Doublons (ignPut())
@@ -12773,6 +12803,7 @@ function autoMem() {
     else if (k === 'continents') m.contCfg = e;
     else if (kind === 'departement') m.dept.set(rest, e);
     else if (k === 'departements') m.deptCfg = e;
+    else if (k === 'quartiers') m.noDistrict = !!e.no;
     else if (k === 'boite') m.off = e.off || [];
   }
   for (const [name, e] of Object.entries(L.places)) if (!e.del && e.r > 0 && e.gps) m.habits.push({ name, ...e });
@@ -13162,7 +13193,7 @@ function deptTable() {
 }
 // Départements of France that a city can be in: [] = city unknown
 function deptGuess(city, state) {
-  const T = deptTable(), k = townNorm(city).replace(/ \d+(er|e|eme)?( arrondissement)?$/, ''), l = T.towns.get(k) || [];
+  const T = deptTable(), k = townNorm(districtOf(city) ? 'Paris' : city).replace(/ \d+(er|e|eme)?( arrondissement)?$/, ''), l = T.towns.get(k) || [];
   if (l.length < 2) return l;
   const at = l.filter(d => T.region.get(d) === townNorm(state || '')); return at.length ? at : l;
 }
@@ -13407,6 +13438,64 @@ const tagListBtn = (run, at = () => '') => h('button', { class: 'ghost io', type
 // Place value → keyword. The keyword follows the field (withAutoTags); asked once per value, when a keyword has that name.
 const linkKey = (f, v) => `lien|${f}|${fold(v)}`;
 const linkOf = (f, v) => autoMem().links.get(`${f}|${fold(v)}`);
+// --- Quartier: level under the city, optional. Not a field of the file: one or several keywords right under the one of the city
+// (Ville/Paris/Paris XV), so it needs the automatic start of « Ville ». A change of city takes it off (withAutoTags()).
+const cityRule = () => { const m = autoMem(); return m.cityRule !== undefined ? m.cityRule : (m.cityRule = autoRules().find(r => r.k === 'city') || null); };
+function quartersOn(it) {
+  const r = it.meta && cityRule(), c = r && placeOf(it, 'city'); if (!c) return [];
+  const v = fold(c.replace(/\s*[/|]\s*/g, '-')), n = r.p.split('/').length, out = [];
+  for (const t of cur(it, 'tags') || []) if (autoUnder(t, r.p)) { const l = t.split('/'); for (let i = n; i < l.length - 1; i++) if (fold(l[i]) === v) { if (!out.includes(l[i + 1])) out.push(l[i + 1]); break; } }
+  return out;
+}
+const quarterOn = (it) => quartersOn(it).join(' ; ');
+// One or several (« Montmartre ; Paris XVIII », or a list), in place of those of the photo; none = taken off
+function putQuarter(it, q) {
+  const r = cityRule(), v = r && autoVals(it, r)[0]; if (!v || !it.meta) return false;
+  const l = [...new Map((Array.isArray(q) ? q : String(q || '').split(';')).map(x => contSeg(x.trim())).filter(Boolean).map(x => [fold(x), x])).values()];
+  const tags = cur(it, 'tags') || [], home = autoPath(autoOwn(tags, r, autoRules()), r, v), to = l.map(x => `${home}/${x}`), out = tags.filter(t => !autoUnder(t, home) || to.some(x => under(t, x)));
+  for (const t of [home, ...to]) if (!out.includes(t)) { out.push(t); addKnownTag(t); }
+  if (same(out, tags)) return false; putTags(it, out); return true;
+}
+const addQuarter = (it, q) => putQuarter(it, [...quartersOn(it), q]);
+// Quarters of a city (of all: none given), from the keywords
+function knownQuarters(city = '') {
+  const r = cityRule(); if (!r) return []; const n = r.p.split('/').length, cities = new Set(autoMem().seen.city.map(x => fold(x.v))), out = new Set();
+  for (const t of allKnownTags()) if (autoUnder(t, r.p)) { const l = t.split('/'); if (l.length > n + 1 && (city ? fold(l[l.length - 2]) === fold(city) : cities.has(fold(l[l.length - 2])))) out.add(leafOf(t)); }
+  return [...out];
+}
+// Quarter of a position: as written on the user's photos there, else the name of the offline database
+const quarterName = (z) => !z || !z.part ? '' : placeSpelling().part.get([z.part, z.city, z.cc].join('|')) || geoName(z.cc, z.part);
+// Arrondissements of Paris written as the city → the city Paris and its quarter (library: corrections, known names, templates, keywords)
+const districtItems = () => cityRule() ? state.items.filter(it => it.meta && !isMts(it) && districtOf(placeOf(it, 'city'))) : [];
+const districtQuarter = (v) => districtOf(v).roman ? v : districtName(v);
+function splitDistricts(items) {
+  for (const it of items) {
+    const v = placeOf(it, 'city'), r = cityRule(); if (!r || !districtOf(v)) continue; const q = districtQuarter(v);
+    setEdit(it, 'place', { ...cur(it, 'place'), city: 'Paris' });
+    const tags = cur(it, 'tags') || [], left = tags.filter(t => !(autoUnder(t, r.p) && fold(leafOf(t)) === fold(v))); if (left.length !== tags.length) putTags(it, left);
+    addQuarter(it, q);
+  }
+}
+function moveDistricts() {
+  const items = districtItems(), r = cityRule(), was = allKnownTags().filter(t => autoUnder(t, r.p) && districtOf(leafOf(t)));
+  const home = autoHome(r, 'Paris'), pairs = was.map(t => [t, `${home}/${districtQuarter(leafOf(t))}`]).filter(([a, b]) => a !== b); // names chosen before anything is taken off
+  libBatch(() => {
+    splitDistricts(items); if (pairs.length) moveTags(pairs, () => '', true);
+    for (const x of autoMem().seen.city) if (districtOf(x.v)) { libDel('autotags', x.key); const n = { ...EMPTY_PLACE, city: 'Paris', state: x.w[1] || '', country: x.w[2] || '', countryCode: x.w[3] || '' }; libPut('autotags', seenKey('city', n), { s: 'Ville connue', p: 'Paris', w: ['', n.state, n.country, n.countryCode] }); }
+    for (const [k, e] of autoMem().geo) if (districtOf(e.city || '') || districtOf((e.z && e.z.city) || '')) libDel('autotags', 'geo|' + k);
+    for (const [k, e] of autoMem().links) if (k.startsWith('city|') && districtOf(linkValue(e))) libDel('autotags', 'lien|' + k);
+    for (const n of libKeys(lib(), 'places')) { const { t, ...e } = lib().places[n]; if (districtOf(e.city || '')) libPut('places', n, { ...e, city: 'Paris', quarter: districtQuarter(e.city) }); }
+  });
+  touch(null); afterEdit(items); return items;
+}
+async function districtOffer(force) {
+  if (NIGHT || (!force && navigator.webdriver) || state.saving || $('dialog[open]') || autoMem().noDistrict) return;
+  const n = districtItems().length; if (!n) return;
+  actionSheet('Arrondissements de Paris', `${plural(n, 'photo')} avec un arrondissement comme ville`, [
+    { icon: 'place', label: 'Passer en quartiers de Paris', run: () => { const l = moveDistricts(); toast(`${plural(l.length, 'photo')} à enregistrer`, 'ok'); } },
+    { icon: 'photos', label: 'Voir les photos', run: () => showPhotos(districtItems(), 'Arrondissements de Paris', {}) },
+    { icon: 'close', label: 'Ne plus proposer', run: () => libPut('autotags', 'quartiers', { no: 1, s: 'Arrondissements de Paris', p: 'ne plus proposer' }) }], { cancel: 'Plus tard' });
+}
 // Keywords of a link: the first in tag, the others in more
 const linkAll = (l) => l && l.tag ? [l.tag, ...(l.more || [])] : [];
 const linkValue = (l) => l.v || l.p.split(' → ')[0];
@@ -13483,8 +13572,7 @@ const placeTags = () => allKnownTags().filter(t => !under(t, peopleRoot()));
 // → path, '' = never asked again, null = not now
 async function askPlaceTag(f, v, it, r, o = {}) {
   const title = `${PLACE_L[f]} « ${v} »`, name = placeLeaf(v) || v.replace(/\//g, '-'), found = r ? r.tags.slice(0, 6) : [];
-  const town = f === 'city' ? districtTown(name) : '', top = placeParent(f, it);
-  const at = town ? (linkOf(f, town) || {}).tag || (found[0] && fold(leafOf(found[0])) === fold(town) ? found[0] : [top, town].filter(Boolean).join('/')) : r && r.how === 'near' ? parentOf(found[0]) : top, make = [at, name].filter(Boolean).join('/');
+  const at = r && r.how === 'near' ? parentOf(found[0]) : placeParent(f, it), make = [at, name].filter(Boolean).join('/');
   for (;;) { // closed without a choice in the tree: back to the question
     const pick = await new Promise(res => {
       let a = null; const act = (icon, label, k) => ({ icon, label, run: () => res(a = k) });
@@ -13644,7 +13732,7 @@ const ruleDate = (it, i, n) => { const p = dtParts(cur(it, 'date')); return p ? 
 const RULE_TOKENS = {
   AAAA: ['Année', it => ruleDate(it, 0, 4)], MM: ['Mois', it => ruleDate(it, 1, 2)], JJ: ['Jour', it => ruleDate(it, 2, 2)],
   continent: ['Continent', it => (ruleCont(it) || {}).c], 'sous-continent': ['Sous-continent', it => (ruleCont(it) || {}).s], pays: ['Pays', it => placeOrGps(it, 'country')], 'région': ['Région', it => placeOrGps(it, 'state')],
-  'département': ['Département', it => placeOf(it, 'city') ? deptOn(it) : deptOf(namesOf(gpsZoneOf(it)), gpsZoneOf(it))], ville: ['Ville', it => placeOrGps(it, 'city')], lieu: ['Lieu', it => placeOf(it, 'sublocation')], auteur: ['Auteur', it => (cur(it, 'author') || []).join(', ')], appareil: ['Appareil', it => camOf(it)],
+  'département': ['Département', it => placeOf(it, 'city') ? deptOn(it) : deptOf(namesOf(gpsZoneOf(it)), gpsZoneOf(it))], ville: ['Ville', it => placeOrGps(it, 'city')], quartier: ['Quartier', it => quarterOn(it)], lieu: ['Lieu', it => placeOf(it, 'sublocation')], auteur: ['Auteur', it => (cur(it, 'author') || []).join(', ')], appareil: ['Appareil', it => camOf(it)],
 };
 const RULE_TOKEN_RE = new RegExp(`\\[(${Object.keys(RULE_TOKENS).join('|')})\\]`, 'g'), GPS_NAME = '[GPS]', GPS_FIELDS = ['city', 'state', 'country'];
 const hasToken = (v) => v.search(RULE_TOKEN_RE) >= 0;
@@ -13655,7 +13743,7 @@ const needsZone = (r) => r.do.some(a => a.v === GPS_NAME || /\[(continent|sous-c
 async function ruleZones(rules, items) { if (rules.some(needsZone)) try { await loadGpsZones(items.filter(it => it.meta)); } catch (e) { console.warn('zones', e); } }
 function fillTokens(it, v, tag = false) {
   let miss = false;
-  const out = v.replace(RULE_TOKEN_RE, (_, k, at) => { let x = String(RULE_TOKENS[k][1](it) || '').trim(); if (tag) x = x.replace(/\s*[/|]\s*/g, '-'); if (tag && k === 'ville' && v[at - 1] === '/' && districtTown(x)) x = `${districtTown(x)}/${x}`; if (!x && !(k === 'sous-continent' && ruleCont(it))) miss = true; return x; });
+  const out = v.replace(RULE_TOKEN_RE, (_, k) => { let x = String(RULE_TOKENS[k][1](it) || '').trim(); if (tag) x = x.replace(/\s*[/|]\s*/g, '-'); if (!x && !(k === 'sous-continent' && ruleCont(it))) miss = true; return x; });
   return miss ? '' : tag ? cleanPath(out) : out.trim();
 }
 // Keywords of an action on this photo that it does not have: one per author when the author is in it
@@ -14109,14 +14197,15 @@ function openCams(was = null) { // was: { out, more, y } when coming back from t
 let spellMemo = null;
 function placeSpelling() {
   if (spellMemo && spellMemo.v === dataVer && spellMemo.n === gpsZoneCache.size) return spellMemo;
-  const city = new Map(), land = new Map(), put = (m, k, v) => { let c = m.get(k); if (!c) m.set(k, c = new Map()); tally(c, v); };
+  const city = new Map(), land = new Map(), part = new Map(), put = (m, k, v) => { let c = m.get(k); if (!c) m.set(k, c = new Map()); tally(c, v); };
   for (const it of state.items) {
     const pl = cur(it, 'place'), z = pl && gpsZoneOf(it); if (!z || !z.cc) continue;
-    if (pl.city && pl.country) put(city, z.city + '|' + z.cc, JSON.stringify([pl.city, pl.state || '', pl.country, pl.countryCode || z.cc]));
+    if (pl.city && pl.country && !districtOf(pl.city) && !(z.part && fold(pl.city) === fold(z.part))) put(city, z.city + '|' + z.cc, JSON.stringify([pl.city, pl.state || '', pl.country, pl.countryCode || z.cc]));
     if (pl.country) put(land, z.cc, pl.country);
+    if (z.part) for (const q of quartersOn(it)) if (!!districtOf(z.part) === !!districtOf(q)) put(part, [z.part, z.city, z.cc].join('|'), q);
   }
   const top = (m) => new Map([...m].map(([k, c]) => [k, byCount(c)[0][0]]));
-  return spellMemo = { v: dataVer, n: gpsZoneCache.size, city: top(city), land: top(land) };
+  return spellMemo = { v: dataVer, n: gpsZoneCache.size, city: top(city), land: top(land), part: top(part) };
 }
 // French names of well-known cities and regions (the offline database has the English or local ones)
 const FR_NAMES = new Map('FR Brittany=Bretagne|FR Corsica=Corse|FR New Aquitaine=Nouvelle-Aquitaine|FR Normandy=Normandie|PT Lisbon=Lisbonne|GB London=Londres|GB Edinburgh=Édimbourg|GB Dover=Douvres|GB Canterbury=Cantorbéry|GB England=Angleterre|GB Scotland=Écosse|GB Wales=Pays de Galles|GB Northern Ireland=Irlande du Nord|ES Barcelona=Barcelone|ES Seville=Séville|ES Sevilla=Séville|ES Córdoba=Cordoue|ES Granada=Grenade|ES Zaragoza=Saragosse|ES Valencia=Valence|ES Andalusia=Andalousie|ES Catalonia=Catalogne|ES Balearic Islands=Îles Baléares|ES Canary Islands=Îles Canaries|IT Venice=Venise|IT Genoa=Gênes|IT Bologna=Bologne|IT Verona=Vérone|IT Padova=Padoue|IT Siena=Sienne|IT Pisa=Pise|IT Palermo=Palerme|IT Tuscany=Toscane|IT Sicily=Sicile|IT Sardinia=Sardaigne|IT Lombardy=Lombardie|IT Lazio=Latium|DE Hamburg=Hambourg|DE Köln=Cologne|DE Frankfurt am Main=Francfort-sur-le-Main|DE Nürnberg=Nuremberg|DE Dresden=Dresde|DE Aachen=Aix-la-Chapelle|DE Freiburg=Fribourg-en-Brisgau|DE Bavaria=Bavière|AT Vienna=Vienne|AT Salzburg=Salzbourg|CH Geneva=Genève|CH Basel=Bâle|CH Bern=Berne|CH Zürich=Zurich|CH Luzern=Lucerne|BE Brussels=Bruxelles|BE Antwerpen=Anvers|BE Gent=Gand|BE Brugge=Bruges|NL The Hague=La Haye|DK Copenhagen=Copenhague|GR Athens=Athènes|GR Thessaloníki=Thessalonique|PL Warsaw=Varsovie|PL Kraków=Cracovie|RO Bucharest=Bucarest|RU Moscow=Moscou|RU Saint Petersburg=Saint-Pétersbourg|MT Valletta=La Valette|EG Cairo=Le Caire|EG Alexandria=Alexandrie|DZ Algiers=Alger|MA Marrakesh=Marrakech|MA Tangier=Tanger|LB Beirut=Beyrouth|IL Jerusalem=Jérusalem|CN Beijing=Pékin|KR Seoul=Séoul|SG Singapore=Singapour|VN Hanoi=Hanoï|VN Ho Chi Minh City=Hô Chi Minh-Ville|CU Havana=La Havane|MX Mexico City=Mexico|CA Montreal=Montréal|CA Quebec=Québec|US New Orleans=La Nouvelle-Orléans|US Philadelphia=Philadelphie|US California=Californie|US Florida=Floride|US Virginia=Virginie|US West Virginia=Virginie-Occidentale|US Pennsylvania=Pennsylvanie|US Louisiana=Louisiane|US Georgia=Géorgie|US North Carolina=Caroline du Nord|US South Carolina=Caroline du Sud|US New Mexico=Nouveau-Mexique|US Hawaii=Hawaï'.split('|').map(x => x.split('=')));
@@ -14129,7 +14218,14 @@ const landName = (cc, other = '') => { const own = placeSpelling().land.get(cc);
 const NAME_LANGS = [['fr', 'Français'], ['en', 'Anglais'], ['local', 'Langue du pays']];
 const nameLangs = () => { const e = lib().autotags.langues; return e && !e.del ? { d: e.d || 'fr', by: e.by || {} } : { d: 'fr', by: {} }; };
 const nameLang = (cc) => { const l = nameLangs(); return l.by[(cc || '').toUpperCase()] || l.d; };
-const geoName = (cc, x) => nameLang(cc) === 'fr' ? frName(cc, x) : x || '';
+// An arrondissement of the offline database, as the user writes them (« Paris XVe » known: « Paris IXe »), else « Paris IX »
+function districtName(x) {
+  const { n } = districtOf(x), own = [...knownQuarters('Paris'), ...autoMem().seen.city.map(e => e.v), ...[...autoMem().geo.values()].map(e => e.city || '')].filter(v => { const d = districtOf(v); return d && d.roman; });
+  const same = own.find(v => districtOf(v).n === n); if (same) return same;
+  const v = own.find(o => !/\p{L}{4}/u.test(o.slice(5))), d = v && districtOf(v); if (!d) return `Paris ${ROMAN[n]}`;
+  const end = v.slice(d.head.length + d.roman.length).replace(/^(er|e|è?me)/i, n === 1 ? 'er' : 'e'); return d.head + ROMAN[n] + end;
+}
+const geoName = (cc, x) => cc === 'FR' && districtOf(x) ? districtName(x) : nameLang(cc) === 'fr' ? frName(cc, x) : x || '';
 function setNameLangs(d, by) {
   const say = (v) => NAME_LANGS.find(l => l[0] === v)[1].toLowerCase();
   libPut('autotags', 'langues', { d, by, s: 'Langue des noms de lieux', p: [`Par défaut : ${say(d)}`, ...Object.entries(by).map(([cc, v]) => `${landNames.of(cc)} : ${say(v)}`)].join(' ; ') });
@@ -14404,7 +14500,7 @@ const TODO = {
       const g = cur(it, 'gps'), p = g && habitOf(g); if (!p) continue;
       const pl = cur(it, 'place') || {}, other = pl.sublocation && p.sublocation && fold(pl.sublocation) !== fold(p.sublocation);
       const tag = p.tag && !other && !(cur(it, 'tags') || []).some(t => under(t, p.tag)) ? p.tag : '', names = !other && Object.keys(EMPTY_PLACE).some(k => p[k] && !pl[k]);
-      if (tag || names) put(p.name, p.name, it, () => { fillPlaceOf(it, p); if (tag) tagsMore(it, [tag]); });
+      if (tag || names) put(p.name, p.name, it, () => { fillPlaceOf(it, p); if (p.quarter && !quarterOn(it) && fold(placeOf(it, 'city')) === fold(p.city || '')) putQuarter(it, p.quarter); if (tag) tagsMore(it, [tag]); });
     } }) },
   near: { label: 'Position des photos voisines (moins de 30 min)', find: groupsBy((items, put) => {
     const need = items.filter(it => it.meta && !cur(it, 'gps') && !it.meta.gpsBlank && takenHere(it)); if (!need.length) return;
@@ -14417,6 +14513,9 @@ const TODO = {
     const pl = cur(it, 'place') || {}; if (pl.country && n.country && fold(pl.country) !== fold(n.country)) continue;
     if (pl.city && n.city && fold(pl.city) !== fold(n.city) && pl.country) continue;
     if ((n.city && !pl.city) || (n.country && !pl.country)) { const l = [n.city, n.state, n.country].filter(Boolean).join(', '); put(l, l, it, () => fillPlaceOf(it, pl.city && fold(pl.city) !== fold(n.city) ? { country: n.country, countryCode: n.countryCode } : n)); }
+  } }) },
+  quarter: { label: 'Quartier d\'après la position', find: groupsBy((items, put) => { if (!cityRule()) return; for (const it of items) {
+    const z = gpsZoneOf(it), q = z && z.part && !isMts(it) && placeOf(it, 'city') && !quartersOn(it).some(x => !districtOf(z.part) || districtOf(x)) && fold((namesOf(z) || {}).city || '') === fold(placeOf(it, 'city')) ? quarterName(z) : ''; if (q) put(q + '|' + z.city, `${q}, ${placeOf(it, 'city')}`, it, () => addQuarter(it, q));
   } }) },
   zone: { label: 'Fuseau horaire d\'après la position', find: groupsBy((items, put) => { for (const it of items) {
     if (cur(it, 'offset') || !it.meta || (it.meta.utcOnly && !('date' in it.edits))) continue;
@@ -14448,6 +14547,7 @@ function todoGives(k, g, it) {
   let keys = [], tags = []; const empty = (o) => PLACE_F.filter(f => o && o[f] && !placeOf(it, f));
   if (k === 'habit') { const p = habitOf(cur(it, 'gps')); keys = empty(p); if (p && p.tag) tags = [p.tag]; }
   else if (k === 'place') keys = empty(namesOf(gpsZoneOf(it)));
+  else if (k === 'quarter') keys = ['quarter'];
   else if (k === 'rule') { const r = autoMem().rules.find(x => x.id === g.key), l = r ? r.do.filter(a => doValue(it, a, r)) : []; keys = l.map(a => a.f); tags = l.filter(a => a.f === 'tags').flatMap(a => ruleTags(it, a)); }
   else if (k === 'link' || k === 'event') tags = [g.key];
   else keys = { date: ['date'], near: ['gps'], zone: ['offset'], cam: ['author'] }[k] || [];
@@ -15105,10 +15205,10 @@ function libRenames(body) {
     }))) : libNone('Aucun modèle de renommage.'));
 }
 function libPlaces(body) {
-  const detailOf = (e) => [e.sublocation, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '') + (e.gps && e.r ? ` · reconnu à ${e.r} m` : '') + (e.tag ? ` · ${e.tag}` : '');
+  const detailOf = (e) => [e.sublocation, e.quarter, e.city, e.state, e.country, e.countryCode].filter(Boolean).join(' · ') + (e.gps ? ` · GPS ${e.gps.lat}, ${e.gps.lon}` : '') + (e.gps && e.r ? ` · reconnu à ${e.r} m` : '') + (e.tag ? ` · ${e.tag}` : '');
   const names = libHits(libKeys(lib(), 'places'), n => n + ' ' + detailOf(lib().places[n]));
   const form = (n, e, g) => templateForm('places', n,
-        [['sublocation', 'Lieu précis', e.sublocation], ['city', 'Ville', e.city], ['state', 'Région / État', e.state], ['country', 'Pays', e.country],
+        [['sublocation', 'Lieu précis', e.sublocation], ['quarter', 'Quartier', e.quarter], ['city', 'Ville', e.city], ['state', 'Région / État', e.state], ['country', 'Pays', e.country],
          ['countryCode', 'Code pays', e.countryCode], ['lat', 'Latitude', g.lat], ['lon', 'Longitude', g.lon], ['alt', 'Altitude (m)', g.alt], ['r', 'Rayon (m)', e.r || ''], ['tag', 'Mot-clé', e.tag, '', 'dl-placetags']],
         (v) => {
           const num = (x) => { const f = parseFloat(String(x).replace(',', '.')); return isFinite(f) ? f : null; };
@@ -15116,7 +15216,7 @@ function libPlaces(body) {
           if ((v.lat || v.lon) && (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180)) { toast('Coordonnées invalides (ou laissez-les vides).', 'error'); return null; }
           const d = { sublocation: v.sublocation, city: v.city, state: v.state, country: v.country, countryCode: v.countryCode };
           if (la != null && lo != null) d.gps = { lat: round6(la), lon: round6(lo), alt: al };
-          const r = num(v.r), tag = cleanPath(v.tag); if (r > 0) d.r = r; if (tag) { d.tag = tag; addKnownTag(tag); }
+          if (v.quarter) d.quarter = v.quarter; const r = num(v.r), tag = cleanPath(v.tag); if (r > 0) d.r = r; if (tag) { d.tag = tag; addKnownTag(tag); }
           return d;
         });
   body.append(h('p', { class: 'intro' }, 'Lieux enregistrés depuis le panneau « Localisation » (« Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ».'),
@@ -15358,6 +15458,7 @@ const placeEdit = (f) => ({ name: g => placeOf(g.items[0], f), options: () => au
     if (to && whole) { const keys = new Set(items.map(it => seenKey(f, { ...EMPTY_PLACE, ...cur(it, 'place') }))); renamePlace(f, autoMem().seen[f].filter(x => keys.has(x.key)), to, items); }
     else { setPlaceIn(items, f, to || ''); afterEdit(items); }
   } });
+const quarterOfGroup = (g) => (GROUPS.quarter.keys(g.items[0]).find(x => x.key === g.key) || {}).q || '';
 const GROUP_EDIT = {
   tag: { name: g => leafOf(g.key), sub: g => parentOf(g.key), all: g => photosWithTag(g.key), exact: true, options: () => allKnownTags(),
     set: (items, g, to, whole) => {
@@ -15385,6 +15486,7 @@ const GROUP_EDIT = {
   author: { name: g => g.key, all: g => photosWithAuthor(g.key), options: () => [...state.knownAuthors],
     set: (items, g, to, whole) => { if (to && whole) return renameAuthor(g.key, to, items); setAuthorIn(items, g.key, to); if (to) addKnownAuthor(to); afterEdit(items); } },
   ...Object.fromEntries(PLACE_F.map(f => [f, placeEdit(f)])),
+  quarter: { name: g => quarterOfGroup(g), all: g => state.items.filter(it => it.meta && GROUPS.quarter.keys(it).some(x => x.key === g.key)), options: () => knownQuarters(), set: (items, g, to) => { const was = fold(quarterOfGroup(g)); items.forEach(it => putQuarter(it, quartersOn(it).map(q => fold(q) === was ? to || '' : q))); afterEdit(items); } },
 };
 // Folded groups stay folded under their new key
 function refold(kind, key) {
@@ -15396,7 +15498,7 @@ function groupMenu(kind, g) {
   if (kind === 'folder') return g.key ? () => folderMenu(g.key, isExcluded(g.key)) : null;
   const c = ['continent', 'subcontinent'].includes(kind) && contOf(cur(g.items[0], 'place')); // names of the library, not of the photos
   if (c) return () => actionSheet(g.label, plural(g.items.length, 'photo'), [kind === 'continent' ? { icon: 'rename', label: 'Renommer', run: () => renameCont(c.c0) } : { icon: 'edit', label: 'Modifier le nom et les pays', run: () => askPart(c.c0, c.s) }]);
-  if (kind === 'department') return () => actionSheet(g.label, plural(g.items.length, 'photo'), [{ icon: 'edit', label: 'Modifier le nom et les villes', run: () => askDept(g.label, g.label, [...new Set(g.items.map(it => cur(it, 'place')).filter(pl => pl && pl.city).map(deptKey))]) }]);
+  if (kind === 'department') return () => actionSheet(g.label, plural(g.items.length, 'photo'), [{ icon: 'edit', label: 'Modifier le nom et les villes', run: () => askDept(deptOn(g.items[0]), deptOn(g.items[0]), [...new Set(g.items.map(it => cur(it, 'place')).filter(pl => pl && pl.city).map(deptKey))]) }]);
   const E = GROUP_EDIT[kind]; if (!E) return null;
   const label = GROUPS[kind].label, name = E.name(g), here = g.items, n = here.length;
   const run = (whole, to, all) => {
@@ -15537,4 +15639,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { fillTokens, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

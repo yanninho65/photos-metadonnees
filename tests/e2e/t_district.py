@@ -1,50 +1,86 @@
-"""Districts given as cities by the GPS (Paris 15 Vaugirard, Lyon 03): their automatic keyword goes under the one of the city; change and undo;
-a keyword the user put deeper, or linked, is used; « Vérifier » moves the ones beside their city; [ville] of the rules."""
+"""Quartier: keyword under the one of the city; field, change of city, filter, group, tree of the places; arrondissements of Paris written as
+cities moved in one tap (photos and library); districts of a position (city = the city, the district offered), Roman figures as the user writes them."""
 import asyncio, base64, io, sys
 from PIL import Image
 from playwright.async_api import async_playwright
-from ask import auto_ask
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/Photos-metadonnees.html'
 B = io.BytesIO(); Image.new('RGB', (300, 200), (90, 140, 180)).save(B, format='JPEG')
 LOAD = """async (b) => { const root = await navigator.storage.getDirectory(); try { await root.removeEntry('dist', { recursive: true }); } catch {}
-  const d = await root.getDirectoryHandle('dist', { create: true });
-  for (const n of ['a', 'old', 'both']) { const w = await (await d.getFileHandle(n + '.jpg', { create: true })).createWritable(); await w.write(Uint8Array.from(atob(b), c => c.charCodeAt(0))); await w.close(); }
-  await __photoMeta.loadFolder(d);
-  const m = __photoMeta, put = (n, t) => { const it = m.state.items.find(i => i.name === n + '.jpg'); m.setEdit(it, 'place', { sublocation: '', city: 'Paris 15', state: '', country: 'France', countryCode: 'FR' }); m.setEdit(it, 'tags', t); };
-  put('old', ['Ville/Paris 15', 'Vacances']); put('both', ['Ville/Paris', 'Ville/Paris/Paris 15']); m.afterEdit(m.state.items); await m.saveAll(); }"""
-CITY = """([n, c]) => { const m = __photoMeta, it = m.state.items.find(i => i.name === n + '.jpg'); m.setEdit(it, 'place', { sublocation: '', city: c, state: '', country: 'France', countryCode: 'FR' }); m.afterEdit([it]); return m.cur(it, 'tags') || []; }"""
+  const d = await root.getDirectoryHandle('dist', { create: true }), m = __photoMeta;
+  for (const n of ['a', 'p9', 'p15', 'deep', 'dc']) { const w = await (await d.getFileHandle(n + '.jpg', { create: true })).createWritable(); await w.write(Uint8Array.from(atob(b), c => c.charCodeAt(0))); await w.close(); }
+  await m.loadFolder(d); m.libPut('autotags', 'city', { p: 'Ville', s: 'Ville' });
+  const put = (n, city, tags, gps, fr = true) => { const it = m.state.items.find(i => i.name === n + '.jpg'); m.setEdit(it, 'place', { sublocation: '', city, state: fr ? 'Île-de-France' : 'District de Columbia', country: fr ? 'France' : 'États-Unis', countryCode: fr ? 'FR' : 'US' }); m.setEdit(it, 'tags', tags); if (gps) m.setEdit(it, 'gps', gps); };
+  put('p9', 'Paris 9', ['Ville/Paris 9', 'Vacances']); put('p15', 'Paris XV', ['Ville/Paris XV']); put('deep', 'Paris 15', ['Ville/Paris/Paris 15']); put('dc', 'Washington', ['Ville/Washington'], { lat: 38.922, lon: -77.077 }, false);
+  m.learnPlaces(m.state.items); m.afterEdit(m.state.items); await m.saveAll(); }"""
+IT = "const m = __photoMeta, it = m.state.items.find(i => i.name === n + '.jpg');"
 
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
-        pg = await b.new_page(viewport={'width': 1300, 'height': 900}); errs = []
-        pg.on('pageerror', lambda e: errs.append(str(e))); await auto_ask(pg)
+        pg = await b.new_page(viewport={'width': 1300, 'height': 1000}); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta'); await pg.evaluate(LOAD, base64.b64encode(B.getvalue()).decode())
         await pg.wait_for_function("__photoMeta.state.items.every(i => !Object.keys(i.edits).length) && !__photoMeta.state.loading && !__photoMeta.state.saving", timeout=90000)
-        await pg.evaluate("__photoMeta.libPut('autotags', 'city', { p: 'Ville', s: 'Ville' })")
-        async def city(c, want, n='a'):
-            r = await pg.evaluate(CITY, [n, c]); assert r == want, (c, r)
-        await city('Paris 9', ['Ville/Paris/Paris 9']); await city('Paris 15 Vaugirard', ['Ville/Paris/Paris 15 Vaugirard']); await city('Lyon 03', ['Ville/Lyon/Lyon 03'])
-        await city('Paris 11e Arrondissement', ['Ville/Paris/Paris 11e Arrondissement']); await city('Paris', ['Ville/Paris']); await city('Parisot', ['Ville/Parisot']); await city('Nantes', ['Ville/Nantes'])
-        # Vérifier: only the one beside its city, moved; no change of the field offered
-        g = "() => __photoMeta.findProblems(__photoMeta.state.items).groups.filter(g => g.k === 'auto-city').flatMap(g => g.list)"
-        assert await pg.evaluate(f"({g})().map(e => [e.it.name, e.to.map(t => t.k)])") == [['old.jpg', ['fix']]]
-        await pg.evaluate(f"({g})()[0].to[0].run()")
-        tags = lambda n: pg.evaluate("n => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n + '.jpg'), 'tags')", n)
-        assert await tags('old') == ['Vacances', 'Ville/Paris/Paris 15'], await tags('old'); assert await pg.evaluate(f"({g})().length") == 0
-        # Another city, then undone: as in the file
-        await pg.evaluate("(() => { const m = __photoMeta; m.state.items.forEach(i => i.edits = {}); m.afterEdit(m.state.items); })()")
-        await city('Paris 9', ['Vacances', 'Ville/Paris/Paris 9'], 'old')
-        await pg.evaluate("(() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'old.jpg'); m.undoChange(it, { f: 'place' }); m.afterEdit([it]); })()")
-        assert await tags('old') == ['Ville/Paris 15', 'Vacances'] and await pg.evaluate("Object.keys(__photoMeta.state.items.find(i => i.name === 'old.jpg').edits).length") == 0, await tags('old')
-        # Put deeper by the user: used for the next photos
-        await pg.evaluate("__photoMeta.libPut('tags', 'Ville/New York/Brooklyn', {}, true)"); await city('Brooklyn', ['Ville/New York/Brooklyn'])
-        # Element [ville] of the rules
-        r = await pg.evaluate("""() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'a.jpg'); m.setEdit(it, 'place', { sublocation: '', city: 'Paris 9', state: '', country: 'France', countryCode: 'FR' });
-          return m.fillTokens ? [m.fillTokens(it, 'Lieu/[ville]', true), m.fillTokens(it, 'Sortie [ville]', true)] : null; }""")
-        assert r == ['Lieu/Paris/Paris 9', 'Sortie Paris 9'], r
-        # Linked elsewhere by the user
-        await pg.evaluate("__photoMeta.putLink('city', 'Paris 7', ['Ville/Tour Eiffel/Paris 7'])"); await city('Paris 7', ['Ville/Tour Eiffel/Paris 7'])
+        tags = lambda n: pg.evaluate("n => {" + IT + " return m.cur(it, 'tags') || []; }", n)
+        city = lambda n: pg.evaluate("n => {" + IT + " return m.cur(it, 'place')?.city || ''; }", n)
+        quarter = lambda n: pg.evaluate("n => {" + IT + " return m.quarterOn(it); }", n)
+        # Arrondissements written as cities: offered, moved in one tap
+        await pg.evaluate("void __photoMeta.districtOffer(true)"); await pg.wait_for_selector('dialog[open] >> text=3 photos avec un arrondissement'); await pg.screenshot(path='tests/output/district_offer.png')
+        await pg.click('dialog[open] >> text=Passer en quartiers de Paris'); await pg.wait_for_timeout(500)
+        got = {n: [await city(n), await quarter(n), sorted(await tags(n))] for n in ('p9', 'p15', 'deep')}
+        assert got == {'p9': ['Paris', 'Paris IX', ['Vacances', 'Ville/Paris', 'Ville/Paris/Paris IX']], 'p15': ['Paris', 'Paris XV', ['Ville/Paris', 'Ville/Paris/Paris XV']], 'deep': ['Paris', 'Paris XV', ['Ville/Paris', 'Ville/Paris/Paris XV']]}, got
+        assert await pg.evaluate("__photoMeta.autoMem().seen.city.map(e => e.v).sort()") == ['Paris', 'Washington']
+        assert not [t for t in await pg.evaluate("Object.entries(__photoMeta.lib().tags).filter(([k, e]) => !e.del).map(e => e[0])") if t in ('Ville/Paris 9', 'Ville/Paris XV', 'Ville/Paris/Paris 15')]
+        assert await pg.evaluate("__photoMeta.findProblems(__photoMeta.state.items).groups.filter(g => g.k === 'auto-city').length") == 0
+        await pg.evaluate("void __photoMeta.saveAll()"); await pg.wait_for_function("__photoMeta.state.items.every(i => !Object.keys(i.edits).length) && !__photoMeta.state.saving", timeout=90000)
+        await pg.wait_for_selector('dialog[open] >> text=Enregistrer ces changements'); await pg.click('dialog[open] button:has-text("Enregistrer ces changements")'); await pg.wait_for_timeout(300)
+        await pg.evaluate("void __photoMeta.districtOffer(true)"); await pg.wait_for_timeout(200); assert not await pg.query_selector('dialog[open]'), await pg.inner_text('dialog[open]')
+        # Field: Washington from the position, its district offered, another written; taken off; city changed
+        pick = lambda n: pg.evaluate("n => {" + IT + " m.state.selected.clear(); m.state.selected.add(it.id); m.renderPanel(); }", n)
+        await pick('dc'); f = pg.locator('#panel section[data-title="Localisation"]'); q = f.locator('input[data-k=quarter]')
+        await f.locator('button:has-text("Noms du GPS")').click(); await pg.wait_for_function("document.querySelector('#panel input[data-k=quarter]').value")
+        assert [await q.input_value(), await f.locator('input[placeholder="Ville"]').input_value()] == ['Glover Park', 'Washington']
+        await f.screenshot(path='tests/output/quarter_field.png')
+        await q.fill('Burleith'); await f.locator('button:has-text("Appliquer")').first.click(); await pg.wait_for_timeout(300)
+        assert [await quarter('dc'), sorted(await tags('dc'))] == ['Burleith', ['Ville/Washington', 'Ville/Washington/Burleith']], await tags('dc')
+        await pg.evaluate("__photoMeta.loadGpsZones(__photoMeta.state.items)")
+        assert await pg.evaluate("__photoMeta.quarterName(__photoMeta.gpsZoneOf(__photoMeta.state.items.find(i => i.name === 'dc.jpg')))") == 'Burleith' # learnt
+        await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())"); await pick('dc'); await q.focus(); await pg.wait_for_selector('.sugglist >> text=Georgetown'); await pg.keyboard.press('Escape')
+        # Filter, group, tree of the places
+        lab = lambda k, on: pg.evaluate("([k, on]) => { const m = __photoMeta; localStorage.setItem('pm.fullPath.place', on ? '1' : '0'); m.setFacet({ group: k }); return m.groupsOf(m.state.items, k, 'gk').map(g => g.label); }", [k, on])
+        assert await lab('city', False) == ['Paris, France', 'Washington, États-Unis', 'Sans ville'], await lab('city', False)
+        assert await lab('city', True) == ['Amérique › États-Unis › District of Columbia › Washington', 'Europe › France › Île-de-France › Paris › Paris', 'Sans ville'], await lab('city', True)
+        assert await lab('quarter', False) == ['Burleith, Washington', 'Paris IX, Paris', 'Paris XV, Paris', 'Sans quartier'], await lab('quarter', False)
+        assert (await lab('quarter', True))[1] == 'Europe › France › Île-de-France › Paris › Paris › Paris IX'
+        await pg.evaluate("__photoMeta.setFacet({ group: 'city' })"); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/quarter_tree.png')
+        n = await pg.evaluate("() => { const m = __photoMeta; m.setFacet({ rules: { any: false, list: [{ f: 'quarter', op: 'has', v: 'xv' }] } }); const l = m.visibleItems().map(i => i.name).sort(); m.setFacet({ rules: null, group: '' }); return l; }")
+        assert n == ['deep.jpg', 'p15.jpg'], n
+        await pg.evaluate("localStorage.removeItem('pm.fullPath.place')")
+        # Several quarters: typed with « ; », one group each, one renamed or taken off alone
+        await pick('p9'); await q.fill('Paris IX ; Montmartre'); await f.locator('button:has-text("Appliquer")').first.click(); await pg.wait_for_timeout(300)
+        assert sorted(await tags('p9')) == ['Vacances', 'Ville/Paris', 'Ville/Paris/Montmartre', 'Ville/Paris/Paris IX'], await tags('p9')
+        await pick('p9'); assert await q.input_value() == 'Paris IX ; Montmartre'; await q.click(); await q.press('End'); await q.type(' ; xv'); await pg.click('.sugglist >> text=Paris XV'); assert await q.input_value() == 'Paris IX ; Montmartre ; Paris XV', await q.input_value()
+        assert await lab('quarter', False) == ['Burleith, Washington', 'Montmartre, Paris', 'Paris IX, Paris', 'Paris XV, Paris', 'Sans quartier'], await lab('quarter', False)
+        assert (await lab('quarter', True))[1] == 'Europe › France › Île-de-France › Paris › Paris › Montmartre'; await pg.evaluate("localStorage.removeItem('pm.fullPath.place')")
+        await pg.evaluate("n => {" + IT + " m.setFacet({ group: '' }); m.putQuarter(it, 'Paris IX'); m.afterEdit([it]); }", 'p9'); assert sorted(await tags('p9')) == ['Vacances', 'Ville/Paris', 'Ville/Paris/Paris IX']
+        # Another city: the quarter goes; undone: comes back; emptied: only the city is left
+        await pg.evaluate("n => {" + IT + " m.setEdit(it, 'place', { ...m.cur(it, 'place'), city: 'Nantes' }); m.afterEdit([it]); }", 'p9'); assert sorted(await tags('p9')) == ['Vacances', 'Ville/Nantes']
+        await pg.evaluate("n => {" + IT + " m.undoChange(it, { f: 'place' }); m.afterEdit([it]); }", 'p9'); assert await quarter('p9') == 'Paris IX'
+        await pg.evaluate("n => {" + IT + " m.putQuarter(it, ''); }", 'p9'); assert sorted(await tags('p9')) == ['Vacances', 'Ville/Paris']
+        # An arrondissement typed as the city
+        await pick('a'); await f.locator('input[placeholder="Ville"]').fill('Paris XVIIIe'); await f.locator('button:has-text("Appliquer")').first.click(); await pg.wait_for_timeout(500)
+        assert [await city('a'), await quarter('a')] == ['Paris', 'Paris XVIIIe']; await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+        # A keyword put deeper by the user is used for the next photos
+        await pg.evaluate("__photoMeta.libPut('tags', 'Ville/New York/Brooklyn', {}, true)"); await pg.evaluate("n => {" + IT + " m.setEdit(it, 'place', { ...m.cur(it, 'place'), city: 'Brooklyn' }); }", 'a'); assert await tags('a') == ['Ville/New York/Brooklyn'], await tags('a')
+        # Names of a position
+        pts = {'glover': (38.922, -77.077), 'tenleytown': (38.948, -77.08), 'bethesda': (38.984, -77.094), 'lyon': (45.7597, 4.8499), 'marseille': (43.25, 5.38), 'flatbush': (40.65, -73.96), 'osu': (5.558, -0.182), 'accra': (5.57, -0.18),
+               'p9': (48.8771, 2.3374), 'p15': (48.84, 2.2928), 'p1': (48.8626, 2.3363), 'bercy': (48.8383, 2.3820), 'saint-mande': (48.842, 2.4186), 'neuilly': (48.884, 2.268), 'arlington': (38.88, -77.1)}
+        z = dict(zip(pts, await pg.evaluate("p => __photoMeta.etGeo({ type: 'geoZones', points: p })", list(map(list, pts.values()))))); print({k: (v['city'], v.get('part')) for k, v in z.items()})
+        assert [z[k]['city'] for k in pts] == ['Washington', 'Washington', 'Bethesda', 'Lyon', 'Marseille', 'Brooklyn', 'Accra', 'Accra', 'Paris', 'Paris', 'Paris', 'Paris', 'Saint-Mandé', 'Neuilly-sur-Seine', 'Arlington']
+        assert z['osu']['part'] == 'Osu' and z['p1']['part'].startswith('Paris 01 ') and z['bercy']['part'].startswith('Paris 12 ')
+        assert 'Osu' in await pg.evaluate("__photoMeta.etGeo({ type: 'geoParts', lat: 5.57, lon: -0.18 })")
+        assert await pg.evaluate("c => __photoMeta.geoName('FR', c)", z['p1']['part']) in ('Paris I', 'Paris Ier')
+        assert await pg.evaluate("['Paris XV', 'Paris 15 Vaugirard'].map(c => __photoMeta.deptOf({ city: c, state: '', country: 'France', countryCode: 'FR' }))") == ['Paris', 'Paris']
         assert not errs, errs
         await b.close(); print('t_district OK')
 asyncio.run(main())
