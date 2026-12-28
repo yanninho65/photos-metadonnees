@@ -13042,7 +13042,7 @@ function openLinks() {
 // Rules: conditions of the filters → values. A field already filled is never replaced, a keyword is added.
 // rename (pattern) and move (pattern of folders, phone only): the first rule that a photo meets gives its name, its folder.
 // from: day the photos count from; auto: renamed and moved at the next charge without asking (autoFiles()), the other values are always proposed.
-const RULE_DO = { tags: 'Mot-clé', author: 'Auteur', rights: 'Copyright', title: 'Titre', ...PLACE_L, xvideo: 'Extraire la vidéo (photo animée)', still: 'Supprimer le mouvement', rename: 'Renommer', move: 'Ranger dans' };
+const RULE_DO = { tags: 'Mot-clé', author: 'Auteur', rights: 'Copyright', title: 'Titre', ...PLACE_L, xvideo: 'Extraire la vidéo', still: 'Supprimer le mouvement', rename: 'Renommer', move: 'Ranger dans' };
 const RULE_FLAG = ['xvideo', 'still'], RULE_FILE = ['rename', 'move'], NO_AUTO_NAME = /\[(n|nom)\]/; // would change the name again each time
 const fileRule = (it, f) => { for (const r of autoMem().rules) { const a = r.do.find(x => x.f === f); if (a && ruleHits(r, it)) return a; } return null; };
 const doText = (a) => RULE_FLAG.includes(a.f) ? RULE_DO[a.f] : `${RULE_DO[a.f] || a.f} « ${a.v} »`;
@@ -13224,7 +13224,7 @@ function openAutoRules() {
         draw(); } }, Object.entries(RULE_DO).filter(([k]) => k === a.f || !(RULE_FILE.includes(k) || RULE_FLAG.includes(k)) || ((k !== 'move' || state.phone) && !ed.do.some(x => x.f === k))).map(([k, l]) => h('option', { value: k, selected: k === a.f || null }, l)));
       const drop = h('button', { class: 'icon', title: 'Retirer', onclick: () => { ed.do.splice(i, 1); draw(); } }, icon('close'));
       if (RULE_FILE.includes(a.f)) return fileRow(a, pick, drop);
-      if (RULE_FLAG.includes(a.f)) return h('div', { class: 'rule' }, pick, h('span', { class: 'grow' }), drop);
+      if (RULE_FLAG.includes(a.f)) return h('div', { class: 'rule flag', title: 'Photos animées' }, pick, drop);
       return h('div', { class: 'rule' }, pick, h('span', { class: 'grow rval' }, inp, h('datalist', { id: 'dl-do-' + i }, known(a.f).slice(0, 2000).map(x => h('option', { value: x })))), drop);
     };
     const save = async () => {
