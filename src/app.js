@@ -814,7 +814,7 @@ function h(tag, attrs = {}, ...kids) {
     if (k === 'class') el.className = v;
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'text') el.textContent = v;
-    else if (k === 'list' && tag === 'input') { el.dataset.suggest = v; attachSuggest(el); }
+    else if (k === 'list' && /^(input|textarea)$/.test(tag)) { el.dataset.suggest = v; attachSuggest(el); }
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
@@ -939,10 +939,11 @@ const searchBox = (input) => h('label', { class: 'searchbox' }, icon('search'), 
 const pickTools = (search, ...more) => h('div', { class: 'picktools' }, searchBox(search), ...more);
 // Foot of a window that shows a tree (.picktree): « Chercher », « Ajouter », fold button, then the buttons; the field comes above
 // them once asked. Preview (.picksum) under the title. What is added goes under the element chosen in the tree.
-// o: { find: label, search(): redraw with .q, fold, buttons, add: { label, at(): parent chosen, root(): none chosen any more,
+// o: { find: label, search(): redraw with .q, tell(): the tree is as it was, only the rest changes, fold, buttons, add: { label, at(): parent chosen, root(): none chosen any more,
 // clean(text) → path, make(path) → false when refused, any(): the search found something, preview(path), one: a single name } }
 function pickFoot(d, o) {
-  let mode = '';
+  let mode = '', drawn = '', stale = false; // drawn: search the tree shows; stale: something was added to it
+  const show = (typed) => { if (!stale && F.q === drawn && o.tell) return o.tell(); drawn = F.q; stale = false; o.search(typed); };
   const A = o.add, input = h('input', { type: 'search' }), box = searchBox(input), at = h('button', { class: 'fchip pickat', 'data-k': 'at', title: 'Mettre à la racine', onclick: () => { A.root(); refocus(input); } });
   const ok = h('button', { class: 'io', title: 'Créer', 'aria-label': 'Créer', 'data-k': 'make', onclick: () => F.make() }, icon('check'));
   const line = h('div', { class: 'findline hidden' }, at, box, ok);
@@ -959,7 +960,7 @@ function pickFoot(d, o) {
       mode = m; input.value = text; input.placeholder = m === 'add' ? A.label : o.find; input.setAttribute('aria-label', input.placeholder);
       line.classList.toggle('hidden', !m); box.firstElementChild.replaceWith(icon(m === 'add' ? 'plus' : 'search')); ok.classList.toggle('hidden', m !== 'add');
       for (const b of bs) { b.classList.toggle('on', b.dataset.k === m); b.setAttribute('aria-expanded', String(b.dataset.k === m)); }
-      o.search(); if (m) input.focus();
+      show(); if (m) input.focus();
     },
     // Tells where the name typed would go (after each redraw of the tree)
     refresh() {
@@ -969,12 +970,12 @@ function pickFoot(d, o) {
     // → false when a name typed was refused
     make() {
       const l = F.paths; if (!l.length) return true;
-      for (const p of l) if (A.make(p) === false) return false;
+      for (const p of l) { stale = true; if (A.make(p) === false) return false; }
       F.set(''); const el = $('.fresh', d) || $('.picktree input:checked', d); if (el) el.scrollIntoView({ block: 'nearest' });
       return true;
     },
   };
-  input.addEventListener('input', () => o.search(true));
+  input.addEventListener('input', () => show(true));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); F.set(''); }
     else if (e.key === 'Enter') { e.preventDefault(); if (mode === 'add') F.make(); else if (A && input.value.trim() && !A.any()) F.set('add'); else input.blur(); }
@@ -2918,18 +2919,23 @@ function treeView(open, q = '', all = false) {
   let s = treeShut.get(open); if (!s || s.key !== key) treeShut.set(open, s = { key, shut: new Set() });
   return { has: (p) => !s.shut.has(p), set: (p, on) => { on ? s.shut.delete(p) : s.shut.add(p); } };
 }
+// o.folded(path): with it, only the branch touched is drawn again (large trees), then it is called; o.rows: Map path → draws this
+// branch again
 // o: { matches(n), view (treeView()), redraw() after a fold, row(n, open, hasKids) → elements after the twisty, node(n, hasKids) → { cls, attrs, after(row) } }
 function treeList(m, o) {
-  return h('ul', { class: 'tree' }, treeKeys(m).map(k => m.get(k)).filter(o.matches).map(n => {
+  const item = (n) => {
     const kids = hasKids(n, o.matches), open = kids && o.view.has(n.path);
     const na = o.node ? o.node(n, kids) : {};
     const row = h('div', { class: 'node' + (na.cls || ''), ...(na.attrs || {}) },
-      h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? (e) => { e.stopPropagation(); o.view.set(n.path, !open); o.redraw(); } : null },
+      h('button', { class: 'tw' + (kids ? '' : ' none'), title: kids ? (open ? 'Replier' : 'Déplier') : '', onclick: kids ? (e) => { e.stopPropagation(); o.view.set(n.path, !open); if (o.folded) { again(); o.folded(n.path); } else o.redraw(); } : null },
         kids ? icon(open ? 'chevdown' : 'chevron') : null),
       ...o.row(n, open, kids));
     if (na.after) na.after(row);
-    return h('li', {}, row, open ? treeList(n.kids, o) : null);
-  }));
+    const li = h('li', {}, row, open ? treeList(n.kids, o) : null), again = () => li.replaceWith(item(n));
+    if (o.rows) o.rows.set(n.path, again);
+    return li;
+  };
+  return h('ul', { class: 'tree' }, treeKeys(m).map(k => m.get(k)).filter(o.matches).map(item));
 }
 // Fold button of a tree: paths() = its nodes shown that have sub-nodes, view() = its treeView(); drawn by .refresh(), after each change
 function treeFoldBtn(paths, view, redraw) {
@@ -4548,7 +4554,7 @@ function sectionZone(items) {
 
 // --- Title & caption
 function sectionText(items) {
-  const title = fillField(h('input', { type: 'text' }), 'Titre', fileValues(items, it => cur(it, 'title')));
+  const title = fillField(wrapInput(), 'Titre', fileValues(items, it => cur(it, 'title')));
   const desc = fillField(h('textarea', { rows: 3 }), 'Légende / description', fileValues(items, it => cur(it, 'desc')));
   title.addEventListener('change', () => { for (const it of items) setEdit(it, 'title', title.value.trim()); afterEdit(items); });
   desc.addEventListener('change', () => { for (const it of items) setEdit(it, 'desc', desc.value.trim()); afterEdit(items); });
@@ -4569,8 +4575,8 @@ function ratingRow(items) {
 // --- Author & copyright
 const splitAuthors = (s) => [...new Set(String(s || '').split(';').map(x => x.trim()).filter(Boolean))];
 function sectionAuthor(items) {
-  const author = fillField(h('input', { type: 'text', list: 'dl-authors' }), 'Auteur', fileValues(items, it => (cur(it, 'author') || []).join('; ')));
-  const rights = fillField(h('input', { type: 'text' }), 'Copyright', fileValues(items, it => cur(it, 'rights')));
+  const author = fillField(wrapInput('', { list: 'dl-authors' }), 'Auteur', fileValues(items, it => (cur(it, 'author') || []).join('; ')));
+  const rights = fillField(wrapInput(), 'Copyright', fileValues(items, it => cur(it, 'rights')));
   const known = new Set([...state.knownAuthors, ...libKeys(lib(), 'authors')]); const last = lsGet('pm.lastAuthor', ''); if (last) known.add(last);
   const dl = h('datalist', { id: 'dl-authors' }, [...known].sort(byFr).map(a => h('option', { value: a })));
   const setAuthor = (v) => {
@@ -4792,6 +4798,7 @@ function openTagPicker(items = sel(), text = '') {
     const f = forced(t);
     b.parentNode.classList.toggle('add', f ? has.get(t) !== N : want.get(t) === true); b.parentNode.classList.toggle('del', !f && want.get(t) === false);
   };
+  const markAt = () => { $('.lbl.at', treeBox)?.classList.remove('at'); if (at) boxes.get(at)?.parentNode.classList.add('at'); };
   const updateSum = () => {
     const plan = planned(), l = (on) => [...plan].filter(([, v]) => v === on).map(([t]) => t), a = l(true), r = l(false);
     foot.sum.textContent = want.size ? [a.length ? `${a.length} à ajouter : ${a.join(', ')}` : '', r.length ? `${r.length} à retirer : ${r.join(', ')}` : ''].filter(Boolean).join(' · ') : 'Aucun changement';
@@ -4810,11 +4817,11 @@ function openTagPicker(items = sel(), text = '') {
     const top = treeBox.scrollTop, q = foot.q;
     boxes.clear(); treeBox.textContent = '';
     const root = pathTree(paths), matches = treeMatcher(q);
-    const draw = (m) => treeList(m, { matches, view: treeView(pickOpen, q), redraw: () => { savePickOpen(); render(); },
+    const draw = (m) => treeList(m, { matches, view: treeView(pickOpen, q), folded: (p) => { savePickOpen(); foldAll.refresh(); for (const t of boxes.keys()) if (under(t, p)) show(t); },
       row: (n) => {
         const box = h('input', { type: 'checkbox', onchange: () => {
           if (at !== n.path || !before) before = { w: want.get(n.path) };
-          at = n.path; cycle(at); levels(at).forEach(show); for (const [p, b] of boxes) b.parentNode.classList.toggle('at', p === at); updateSum();
+          at = n.path; cycle(at); levels(at).forEach(show); markAt(); updateSum();
         } });
         boxes.set(n.path, box);
         const k = has.get(n.path) || 0;
@@ -4826,8 +4833,8 @@ function openTagPicker(items = sel(), text = '') {
     treeBox.scrollTop = top;
   };
   let found = true;
-  const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: foldAll, search: (typed) => { if (typed) treeBox.scrollTop = 0; if (!typed || !foot.adding) render(); updateSum(); },
-    add: { label: 'Nouveau mot-clé', at: () => at, root: () => { at = ''; before = null; render(); updateSum(); }, clean: cleanPath, make: create, any: () => found },
+  const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: foldAll, tell: updateSum, search: (typed) => { if (typed) treeBox.scrollTop = 0; render(); updateSum(); },
+    add: { label: 'Nouveau mot-clé', at: () => at, root: () => { at = ''; before = null; markAt(); updateSum(); }, clean: cleanPath, make: create, any: () => found },
     buttons: [h('button', { class: 'ghost', onclick: () => { done = true; d.close(); } }, 'Annuler'), okBtn] });
   d.append(sheetHead('Choisir des mots-clés', `Cochez pour ajouter, décochez pour retirer · ${plural(N, 'photo')}`), foot.sum, treeBox, foot.el);
   render(); updateSum(); savePickOpen();
@@ -4848,15 +4855,15 @@ function sectionPlace(items) {
   const multi = items.length > 1;
   const NAMES = { lat: 'Latitude', lon: 'Longitude', alt: 'Altitude (m)', sublocation: 'Lieu précis', city: 'Ville', state: 'Région / État', country: 'Pays', countryCode: 'Code pays', dept: 'Département', quarter: 'Quartier' };
   const named = (k, el) => multi ? h('label', { class: 'fl' + (k === 'sublocation' ? ' full' : '') }, NAMES[k], el) : el;
-  const mk = (k, get, cls = '') => fillField(h('input', { type: 'text', class: cls }), NAMES[k], fileValues(items, get));
+  const mk = (k, get, cls = '') => fillField(cls ? h('input', { type: 'text', class: cls }) : wrapInput(), NAMES[k], fileValues(items, get));
   const gpsOf = (k) => (it) => { const g = cur(it, 'gps'); return g ? g[k] : ''; };
   const lat = mk('lat', gpsOf('lat'), 'num'), lon = mk('lon', gpsOf('lon'), 'num'), alt = mk('alt', gpsOf('alt'), 'num');
   const fields = Object.fromEntries(Object.keys(EMPTY_PLACE).map(k => [k, mk(k, it => (cur(it, 'place') || {})[k])]));
   fields.city.addEventListener('focus', () => { etGeo({ type: 'geoSearch', query: 'paris' }).catch(() => {}); }, { once: true }); // the offline cities are read while it is typed
   // Département (France): not a field of the file, given by the city or by its keyword
-  const dep = fillField(h('input', { type: 'text', 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; });
+  const dep = fillField(wrapInput('', { 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; });
   // Quartier: the keyword under the one of the city (quarterOn()); offered: those of the city, then the districts around the position
-  const qrt = fillField(h('input', { type: 'text', 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; });
+  const qrt = fillField(wrapInput('', { 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; });
   qrt.dataset.suggest = 'dl-none'; qrt.title = 'Plusieurs quartiers : « ; »'; // several values: the part after the last « ; » is completed
   const putQrt = (v) => { qrt.value = v; qrt.dataset.d = '1'; }, qrtHad = multi ? fileValues(items, quarterOn) : []; let around = [];
   const offerQrt = () => {
@@ -5295,9 +5302,12 @@ function refreshMapMarkers(items = (map && mapItems) || sel()) {
 // --- Rename
 let lastPattern = RENAME_FIRST, lastStart = 1;
 // Rename pattern: whole text shown (it wraps), and the buttons that insert its elements
-function patternInput(value) {
-  const el = h('textarea', { rows: 1, class: 'grow mono pattern', spellcheck: 'false' }); el.value = value || '';
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+const patternInput = (value) => wrapInput(value, { class: 'grow mono pattern' });
+// One-line text field that wraps: a long name is seen whole. Enter never adds a line: « change », as in an <input>
+function wrapInput(value, o = {}) {
+  const { class: c = '', ...more } = o, el = h('textarea', { rows: 1, class: 'wraps ' + c, spellcheck: 'false', enterkeyhint: 'done', ...more }); let was = el.value = value || '';
+  el.addEventListener('focus', () => { was = el.value; }); el.addEventListener('change', () => { was = el.value; });
+  el.addEventListener('keydown', (e) => { if (e.key !== 'Enter') return; e.preventDefault(); setTimeout(() => { if (el.isConnected && el.value !== was) el.dispatchEvent(new Event('change', { bubbles: true })); }, 0); });
   el.addEventListener('input', () => { if (/\n/.test(el.value)) el.value = el.value.replace(/\s*\n\s*/g, ' '); });
   return el;
 }
@@ -5478,7 +5488,7 @@ function faceLayer(it) {
   (cur(it, 'faces') || []).forEach((f, i) => {
     const r = mapRect(storedToDisp, o, f);
     const label = f.name || (f.suggest ? `${f.suggest} ?` : '?');
-    const box = h('div', { class: 'face' + (f.name ? '' : ' unnamed') + (faceUi.itemId === it.id && faceUi.sel === i ? ' sel' : ''),
+    const box = h('div', { class: 'face' + (f.name ? '' : ' unnamed') + (faceUi.itemId === it.id && faceUi.sel === i ? ' sel' : '') + frameAt(r),
       style: `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`,
       title: label, onclick: (e) => { e.stopPropagation(); if (!faceUi.draw) openFaceMenu(it, i, box); } }, h('span', {}, label));
     layer.append(box);
@@ -5641,7 +5651,7 @@ function sectionPeople(it) {
   const dl = h('datalist', { id: 'dl-people' }, knownPeople().map(n => h('option', { value: n })));
   const rows = h('div', { class: 'facerows' });
   faces.forEach((f, i) => {
-    const inp = h('input', { type: 'text', list: 'dl-people', value: f.name, placeholder: f.suggest ? `${f.suggest} ?` : 'Nom', class: 'grow' });
+    const inp = wrapInput(f.name, { list: 'dl-people', placeholder: f.suggest ? `${f.suggest} ?` : 'Nom', class: 'grow' });
     inp.addEventListener('focus', () => selectFace(it, i));
     inp.addEventListener('change', () => setFaceName(it, i, inp.value));
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
@@ -6522,7 +6532,7 @@ const FIELD_LABELS = { date: 'Date et heure', offset: 'Fuseau horaire', title: '
 const PENDING_FIELDS = [...FIELDS, 'rename'];
 const itemLabel = (it) => it.rel ? `${it.rel}/${it.name}` : it.name;
 function showVal(f, v, it) {
-  const trunc = (t) => t.length > 90 ? t.slice(0, 89) + '…' : t;
+  const trunc = (t) => t.length > 300 ? t.slice(0, 299) + '…' : t;
   switch (f) {
     case 'date': return v ? fmtDate(v) : '(aucune)';
     case 'offset': return v ? fmtOff(offsetToMin(v)) : '(aucun)';
@@ -6887,7 +6897,7 @@ async function openAutoTags() {
     txt.textContent = n ? 'Voir les photos à corriger' : 'Toutes les photos sont conformes'; note.textContent = n ? plural(n, 'photo') : '';
   };
   const start = (k, F) => {
-    const e = lib().autotags[k], inp = h('input', { type: 'text', class: 'grow', list: 'dl-autotags', 'data-k': k, 'aria-label': F.label, value: e && !e.del ? e.p : '' });
+    const e = lib().autotags[k], inp = wrapInput(e && !e.del ? e.p : '', { class: 'grow', list: 'dl-autotags', 'data-k': k, 'aria-label': F.label });
     inp.addEventListener('change', () => {
       const p = cleanPath(inp.value); inp.value = p; if (p === (autoRules().find(r => r.k === k) || { p: '' }).p) return;
       if (p) libPut('autotags', k, { p, s: F.label }); else libDel('autotags', k);
@@ -6921,7 +6931,7 @@ function askLink(f, e) {
   return new Promise(res => {
     let ok = false; const d = openSheet({ calm: true, id: 'linkdlg', onClose: () => res(ok) }), tags = e ? linkAll(e) : [];
     const field = h('select', { 'aria-label': 'Champ' }, PLACE_F.map(k => h('option', { value: k, selected: k === f || null }, PLACE_L[k])));
-    const val = h('input', { type: 'text', class: 'grow', placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu', value: e ? linkValue(e) : '' }), inp = h('input', { type: 'text', class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-link' });
+    const val = wrapInput(e ? linkValue(e) : '', { class: 'grow', placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' }), inp = h('input', { type: 'text', class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-link' });
     attachSuggest(val); val.more = () => [...new Set(autoMem().seen[field.value].map(x => x.v))].map(x => ({ v: x, text: x }));
     const chips = h('div', { class: 'chips' }), draw = () => chips.replaceChildren(...tags.map(t => h('span', { class: 'chip', title: t }, t.includes('/') ? h('span', { class: 'par' }, parentOf(t) + '/') : null, leafOf(t),
       h('button', { class: 'x', title: 'Retirer', 'aria-label': `Retirer ${t}`, onclick: () => { tags.splice(tags.indexOf(t), 1); draw(); } }, '×'))));
@@ -10021,9 +10031,11 @@ function stepFaceViewer(k) {
 }
 // Frame of a face over a picture: named, to identify (todo), current (cur), ignored (off)
 const FCLS = { named: 'face', todo: 'face unnamed', cur: 'face sel', off: 'face unnamed off' };
+// Name of a frame near the right or bottom edge of the picture: turned inwards, never cut
+const frameAt = (r) => (r.x + r.w / 2 > 0.5 ? ' atr' : '') + (r.y + r.h > 0.9 && r.y > 0.1 ? ' atb' : '');
 function faceFrame(it, r, cls, label, onclick) {
   const q = mapRect(storedToDisp, dispOrient(it), r);
-  return h('div', { class: FCLS[cls], style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, title: label || null,
+  return h('div', { class: FCLS[cls] + frameAt(q), style: `left:${q.x * 100}%;top:${q.y * 100}%;width:${q.w * 100}%;height:${q.h * 100}%`, title: label || null,
     onclick: onclick ? (e) => { e.stopPropagation(); onclick(); } : null }, label ? h('span', {}, label) : null);
 }
 function renderFaceViewer(m) {
@@ -11365,7 +11377,7 @@ async function pickFolder(o) {
     pick(full);
   };
   const radio = (p, label) => h('label', { class: 'lbl' + (o.off(p) ? ' off' : ''), title: p || label },
-    h('input', { type: 'radio', name: 'moveto', checked: to === p || null, disabled: o.off(p) || null, onchange: () => pick(p) }),
+    h('input', { type: 'radio', name: 'moveto', checked: to === p || null, disabled: o.off(p) || null, onchange: () => { to = p; tell(); } }),
     h('span', { class: 'nm' }, label), counts.get(p) ? h('span', { class: 'cnt' }, String(counts.get(p))) : fresh.has(p) ? h('span', { class: 'cnt' }, 'nouveau') : null);
   const render = () => {
     foldAll.refresh();
@@ -11373,12 +11385,12 @@ async function pickFolder(o) {
     treeBox.textContent = '';
     if (!q.trim() && !o.off('')) treeBox.append(h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', folderLabel(''))))));
     found = [...root.values()].some(matches);
-    if (found) treeBox.append(treeList(root, { matches, view: treeView(moveOpen, q), redraw: render, row: (n) => [radio(n.path, leafOf(n.path))] }));
+    if (found) treeBox.append(treeList(root, { matches, view: treeView(moveOpen, q), folded: () => foldAll.refresh(), row: (n) => [radio(n.path, leafOf(n.path))] }));
     else treeBox.append(h('p', { class: 'intro' }, 'Aucun dossier.'));
     treeBox.scrollTop = top; tell();
   };
   const tell = () => { foot.sum.textContent = to || (to === '' ? folderLabel('') : 'Choisissez un dossier'); foot.refresh(); okBtn.disabled = to == null && !foot.paths.length; };
-  const foot = pickFoot(d, { find: 'Chercher un dossier', fold: foldAll, search: (typed) => { if (typed) treeBox.scrollTop = 0; typed && foot.adding ? tell() : render(); },
+  const foot = pickFoot(d, { find: 'Chercher un dossier', fold: foldAll, tell: () => tell(), search: (typed) => { if (typed) treeBox.scrollTop = 0; render(); },
     add: { label: 'Nouveau dossier', one: true, at: () => to || '', root: () => { to = null; render(); }, clean: cleanFolder, make: create, any: () => found },
     buttons: [h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn] });
   d.append(sheetHead(o.title, o.sub), foot.sum, treeBox, foot.el);
@@ -12260,7 +12272,7 @@ function dayField(value, label) {
 const askText = (title, o = {}) => new Promise(res => {
   const day = o.type === 'date' ? dayField(o.value || '', title) : null;
   const quick = o.quick || [], d = openSheet({ cls: 'asktext', calm: !!day || (quick.length > 0 && touchMq.matches) }); let out = null, k = o.scopes && o.scopes[0][0];
-  const input = day ? day.input : h('input', { type: 'text', value: o.value || '', 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
+  const input = day ? day.input : wrapInput(o.value, { 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
   const go = () => { const v = day ? day.get() : input.value.trim(); if (v === null) toast('Cette date n\'existe pas.', 'error'); if (!v && !o.empty || v === null) return input.focus(); out = { v, k }; d.close(); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   const seg = () => segBtns(o.scopes, k, (v) => { k = v; const s = $('.seg', d); s.replaceWith(seg()); }, { attr: 'scope' });
@@ -12312,7 +12324,7 @@ async function addTagsAsked() {
 }
 // An inline text field that applies on Enter (or the OK button) and cancels on Escape.
 function inlineInput(value, onOk, { placeholder = '', list = null } = {}) {
-  const input = h('input', { type: 'text', value, placeholder, class: 'grow', list });
+  const input = wrapInput(value, { placeholder, class: 'grow', list });
   const ok = () => { const v = input.value.trim(); libUi.edit = null; if (v) onOk(v); renderLibrary(); };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); ok(); }
@@ -13566,7 +13578,13 @@ function pickParent(title, o) {
     const grow = () => { root = pathTree(paths); }; if (to && !paths.includes(to)) paths.push(to); grow(); if (to) addLevels(open, to);
     const d = openSheet({ calm: true, cls: 'tagpick', id: o.id, onClose: () => res(out) });
     const box = h('div', { class: 'picktree' }), fold1 = treeFoldBtn(() => treeBranches(root, treeMatcher(foot.q)), () => treeView(open, foot.q), () => draw());
-    const pick = (p) => { to = p; if (p) addLevels(open, p); draw(); };
+    const rows = new Map(); // branches drawn: a choice draws only its own again
+    const pick = (p) => {
+      const shut = !!p && !open.has(p); to = p; if (p) addLevels(open, p);
+      if (!rows.has(p)) return draw();
+      if (shut && !foot.q.trim()) { rows.get(p)(); fold1.refresh(); }
+      tell();
+    };
     const radio = (p, label) => h('label', { class: 'lbl' + (fresh.includes(p) ? ' add fresh' : ''), title: p || label }, h('input', { type: 'radio', name: 'newtagat', checked: to === p || null, onchange: () => pick(p) }), h('span', { class: 'nm' }, label));
     const okBtn = h('button', { 'data-k': 'ok', onclick: () => { foot.make(); out = o.names ? fresh : to; d.close(); } }, icon('check'), o.ok);
     const tell = () => {
@@ -13574,9 +13592,9 @@ function pickParent(title, o) {
       foot.refresh(); okBtn.disabled = o.names ? !fresh.length && !foot.paths.length : !!o.self && !to && !foot.paths.length;
     };
     const draw = () => {
-      const q = foot.q, y = box.scrollTop, matches = treeMatcher(q); fold1.refresh(); found = [...root.values()].some(matches);
+      const q = foot.q, y = box.scrollTop, matches = treeMatcher(q); fold1.refresh(); rows.clear(); found = [...root.values()].some(matches);
       box.replaceChildren(...[q || o.self ? null : h('ul', { class: 'tree' }, h('li', {}, h('div', { class: 'node' }, h('button', { class: 'tw none' }), radio('', 'À la racine')))),
-        found ? treeList(root, { matches, view: treeView(open, q), redraw: draw, row: (n) => [radio(n.path, leafOf(n.path))] })
+        found ? treeList(root, { matches, view: treeView(open, q), rows, folded: () => fold1.refresh(), row: (n) => [radio(n.path, leafOf(n.path))] })
           : q ? h('p', { class: 'intro' }, 'Aucun mot-clé ne correspond.') : null].filter(Boolean));
       box.scrollTop = y; tell();
     };
@@ -13584,7 +13602,7 @@ function pickParent(title, o) {
       const t = knownPath(paths, p); if (!paths.includes(t)) { paths.push(t); grow(); }
       if (o.names) { if (!fresh.includes(t)) fresh.push(t); addLevels(open, t, false); } else { to = t; addLevels(open, t); }
     };
-    const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: fold1, search: (typed) => { if (typed) box.scrollTop = 0; typed && foot.adding ? tell() : draw(); },
+    const foot = pickFoot(d, { find: 'Chercher un mot-clé', fold: fold1, tell: () => tell(), search: (typed) => { if (typed) box.scrollTop = 0; draw(); },
       add: { label: o.names || o.self ? 'Nouveau mot-clé' : 'Nouveau parent', one: !o.names, at: () => to || '', root: () => pick(''), clean: cleanPath, make, any: () => found, preview: (p) => o.leaf ? `${p}/${o.leaf}` : p },
       buttons: [h('button', { class: 'ghost', 'data-k': 'no', onclick: () => d.close() }, o.no || 'Annuler'), okBtn] });
     const seg = h('div', { class: 'pickscope' }), scope = (v) => { o.scope = v; seg.replaceChildren(segBtns(o.scopes, v, scope, { attr: 'data-scope' })); };
@@ -14481,7 +14499,7 @@ async function openEvents(was = null) { // was: { out, typed, more, all, y } whe
   const card = (e) => {
     const w = whereOf(e.items), id = e.k + e.a, year = new Date(e.a).getUTCFullYear(), n = e.items.filter(it => !out.has(it.id)).length;
     const def = typed.get(id) ?? `${eventStart(e.k)}/${e.k === 'trip' && (w.cities[0] || w.country) ? `${w.cities[0] || w.country} ${year}` : ''}`;
-    const inp = h('input', { type: 'text', class: 'grow', value: (e.known ? e.known.tag : e.own) || def, list: 'dl-events', 'aria-label': 'Mot-clé' }), ok = h('button', { class: 'io', title: 'Ajouter ce mot-clé aux photos', 'data-k': 'ok' }, icon('check'));
+    const inp = wrapInput((e.known ? e.known.tag : e.own) || def, { class: 'grow', list: 'dl-events', 'aria-label': 'Mot-clé' }), ok = h('button', { class: 'io', title: 'Ajouter ce mot-clé aux photos', 'data-k': 'ok' }, icon('check'));
     const look = () => { ok.disabled = !cleanPath(inp.value) || /\/\s*$/.test(inp.value); };
     inp.addEventListener('input', () => { typed.set(id, inp.value); look(); }); look();
     ok.onclick = () => name(e, cleanPath(inp.value));

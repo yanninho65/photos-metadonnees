@@ -77,7 +77,7 @@ async def main():
         await pg.evaluate("__photoMeta.openLibrary('filters')")
         await pg.locator('#libdlg li:has-text("Sans auteur") button.more').click()
         await pg.locator('dialog[open] button:has-text("Renommer")').click()
-        await pg.fill('#libdlg li input', 'Sans auteur connu'); await pg.keyboard.press('Enter')
+        await pg.fill('#libdlg li textarea', 'Sans auteur connu'); await pg.keyboard.press('Enter')
         await pg.wait_for_timeout(200)
         names = await pg.evaluate("Object.entries(__photoMeta.lib().filters).filter(([k, v]) => !v.del).map(([k]) => k).sort()")
         print('names:', names); assert names == ['Avec auteur', 'Sans auteur connu'], names

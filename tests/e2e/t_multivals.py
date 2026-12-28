@@ -29,7 +29,7 @@ async def main():
         await pg.click('#tab-edit')
         L = sec('Localisation')
         if await pg.locator(L + '.closed').count(): await pg.click(L + ' h3')
-        lab = lambda n: f'{L} label.fl:has-text("{n}") input'
+        lab = lambda n: f'{L} label.fl:has-text("{n}") :is(input, textarea)'
         sugg = lambda s=L: pg.eval_on_selector_all(s + ' .suggitem', 'es => es.map(e => [...e.children].map(c => c.textContent).join("|"))')
         assert await pg.eval_on_selector_all(L + ' label.fl', 'es => es.map(e => e.firstChild.textContent)') == ['Latitude', 'Longitude', 'Altitude (m)', 'Lieu précis', 'Quartier', 'Ville', 'Département', 'Région / État', 'Pays', 'Code pays']
         # a common value is shown, only what differs is « n valeurs »
@@ -58,9 +58,9 @@ async def main():
         T = sec('Titre et légende'); A = sec('Auteur et droits')
         for x in (T, A):
             if await pg.locator(x + '.closed').count(): await pg.click(x + ' h3')
-        await pg.tap(T + ' input'); assert await sugg(T) == ['Vacances|2', 'vide|1'], await sugg(T)
+        await pg.tap(T + ' textarea'); assert await sugg(T) == ['Vacances|2', 'vide|1'], await sugg(T)
         await pg.tap(T + ' .suggitem >> nth=0'); assert await pg.evaluate("__photoMeta.state.items.every(i => (i.edits.title ?? i.meta.title) === 'Vacances')")
-        await pg.tap(A + ' input >> nth=0'); s = await sugg(A); assert sorted(s) == ['Marine|1', 'Yann; Marine|1', 'Yann|1'], s
+        await pg.tap(A + ' textarea >> nth=0'); s = await sugg(A); assert sorted(s) == ['Marine|1', 'Yann; Marine|1', 'Yann|1'], s
         await pg.tap(A + ' .suggitem:has-text("Yann; Marine")'); assert await pg.evaluate("__photoMeta.state.items.every(i => i.edits.author.join() === 'Yann,Marine')")
         assert not errs, errs
         print('OK multivals'); await b.close()

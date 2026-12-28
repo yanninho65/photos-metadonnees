@@ -39,7 +39,7 @@ async def main():
             M.state.selected.clear(); M.state.selected.add(a.id); M.renderPanel(); M.setMobileTab(true); }""")
         S = sec('Personnes')
         await pg.evaluate("""() => { const s = document.querySelector('#panel section[data-title="Personnes"]'); if (s && s.classList.contains('closed')) s.querySelector('h3').click(); }""")
-        inp = pg.locator(S + ' .facerow input').first
+        inp = pg.locator(S + ' .facerow textarea').first
         assert await inp.get_attribute('list') is None and await inp.get_attribute('data-suggest') == 'dl-people'
         await inp.focus()
         assert await chips(pg, S) == [], 'nothing before typing'
@@ -86,7 +86,7 @@ async def main():
         # author
         A = sec('Auteur et droits')
         await pg.evaluate("""() => { const s = document.querySelector('#panel section[data-title="Auteur et droits"]'); if (s && s.classList.contains('closed')) s.querySelector('h3').click(); }""")
-        ai = pg.locator(A + ' input').first
+        ai = pg.locator(A + ' textarea').first
         await ai.fill(''); await ai.type('blan')
         assert await chips(pg, A) == ['Yann Blanché'], await chips(pg, A)
         await ai.press('Escape')

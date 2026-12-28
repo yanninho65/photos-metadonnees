@@ -34,7 +34,7 @@ async def main():
         assert await pg.locator(D + ' ul.flat li').count() == 10; assert await pg.evaluate("document.activeElement.type") == 'search'; await shot('search')
         await pg.keyboard.press('Enter'); assert await pg.is_hidden(D + ' .fsearch') and await pg.is_visible(D + ' .facetbar'); await pg.click(D + ' .facetbar button.icon')
         assert await pg.locator(D + ' ul.flat li').count() == 200
-        await pg.click(D + ' .dock [data-k=add]'); await pg.fill('.asktext input', 'Zoé ; Yann'); await pg.click('.asktext [data-k=ok]'); await pg.wait_for_timeout(200)
+        await pg.click(D + ' .dock [data-k=add]'); await pg.fill('.asktext textarea', 'Zoé ; Yann'); await pg.click('.asktext [data-k=ok]'); await pg.wait_for_timeout(200)
         assert await pg.evaluate(f"!!{M}.lib().faces['Zoé'] && !!{M}.lib().tags['Personnes/Yann']")
         # Every section: the bar holds on the screen
         for t in ['authors', 'renames', 'places', 'filters', 'tags']:

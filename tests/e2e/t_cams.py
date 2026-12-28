@@ -43,7 +43,7 @@ async def main():
         # the other one is right: remembered, in the library
         await pg.click(bad + ' [data-k="fine"]'); assert await pg.locator(bad).count() == 0
         # another author for the photos of the day, then undone; his own camera
-        await pg.click(day + ' [data-k="other"]'); await pg.fill('.asktext input', 'Paul'); await pg.screenshot(path='tests/output/cams_other.png'); await pg.click('.asktext [data-k="ok"]')
+        await pg.click(day + ' [data-k="other"]'); await pg.fill('.asktext textarea', 'Paul'); await pg.screenshot(path='tests/output/cams_other.png'); await pg.click('.asktext [data-k="ok"]')
         await pg.wait_for_function("__photoMeta.cur(__photoMeta.state.items.find(i => i.name === 'P0.jpg'), 'author')[0] === 'Paul'"); assert await pg.locator(day).count() == 0
         await pg.evaluate("(() => { const m = __photoMeta, l = m.state.items.filter(i => /^P\\d/.test(i.name)); for (const i of l) { m.setEdit(i, 'author', ['Yann']); } m.afterEdit(l); document.querySelector('#camsdlg').close(); m.openCams(); })()")
         await pg.click(day + ' [data-k="own"]'); assert await pg.locator(day).count() == 0
@@ -52,11 +52,11 @@ async def main():
         await pg.click(f'{D} .todogrp[data-k="none"] [data-k="ok"]'); assert await cur('NONE1.jpg', 'author') == ['Yann'] and not await cur('NONE2.jpg', 'author')
         # cameras: told by the user, several owners, the obvious ones together
         await pg.click(D + ' [data-k="allvalid"]'); await pg.click('dialog.ask .sheetbtn:not(.cancel)'); await pg.wait_for_function("__photoMeta.autoMem().cams.size === 3")
-        await pg.click(one('S9') + ' [data-k="edit"]'); await pg.fill('.asktext input', 'Yann ; Marine'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_function("__photoMeta.autoMem().cams.size === 4")
+        await pg.click(one('S9') + ' [data-k="edit"]'); await pg.fill('.asktext textarea', 'Yann ; Marine'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_function("__photoMeta.autoMem().cams.size === 4")
         await pg.locator(one('S9')).scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/cams_list.png')
         assert await pg.evaluate(ODD) == []
         # told: Marine's; the photos of Yann with it are then to check
-        await pg.click(one('EOS R6') + ' [data-k="edit"]'); await pg.fill('.asktext input', 'Marine'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_selector(bad)
+        await pg.click(one('EOS R6') + ' [data-k="edit"]'); await pg.fill('.asktext textarea', 'Marine'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_selector(bad)
         assert (await pg.evaluate(ODD))[0][:4] == ['cam', 'EOS R6', 'Yann', 'Marine']
         # library: read back; an author renamed is followed
         await pg.evaluate("document.querySelector('#camsdlg').close()"); await pg.wait_for_timeout(700)

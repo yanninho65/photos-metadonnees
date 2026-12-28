@@ -34,7 +34,7 @@ async def run(b, phone):
     else: await pg.mouse.move(cx, cy); await pg.mouse.wheel(0, -500)
     await pg.wait_for_timeout(200); z = await pg.evaluate(k); print('zoom', z); assert z > 2.5 and await faces() == [] and not await pg.query_selector('dialog[open]')
     await draw(.45, .45, .55, .53); await pg.wait_for_selector('dialog.asktext[open]'); f = (await faces())[0]; print(f); assert f[3] < .06 or f[4] < .06; await shot('name')
-    await pg.fill('dialog.asktext input', 'Marie Curie'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(400)
+    await pg.fill('dialog.asktext textarea', 'Marie Curie'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(400)
     assert (await faces())[0][0] == 'Marie Curie' and 'Personnes/Marie Curie' in await pg.evaluate("__photoMeta.cur(__photoMeta.state.items[0], 'tags')") and await pg.evaluate("__photoMeta.state.view") == 'big' and await pg.evaluate(k) == z
     # From the large view: frames turned while adding; given up: no frame left
     box = lambda: pg.evaluate("(() => { const r = document.querySelector('#viewer .fwrap').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()"); was = await box()
@@ -46,7 +46,7 @@ async def run(b, phone):
     await pg.click('#viewer .vacts [data-k=draw]'); await pg.click('#viewer [data-k=enddraw]'); assert not await pg.query_selector('#viewer .drawbar')
     # A face touched in the large view: changed there
     await pg.click('#viewer .face'); await pg.wait_for_selector(M); await shot('menu'); assert await inside() and not await pg.query_selector('dialog[open]')
-    await pg.click(M + ' [data-k=name]'); await pg.fill('dialog.asktext input', 'Pierre Curie'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(400); assert [x[0] for x in await faces()] == ['Pierre Curie']
+    await pg.click(M + ' [data-k=name]'); await pg.fill('dialog.asktext textarea', 'Pierre Curie'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(400); assert [x[0] for x in await faces()] == ['Pierre Curie']
     # Back to the edit view it was asked from; small picture: the same buttons, no keyboard; removed, undone
     await pg.click('#viewer .face'); await pg.wait_for_selector(M); await pg.evaluate('__photoMeta.back()'); assert not await pg.query_selector(M) and await pg.evaluate("__photoMeta.state.view") == 'big'
     await pg.evaluate('__photoMeta.back()'); await pg.wait_for_timeout(400); assert await pg.is_visible('#panel .preview .face')
@@ -61,7 +61,7 @@ async def run(b, phone):
     await pg.click('#panel .pbtns button >> nth=0'); await pg.wait_for_selector('#viewer .sugg'); await pg.click('#viewer .sugg'); await pg.wait_for_selector(M); await shot('proposed_big'); await pg.click(M + ' [data-k=yes]'); await pg.wait_for_timeout(300)
     assert [x[0] for x in await faces()] == ['Pierre Curie', 'Ann'] and not await pg.locator('#viewer .sugg').count()
     await pg.click('#viewer .vacts [data-k=draw]'); await pg.wait_for_selector('#viewer .drawbar'); await draw(.3, .42, .4, .5); await pg.wait_for_selector('dialog.asktext [data-k=quick]'); await shot('quick')
-    assert await pg.locator('dialog.asktext [data-k=quick] .fchip').all_inner_texts() == ['Zoé'] and (await pg.evaluate("document.activeElement.tagName") == 'INPUT') != phone
+    assert await pg.locator('dialog.asktext [data-k=quick] .fchip').all_inner_texts() == ['Zoé'] and (await pg.evaluate("document.activeElement.tagName") == 'TEXTAREA') != phone
     await pg.click('dialog.asktext [data-k="Zoé"]'); await pg.wait_for_timeout(300); assert [x[0] for x in await faces()] == ['Pierre Curie', 'Ann', 'Zoé'], await faces()
     assert not errs, errs; await ctx.close()
 async def main():

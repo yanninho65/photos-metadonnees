@@ -46,10 +46,10 @@ async def main():
         # A place name that is also the name of a keyword: asked once, then it follows
         await pg.evaluate(f"(() => {{ const m = {M}; m.state.selected.clear(); m.state.selected.add(m.state.items.find(i => i.name === 'H1.jpg').id); m.setMobileTab(true); m.renderPanel(); }})()")
         sec = '#panel section[data-title="Localisation"]'
-        await pg.locator(sec + ' input[placeholder="Ville"]').scroll_into_view_if_needed(); await pg.click(sec + ' input[placeholder="Ville"]'); await pg.keyboard.type('wash')
+        await pg.locator(sec + ' textarea[placeholder="Ville"]').scroll_into_view_if_needed(); await pg.click(sec + ' textarea[placeholder="Ville"]'); await pg.keyboard.type('wash')
         await pg.wait_for_selector(sec + ' .suggitem:has-text("États-Unis")'); await shot('suggest'); await pg.click(sec + ' .suggitem:has-text("États-Unis")')
-        assert await pg.input_value(sec + ' input[placeholder="Pays"]') == 'États-Unis' and await pg.input_value(sec + ' input[placeholder="Code pays"]') == 'US'
-        await pg.fill(sec + ' input[placeholder="Lieu précis"]', 'église'); await pg.click(sec + ' button[title="Appliquer la localisation"]')
+        assert await pg.input_value(sec + ' textarea[placeholder="Pays"]') == 'États-Unis' and await pg.input_value(sec + ' textarea[placeholder="Code pays"]') == 'US'
+        await pg.fill(sec + ' textarea[placeholder="Lieu précis"]', 'église'); await pg.click(sec + ' button[title="Appliquer la localisation"]')
         await pg.wait_for_selector('dialog.sheet[open]:has-text("Lieu « église »")'); await shot('ask'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Édifices/Église")'); await pg.wait_for_timeout(200)
         assert await cur('H1.jpg', 'tags') == ['Édifices/Église'], await cur('H1.jpg', 'tags')
         set_sub = lambda n, v: pg.evaluate("([n, v]) => { const m = __photoMeta, it = m.state.items.find(i => i.name === n); m.setEdit(it, 'place', { ...m.cur(it, 'place'), sublocation: v }); m.afterEdit([it]); }", [n, v])
@@ -91,10 +91,10 @@ async def main():
         assert await cur('H20.jpg', 'place') == {'sublocation': 'Maison', 'city': DC[0], 'state': DC[1], 'country': DC[2], 'countryCode': 'US'}
         # Trips and events
         await pg.click(D + ' [data-k=events]'); E = '#eventsdlg'; await pg.wait_for_selector(E + ' .todogrp'); await shot('events')
-        t = E + ' .todogrp[data-k=trip]'; assert await pg.locator(t).count() == 1 and '15 photos' in await pg.inner_text(t); v = await pg.input_value(t + ' input'); print(v); assert v.startswith('Voyages/Lisbonne 20')
+        t = E + ' .todogrp[data-k=trip]'; assert await pg.locator(t).count() == 1 and '15 photos' in await pg.inner_text(t); v = await pg.input_value(t + ' textarea'); print(v); assert v.startswith('Voyages/Lisbonne 20')
         e = E + ' .todogrp[data-k=event]'; assert await pg.locator(e).count() == 1 and '22 photos' in await pg.inner_text(e) and await pg.is_disabled(e + ' [data-k=ok]')
         await pg.click(e + ' .strip button >> nth=0'); await pg.check(E + ' #evt-title')
-        await pg.fill(e + ' input', 'Fêtes/Anniversaire'); await pg.click(e + ' [data-k=ok]'); await pg.fill(t + ' input', 'Voyages/Lisbonne'); await pg.click(t + ' [data-k=ok]')
+        await pg.fill(e + ' textarea', 'Fêtes/Anniversaire'); await pg.click(e + ' [data-k=ok]'); await pg.fill(t + ' textarea', 'Voyages/Lisbonne'); await pg.click(t + ' [data-k=ok]')
         assert await pg.locator(E + ' .todogrp').count() == 0
         assert await cur('E5.jpg', 'tags') == ['Fêtes/Anniversaire'] and await cur('E5.jpg', 'title') == 'Anniversaire' and 'Voyages/Lisbonne' in await cur('L3.jpg', 'tags') and await cur('E0.jpg', 'tags') == []
         await pg.click(E + ' .frow button:has-text("Fermer")')
@@ -103,7 +103,7 @@ async def main():
         await pg.click(D + ' .frow button:has-text("Fermer")')
         await pg.evaluate(f"{M}.openLibrary('tags')"); await pg.click('#libdlg button[title="Tout déplier"]')
         for a, z2 in [('Église', 'Églises'), ('Maison', 'Chez nous'), ('WhatsApp', 'WA')]:
-            await pg.click(f'#libdlg .node:has(.lbl:text-is("{a}")) .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")'); await pg.fill('#libdlg .inline input', (await pg.input_value('#libdlg .inline input')).replace(a, z2))
+            await pg.click(f'#libdlg .node:has(.lbl:text-is("{a}")) .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")'); await pg.fill('#libdlg .inline textarea', (await pg.input_value('#libdlg .inline textarea')).replace(a, z2))
             await pg.click('#libdlg .inline button:has-text("OK")'); await pg.click('dialog.sheet[open] .sheetbtn.cancel')
         r = await pg.evaluate(f"[{M}.lib().autotags['lien|sublocation|eglise'].tag, {M}.lib().places.Maison.tag, JSON.stringify({M}.autoMem().rules.map(r => r.do))]"); print(r)
         assert r[0].endswith('Églises') and r[1].endswith('Chez nous') and 'WA"' in r[2]

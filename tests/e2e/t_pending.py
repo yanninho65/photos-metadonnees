@@ -51,8 +51,8 @@ async def main():
         for k in ['Lieux/Paris', 'Famille']:
             await pg.fill(f'{sec("Mots-clés")} input', k)
             await pg.press(f'{sec("Mots-clés")} input', 'Enter')
-        await pg.fill(f'{sec("Titre et légende")} input >> nth=0', 'Vacances')
-        await pg.press(f'{sec("Titre et légende")} input >> nth=0', 'Tab')
+        await pg.fill(f'{sec("Titre et légende")} textarea >> nth=0', 'Vacances')
+        await pg.press(f'{sec("Titre et légende")} textarea >> nth=0', 'Tab')
 
         await pg.click('#btn-pending')
         await pg.wait_for_selector('#pendlg[open]')

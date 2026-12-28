@@ -33,13 +33,13 @@ async def main():
             await pg.click(S + ' [data-k=geofix]'); assert await pg.input_value(F + ' input >> nth=0') == was[0]; await shot('dialog')
             if phone: assert await pg.evaluate("document.activeElement.tagName") != 'INPUT', 'keyboard'
             await fill('Accra', 'Grand Accra', 'Ghana'); await pg.click(F + ' [data-k=ok]'); await pg.wait_for_selector(F, state='detached')
-            assert await pg.input_value(S + ' input[placeholder^="Région"]') == 'Grand Accra', 'fields follow'
+            assert await pg.input_value(S + ' textarea[placeholder^="Région"]') == 'Grand Accra', 'fields follow'
             l = await fixes(); print(l); assert len(l) == 1 and '→ Accra, Grand Accra, Ghana' in l[0]
             assert await names('b') == ['Accra', 'Grand Accra', 'Ghana', 'GH'] and (await names('c'))[0] == 'Lisbonne'
             # Again: corrected at once; no region at all
             await pg.click(S + ' button:has-text("Noms du GPS")'); await pg.wait_for_timeout(1500); assert 'Grand Accra' in await pg.inner_text(S + ' #gpsnames')
             await pg.click(S + ' [data-k=geofix]'); assert was[1] in await pg.inner_text(F + ' .sheethead'), 'names of the GPS kept'; await fill('Accraville', '', 'Ghana'); await pg.click(F + ' [data-k=ok]'); await pg.wait_for_selector(F, state='detached')
-            assert await names('b') == ['Accraville', '', 'Ghana', 'GH'] and await pg.input_value(S + ' input[placeholder^="Région"]') == '' and len(await fixes()) == 1
+            assert await names('b') == ['Accraville', '', 'Ghana', 'GH'] and await pg.input_value(S + ' textarea[placeholder^="Région"]') == '' and len(await fixes()) == 1
             await pg.evaluate("document.querySelector('#tab-edit')?.click()") if phone else None
             # À traiter
             await pg.evaluate(f"{M}.openTodo()"); G = '#tododlg .todogrp[data-k=place]'; await pg.wait_for_selector(G); t = await pg.locator(G).all_inner_texts(); print(t); assert any('Accraville, Ghana' in x for x in t)
@@ -65,7 +65,7 @@ async def main():
             await ask('d'); assert await pg.is_checked(F + ' [data-k=all-state]'); await pg.fill(F + ' input >> nth=0', 'Temaville'); await pg.click(F + ' label:has([data-k=all-country])'); await pg.fill(F + ' input >> nth=2', 'Le Ghana'); await pg.click(F + ' [data-k=ok]')
             assert (await names('d'))[:3] == ['Temaville', 'Grand Accra', 'Le Ghana'] and (await names('b'))[:3] == ['Accra', 'Grand Accra', 'Le Ghana'] and len(await fixes()) == 3
             await pg.evaluate(f"{M}.openLibrary('places')"); assert await pg.locator(L + ' li').count() == 3; await shot('library2')
-            await pg.click(L + ' li:has-text("Greater Accra · toutes") .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Corriger")'); await pg.fill('.asktext input', 'GAR'); await pg.click('.asktext [data-k=ok]'); await pg.wait_for_timeout(200)
+            await pg.click(L + ' li:has-text("Greater Accra · toutes") .more'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Corriger")'); await pg.fill('.asktext textarea', 'GAR'); await pg.click('.asktext [data-k=ok]'); await pg.wait_for_timeout(200)
             assert (await names('d'))[1] == 'GAR' and (await names('b'))[1] == 'GAR', 'the city keeps only what was corrected for it'
             await pg.evaluate("document.querySelector('#libdlg').close()")
             # Unticked: for this city alone from now on; then back to the names of the GPS

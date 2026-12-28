@@ -62,7 +62,7 @@ async def main():
         assert not await pg.evaluate("document.body.classList.contains('dirty')")
         # rename one photo
         one = sel[0]
-        await pg.click('#act-rename'); await pg.fill('dialog.asktext[open] input', 'Tour Eiffel'); await pg.click('dialog.asktext[open] [data-k=ok]'); await pg.wait_for_function(f"{P}.state.items.some(i => i.name === 'Tour Eiffel.jpg')")
+        await pg.click('#act-rename'); await pg.fill('dialog.asktext[open] textarea', 'Tour Eiffel'); await pg.click('dialog.asktext[open] [data-k=ok]'); await pg.wait_for_function(f"{P}.state.items.some(i => i.name === 'Tour Eiffel.jpg')")
         assert one not in await names()
         # several photos: the rename section alone; back to top first of the line, everything fits a narrow phone
         await pg.evaluate(f"{P}.setMobileTab(false)"); await pg.set_viewport_size({'width': 360, 'height': 640}); await pg.wait_for_timeout(300)
@@ -113,7 +113,7 @@ async def main():
         await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/2020/Été')")
         # rename a folder from the folder browser; system folders have no such entry
         await pg.evaluate(f"{P}.phoneGo({{ view: 'folders', path: 'Photos' }})"); await pg.wait_for_selector('.frow2')
-        await pg.click('.frow2 button.icon'); await item('Renommer le dossier'); await pg.fill('.asktext input', 'Vacances'); await pg.click('.asktext [data-k="ok"]')
+        await pg.click('.frow2 button.icon'); await item('Renommer le dossier'); await pg.fill('.asktext textarea', 'Vacances'); await pg.click('.asktext [data-k="ok"]')
         await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Photos/Vacances/Été')")
         await pg.evaluate(f"{P}.phoneGo({{ path: '' }})"); await pg.wait_for_selector('.frow2:has-text("DCIM")')
         await pg.click('.frow2:has-text("DCIM") button.icon'); assert await pg.locator('dialog[open] .sheetbtn:has-text("Renommer")').count() == 0

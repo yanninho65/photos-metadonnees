@@ -31,8 +31,8 @@ async def main():
         await pg.screenshot(path='tests/output/s1.png')
         # UI: select all, set title, tags, rename
         await pg.click('#btn-all')
-        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Conseil permanent OEA')
-        await pg.press('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Tab')
+        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Conseil permanent OEA')
+        await pg.press('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Tab')
         await pg.fill('#panel section.tags input', 'Lieux/États-Unis/Washington; Événements/OEA')
         await pg.press('#panel section.tags input', 'Enter')
         # remove the old tag from all
@@ -53,7 +53,7 @@ async def main():
         await pg.wait_for_selector('#panel .results .res', timeout=30000)
         print('search results:', await pg.eval_on_selector_all('#panel .results .res', 'els => els.slice(0,4).map(e => e.textContent)'))
         await pg.click('#panel .results .res >> nth=0')
-        await pg.fill('#panel .grid2 input >> nth=0', 'Siège de l\'OEA')
+        await pg.fill('#panel .grid2 textarea >> nth=0', 'Siège de l\'OEA')
         await pg.click('#panel button[title="Appliquer la localisation"]')
         await pg.wait_for_timeout(200)
         no = 'dialog.sheet[open] .sheetbtn:has-text("Pas maintenant"), #newtagdlg [data-k=no]'

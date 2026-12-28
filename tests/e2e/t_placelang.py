@@ -33,9 +33,9 @@ async def main():
         S = '#langsdlg '
         await pg.evaluate(f"{M}.openNameLangs()"); assert 'Tous les pays' in await pg.inner_text(S)
         for c in ['ghana', 'Chine']:
-            await pg.click(S + '[data-k=add]'); await pg.fill('.asktext input', c); await pg.keyboard.press('Enter'); await pg.wait_for_selector(S + f'[data-cc={"GH" if c == "ghana" else "CN"}]')
+            await pg.click(S + '[data-k=add]'); await pg.fill('.asktext textarea', c); await pg.keyboard.press('Enter'); await pg.wait_for_selector(S + f'[data-cc={"GH" if c == "ghana" else "CN"}]')
         await pg.select_option(S + '[data-cc=CN] select', 'local'); assert await pg.input_value(S + '[data-cc=GH] select') == 'en'; await pg.screenshot(path='tests/output/placelang.png')
-        await pg.click(S + '[data-k=add]'); await pg.fill('.asktext input', 'Nulle part'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(300); assert await pg.locator(S + '[data-cc]').count() == 3
+        await pg.click(S + '[data-k=add]'); await pg.fill('.asktext textarea', 'Nulle part'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(300); assert await pg.locator(S + '[data-cc]').count() == 3
         assert (await pg.evaluate(f"{M}.lib().autotags.langues"))['by'] == {'GH': 'en', 'CN': 'local'}
         await pg.click(S + '.frow button')
         n = await names(); print(n); assert n[1] == ['Accra', 'Greater Accra', 'Ghana'] and n[2][0] == 'Lisbonne' and n[3][0] == 'Beijing' and n[3][2] == 'Chine', n

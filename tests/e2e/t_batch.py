@@ -36,8 +36,8 @@ async def main():
         assert 'Modification groupée' in await pg.inner_text('#panel')
 
         # Author + copyright
-        await pg.fill(f'{sec("Auteur et droits")} input >> nth=0', 'Yann Blanché; Marine')
-        await pg.press(f'{sec("Auteur et droits")} input >> nth=0', 'Tab')
+        await pg.fill(f'{sec("Auteur et droits")} textarea >> nth=0', 'Yann Blanché; Marine')
+        await pg.press(f'{sec("Auteur et droits")} textarea >> nth=0', 'Tab')
         await pg.click(f'{sec("Auteur et droits")} button:has-text("© année + auteur")')
         # Keyword
         await pg.fill(f'{sec("Mots-clés")} input', 'Événements/Noël')

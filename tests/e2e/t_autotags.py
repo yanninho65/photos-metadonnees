@@ -33,9 +33,9 @@ async def main():
         assert await pg.evaluate("document.activeElement.id") == 'autotagdlg' # no field with the focus: no keyboard on the phone
         await pg.evaluate("document.querySelector('#autotagdlg').close()")
         await pg.click('#btn-more'); await pg.click('#moredlg [data-act="autotags"]'); await pg.wait_for_selector('#autotagdlg[open]')
-        async def start(k, v): await pg.fill(f'#autotagdlg input[data-k="{k}"]', v); await pg.dispatch_event(f'#autotagdlg input[data-k="{k}"]', 'change')
+        async def start(k, v): await pg.fill(f'#autotagdlg textarea[data-k="{k}"]', v); await pg.dispatch_event(f'#autotagdlg textarea[data-k="{k}"]', 'change')
         await start('city', ' Ville / '); await start('author', 'Auteur')
-        assert await pg.input_value('#autotagdlg input[data-k="city"]') == 'Ville'
+        assert await pg.input_value('#autotagdlg textarea[data-k="city"]') == 'Ville'
         assert await pg.evaluate("__photoMeta.lib().autotags.city.p") == 'Ville'
         assert '4 photos' in await pg.inner_text('#autotagdlg [data-k="check"]'), await pg.inner_text('#autotagdlg')
         await pg.screenshot(path='tests/output/autotags.png')
@@ -56,7 +56,7 @@ async def main():
         await pg.keyboard.press('Escape')
         # Filling the field in the panel; undoing it brings the file's keyword back
         async def city(v):
-            f = pg.locator('#panel section[data-title="Localisation"]'); await f.locator('input[placeholder="Ville"]').fill(v); await f.locator('button:has-text("Appliquer")').first.click()
+            f = pg.locator('#panel section[data-title="Localisation"]'); await f.locator('textarea[placeholder="Ville"]').fill(v); await f.locator('button:has-text("Appliquer")').first.click()
         await pg.evaluate("(() => { const m = __photoMeta, it = m.state.items.find(i => i.name === 'deep.jpg'); m.setEdit(it, 'tags', it.meta.tags); m.afterEdit([it]); })()")
         await pick('deep'); await city('Nantes'); assert await tags('deep') == ['Ville/Nantes'], await tags('deep')
         await city('Paris'); assert await tags('deep') == ['Ville/Paris/Paris 15']

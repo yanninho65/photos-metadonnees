@@ -62,7 +62,7 @@ async def main():
             window.__picks++; return (await navigator.storage.getDirectory()).getDirectoryHandle('copies'); }; }""")
         await pg.click('#btn-all')                        # floating bar over the thumbnails
         await pg.click('#tab-edit')
-        sel = '#panel section:has(h3:text-is("Titre et légende")) input[type=text]'
+        sel = '#panel section:has(h3:text-is("Titre et légende")) textarea'
         await pg.fill(sel, TITLE); await pg.press(sel, 'Tab')
         await pg.click('#btn-save')
         await pg.wait_for_function("!__photoMeta.state.saving && !__photoMeta.state.items.some(i => Object.keys(i.edits).length)", timeout=120000)

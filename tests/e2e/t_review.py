@@ -67,8 +67,8 @@ async def run(b, phone):
     # left for good: everything as before
     await pg.click(z + ' .use'); await pg.click('#pickbar [data-k=all]'); assert not await pg.is_visible(R) and await pg.is_visible('#fbar') and not await pg.evaluate(f'{M}.state.pick')
     # trips: ticks and typed name kept
-    await pg.evaluate(f'void {M}.openEvents()'); e = '#eventsdlg .todogrp[data-k=trip]'; await pg.wait_for_selector(e); await pg.fill(e + ' input', 'Voyages/Test'); await pg.click(e + ' .use')
-    await pg.click('#grid .card >> nth=2 >> .chk'); await shot('trip'); await pg.click(R + ' [data-k=back]'); await pg.wait_for_selector(e); assert await pg.input_value(e + ' input') == 'Voyages/Test'
+    await pg.evaluate(f'void {M}.openEvents()'); e = '#eventsdlg .todogrp[data-k=trip]'; await pg.wait_for_selector(e); await pg.fill(e + ' textarea', 'Voyages/Test'); await pg.click(e + ' .use')
+    await pg.click('#grid .card >> nth=2 >> .chk'); await shot('trip'); await pg.click(R + ' [data-k=back]'); await pg.wait_for_selector(e); assert await pg.input_value(e + ' textarea') == 'Voyages/Test'
     await pg.click(e + ' [data-k=ok]'); assert await pg.evaluate(f"{M}.state.items.filter(i => ({M}.cur(i, 'tags') || []).includes('Voyages/Test')).length") == 14
     # every window that lists photos is found again: library, Personnes, Vérifier
     n = lambda: pg.evaluate(f'{M}.state.selected.size'); B = '#pickbar [data-k=back]'

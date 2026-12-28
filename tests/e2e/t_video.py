@@ -74,8 +74,8 @@ async def main():
 
         # Both videos + the photo: title, keywords, author
         await pg.click('#btn-all'); await pg.click('#btn-all') # the first one cancels the selection
-        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Réunion, été')
-        await pg.press('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Tab')
+        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Réunion, été')
+        await pg.press('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Tab')
         await pg.fill('#panel section.tags input', 'Lieux/États-Unis/Washington')
         await pg.press('#panel section.tags input', 'Enter')
         await pg.evaluate("""() => { const {state, setEdit, afterEdit} = __photoMeta;

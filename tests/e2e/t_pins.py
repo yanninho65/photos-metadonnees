@@ -24,7 +24,7 @@ async def main():
         assert await pg.evaluate("document.querySelector('#pinnedtags').getBoundingClientRect().bottom <= document.querySelector('#pinnedtags').nextElementSibling.getBoundingClientRect().top")
         await pg.tap(P + ' .node[data-path="Lieux/France"] .tw'); assert await nodes(P) == ['Fête', 'Lieux/France', 'Lieux/France/Paris']; await pg.screenshot(path='tests/output/pins.png')
         await pg.click(D + ' [data-k=foldall]'); await pg.click(D + ' [data-k=foldall]'); assert await nodes(P) == ['Fête', 'Lieux/France'], 'folded with the tree'
-        await menu(P + ' .node[data-path="Fête"]', 'Renommer'); await pg.fill(P + ' .inline input', 'Fêtes'); await pg.keyboard.press('Enter'); await pg.click('dialog.sheet[open] .cancel'); await pg.wait_for_timeout(300); assert await nodes(P) == ['Fêtes', 'Lieux/France'], await nodes(P)
+        await menu(P + ' .node[data-path="Fête"]', 'Renommer'); await pg.fill(P + ' .inline textarea', 'Fêtes'); await pg.keyboard.press('Enter'); await pg.click('dialog.sheet[open] .cancel'); await pg.wait_for_timeout(300); assert await nodes(P) == ['Fêtes', 'Lieux/France'], await nodes(P)
         await pg.click(D + ' .dock [data-k=search]'); await pg.keyboard.type('noel'); await pg.wait_for_timeout(300); assert not await pg.locator(P).count(); await pg.evaluate(f"{M}.back()"); await pg.click(D + ' .facetbar button.icon')
         # A pinned keyword inside another one: shown once
         await pg.evaluate(f"{M}.libPut('tags', 'Lieux/Ghana', {{}})"); await menu(low + ' .node[data-path="Lieux"]', 'Épingler'); await pg.tap(P + ' .node[data-path="Lieux"] .tw'); assert await nodes(P) == ['Fêtes', 'Lieux/France', 'Lieux', 'Lieux/Ghana'], await nodes(P)

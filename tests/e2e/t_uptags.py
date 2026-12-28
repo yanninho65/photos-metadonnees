@@ -86,7 +86,7 @@ async def main():
         await pg.evaluate("__photoMeta.relocateTag ? __photoMeta.relocateTag('Restaurant', 'Resto') : 0")
         if await pg.evaluate("!__photoMeta.relocateTag"):
             await library(); await pg.click('#libdlg .node[data-path="Restaurant"] .more'); await pg.click('dialog .sheetbtn:has-text("Renommer")')
-            await pg.fill('#libdlg .inline input', 'Resto'); await pg.press('#libdlg .inline input', 'Enter')
+            await pg.fill('#libdlg .inline textarea', 'Resto'); await pg.press('#libdlg .inline textarea', 'Enter')
         await pg.click('dialog.ask .sheetbtn:has-text("Changer aussi")')
         await pg.click('dialog button:has-text("Ne pas enregistrer")')
         assert await pg.evaluate("[...__photoMeta.autoMem().up]") == ['Resto']

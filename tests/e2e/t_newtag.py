@@ -27,7 +27,7 @@ async def main():
         tags = lambda n: pg.evaluate("n => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n), 'tags')", n)
         async def place(name, **f):
             await pg.evaluate("n => { const m = __photoMeta; m.state.selected.clear(); m.state.selected.add(m.state.items.find(i => i.name === n).id); m.setMobileTab(true); m.renderPanel(); }", name)
-            for k, v in f.items(): await pg.fill(f'#panel section[data-title="Localisation"] input[placeholder="{k.replace("_", " ")}"]', v)
+            for k, v in f.items(): await pg.fill(f'#panel section[data-title="Localisation"] :is(input, textarea)[placeholder="{k.replace("_", " ")}"]', v)
             await pg.click('#panel section[data-title="Localisation"] button[title="Appliquer la localisation"]')
         A = 'dialog.sheet[open] .sheetbtn:has-text("%s")'
         async def asked(title): await pg.wait_for_selector(f'dialog.sheet[open]:has-text("{title}")')

@@ -74,8 +74,8 @@ async def main():
         await pg.wait_for_function(f"!document.querySelector('{g('same|seul noel')}')"); assert await pg.locator(D + '[open]').count() == 1
         # no name proposed; renamed by hand
         assert not await pg.locator(D + ' [data-k="wish"]').count()
-        await pg.click(r('same|ete', '2019/Été') + ' [data-k="ren"]'); assert await pg.input_value('.asktext input') == 'Été'
-        await pg.fill('.asktext input', 'Plein été'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_function(f"!document.querySelector('{g('same|ete')}')")
+        await pg.click(r('same|ete', '2019/Été') + ' [data-k="ren"]'); assert await pg.input_value('.asktext textarea') == 'Été'
+        await pg.fill('.asktext textarea', 'Plein été'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_function(f"!document.querySelector('{g('same|ete')}')")
         # an error is told, nothing moves
         await pg.evaluate("window.__mockMergeError = 'refus'"); await pg.click(r(N, 'Voyages/Vacances Rome') + ' [data-k="merge"]'); await pg.click('dialog.ask .sheetbtn:has-text("Fusionner")')
         await pg.wait_for_selector('.toast.error:has-text("refus")'); assert await pg.evaluate("__photoMeta.state.items.some(i => i.rel === 'Voyages/Vacance à Rome')")
@@ -86,7 +86,7 @@ async def main():
         # ignored: kept when a folder above is renamed; taken back
         await pg.click(g(N) + ' [data-k="no"]'); await pg.click(g('same|plage') + ' [data-k="no"]')
         assert await pg.locator(g(N)).count() == 0 and await pg.locator(g('same|plage')).count() == 0
-        await pg.evaluate("void __photoMeta.renameFolder('A')"); await pg.fill('.asktext input', 'Atlantique'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_function("__photoMeta.state.items.some(i => i.rel === 'Atlantique/Mer/Plage')")
+        await pg.evaluate("void __photoMeta.renameFolder('A')"); await pg.fill('.asktext textarea', 'Atlantique'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_function("__photoMeta.state.items.some(i => i.rel === 'Atlantique/Mer/Plage')")
         assert 'plage' not in [x[0] for x in (await pg.evaluate(A))['same']]
         await pg.locator(D + ' .xrow').first.scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/diraudit_end.png')
         await pg.click(D + ' .xrow:has-text("Rome") button'); await pg.wait_for_selector(g(N))

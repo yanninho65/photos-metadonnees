@@ -37,16 +37,16 @@ async def main():
         await pg.evaluate("void __photoMeta.districtOffer(true)"); await pg.wait_for_timeout(200); assert not await pg.query_selector('dialog[open]'), await pg.inner_text('dialog[open]')
         # A city of the list put as a quarter of another; the button of the arrondissements
         await pg.evaluate("n => {" + IT + " m.setEdit(it, 'place', { ...m.cur(it, 'place'), city: 'Glover Park' }); m.learnPlaces([it]); m.afterEdit([it]); void m.openLibrary('places'); }", 'dc'); await pg.click('#libdlg .dock [data-k=foldall]')
-        await pg.locator('#placeblocks .node[data-path$="/Glover Park"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Mettre en quartier")'); await pg.fill('.asktext[open] input', 'Washington'); await pg.click('.asktext[open] button:has-text("Déplacer")'); await pg.wait_for_timeout(400)
+        await pg.locator('#placeblocks .node[data-path$="/Glover Park"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Mettre en quartier")'); await pg.fill('.asktext[open] textarea', 'Washington'); await pg.click('.asktext[open] button:has-text("Déplacer")'); await pg.wait_for_timeout(400)
         assert [await city('dc'), await quarter('dc'), sorted(await tags('dc'))] == ['Washington', 'Glover Park', ['Ville/Washington', 'Ville/Washington/Glover Park']], await tags('dc'); assert not await pg.query_selector('#libdlg [data-k=districts]')
         await pg.evaluate("n => {" + IT + " m.setEdit(it, 'place', { ...m.cur(it, 'place'), city: 'Paris IX' }); m.learnPlaces([it]); m.afterEdit([it]); m.openLibrary('places'); }", 'p9'); await pg.wait_for_selector('#libdlg [data-k=districts]'); await pg.screenshot(path='tests/output/district_btn.png')
         await pg.click('#libdlg [data-k=districts]'); await pg.wait_for_timeout(500); assert [await city('p9'), await quarter('p9')] == ['Paris', 'Paris IX']; assert not await pg.query_selector('#libdlg [data-k=districts]')
         await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); __photoMeta.state.items.forEach(i => { i.edits = {}; }); __photoMeta.afterEdit(__photoMeta.state.items); __photoMeta.libPut('tags', 'Ville/Washington/Glover Park', {}, true); __photoMeta.libDel('tags', 'Ville/Washington/Glover Park'); __photoMeta.state.knownTags.delete('Ville/Washington/Glover Park')")
         # Field: Washington from the position, its district offered, another written; taken off; city changed
         pick = lambda n: pg.evaluate("n => {" + IT + " m.state.selected.clear(); m.state.selected.add(it.id); m.renderPanel(); }", n)
-        await pick('dc'); f = pg.locator('#panel section[data-title="Localisation"]'); q = f.locator('input[data-k=quarter]')
-        await f.locator('button:has-text("Noms du GPS")').click(); await pg.wait_for_function("document.querySelector('#panel input[data-k=quarter]').value")
-        assert [await q.input_value(), await f.locator('input[placeholder="Ville"]').input_value()] == ['Glover Park', 'Washington']
+        await pick('dc'); f = pg.locator('#panel section[data-title="Localisation"]'); q = f.locator('textarea[data-k=quarter]')
+        await f.locator('button:has-text("Noms du GPS")').click(); await pg.wait_for_function("document.querySelector('#panel textarea[data-k=quarter]').value")
+        assert [await q.input_value(), await f.locator('textarea[placeholder="Ville"]').input_value()] == ['Glover Park', 'Washington']
         await f.screenshot(path='tests/output/quarter_field.png')
         await q.fill('Burleith'); await f.locator('button:has-text("Appliquer")').first.click(); await pg.wait_for_timeout(300)
         assert [await quarter('dc'), sorted(await tags('dc'))] == ['Burleith', ['Ville/Washington', 'Ville/Washington/Burleith']], await tags('dc')
@@ -74,7 +74,7 @@ async def main():
         D = '#libdlg '; await pg.evaluate("void __photoMeta.openLibrary('places')"); await pg.wait_for_selector(D + '#placeblocks'); await pg.click(D + '.dock [data-k=foldall]')
         tree = lambda: pg.evaluate("[...document.querySelectorAll('#placeblocks .node .lbl')].map(e => e.textContent)"); l = await tree()
         assert l[l.index('Washington') + 1] == 'Burleith' and l[-4:] == ['Paris', 'Montmartre', 'Paris IX', 'Paris XV'], l
-        await pg.locator(D + '#placeblocks .node[data-path$="/Washington"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Ajouter un quartier")'); await pg.fill('.asktext[open] input', 'Shaw ; Georgetown'); await pg.click('.asktext[open] button:has-text("Ajouter")'); await pg.wait_for_timeout(300)
+        await pg.locator(D + '#placeblocks .node[data-path$="/Washington"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Ajouter un quartier")'); await pg.fill('.asktext[open] textarea', 'Shaw ; Georgetown'); await pg.click('.asktext[open] button:has-text("Ajouter")'); await pg.wait_for_timeout(300)
         l = await tree(); assert l[l.index('Washington') + 1:l.index('Washington') + 4] == ['Burleith', 'Georgetown', 'Shaw'], l
         await pg.click('#known-seg button:has-text("Quartier")'); names = lambda: pg.evaluate("[...document.querySelectorAll('#knownquarters li b')].map(e => e.textContent)")
         assert await names() == ['Burleith', 'Georgetown', 'Montmartre', 'Paris IX', 'Paris XV', 'Shaw'], await names(); await pg.screenshot(path='tests/output/quarter_lib.png')
@@ -85,7 +85,7 @@ async def main():
                 if await b.count(): await b.click(); await pg.wait_for_timeout(350)
         more = lambda n: pg.locator(f'#knownquarters li:has(b:text-is("{n}")) .more').click()
         await more('Shaw'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Supprimer")'); await pg.wait_for_timeout(300); await pg.locator('dialog.sheet[open]:not(#libdlg) button:has-text("Supprimer")').last.click(timeout=4000); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/quarter_del.png'); await rest(); assert 'Shaw' not in await names()
-        await more('Burleith'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")'); await pg.fill('.asktext[open] input', 'Burleith-Hillandale'); await pg.click('.asktext[open] button:has-text("Renommer")'); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/quarter_ren.png')
+        await more('Burleith'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")'); await pg.fill('.asktext[open] textarea', 'Burleith-Hillandale'); await pg.click('.asktext[open] button:has-text("Renommer")'); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/quarter_ren.png')
         await rest(); assert await quarter('dc') == 'Burleith-Hillandale', await quarter('dc')
         await pg.click('#known-seg button:has-text("Blocs")'); await pg.locator(D + '#placeblocks .node[data-path$="/Washington"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Modifier")'); await pg.fill('#blockdlg input >> nth=0', 'Washington DC'); await pg.click('#blockdlg [data-k=ok]'); await pg.wait_for_timeout(400)
         assert [await city('dc'), await quarter('dc')] == ['Washington DC', 'Burleith-Hillandale'], await tags('dc')
@@ -95,7 +95,7 @@ async def main():
         await pg.evaluate("n => {" + IT + " m.undoChange(it, { f: 'place' }); m.afterEdit([it]); }", 'p9'); assert await quarter('p9') == 'Paris IX'
         await pg.evaluate("n => {" + IT + " m.putQuarter(it, ''); }", 'p9'); assert sorted(await tags('p9')) == ['Vacances', 'Ville/Paris']
         # An arrondissement typed as the city
-        await pick('a'); await f.locator('input[placeholder="Ville"]').fill('Paris XVIIIe'); await f.locator('button:has-text("Appliquer")').first.click(); await pg.wait_for_timeout(500)
+        await pick('a'); await f.locator('textarea[placeholder="Ville"]').fill('Paris XVIIIe'); await f.locator('button:has-text("Appliquer")').first.click(); await pg.wait_for_timeout(500)
         assert [await city('a'), await quarter('a')] == ['Paris', 'Paris XVIIIe']; await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
         # A keyword put deeper by the user is used for the next photos
         await pg.evaluate("__photoMeta.libPut('tags', 'Ville/New York/Brooklyn', {}, true)"); await pg.evaluate("n => {" + IT + " m.setEdit(it, 'place', { ...m.cur(it, 'place'), city: 'Brooklyn' }); }", 'a'); assert await tags('a') == ['Ville/New York/Brooklyn'], await tags('a')

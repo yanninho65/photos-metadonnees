@@ -52,7 +52,7 @@ async def main():
         # ---- Library: rename "Animaux" -> "Faune", decline the open folder, save the change
         await pg.evaluate("__photoMeta.openLibrary('tags')")
         await menu(pg, 'Animaux', 'Renommer')
-        await pg.fill('#libdlg .inline input', 'Faune')
+        await pg.fill('#libdlg .inline textarea', 'Faune')
         answers.append(False)  # not in the open folder
         await pg.click('#libdlg .inline button:has-text("OK")')
         await pg.wait_for_selector('dialog.sheet[open] .sheethead:has-text("Enregistrer ce changement ?")')

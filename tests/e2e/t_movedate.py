@@ -45,7 +45,7 @@ async def main():
         # a folder of Android is refused
         await pattern('Android/[AAAA]'); assert await pg.is_disabled(D + '[data-k=ok]'); await pattern('Photo à ranger/[AAAA]/[MM]-[JJ]')
         # pattern kept, chosen again, deleted
-        await pg.click(D + '[data-k=save]'); await pg.fill('.asktext input', 'À ranger'); await pg.click('.asktext [data-k=ok]')
+        await pg.click(D + '[data-k=save]'); await pg.fill('.asktext textarea', 'À ranger'); await pg.click('.asktext [data-k=ok]')
         await pg.wait_for_selector(D + '[data-k="À ranger"].on'); await pg.screenshot(path='tests/output/movedate.png')
         await pattern('[AAAA]'); assert await pg.locator(D + '[data-k="À ranger"].on').count() == 0
         await pg.click(D + '[data-k="À ranger"]'); assert await pg.input_value(D + '.pattern') == 'Photo à ranger/[AAAA]/[MM]-[JJ]'

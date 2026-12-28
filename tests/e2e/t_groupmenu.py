@@ -57,7 +57,7 @@ async def main():
         await pg.wait_for_timeout(300); assert await pg.locator('dialog[open]').count() == 1, 'closed by the finger'
         await pg.screenshot(path='tests/output/groupmenu_folder.png')
         await item(pg, 'Renommer le dossier'); await pg.wait_for_selector('.asktext'); await pg.screenshot(path='tests/output/groupmenu_ask.png')
-        await pg.fill('.asktext input', 'Noël 2025'); await pg.tap('.asktext [data-k="ok"]')
+        await pg.fill('.asktext textarea', 'Noël 2025'); await pg.tap('.asktext [data-k="ok"]')
         await pg.wait_for_function(f"{P}.state.items.filter(i => i.rel === 'Photos/2025/Noël 2025').length === 4")
         await pg.wait_for_selector(G('Noël 2025')); assert await pg.locator('#grid .ghead.folded:has-text("Noël 2025")').count() == 1, 'stays folded'
         await pg.tap(G('Noël 2025'))
@@ -93,7 +93,7 @@ async def main():
         await pg.screenshot(path='tests/output/album_dated.png')
         assert (await pg.evaluate(f"{P}.settingsNow()"))['v']['pm.alb.dates'] == '{"Photos/2025/Noël":"2026-03-05"}'
         await pg.reload(); await pg.wait_for_function(f'window.__photoMeta && {P}.state.items.length === 6'); await pg.wait_for_selector('.album:has-text("Noël")'); await pg.wait_for_timeout(300); assert (await first())[0] == ['Noël', '5 mars 2026']
-        await hold(pg, '.card.album:has-text("Noël")'); await item(pg, 'Renommer le dossier'); await pg.wait_for_selector('.asktext'); await pg.fill('.asktext input', 'Hiver'); await pg.tap('.asktext [data-k="ok"]')
+        await hold(pg, '.card.album:has-text("Noël")'); await item(pg, 'Renommer le dossier'); await pg.wait_for_selector('.asktext'); await pg.fill('.asktext textarea', 'Hiver'); await pg.tap('.asktext [data-k="ok"]')
         await pg.wait_for_selector('.album:has-text("Hiver")'); assert await kept() == {'Photos/2025/Hiver': '2026-03-05'}, await kept()
         await hold(pg, '.card.album:has-text("Hiver")'); await item(pg, 'Reprendre la date des photos'); await pg.wait_for_timeout(200)
         assert [x[0] for x in await first()] == ['Été', 'Hiver'] and await kept() == {}
@@ -123,12 +123,12 @@ async def main():
         right = lambda t: pg.click(G(t), button='right', position={'x': 60, 'y': 15})
         await group(pg, 'tag'); await right('Fête'); await item(pg, 'Renommer')
         assert await pg.locator('.asktext .seg').count() == 0
-        await pg.fill('.asktext input', 'Fêtes'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Fêtes'))
+        await pg.fill('.asktext textarea', 'Fêtes'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Fêtes'))
         await pg.wait_for_selector('dialog[open]:has-text("Enregistrer ce changement")'); await pg.keyboard.press('Escape')
         # part of the photos shown: only these, or all of them; sub-keywords follow
         await pg.evaluate(f"{P}.state.filter = 'P0'; {P}.setFacet({{ group: 'tag' }})")
         await right('Accra'); await item(pg, 'Renommer'); assert 'Toutes les photos (4)' in await pg.inner_text('.asktext .seg'); await pg.screenshot(path='tests/output/groupmenu_scope.png')
-        await pg.click('.asktext [data-scope="here"]'); await pg.fill('.asktext input', 'Tema'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_timeout(200)
+        await pg.click('.asktext [data-scope="here"]'); await pg.fill('.asktext textarea', 'Tema'); await pg.click('.asktext [data-k="ok"]'); await pg.wait_for_timeout(200)
         t = await vals(pg, 'tags'); assert 'Lieux/Tema' in t[0] and all('Accra' in x for x in t[1:4]), t
         await pg.evaluate(f"{P}.state.filter = ''; {P}.setFacet({{ group: 'tag' }})")
         await pg.click('#grid .ghead:has-text("Accra"):not(:has-text("Plage"))', button='right', position={'x': 60, 'y': 15}); await item(pg, 'Déplacer sous'); await pg.click('#movetagdlg [data-k=add]'); await pg.click('#movetagdlg [data-k=at]'); await pg.fill('#movetagdlg input[type=search]', 'Afrique'); await pg.screenshot(path='tests/output/groupmenu_move.png'); await pg.click('#movetagdlg [data-k="ok"]')
@@ -139,13 +139,13 @@ async def main():
         await pg.click('#grid .ghead:has-text("Accra"):not(:has-text("Plage"))', button='right', position={'x': 60, 'y': 15}); await item(pg, 'Retirer des photos'); await item(pg, 'Partout'); await pg.wait_for_timeout(300)
         t = await vals(pg, 'tags'); assert '"Afrique/Accra"' not in t[1] and 'Afrique/Accra/Plage' in t[3], t
         # person, city, author
-        await group(pg, 'person'); await right('Zoé'); await item(pg, 'Renommer'); await pg.fill('.asktext input', 'Zoé B'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Zoé B'))
+        await group(pg, 'person'); await right('Zoé'); await item(pg, 'Renommer'); await pg.fill('.asktext textarea', 'Zoé B'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Zoé B'))
         t = await vals(pg, 'tags'); assert all('Personnes/Zoé B' in x for x in t[:3]), t; assert set(await vals(pg, 'faces')) <= {'[]', 'null', 'undefined', None}
-        await group(pg, 'city'); await right('Acra'); await item(pg, 'Renommer'); await pg.fill('.asktext input', 'Accra'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Accra, Ghana'))
+        await group(pg, 'city'); await right('Acra'); await item(pg, 'Renommer'); await pg.fill('.asktext textarea', 'Accra'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Accra, Ghana'))
         t = await vals(pg, 'place'); assert all('"city":"Accra"' in x and 'Ghana' in x for x in t[:4]), t
         seen = await pg.evaluate(f"{P}.autoMem().seen.city.map(x => x.v)"); assert 'Accra' in seen and 'Acra' not in seen, seen
         await right('Paris'); await item(pg, 'Retirer des photos'); await item(pg, 'Retirer'); await pg.wait_for_selector(G('Sans ville'))
-        await group(pg, 'author'); await right('Yann'); await item(pg, 'Renommer'); await pg.fill('.asktext input', 'Yann B'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Yann B'))
+        await group(pg, 'author'); await right('Yann'); await item(pg, 'Renommer'); await pg.fill('.asktext textarea', 'Yann B'); await pg.keyboard.press('Enter'); await pg.wait_for_selector(G('Yann B'))
         # no menu: photos without value, dates
         await group(pg, 'city'); assert not await pg.evaluate("document.querySelector('#grid .ghead.none').classList.contains('hasmenu')")
         await group(pg, 'month'); assert await pg.locator('#grid .ghead.hasmenu').count() == 0

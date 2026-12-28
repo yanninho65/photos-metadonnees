@@ -18,7 +18,7 @@ async def main():
             place = lambda i: pg.evaluate(f"(() => {{ const q = {M}.cur({it(i)}, 'place') || {{}}; return [q.city, q.state, q.country, q.countryCode]; }})()"); tags = lambda i: pg.evaluate(f"({M}.cur({it(i)}, 'tags') || []).slice().sort()")
             async def pick(i): await pg.evaluate(f"(() => {{ const s = {M}.state; s.selected.clear(); s.selected.add({it(i)}.id); {M}.showOne ? 0 : 0; }})()"); await pg.evaluate("document.querySelector('#panel').offsetParent ? 0 : document.querySelector('#tab-edit').click()") if phone else None; await pg.evaluate(f"{M}.afterEdit([{it(i)}])"); await pg.wait_for_timeout(300)
             async def type_(**k):
-                for f, v in k.items(): await pg.evaluate("([f, v]) => { const e = [...document.querySelectorAll('input')].find(x => x.placeholder === f && x.closest('.grid2')); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", [{'city': 'Ville', 'state': 'Région / État', 'country': 'Pays', 'dept': 'Département'}[f], v])
+                for f, v in k.items(): await pg.evaluate("([f, v]) => { const e = [...document.querySelectorAll('input, textarea')].find(x => x.placeholder === f && x.closest('.grid2')); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", [{'city': 'Ville', 'state': 'Région / État', 'country': 'Pays', 'dept': 'Département'}[f], v])
                 await pg.evaluate("document.querySelector('button[title=\"Appliquer la localisation\"]').click()"); await pg.wait_for_timeout(1500)
             async def shut():
                 for _ in range(4): await pg.evaluate("[...document.querySelectorAll('dialog.sheet[open]')].forEach(d => d.close())"); await pg.wait_for_timeout(100)

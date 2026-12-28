@@ -40,7 +40,7 @@ async def main():
         await pg.wait_for_selector('#editdlg[open]')
         assert 'Titre et légende' in await pg.inner_text('#editdlg .sheethead')
         assert first in await pg.inner_text('#editdlg .sheethead')
-        inp = pg.locator('#editdlg label.fl:has-text("Titre") input').first
+        inp = pg.locator('#editdlg label.fl:has-text("Titre") textarea').first
         await inp.fill('Coucher de soleil'); await inp.dispatch_event('change')
         await pg.wait_for_function("document.querySelector('#simpledlg .rawrow.dirty[data-row=\"Titre\"]')")
         assert 'Coucher de soleil' in await pg.inner_text('#simpledlg .rawrow[data-row="Titre"]')

@@ -53,7 +53,7 @@ async def main():
         await pg.set_viewport_size({'width': 384, 'height': 832})
         await pg.click('#incbar [data-k=author]'); assert await shown() == ['both.jpg', 'noauthor.jpg']; await pick(['noauthor.jpg']); await pg.click('#btn-fill'); await pg.wait_for_selector(E + '[open]')
         assert await pg.locator(E + ' section').count() == 1 and await pg.inner_text(E + ' .sheethead') and 'Auteur' in await pg.inner_text(E + ' .sheethead'); await shot('fill')
-        await pg.locator(E + ' input').first.fill('Zoé'); await pg.locator(E + ' input').first.dispatch_event('change'); await pg.click(E + ' .frow button'); await pg.wait_for_timeout(300)
+        await pg.locator(E + ' textarea').first.fill('Zoé'); await pg.locator(E + ' textarea').first.dispatch_event('change'); await pg.click(E + ' .frow button'); await pg.wait_for_timeout(300)
         assert await cur('noauthor.jpg', 'author') == ['Zoé'] and await shown() == ['both.jpg'] and not await pg.evaluate(f"{M}.state.selected.size")
         await pg.click('#incbar [data-k="*"]'); await pick(['both.jpg']); await pg.click('#btn-fill'); await pg.wait_for_selector('dialog.sheet[open]:has-text("Compléter")'); await shot('fillwhich')
         await pg.click('dialog.sheet[open] .sheetbtn:has-text("GPS")'); await pg.wait_for_selector(E + '[open]'); assert 'Localisation' in await pg.inner_text(E + ' .sheethead'); await pg.click(E + ' .frow button'); await pg.wait_for_timeout(300)
@@ -70,7 +70,7 @@ async def main():
         await check(['IMG_20260403_102000.jpg']); await shot('check'); assert (await secs())[0] == 'inc' and 'todo-date' not in await secs() and 'Manque : date' in await pg.inner_text(W + ' [data-k=inc]'), await secs()
         await pg.click(W + ' [data-k=inc] [data-k=fix]'); assert await cur('IMG_20260403_102000.jpg', 'date') == '2026:04:03 10:20:00' and 'inc' not in await secs(); await pg.keyboard.press('Escape')
         await check(['both.jpg']); assert await pg.locator(W + ' [data-k=inc] li').count() == 3
-        await pg.locator(W + ' [data-k=inc] li:has-text("auteur") [data-k=edit]').click(); await pg.wait_for_selector('#editdlg[open]'); await pg.locator('#editdlg input').first.fill('Marine'); await pg.locator('#editdlg input').first.dispatch_event('change'); await pg.click('#editdlg .frow button'); await pg.wait_for_timeout(300); assert await cur('both.jpg', 'author') == ['Marine'] and await pg.locator(W + ' [data-k=inc] li').count() == 2
+        await pg.locator(W + ' [data-k=inc] li:has-text("auteur") [data-k=edit]').click(); await pg.wait_for_selector('#editdlg[open]'); await pg.locator('#editdlg textarea').first.fill('Marine'); await pg.locator('#editdlg textarea').first.dispatch_event('change'); await pg.click('#editdlg .frow button'); await pg.wait_for_timeout(300); assert await cur('both.jpg', 'author') == ['Marine'] and await pg.locator(W + ' [data-k=inc] li').count() == 2
         # Ignored: complete everywhere, until shown again
         await pg.locator(W + ' [data-k=inc] li:has-text("GPS") button[title=Ignorer]').click(); assert await pg.evaluate(f"{M}.incLacks({M}.state.items.find(i => i.name === 'both.jpg')).map(d => d.k)") == ['tag:Continent']
         await pg.click(W + ' button:has-text("Réafficher les ignorés (1)")'); assert await pg.locator(W + ' [data-k=inc] li').count() == 2; await pg.keyboard.press('Escape')
@@ -78,13 +78,13 @@ async def main():
         await check(['nogps.jpg', 'both.jpg', 'noauthor.jpg']); await shot('several'); l = await secs(); print(l); assert 'inc-Mots-clés' in l and 'inc-Localisation' in l; await pg.click(W + ' [data-k="inc-Localisation"] [data-k=addall]'); await pg.wait_for_selector('#editdlg[open]'); assert '2' in await pg.inner_text('#editdlg .sheethead'); await pg.click('#editdlg .frow button'); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
         # Automatic keywords: several for one place, the photos follow if agreed; search; change
         A = '#autotagdlg'; L = '#linkdlg'
-        await pg.evaluate(f"void {M}.openAutoTags()"); await pg.wait_for_selector(A + '[open]'); await pg.click(A + ' [data-k=addlink]'); await pg.select_option(L + ' select', 'city'); await pg.fill(L + ' input[aria-label="Nom du lieu"]', 'Lyon')
+        await pg.evaluate(f"void {M}.openAutoTags()"); await pg.wait_for_selector(A + '[open]'); await pg.click(A + ' [data-k=addlink]'); await pg.select_option(L + ' select', 'city'); await pg.fill(L + ' textarea[aria-label="Nom du lieu"]', 'Lyon')
         await pg.fill(L + ' input[aria-label="Mot-clé"]', 'Lieux/Lyon ; Fêtes/Lumières'); await pg.click(L + ' [data-k=add]'); assert await pg.locator(L + ' .chip').count() == 2; await shot('link'); assert await fits(L); await pg.click(L + ' [data-k=ok]')
         await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200); assert await cur('both.jpg', 'tags') == ['Lieux/Lyon', 'Fêtes/Lumières'], await cur('both.jpg', 'tags')
         await pg.evaluate(f"{M}.libPut('autotags', 'lien|city|nice', {{ tag: 'Lieux/Nice', s: 'x', p: 'Nice → Lieux/Nice' }})") # as kept before
         await pg.click(A + ' [data-k=find]'); await pg.fill(A + ' input[type=search]', 'lumieres'); await pg.wait_for_timeout(100); assert await pg.locator(A + ' .xrow').count() == 1 and not await pg.locator(A + ' [data-k=starts]').count(); await shot('search')
         await pg.click(A + ' [data-k=editlink]'); await pg.locator(L + ' .chip:has-text("Lyon") .x').click(); await pg.click(L + ' [data-k=ok]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200); assert await cur('both.jpg', 'tags') == ['Fêtes/Lumières'], await cur('both.jpg', 'tags')
-        await pg.fill(A + ' input[type=search]', 'nice'); await pg.click(A + ' [data-k=editlink]'); assert await pg.input_value(L + ' input[aria-label="Nom du lieu"]') == 'Nice'; await pg.click(L + ' .frow .ghost'); await pg.fill(A + ' input[type=search]', ''); await shot('auto'); assert await fits(A)
+        await pg.fill(A + ' input[type=search]', 'nice'); await pg.click(A + ' [data-k=editlink]'); assert await pg.input_value(L + ' textarea[aria-label="Nom du lieu"]') == 'Nice'; await pg.click(L + ' .frow .ghost'); await pg.fill(A + ' input[type=search]', ''); await shot('auto'); assert await fits(A)
         await pg.click(A + ' .frow button:has-text("Fermer")')
         assert not errs, errs; await b.close(); print('t_incomplete OK')
 asyncio.run(main())

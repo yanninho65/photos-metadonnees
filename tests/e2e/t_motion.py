@@ -73,8 +73,8 @@ async def main():
         print('section:', txt); assert '3 des 4 fichiers' in txt
         await pg.click(f'{SEC} button:has-text("Supprimer le mouvement (3 photos)")')
         await pg.screenshot(path=str(OUT / 'm2.png'))
-        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Plage')
-        await pg.press('#panel section:has(h3:text-is("Titre et légende")) input[type=text]', 'Tab')
+        await pg.fill('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Plage')
+        await pg.press('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Tab')
         print('args heic', await pg.evaluate("__photoMeta.buildArgs(__photoMeta.state.items.find(i => i.name === 'MOTION_0008.heic'))"))
         await pg.uncheck('#opt-backup') if await pg.locator('#opt-backup').is_checked() else None
         await pg.evaluate('__photoMeta.saveAll()')
