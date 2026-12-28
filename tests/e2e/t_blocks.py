@@ -20,7 +20,7 @@ async def main():
             await pg.evaluate(f"(async () => {{ await {M}.engines(); await {M}.loadGpsZones({M}.state.items); {M}.libPut('places', 'Bureau', {{ city: 'Lisbonne', state: 'Alentejo', country: 'Portugal', countryCode: 'PT' }}); }})()")
             shot = lambda n: pg.screenshot(path=f'tests/output/blocks_{n}_{"phone" if phone else "pc"}.png')
             place = lambda n: pg.evaluate(f"(() => {{ const p = {M}.cur({M}.state.items.find(i => i.name === '{n}.jpg'), 'place') || {{}}; return [p.city, p.state, p.country, p.countryCode]; }})()")
-            nodes = lambda: pg.evaluate("[...document.querySelectorAll('#placeblocks .node')].map(n => n.dataset.path)"); node = lambda t: f'{T} .node[data-path="{t}"]'
+            nodes = lambda: pg.evaluate("[...document.querySelectorAll('#placeblocks .node[data-path]')].map(n => n.dataset.path)"); node = lambda t: f'{T} .node[data-path="{t}"]'
             fold = D + ' .dock [data-k=foldall]'
             async def menu(t, l): await pg.click(node(t) + ' .more'); await pg.click(f'dialog.sheet[open] .sheetbtn:has-text("{l}")'); await pg.wait_for_timeout(200)
             async def quiet(): # keywords of the places: not now
