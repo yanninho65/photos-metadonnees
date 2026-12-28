@@ -84,6 +84,11 @@ async def main():
         # copied: a new one, the first unchanged; refused when there are three
         await pg.click(A + '[data-k="edit-Tri"]'); await pg.screenshot(path='tests/output/combo_edit.png'); await pg.click(C + '[data-k=copy]'); await pg.wait_for_function("document.querySelectorAll('#combodlg').length === 1 && document.querySelector('#combodlg input').value === 'Tri (copie)'"); assert await pg.input_value(C + '[aria-label="Nom du modèle"]') == 'Tri (copie)' and await pg.input_value(C + '.pattern[aria-label=Nom]') == 'Noël [AAAA]'
         await pg.click(C + '[data-k=save]'); await pg.wait_for_selector(A + '[data-k="combo-Tri (copie)"]'); assert await pg.locator(A + '[data-k="combo-Tri"]').count() == 1
+        # same button on the line itself
+        await pg.click(A + '[data-k="copy-Tri"]'); await pg.wait_for_selector('.toast.error:has-text("3 modèles au plus")'); await pg.screenshot(path='tests/output/filerules_rename.png'); await pg.wait_for_selector('.toast.error', state='detached', timeout=20000)
+        await pg.evaluate("(() => { const L = __photoMeta.lib().autotags; const k = Object.keys(L).find(x => x.startsWith('combo|Modèle')); window.__kept = L[k]; window.__keptK = k; __photoMeta.libPut('autotags', k, { ...L[k] }); __photoMeta.lib().autotags[k].del = 1; })()")
+        await pg.click(A + '[data-k="copy-Tri"]'); await pg.wait_for_function("document.querySelector('#combodlg input') && document.querySelector('#combodlg input').value === 'Tri (copie 2)'"); await pg.click(C + 'button:has-text("Annuler")')
+        await pg.evaluate("delete __photoMeta.lib().autotags[window.__keptK].del")
         await pg.click(A + '[data-k="edit-Tri (copie)"]'); await pg.click(C + '[data-k=copy]'); await pg.wait_for_selector('.toast.error:has-text("3 modèles au plus")')
         await pg.click(C + '[data-k=del]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Supprimer")'); await pg.wait_for_function("document.querySelectorAll('.asktext .comborow').length === 2")
         await pg.click(A + '[data-k="edit-Tri"]'); await pg.fill(C + '[aria-label="Nom du modèle"]', 'Fêtes'); await pg.fill(C + '.pattern[aria-label=Dossier]', 'Fêtes/[AAAA]'); await pg.click(C + '[data-k=save]')

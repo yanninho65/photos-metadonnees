@@ -11336,10 +11336,16 @@ function comboList(items, d = null) {
     const l = combos(), one = items.length === 1 ? items[0] : null, nights = one && l.length ? moveNights() : null;
     const note = (c) => { if (!one) return `${c.f}/${c.r}`; const n = c.r ? renderPattern(c.r, one, 1) : baseName(one.name), p = moveByDatePlan([one], c.f, nights); return n && !p.none.length ? `${[...p.to.keys()][0] || one.rel}/${n}.${extOf(one.name)}` : 'Date à renseigner'; };
     el.replaceChildren(...[...l.map(c => h('div', { class: 'comborow' }, h('button', { class: 'sheetbtn', 'data-k': 'combo-' + c.n, onclick: () => { if (d) d.close(); comboRun(items, c); } }, icon('move'), h('span', {}, c.n, h('small', { class: 'alsonote' }, note(c)))),
+      h('button', { class: 'icon', title: `Dupliquer « ${c.n} »`, 'aria-label': `Dupliquer « ${c.n} »`, 'data-k': 'copy-' + c.n, onclick: () => comboCopy(c, items, draw) }, icon('copy')),
       h('button', { class: 'icon', title: `Modifier ou supprimer « ${c.n} »`, 'aria-label': `Modifier ou supprimer « ${c.n} »`, 'data-k': 'edit-' + c.n, onclick: () => openCombo(c, items, draw) }, icon('edit')))),
       l.length < COMBO_MAX ? h('button', { class: 'text', 'data-k': 'combo-new', onclick: () => openCombo(null, items, draw) }, icon('plus'), 'Modèle : renommer et ranger') : null].filter(Boolean));
   };
   draw(); return el;
+}
+// The copy opens, kept once saved → false when there are too many already
+function comboCopy(c, items, done) {
+  if (combos().length >= COMBO_MAX) { toast(`${COMBO_MAX} modèles au plus : supprimez-en un d'abord.`, 'error'); return false; }
+  openCombo(null, items, done, { ...c, n: copyName(c.n, x => combos().some(y => y.n === x)) }); return true;
 }
 async function comboRun(items, c) {
   try { if (!await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
@@ -11375,9 +11381,8 @@ function openCombo(c, items, done, from = c) {
   d.append(sheetHead(c ? 'Modifier le modèle' : 'Nouveau modèle', 'Renommer et ranger'), sheetSec('Nom du modèle', h('div', { class: 'row' }, name)),
     sheetSec('Renommer', ...filePattern(a, sample)), sheetSec('Ranger dans', ...filePattern(b, sample)),
     h('div', { class: 'frow' }, c ? h('button', { class: 'ghost io', title: 'Supprimer ce modèle', 'aria-label': 'Supprimer ce modèle', 'data-k': 'del', onclick: async () => { if (!await askDelete(`Supprimer le modèle « ${c.n} » ?`)) return; libDel('autotags', c.k); d.close(); done(); } }, icon('trash')) : null,
-      c ? h('button', { class: 'ghost io', title: 'Dupliquer ce modèle', 'aria-label': 'Dupliquer ce modèle', 'data-k': 'copy', onclick: () => { // as shown, the model itself does not change
-        if (combos().length >= COMBO_MAX) return toast(`${COMBO_MAX} modèles au plus : supprimez-en un d'abord.`, 'error');
-        d.close(); openCombo(null, items, done, { n: copyName(c.n, x => combos().some(y => y.n === x)), r: a.v, f: b.v }); } }, icon('copy')) : null,
+      c ? h('button', { class: 'ghost io', title: 'Dupliquer ce modèle', 'aria-label': 'Dupliquer ce modèle', 'data-k': 'copy', onclick: () => { if (comboCopy({ n: c.n, r: a.v, f: b.v }, items, done)) d.close(); // as shown, the model itself does not change
+        } }, icon('copy')) : null,
       h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer')));
   d.showModal();
 }
