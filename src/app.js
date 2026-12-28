@@ -11358,11 +11358,11 @@ async function comboRun(items, c) {
   else toast(r.done.length ? `${plural(r.done.length, 'photo')} renommée${r.done.length > 1 ? 's' : ''}, déjà à ${r.done.length > 1 ? 'leur' : 'sa'} place` : plan.none.length ? 'Photos sans date : rien n\'a changé' : 'Déjà renommé et rangé', r.done.length ? 'ok' : '');
   if (asked.filled.length) toast(`${plural(asked.filled.length, 'photo')} complétée${asked.filled.length > 1 ? 's' : ''} : reste à enregistrer.`, 'ok');
 }
-// A model made or changed (c: null = new); done() once kept or deleted
-function openCombo(c, items, done) {
-  const d = openSheet({ calm: true, id: 'combodlg' }), a = { f: 'rename', v: c ? c.r : lastPattern }, b = { f: 'move', v: c ? c.f : moveBy().p };
+// A model made or changed (c: null = new, from: { n, r, f } copied); done() once kept or deleted
+function openCombo(c, items, done, from = c) {
+  const d = openSheet({ calm: true, id: 'combodlg' }), a = { f: 'rename', v: from ? from.r : lastPattern }, b = { f: 'move', v: from ? from.f : moveBy().p };
   let k = 1; while (combos().some(x => x.n === `Modèle ${k}`)) k++;
-  const name = h('input', { type: 'text', class: 'grow', value: c ? c.n : `Modèle ${k}`, 'aria-label': 'Nom du modèle' }), sample = () => items.find(it => cur(it, 'date')) || items[0];
+  const name = h('input', { type: 'text', class: 'grow', value: from ? from.n : `Modèle ${k}`, 'aria-label': 'Nom du modèle' }), sample = () => items.find(it => cur(it, 'date')) || items[0];
   const save = async () => {
     const n = name.value.trim(), r = a.v.trim(), f = folderPattern(b.v); if (!n) return name.focus();
     if (!r || !f) return toast('Il faut un nom et un dossier.', 'error');
@@ -11375,6 +11375,9 @@ function openCombo(c, items, done) {
   d.append(sheetHead(c ? 'Modifier le modèle' : 'Nouveau modèle', 'Renommer et ranger'), sheetSec('Nom du modèle', h('div', { class: 'row' }, name)),
     sheetSec('Renommer', ...filePattern(a, sample)), sheetSec('Ranger dans', ...filePattern(b, sample)),
     h('div', { class: 'frow' }, c ? h('button', { class: 'ghost io', title: 'Supprimer ce modèle', 'aria-label': 'Supprimer ce modèle', 'data-k': 'del', onclick: async () => { if (!await askDelete(`Supprimer le modèle « ${c.n} » ?`)) return; libDel('autotags', c.k); d.close(); done(); } }, icon('trash')) : null,
+      c ? h('button', { class: 'ghost io', title: 'Dupliquer ce modèle', 'aria-label': 'Dupliquer ce modèle', 'data-k': 'copy', onclick: () => { // as shown, the model itself does not change
+        if (combos().length >= COMBO_MAX) return toast(`${COMBO_MAX} modèles au plus : supprimez-en un d'abord.`, 'error');
+        d.close(); openCombo(null, items, done, { n: copyName(c.n, x => combos().some(y => y.n === x)), r: a.v, f: b.v }); } }, icon('copy')) : null,
       h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer')));
   d.showModal();
 }
@@ -12038,6 +12041,8 @@ function libEnd() {
 // Entries of a list that match the search
 const libHits = (names, text = (n) => n) => { const q = fold(libUi.filter.trim()); return q ? names.filter(n => fold(text(n)).includes(q)) : names; };
 const libNone = (text) => h('p', { class: 'intro' }, libUi.filter.trim() ? 'Aucun résultat.' : text);
+// « X » → « X (copie) », « X (copie 2) »… not taken yet
+function copyName(n, taken) { const base = n.replace(/ \(copie(?: \d+)?\)$/, ''); let c = `${base} (copie)`, i = 2; while (taken(c)) c = `${base} (copie ${i++})`; return c; }
 function newTemplate(kind) { libUi.filter = ''; libUi.search = false; startEdit(kind, ''); libScrollTo([]); }
 function libStatusLine() { return syncUrl() ? syncStatusText() : 'Sauvegarde en ligne non configurée.'; }
 // Re-renders the library window after a change, unless the user is typing in it (then only the
@@ -13310,6 +13315,7 @@ function openAutoRules() {
       rules.length ? h('div', { class: 'sheetsec' }, h('ul', { class: 'flat' }, rules.map(r => line(r, state.phone ? h('button', { class: 'icon', 'data-k': 'run', title: 'Lancer maintenant', 'aria-label': 'Lancer maintenant', onclick: () => ruleNow(r) }, icon('play')) : null, moreBtn('Actions', () => actionSheet('Automatisation', ruleSays(r), [
         ...(state.phone ? [{ icon: 'play', label: 'Lancer maintenant', run: () => ruleNow(r) }] : []),
         { icon: 'edit', label: 'Modifier', run: () => edit(r) },
+        { icon: 'copy', label: 'Dupliquer', run: () => edit({ ...r, id: fresh().id }) }, // kept once saved
         { icon: 'trash', label: 'Supprimer', danger: true, run: () => { libDel('autotags', r.id); autoPlan(); draw(); } }])))))) : emptyBox(icon('clock', 'hero'), 'Aucune automatisation'),
       guess.length ? sheetSec('Proposées', h('ul', { class: 'flat' }, guess.map(g => line(g, h('button', { class: 'ghost', 'data-k': 'guess', onclick: () => { putRule({ ...fresh(), ...g }); draw(); } }, icon('plus'), 'Ajouter'))))) : null,
       h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
@@ -14510,6 +14516,7 @@ function libRenames(body) {
         /\[n\]/.test(e.p || '') ? h('div', { class: 'small muted' }, `Compteur à partir de ${e.n ?? 1}`) : null),
         moreBtn('Actions', () => actionSheet(n, e.p, [
           { icon: 'edit', label: 'Modifier', run: () => startEdit('renames', n) },
+          { icon: 'copy', label: 'Dupliquer', run: () => { const c = copyName(n, x => lib().renames[x] && !lib().renames[x].del); libPut('renames', c, { p: e.p, n: e.n ?? 1 }); startEdit('renames', c); } },
           { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le modèle « ${n} » ?`)) libDel('renames', n); } },
         ])));
     }))) : libNone('Aucun modèle de renommage.'));

@@ -34,6 +34,10 @@ async def main():
         assert 'P1.jpg → 20261224_100000.jpg' in await pg.inner_text(R + '[data-f=rename] .prev') and 'P1.jpg → Photo à ranger/2026/12-24' in await pg.inner_text(R + '[data-f=move] .prev')
         await pg.screenshot(path='tests/output/filerules_form.png')
         await pg.click(R + '[data-k=save]'); await pg.wait_for_selector(R + 'li:has-text("à partir du 24/12/2026")'); assert '3 photos' in await pg.inner_text(R + 'li')
+        await pg.click(R + 'li button.more'); await pg.click('dialog[open] .sheetbtn:has-text("Dupliquer")'); await pg.fill(R + '[data-k=from]', '2030-01-01'); await pg.dispatch_event(R + '[data-k=from]', 'change'); await pg.click(R + '[data-k=save]')
+        await pg.wait_for_function("document.querySelectorAll('#autorulesdlg li').length === 2"); await pg.evaluate("(() => { const L = __photoMeta.lib().autotags; for (const [k, e] of Object.entries(L)) if (k.startsWith('regle|') && e.from === '2030-01-01') { e.del = 1; __photoMeta.libPut('autotags', 'x|y', {}); } })()")
+        await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())"); await pg.evaluate("__photoMeta.openLibrary('renames')"); await pg.evaluate("__photoMeta.libPut('renames', 'Fête', { p: '[AAAA] fête', n: 1 })"); await pg.click('#libdlg li:has-text("Fête") button.more'); await pg.click('dialog[open] .sheetbtn:has-text("Dupliquer")')
+        await pg.wait_for_function("__photoMeta.lib().renames['Fête (copie)'] && __photoMeta.lib().renames['Fête (copie)'].p === '[AAAA] fête'"); await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
         await pg.keyboard.press('Escape'); await pg.wait_for_timeout(2500); assert all('DCIM' in w for w in await where()) # nothing without asking
         # proposed: the name is a pending edit, the move is done at once
         await pg.evaluate("document.querySelector('#btn-view').click()"); await pg.click('#place-chips [data-k=todo]')
@@ -77,6 +81,11 @@ async def main():
         assert await pg.locator(A + '[data-k=combo-new]').count() == 0
         await pg.screenshot(path='tests/output/filerules_rename.png')
         await pg.click(A + '[data-k="edit-Modèle 2"]'); await pg.click(C + '[data-k=del]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Supprimer")'); await pg.wait_for_function("document.querySelectorAll('.asktext .comborow').length === 2")
+        # copied: a new one, the first unchanged; refused when there are three
+        await pg.click(A + '[data-k="edit-Tri"]'); await pg.screenshot(path='tests/output/combo_edit.png'); await pg.click(C + '[data-k=copy]'); await pg.wait_for_function("document.querySelectorAll('#combodlg').length === 1 && document.querySelector('#combodlg input').value === 'Tri (copie)'"); assert await pg.input_value(C + '[aria-label="Nom du modèle"]') == 'Tri (copie)' and await pg.input_value(C + '.pattern[aria-label=Nom]') == 'Noël [AAAA]'
+        await pg.click(C + '[data-k=save]'); await pg.wait_for_selector(A + '[data-k="combo-Tri (copie)"]'); assert await pg.locator(A + '[data-k="combo-Tri"]').count() == 1
+        await pg.click(A + '[data-k="edit-Tri (copie)"]'); await pg.click(C + '[data-k=copy]'); await pg.wait_for_selector('.toast.error:has-text("3 modèles au plus")')
+        await pg.click(C + '[data-k=del]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Supprimer")'); await pg.wait_for_function("document.querySelectorAll('.asktext .comborow').length === 2")
         await pg.click(A + '[data-k="edit-Tri"]'); await pg.fill(C + '[aria-label="Nom du modèle"]', 'Fêtes'); await pg.fill(C + '.pattern[aria-label=Dossier]', 'Fêtes/[AAAA]'); await pg.click(C + '[data-k=save]')
         await pg.click(A + '[data-k="combo-Fêtes"]'); await pg.wait_for_function(f"{P}.state.items.some(i => i.rel === 'Fêtes/2026' && i.name === 'Noël 2026.jpg')")
         # several at once, from the section Renommer
