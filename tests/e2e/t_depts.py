@@ -22,7 +22,7 @@ async def main():
             got = [await of(*x) for x in (('Bordeaux',), ('SAINT-EMILION',), ('Lyon 3e',), ('Marseille',), ("L'Haÿ-les-Roses",), ('Saint-Denis', 'Île-de-France'), ('Saint-Denis',), ('Nulle-Part',), ('Pau', 'Pyrénées-Atlantiques'), ('Lisbonne', '', 'Portugal', 'PT'), ('Pointe-à-Pitre', '', 'Guadeloupe', 'GP'), ('Ajaccio',))]; print(got)
             assert got == ['Gironde', 'Gironde', 'Rhône', 'Bouches-du-Rhône', 'Val-de-Marne', 'Seine-Saint-Denis', '', '', 'Pyrénées-Atlantiques', '', 'Guadeloupe', 'Corse-du-Sud'], got
             await pg.evaluate(f"{M}.libPut('tags', 'Départements', {{}}); {M}.openLibrary('places')"); await pg.click('#known-seg button:has-text("Dép.")')
-            assert await pg.evaluate("(() => { const l = [...document.querySelectorAll('#known-seg button')]; return l.length === 7 && new Set(l.map(e => e.offsetTop)).size === 1 && l.every(e => e.scrollWidth <= e.clientWidth + 1); })()")
+            assert await pg.evaluate("(() => { const l = [...document.querySelectorAll('#known-seg button')]; return l.length === 8 && new Set(l.map(e => e.offsetTop)).size === 1 && l.every(e => e.scrollWidth <= e.clientWidth + 1); })()")
             nodes = lambda: pg.evaluate("[...document.querySelectorAll('#placedepts .node')].map(n => n.dataset.dept)"); l = await nodes(); print(l); assert 'Gironde' in l and 'La Réunion' in l and 'Martinique' in l and 'Paris' in l
             assert await tags('bdx') == []; await pg.fill('#deptcfg [data-k=dept-a]', 'Départements'); await shot('page'); await pg.click('#deptcfg [data-k=deptsave]'); await yes(); await pg.wait_for_timeout(300)
             x = {n: await tags(n) for n in ('bdx', 'arr', 'dc', 'mart', 'gps', 'denis', 'st')}; print(x)

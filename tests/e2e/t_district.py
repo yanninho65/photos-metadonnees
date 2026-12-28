@@ -63,6 +63,26 @@ async def main():
         assert await lab('quarter', False) == ['Burleith, Washington', 'Montmartre, Paris', 'Paris IX, Paris', 'Paris XV, Paris', 'Sans quartier'], await lab('quarter', False)
         assert (await lab('quarter', True))[1] == 'Europe › France › Île-de-France › Paris › Paris › Montmartre'; await pg.evaluate("localStorage.removeItem('pm.fullPath.place')")
         await pg.evaluate("n => {" + IT + " m.setFacet({ group: '' }); m.putQuarter(it, 'Paris IX'); m.afterEdit([it]); }", 'p9'); assert sorted(await tags('p9')) == ['Vacances', 'Ville/Paris', 'Ville/Paris/Paris IX']
+        # Bibliothèque ▸ Lieux: view « Quartier », under the city in « Blocs », one added, renamed, deleted; a city renamed keeps its quarters
+        D = '#libdlg '; await pg.evaluate("void __photoMeta.openLibrary('places')"); await pg.wait_for_selector(D + '#placeblocks'); await pg.click(D + '.dock [data-k=foldall]')
+        tree = lambda: pg.evaluate("[...document.querySelectorAll('#placeblocks .node .lbl')].map(e => e.textContent)"); l = await tree()
+        assert l[l.index('Washington') + 1] == 'Burleith' and l[-4:] == ['Paris', 'Montmartre', 'Paris IX', 'Paris XV'], l
+        await pg.locator(D + '#placeblocks .node[data-path$="/Washington"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Ajouter un quartier")'); await pg.fill('.asktext[open] input', 'Shaw ; Georgetown'); await pg.click('.asktext[open] button:has-text("Ajouter")'); await pg.wait_for_timeout(300)
+        l = await tree(); assert l[l.index('Washington') + 1:l.index('Washington') + 4] == ['Burleith', 'Georgetown', 'Shaw'], l
+        await pg.click('#known-seg button:has-text("Quartier")'); names = lambda: pg.evaluate("[...document.querySelectorAll('#knownquarters li b')].map(e => e.textContent)")
+        assert await names() == ['Burleith', 'Georgetown', 'Montmartre', 'Paris IX', 'Paris XV', 'Shaw'], await names(); await pg.screenshot(path='tests/output/quarter_lib.png')
+        assert await pg.evaluate("(() => { const l = [...document.querySelectorAll('#known-seg button')]; return new Set(l.map(e => e.offsetTop)).size === 1; })()")
+        async def rest(): # « Enregistrer ce changement ? » (photos opened later)
+            for _ in range(3):
+                b = pg.locator('dialog[open]:not(#libdlg) button').first
+                if await b.count(): await b.click(); await pg.wait_for_timeout(350)
+        more = lambda n: pg.locator(f'#knownquarters li:has(b:text-is("{n}")) .more').click()
+        await more('Shaw'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Supprimer")'); await pg.wait_for_timeout(300); await pg.locator('dialog.sheet[open]:not(#libdlg) button:has-text("Supprimer")').last.click(timeout=4000); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/quarter_del.png'); await rest(); assert 'Shaw' not in await names()
+        await more('Burleith'); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Renommer")'); await pg.fill('.asktext[open] input', 'Burleith-Hillandale'); await pg.click('.asktext[open] button:has-text("Renommer")'); await pg.wait_for_timeout(300); await pg.screenshot(path='tests/output/quarter_ren.png')
+        await rest(); assert await quarter('dc') == 'Burleith-Hillandale', await quarter('dc')
+        await pg.click('#known-seg button:has-text("Blocs")'); await pg.locator(D + '#placeblocks .node[data-path$="/Washington"] .more').click(); await pg.click('dialog.sheet[open] .sheetbtn:has-text("Modifier")'); await pg.fill('#blockdlg input >> nth=0', 'Washington DC'); await pg.click('#blockdlg [data-k=ok]'); await pg.wait_for_timeout(400)
+        assert [await city('dc'), await quarter('dc')] == ['Washington DC', 'Burleith-Hillandale'], await tags('dc')
+        await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
         # Another city: the quarter goes; undone: comes back; emptied: only the city is left
         await pg.evaluate("n => {" + IT + " m.setEdit(it, 'place', { ...m.cur(it, 'place'), city: 'Nantes' }); m.afterEdit([it]); }", 'p9'); assert sorted(await tags('p9')) == ['Vacances', 'Ville/Nantes']
         await pg.evaluate("n => {" + IT + " m.undoChange(it, { f: 'place' }); m.afterEdit([it]); }", 'p9'); assert await quarter('p9') == 'Paris IX'
