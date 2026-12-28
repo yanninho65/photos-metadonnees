@@ -1,4 +1,4 @@
-"""Continent and sub-continent of a country: starts of their keywords chosen in Bibliothèque ▸ Lieux ▸ Continent, given with the country, following a
+"""Continent of a country, sub-continents made by the user: start of their keywords chosen in Bibliothèque ▸ Lieux ▸ Continent, given with the country, following a
 change of country, of start, of name or of continent; groups, filters, tree. Automations: « Nom du GPS », keywords with elements ([AAAA], [pays]…), proposals,
 list of the keywords. Usage: python3 tests/e2e/t_continents.py http://localhost:8765/apk.html"""
 import asyncio, json, sys
@@ -27,29 +27,30 @@ async def main():
             # Nothing before the page has been saved
             await put('gps', 'Colombie', 'CO'); assert await tags('gps') == []; await pg.evaluate(f"(() => {{ const i = {it('gps')}; i.edits = {{}}; {M}.afterEdit([i]); }})()")
             await pg.evaluate(f"{M}.libPut('tags', 'Lieux', {{}}); {M}.libPut('tags', 'Année/2024', {{}}); {M}.openLibrary('places')"); l = await conts(); print(l)
-            assert l == ['Amérique', 'Amérique/Amérique du Sud', '> Colombie', 'Amérique/Caraïbes', '> France', 'Europe', "Europe/Europe de l'Ouest", '> France'], l
+            assert l == ['Amérique', '> Colombie', '> France', 'Europe', '> France'], l # no sub-continent by itself
+            yes = lambda: pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")')
             await pg.click('#known-seg button:has-text("Continent")'); assert await pg.evaluate("(() => { const l = [...document.querySelectorAll('#known-seg button')]; return new Set(l.map(e => e.offsetTop)).size === 1 && l.every(e => e.scrollWidth <= e.clientWidth + 1); })()")
-            assert await pg.input_value('#contcfg [data-k=cont-a]') == '' and await pg.input_value('#contcfg [data-k=cont-b]') == 'Continent'
-            await pg.click('#contcfg [data-k=tree] >> nth=0'); await pg.click('#newtagdlg label:has-text("Lieux")'); await pg.click('#newtagdlg [data-k=ok]'); await pg.wait_for_timeout(250); assert await pg.input_value('#contcfg [data-k=cont-a]') == 'Lieux'
-            await shot('page'); assert await fits('#libdlg'); await pg.click('#contcfg [data-k=contsave]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi les photos")'); await pg.wait_for_timeout(200)
-            assert await tags('bogota') == ['Lieux/Amérique/Amérique du Sud', 'Continent/Amérique'], await tags('bogota')
-            assert await tags('mart') == ['Lieux/Amérique/Caraïbes', 'Continent/Amérique'] and await tags('paris') == ["Lieux/Europe/Europe de l'Ouest", 'Continent/Europe'] and await tags('gps') == []
-            assert not await pg.is_visible('#contcfg [data-k=contsave]')
-            # The country gives them, another one changes them, none takes them off
-            await put('gps', 'Colombie', 'CO'); assert await tags('gps') == ['Lieux/Amérique/Amérique du Sud', 'Continent/Amérique']
-            await put('gps', 'Ghana', ''); assert await tags('gps') == ["Lieux/Afrique/Afrique de l'Ouest", 'Continent/Afrique']; await put('gps', '', ''); assert await tags('gps') == []
-            # A name changed, a country put elsewhere, no sub-continents: keywords follow
-            await pg.click(node('Amérique') + ' .more'); await sheet('Renommer'); await pg.fill('.asktext input', 'Amériques'); await pg.click('.asktext [data-k=ok]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200)
-            assert sorted(await tags('bogota'), reverse=True) == ['Lieux/Amériques/Amérique du Sud', 'Continent/Amériques'], await tags('bogota')
-            await pg.click(f'{T} .node[data-path="Colombie"] .more'); await sheet('Changer de continent'); await shot('land'); await pg.click('#contdlg .fchip[data-k="Amérique centrale"]'); await pg.click('#contdlg [data-k=ok]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200)
-            assert sorted(await tags('bogota'), reverse=True) == ['Lieux/Amériques/Amérique centrale', 'Continent/Amériques'], await tags('bogota')
-            await pg.click(f'{T} .node[data-path="Colombie"] .more'); await sheet('Changer de continent'); await pg.click('#contdlg [data-k=back]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200)
-            await pg.click('#contcfg [data-k=cont-sub]'); await pg.click('#contcfg [data-k=contsave]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200)
-            assert sorted(await tags('bogota'), reverse=True) == ['Lieux/Amériques', 'Continent/Amériques'], await tags('bogota'); l = await conts(); assert l == ['Afrique', '> Ghana', 'Amériques', '> Colombie', '> France', 'Europe', '> France'], l
-            await shot('tree'); await pg.evaluate(f"{M}.putContCfg({{ sub: true, names: {{}} }})")
-            # Groups and filters
-            assert await pg.evaluate(f"[{M}.ruleTest({it('mart')}, {{ f: 'continent', op: 'is', v: 'amerique' }}), {M}.ruleTest({it('mart')}, {{ f: 'subcontinent', op: 'is', v: 'Caraïbes' }}), {M}.ruleTest({it('paris')}, {{ f: 'continent', op: 'is', v: 'Amérique' }})]") == [True, True, False]
-            assert await pg.evaluate(f"{M}.linkTags({it('bogota')})") == ['Lieux/Amérique/Amérique du Sud', 'Continent/Amérique']
+            assert await pg.input_value('#contcfg [data-k=cont-a]') == '' and not await pg.is_visible('#contcfg [data-k=contsave]')
+            await pg.click('#contcfg [data-k=tree]'); await pg.click('#newtagdlg label:has-text("Lieux")'); await pg.click('#newtagdlg [data-k=ok]'); await pg.wait_for_timeout(250); assert await pg.input_value('#contcfg [data-k=cont-a]') == 'Lieux'
+            await shot('page'); assert await fits('#libdlg'); await pg.click('#contcfg [data-k=contsave]'); await yes(); await pg.wait_for_timeout(200)
+            assert await tags('bogota') == ['Lieux/Amérique'] == await tags('mart') and await tags('paris') == ['Lieux/Europe'] and await tags('gps') == []; assert not await pg.is_visible('#contcfg [data-k=contsave]')
+            # Sub-continent made by the user: name, countries; both keywords
+            await pg.click(node('Amérique') + ' .more'); await sheet('Ajouter un sous-continent'); assert await pg.inner_text('#partdlg .partlands label >> nth=0') == 'Colombie' # those of the photos first
+            await pg.fill('#partdlg input[aria-label=Nom]', 'Amérique du Sud'); await pg.click('#partdlg [data-k=ok]'); await pg.wait_for_selector('.toast.error'); await pg.click('#partdlg [data-k=CO]'); await pg.click('#partdlg [data-k=BR]'); await shot('part'); assert await fits('#partdlg'); await pg.click('#partdlg [data-k=ok]'); await yes(); await pg.wait_for_timeout(200)
+            AS = ['Lieux/Amérique', 'Lieux/Amérique/Amérique du Sud']; assert await tags('bogota') == AS and await tags('mart') == ['Lieux/Amérique'], await tags('bogota'); assert 'Amérique/Amérique du Sud' in await conts()
+            # A photo put in a country gets them, another country changes them, none takes them off
+            await put('gps', 'Brésil', ''); assert await tags('gps') == AS; await put('gps', 'Ghana', ''); assert await tags('gps') == ['Lieux/Afrique']; await put('gps', '', ''); assert await tags('gps') == []
+            # Renamed, taken off; a country put elsewhere
+            await pg.click(node('Amérique/Amérique du Sud') + ' .more'); await sheet('Modifier'); assert await pg.is_checked('#partdlg [data-k=CO] input'); await pg.fill('#partdlg input[aria-label=Nom]', 'Sud'); await pg.click('#partdlg [data-k=ok]'); await yes(); await pg.wait_for_timeout(200); assert await tags('bogota') == ['Lieux/Amérique', 'Lieux/Amérique/Sud']
+            await pg.click(node('Amérique') + ' .more'); await sheet('Renommer'); await pg.fill('.asktext input', 'Amériques'); await pg.click('.asktext [data-k=ok]'); await yes(); await pg.wait_for_timeout(200); assert await tags('bogota') == ['Lieux/Amériques', 'Lieux/Amériques/Sud'], await tags('bogota')
+            await pg.click(f'{T} .node[data-path="Colombie"] .more'); await sheet('Continent et sous-continent'); await shot('land'); assert await pg.locator('#contdlg .fchip').count() == 7; await pg.click('#contdlg .fchip[data-k=Sud]'); await pg.click('#contdlg [data-k=ok]'); await yes(); await pg.wait_for_timeout(200); assert await tags('bogota') == ['Lieux/Amériques']
+            await pg.click('#contcfg [data-k=newpart]'); await pg.click('#partdlg .fchip[data-k="Amérique"]'); await pg.fill('#partdlg input[aria-label=Nom]', 'Caraïbes'); await pg.fill('#partdlg input[aria-label="Chercher un pays"]', 'martin'); await pg.click('#partdlg [data-k=MQ]'); await pg.click('#partdlg [data-k=ok]'); await yes(); await pg.wait_for_timeout(200)
+            assert await tags('mart') == ['Lieux/Amériques', 'Lieux/Amériques/Caraïbes'], await tags('mart'); await shot('tree')
+            assert await pg.evaluate(f"[{M}.ruleTest({it('mart')}, {{ f: 'continent', op: 'is', v: 'ameriques' }}), {M}.ruleTest({it('mart')}, {{ f: 'subcontinent', op: 'is', v: 'Caraïbes' }}), {M}.ruleTest({it('paris')}, {{ f: 'continent', op: 'is', v: 'Amériques' }})]") == [True, True, False]
+            await pg.click(node('Amériques/Caraïbes') + ' .more'); await sheet('Supprimer'); await yes(); await pg.wait_for_timeout(200); assert await tags('mart') == ['Lieux/Amériques']
+            # Kept by the first version (two starts, its own sub-continents): put right when saved again
+            await pg.evaluate(f"(() => {{ {M}.libPut('autotags', 'continents', {{ a: 'Lieux', b: 'Continent', sub: 1, names: {{}} }}); const i = {it('mart')}; {M}.setEdit(i, 'tags', ['Continent/Amérique', 'Lieux/Amérique/Caraïbes', 'Lieux/Amérique/Fête', 'x']); {M}.afterEdit([i]); {M}.openLibrary('places'); }})()")
+            await pg.click('#contcfg [data-k=contsave]'); await yes(); await pg.wait_for_timeout(200); assert await tags('mart') == ['Lieux/Amérique/Fête', 'x', 'Lieux/Amérique'], await tags('mart'); assert not await pg.is_visible('#contcfg [data-k=contsave]')
             # The keyword of the start renamed: the start follows
             await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
             # Automations
@@ -68,7 +69,7 @@ async def main():
             assert await pg.evaluate(f"!Object.keys({M}.lib().tags).some(t => t.includes('['))") # never a keyword with an element in it
             await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())"); await pg.evaluate(f"localStorage.setItem('pm.todoDays', 'all'); void {M}.openTodo()"); await pg.wait_for_selector('#tododlg .todogrp[data-k=rule]', timeout=30000)
             await pg.evaluate(f"(async () => {{ await {M}.loadGpsZones({M}.state.items); }})()"); await pg.evaluate(f"{M}.todoAll()"); pl = await place('gps'); print(pl, await tags('gps')); assert pl['country'] == 'Colombie' and pl['countryCode'] == 'CO' and pl['city'].startswith('Bogot')
-            t = await tags('gps'); assert set(t) == {'Année/2026', 'Pays/Colombie', 'Lieux/Amérique/Amérique du Sud', 'Continent/Amérique'}, t
+            t = await tags('gps'); assert set(t) == {'Année/2026', 'Pays/Colombie', 'Lieux/Amérique'}, t
             assert (await place('paris'))['country'] == 'France' and await pg.evaluate(f"{M}.cur({it('gps')}, 'title')") == pl['city'] + ' 2026'
             assert not errs, errs; await ctx.close()
         await b.close(); print('OK')

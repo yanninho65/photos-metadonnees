@@ -6766,7 +6766,7 @@ function withAutoTags(it, field, change) {
     }
   });
   if (linked.some(t => !links.includes(t))) tags = tags.filter(t => !linked.includes(t) || links.includes(t));
-  for (const t of links) if (!linked.includes(t) && !tags.some(x => under(x, t)) && (field in it.edits || (it.meta.tags || []).includes(t))) { addKnownTag(t); tags = [...tags, t]; }
+  for (const t of links) if ((!linked.includes(t) || isContTag(t)) && !tagThere(tags, t) && (field in it.edits || (it.meta.tags || []).includes(t))) { addKnownTag(t); tags = [...tags, t]; }
   if (tags !== old && !same(tags, old)) putTags(it, tags);
 }
 // Photos whose keywords do not say what the field says (an empty field says nothing)
@@ -12261,7 +12261,7 @@ async function rewriteTags(change, what, rule, sure) {
       } else if (e.tag && f(e.tag) !== e.tag) { const n = f(e.tag); n ? put('autotags', k, { tag: n, p: e.p.replace(e.tag, n) }) : libDel('autotags', k); }
       if (k.startsWith('parent|') && f(e.p) !== e.p) { libDel('autotags', k); if (f(e.p)) setUpTag(f(e.p), true); }
       if (k.startsWith('epingle|') && f(e.p) !== e.p) { setPin(e.p, false); if (f(e.p)) setPin(f(e.p), true); }
-      if (k === 'continents') { const a = e.a && (f(e.a) || ''), b = e.b && (f(e.b) || ''); if (a !== e.a || b !== e.b) putContCfg({ a, b }); }
+      if (k === 'continents' && e.a) { const a = f(e.a) || ''; if (a !== e.a) libPut('autotags', k, { ...e, a }); }
       if (k.startsWith('debut|') && f(e.p) && f(e.p) !== e.p) put('autotags', k, { p: f(e.p) });
       if (k.startsWith('regle|') && (e.do || []).some(a => a.f === 'tags' && f(a.v) !== a.v)) {
         const l = e.do.map(a => a.f === 'tags' ? { ...a, v: f(a.v) } : a).filter(a => a.v); l.length ? putRule({ ...e, id: k, do: l }) : libDel('autotags', k);
@@ -12664,8 +12664,8 @@ function joinLearned(from, to) {
 //   boite         { off: [kinds] } kinds of proposals not wanted
 //   epingle|path  { p } keyword shown first in Bibliothèque ▸ Mots-clés (setPin())
 //   geo|cc|city|region  names written instead of those of a position (askGeoFix())
-//   continents    { a, b, sub, names } start of the keywords a/continent/part and b/continent, parts of continents on, names changed (contCfg())
-//   continent|land { c, s, v } continent and part chosen for a country (contOf())
+//   continents    { a, names } start of the keywords a/continent and a/continent/part, names of continents changed (contCfg())
+//   continent|land { c, s, v } continent and sub-continent chosen for a country (contOf())
 //   langues       { d, by: { code: language } } language of the names of cities and regions (nameLang())
 //   incomplet     { on: [keys of MISSING], tags: [keywords] } what a complete photo has (incDefs())
 //   infos         { on, rows: [{ k, t, br }] } infos under the name in the large view (viewInfo())
@@ -12935,22 +12935,19 @@ function suggestPlaces(fields, can, picked) {
   }
 }
 
-// --- Continents: a country gives its continent and the part of it, never written as fields: shown, grouped, filtered, and given as
-// keywords (« start/continent/part » and « start/continent », starts chosen in Bibliothèque ▸ Lieux ▸ Continent). Kept: autotags.continents
-// (none before the user has saved it: no keyword), autotags['continent|land'] = a country put elsewhere by the user.
+// --- Continents: a country gives its continent, and the part of it if the user has made one with that country in it, never written as fields:
+// shown, grouped, filtered, and given as keywords (« start/continent » and « start/continent/part », start chosen in Bibliothèque ▸ Lieux ▸ Continent). Kept: autotags.continents
+// (none before the user has saved it: no keyword), autotags['continent|land'] = a country put elsewhere or in a sub-continent by the user (none by itself).
 const CONTINENTS = {
-  'Afrique': { 'Afrique du Nord': 'DZ EG LY MA SD TN EH', 'Afrique de l\'Ouest': 'BJ BF CV CI GM GH GN GW LR ML MR NE NG SN SL TG SH AC TA', 'Afrique centrale': 'AO CM CF TD CG CD GQ GA ST',
-    'Afrique de l\'Est': 'BI KM DJ ER ET KE MG MW MU YT MZ RE RW SC SO SS TZ UG ZM ZW IO TF', 'Afrique australe': 'ZA NA BW LS SZ' },
-  'Amérique': { 'Amérique du Nord': 'US CA MX GL BM PM', 'Amérique centrale': 'BZ CR SV GT HN NI PA', 'Caraïbes': 'AI AG AW BS BB BQ VG KY CU CW DM DO GD GP HT JM MQ MS PR BL KN LC MF VC SX TT TC VI CP',
-    'Amérique du Sud': 'AR BO BR CL CO EC FK GF GY PY PE SR UY VE GS BV' },
-  'Asie': { 'Asie centrale': 'KZ KG TJ TM UZ', 'Asie de l\'Est': 'CN HK MO TW JP KP KR MN', 'Asie du Sud': 'AF BD BT IN IR MV NP PK LK', 'Asie du Sud-Est': 'BN KH ID LA MY MM PH SG TH TL VN',
-    'Asie de l\'Ouest': 'AM AZ BH GE IQ IL JO KW LB OM PS QA SA SY TR AE YE' },
-  'Europe': { 'Europe du Nord': 'AX DK EE FO FI GG IS IE IM JE LV LT NO SJ SE GB', 'Europe de l\'Ouest': 'AT BE FR DE LI LU MC NL CH', 'Europe de l\'Est': 'BY BG CZ HU MD PL RO RU SK UA',
-    'Europe du Sud': 'AL AD BA HR CY GI GR VA IT MT ME MK PT SM RS SI ES XK IC EA' },
-  'Océanie': { 'Australasie': 'AU NZ CX CC NF HM', 'Mélanésie': 'FJ NC PG SB VU', 'Micronésie': 'GU KI MH FM NR MP PW UM', 'Polynésie': 'AS CK PF NU PN WS TK TO TV WF' },
-  'Antarctique': { '': 'AQ' } };
-const CONT_BY = new Map(Object.entries(CONTINENTS).flatMap(([c, parts]) => Object.entries(parts).flatMap(([s, l]) => l.split(' ').map(cc => [cc, { c, s }]))));
-const contCfg = () => { const e = autoMem().contCfg; return { a: e ? e.a || '' : '', b: e ? e.b || '' : 'Continent', sub: e ? e.sub !== 0 : true, names: (e && e.names) || {}, on: !!e }; };
+  'Afrique': 'DZ EG LY MA SD TN EH BJ BF CV CI GM GH GN GW LR ML MR NE NG SN SL TG SH AC TA AO CM CF TD CG CD GQ GA ST BI KM DJ ER ET KE MG MW MU YT MZ RE RW SC SO SS TZ UG ZM ZW IO TF ZA NA BW LS SZ',
+  'Amérique': 'US CA MX GL BM PM BZ CR SV GT HN NI PA AI AG AW BS BB BQ VG KY CU CW DM DO GD GP HT JM MQ MS PR BL KN LC MF VC SX TT TC VI CP AR BO BR CL CO EC FK GF GY PY PE SR UY VE GS BV',
+  'Asie': 'KZ KG TJ TM UZ CN HK MO TW JP KP KR MN AF BD BT IN IR MV NP PK LK BN KH ID LA MY MM PH SG TH TL VN AM AZ BH GE IQ IL JO KW LB OM PS QA SA SY TR AE YE',
+  'Europe': 'AX DK EE FO FI GG IS IE IM JE LV LT NO SJ SE GB AT BE FR DE LI LU MC NL CH BY BG CZ HU MD PL RO RU SK UA AL AD BA HR CY GI GR VA IT MT ME MK PT SM RS SI ES XK IC EA',
+  'Océanie': 'AU NZ CX CC NF HM FJ NC PG SB VU GU KI MH FM NR MP PW UM AS CK PF NU PN WS TK TO TV WF',
+  'Antarctique': 'AQ' };
+const CONT_BY = new Map(Object.entries(CONTINENTS).flatMap(([c, l]) => l.split(' ').map(cc => [cc, { c, s: '' }])));
+// legacy: kept by the first version, with a second start (b) and sub-continents of its own; put right when the page is saved again (oldContTags())
+const contCfg = () => { const e = autoMem().contCfg, a = e ? e.a || e.b || '' : ''; return { a, names: (e && e.names) || {}, on: !!a, legacy: e && e.b !== undefined ? [...new Set([e.a, e.b].filter(Boolean))] : null }; };
 // What a country is known by: its code, else its name. A part of a country far from it (Martinique, written « France ») goes by its region
 function landKey(o) {
   const seen = () => { const x = autoMem().seen.country.find(y => fold(y.v) === fold(o.country) && y.w[3]); return x ? x.w[3] : ''; };
@@ -12958,38 +12955,41 @@ function landKey(o) {
   return part && LAND_PARTS[part] === cc ? part : cc || fold(o.country || '');
 }
 const contName = (x, names = contCfg().names) => names[x] || x;
-// Place { country, state, countryCode } → { key, c, s: names of the continent and of its part ('' = none), c0, s0: before any renaming }, or null
+// Place { country, state, countryCode } → { key, c, s: names of the continent and of its sub-continent ('' = none), c0: before any renaming }, or null
 function contOf(o) {
   if (!o || !(o.country || o.countryCode)) return null;
   const mem = autoMem(), k = [o.country, o.state, o.countryCode].join('\n'); let v = mem.contOf.get(k);
   if (v === undefined) {
     const key = landKey(o), own = mem.cont.get(key), x = own ? { c: own.c, s: own.s || '' } : CONT_BY.get(key), cfg = contCfg();
-    mem.contOf.set(k, v = x ? { key, c0: x.c, s0: x.s, c: contName(x.c, cfg.names), s: x.s && cfg.sub ? contName(x.s, cfg.names) : '' } : null);
+    mem.contOf.set(k, v = x ? { key, c0: x.c, s0: x.s, c: contName(x.c, cfg.names), s: x.s } : null);
   }
   return v;
 }
 const contField = (it, f) => { const c = contOf(cur(it, 'place')); return c ? c[f] : ''; };
 const contSays = (c) => c ? [c.c, c.s].filter(Boolean).join(' › ') : '';
+const contSeg = (x) => x.replace(/\s*[/|]\s*/g, '-');
 function contTags(o) {
-  const g = contCfg(); if (!g.on || !(g.a || g.b)) return [];
-  const c = contOf(o); if (!c) return [];
-  return [...new Set([g.a && [g.a, c.c, c.s], g.b && [g.b, c.c]].filter(Boolean).map(l => l.filter(Boolean).map((x, i) => i ? x.replace(/\s*[/|]\s*/g, '-') : x).join('/')))];
+  const g = contCfg(), c = g.on && contOf(o); if (!c) return [];
+  const t = `${g.a}/${contSeg(c.c)}`; return c.s ? [t, `${t}/${contSeg(c.s)}`] : [t];
 }
 // A keyword made by contTags(), for whatever country
-function isContTag(t) {
-  const g = contCfg(); if (!g.on) return false;
-  return [g.a, g.b].some(p => p && autoUnder(t, p) && (([c, s, more]) => !more && contParts().has(fold(c)) && (!s || contParts().has(fold(s))))(t.slice(p.length + 1).split('/')));
+const contIn = (t, start, parts) => autoUnder(t, start) && (([c, s, more]) => more === undefined && contNames().c.has(fold(c)) && (s === undefined || parts.has(fold(s))))(t.slice(start.length + 1).split('/'));
+const isContTag = (t) => { const g = contCfg(); return g.on && contIn(t, g.a, contNames().s); };
+function contNames() { // names of the continents, and of their parts
+  const mem = autoMem(); if (mem.contNames) return mem.contNames;
+  const own = [...mem.cont.values()], set = (l) => new Set(l.filter(Boolean).map(x => fold(contSeg(x))));
+  return mem.contNames = { c: set([...Object.keys(CONTINENTS), ...own.map(e => e.c)].map(x => contName(x))), s: set(own.map(e => e.s)) };
 }
-function contParts() { // names of the continents and of their parts
-  const mem = autoMem(); if (mem.contParts) return mem.contParts;
-  const l = [...Object.entries(CONTINENTS).flatMap(([c, p]) => [c, ...Object.keys(p)]), ...[...mem.cont.values()].flatMap(e => [e.c, e.s])].filter(Boolean);
-  return mem.contParts = new Set(l.map(x => fold(contName(x).replace(/\s*[/|]\s*/g, '-'))));
-}
+// A keyword is there: itself, or one under it; those of the continents always themselves (both levels are given)
+const tagThere = (tags, t) => tags.includes(t) || (!isContTag(t) && tags.some(x => under(x, t)));
+// Sub-continents the first version gave by itself
+const OLD_PARTS = new Set(['Afrique du Nord', 'Afrique de l\'Ouest', 'Afrique centrale', 'Afrique de l\'Est', 'Afrique australe', 'Amérique du Nord', 'Amérique centrale', 'Caraïbes', 'Amérique du Sud', 'Asie centrale', 'Asie de l\'Est', 'Asie du Sud', 'Asie du Sud-Est', 'Asie de l\'Ouest', 'Europe du Nord', 'Europe de l\'Ouest', 'Europe de l\'Est', 'Europe du Sud', 'Australasie', 'Mélanésie', 'Micronésie', 'Polynésie'].map(fold));
+const oldContTags = (tags, starts) => starts ? tags.filter(t => starts.some(p => contIn(t, p, OLD_PARTS))) : [];
 // A change of the starts, a name or a country: the keywords of the photos follow if agreed
 async function contChange(run) {
-  const of = (it) => contTags(cur(it, 'place')), l = state.items.filter(it => it.meta && !isMts(it) && cur(it, 'place')), was = new Map(l.map(it => [it, of(it)]));
+  const old = contCfg().legacy, of = (it) => contTags(cur(it, 'place')), l = state.items.filter(it => it.meta && !isMts(it) && cur(it, 'place')), was = new Map(l.map(it => [it, [...new Set([...of(it), ...oldContTags(cur(it, 'tags') || [], old)])]]));
   libBatch(run);
-  const has = (it) => cur(it, 'tags') || [], gone = (it, now) => was.get(it).filter(t => !now.includes(t) && has(it).includes(t)), miss = (it, now, off = gone(it, now)) => now.filter(t => !has(it).some(x => !off.includes(x) && under(x, t)));
+  const has = (it) => cur(it, 'tags') || [], gone = (it, now) => was.get(it).filter(t => !now.includes(t) && has(it).includes(t)), miss = (it, now) => now.filter(t => !has(it).includes(t));
   const todo = l.filter(it => { const now = of(it); return !same(was.get(it), now) && (gone(it, now).length || miss(it, now).length); });
   renderLibrary();
   if (!todo.length || !await askPhotosToo('Mots-clés des continents aussi dans les photos ?', todo.length)) return;
@@ -12997,30 +12997,56 @@ async function contChange(run) {
   afterEdit(todo); renderLibrary();
 }
 function putContCfg(ch) {
-  const { on, ...g } = { ...contCfg(), ...ch };
-  libPut('autotags', 'continents', { a: g.a, b: g.b, sub: g.sub ? 1 : 0, names: g.names, s: 'Continents', p: [g.a && `${g.a}/continent${g.sub ? '/sous-continent' : ''}`, g.b && `${g.b}/continent`].filter(Boolean).join(' ; ') || 'sans mot-clé' });
+  const g = { ...contCfg(), ...ch };
+  libPut('autotags', 'continents', { a: g.a, names: g.names, s: 'Continents', p: g.a ? `${g.a}/continent/sous-continent` : 'sans mot-clé' });
 }
 async function renameCont(base) {
   const x = await askText('Renommer', { value: contName(base), hint: 'Nom' }); if (!x || x.v === contName(base)) return;
   contChange(() => { const names = { ...contCfg().names }; if (x.v === base) delete names[base]; else names[base] = x.v; putContCfg({ names }); });
 }
+function putLand(k, label, c, s) {
+  const x = CONT_BY.get(k); if (x) label = landName(k, label);
+  if (x && x.c === c && !s) return autoMem().cont.has(k) && libDel('autotags', 'continent|' + k);
+  libPut('autotags', 'continent|' + k, { c, s, v: label, p: `${label} → ${[c, s].filter(Boolean).join(' › ')}` });
+}
+// Sub-continent made or changed: its name and its countries, those of the photos first. s0: the one changed ('' = new)
+function askPart(c0, s0 = '') {
+  const d = openSheet({ calm: true, id: 'partdlg' }), own = autoMem().cont, at = (k) => own.get(k) || CONT_BY.get(k), here = new Set(state.items.filter(it => it.meta && cur(it, 'place')).map(it => (contOf(cur(it, 'place')) || {}).key));
+  const conts = [...new Set([...Object.keys(CONTINENTS), ...[...own.values()].map(e => e.c)])].sort(byFr), nameOf = (k) => (own.get(k) || {}).v || landName(k), on = new Set([...own].filter(([, e]) => s0 && e.c === c0 && e.s === s0).map(([k]) => k));
+  const name = h('input', { type: 'text', 'aria-label': 'Nom', value: s0 }), q = h('input', { type: 'text', style: 'width: 100%', placeholder: 'Chercher un pays', 'aria-label': 'Chercher un pays' }), chips = h('div', { class: 'fchips' }), list = h('div', { class: 'partlands' });
+  const draw = () => {
+    if (!s0) chips.replaceChildren(...conts.map(x => fchip(x === c0, contName(x), () => { c0 = x; on.clear(); draw(); }, { k: x })));
+    const l = [...new Set([...CONT_BY.keys(), ...own.keys()])].filter(k => at(k).c === c0).map(k => ({ k, v: nameOf(k) })).filter(x => fold(x.v).includes(fold(q.value.trim())));
+    l.sort((a, b) => here.has(b.k) - here.has(a.k) || byFr(a.v, b.v));
+    list.replaceChildren(...l.map(({ k, v }) => { const other = at(k).s && at(k).s !== s0 ? at(k).s : ''; return h('label', { class: 'switch', 'data-k': k }, h('span', { class: 't' }, v, other ? h('span', { class: 'small muted' }, ` (${other})`) : ''), h('input', { type: 'checkbox', checked: on.has(k) || null, onchange: (e) => { on[e.target.checked ? 'add' : 'delete'](k); } })); }));
+  };
+  q.addEventListener('input', draw);
+  const go = () => {
+    const v = contSeg(name.value.trim()); if (!c0) return toast('Choisissez le continent.', 'error'); if (!v) return toast('Indiquez le nom du sous-continent.', 'error'); if (!on.size) return toast('Cochez au moins un pays.', 'error');
+    d.close(); libUi.openBloc.add(CONT_MARK + contName(c0).replace(/\//g, '∕'));
+    contChange(() => { for (const [k, e] of [...own]) if (s0 && e.c === c0 && e.s === s0 && !on.has(k)) putLand(k, e.v, c0, ''); for (const k of on) putLand(k, nameOf(k), c0, v); });
+  };
+  draw(); d.append(sheetHead(s0 ? 'Modifier le sous-continent' : 'Nouveau sous-continent', s0 ? contName(c0) : null), s0 ? '' : h('div', { class: 'sheetsec' }, h('div', { class: 'flabel' }, 'Continent'), chips), h('div', { class: 'sheetsec' }, h('label', { class: 'fl' }, 'Nom', name)),
+    h('div', { class: 'sheetsec' }, h('div', { class: 'flabel' }, 'Pays'), q, list), h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Enregistrer')));
+  d.showModal();
+}
 // Continent and part of a country (keys: landKey()), chosen in the lists or typed
 function askCont(label, keys, now) {
   const d = openSheet({ calm: true, id: 'contdlg' }), names = (l) => [...new Set(l.filter(Boolean))].sort(byFr), own = [...autoMem().cont.values()], back = keys.some(k => autoMem().cont.has(k));
-  const all = names([...Object.keys(CONTINENTS), ...own.map(e => e.c)]), parts = (c) => names([...Object.keys(CONTINENTS[c] || {}), ...own.filter(e => e.c === c).map(e => e.s)]);
+  const all = names([...Object.keys(CONTINENTS), ...own.map(e => e.c)]), parts = (c) => names(own.filter(e => e.c === c).map(e => e.s));
   const base = (v, l) => l.find(x => fold(contName(x)) === fold(v)) || v; // a name shown → the one kept
-  const c = h('input', { type: 'text', list: 'dl-cont-c', value: now ? now.c : '' }), s = h('input', { type: 'text', list: 'dl-cont-s', value: now && now.s0 ? contName(now.s0) : '' });
+  const c = h('input', { type: 'text', list: 'dl-cont-c', value: now ? now.c : '' }), s = h('input', { type: 'text', list: 'dl-cont-s', value: now ? now.s : '' });
   const chips = h('div', { class: 'fchips' }), chips2 = h('div', { class: 'fchips' });
   const draw = () => {
     const at = c.value.trim();
     chips.replaceChildren(...all.map(x => fchip(fold(contName(x)) === fold(at), contName(x), () => { if (fold(at) !== fold(contName(x))) s.value = ''; c.value = contName(x); draw(); }, { k: x })));
-    chips2.replaceChildren(...parts(base(at, all)).map(x => { const on = fold(contName(x)) === fold(s.value.trim()); return fchip(on, contName(x), () => { s.value = on ? '' : contName(x); draw(); }, { k: x }); }));
+    chips2.replaceChildren(...parts(base(at, all)).map(x => { const on = fold(x) === fold(s.value.trim()); return fchip(on, x, () => { s.value = on ? '' : x; draw(); }, { k: x }); }));
   };
   for (const el of [c, s]) el.addEventListener('input', draw);
   const go = () => {
     const v = cleanPath(c.value).replace(/\//g, '-'); if (!v) return toast('Indiquez le continent.', 'error');
-    const c0 = base(v, all), s0 = base(cleanPath(s.value).replace(/\//g, '-'), parts(c0)); d.close();
-    contChange(() => { for (const k of keys) { const x = CONT_BY.get(k); x && x.c === c0 && x.s === s0 ? libDel('autotags', 'continent|' + k) : libPut('autotags', 'continent|' + k, { c: c0, s: s0, v: label, p: `${label} → ${[c0, s0].filter(Boolean).join(' › ')}` }); } });
+    const c0 = base(v, all), s1 = contSeg(s.value.trim()), s0 = parts(c0).find(x => fold(x) === fold(s1)) || s1; d.close();
+    contChange(() => keys.forEach(k => putLand(k, label, c0, s0)));
   };
   draw(); d.append(sheetHead(label, 'Continent du pays'), h('div', { class: 'sheetsec' }, h('label', { class: 'fl' }, 'Continent', c), chips), h('div', { class: 'sheetsec' }, h('label', { class: 'fl' }, 'Sous-continent', s), chips2),
     h('div', { class: 'frow' }, back ? h('button', { class: 'ghost io', 'data-k': 'back', title: 'Revenir au continent d\'origine', 'aria-label': 'Revenir au continent d\'origine', onclick: () => { d.close(); contChange(() => keys.forEach(k => libDel('autotags', 'continent|' + k))); } }, icon('undo')) : '',
@@ -13029,19 +13055,13 @@ function askCont(label, keys, now) {
 }
 // Bibliothèque ▸ Lieux ▸ Continent: the keywords given (libUi.cont: typed, not kept yet)
 function contCard() {
-  const g = contCfg(), t = libUi.cont || (libUi.cont = { a: g.a, b: g.b, sub: g.sub }), dirty = () => !g.on || ['a', 'b', 'sub'].some(k => t[k] !== g[k]);
-  const ok = h('button', { 'data-k': 'contsave', onclick: () => { for (const k of ['a', 'b']) t[k] = cleanPath(t[k]); libUi.cont = null; contChange(() => { putContCfg(t); for (const p of [t.a, t.b]) if (p) addKnownTag(p); }); } }, icon('check'), 'Enregistrer');
-  const tell = () => ok.classList.toggle('hidden', !dirty());
-  const row = (k, label, end) => {
-    const inp = h('input', { type: 'text', class: 'grow', list: 'dl-conttags', 'data-k': 'cont-' + k, 'aria-label': label, value: t[k] });
-    inp.addEventListener('input', () => { t[k] = inp.value; tell(); }); inp.addEventListener('change', () => { t[k] = inp.value = cleanPath(inp.value); tell(); });
-    return h('div', { class: 'controw' }, h('div', { class: 'small muted' }, label), h('div', { class: 'row one' }, inp, tagListBtn((v) => { t[k] = v; renderLibrary(); })), h('div', { class: 'small muted contend' }, end));
-  };
-  tell();
+  const g = contCfg(), t = libUi.cont || (libUi.cont = { a: g.a }), save = () => { const a = cleanPath(t.a); libUi.cont = null; contChange(() => { putContCfg({ a }); if (a) addKnownTag(a); }); };
+  const ok = h('button', { 'data-k': 'contsave', onclick: save }, icon('check'), 'Enregistrer'), tell = () => ok.classList.toggle('hidden', cleanPath(t.a) === g.a && !g.legacy);
+  const inp = h('input', { type: 'text', class: 'grow', list: 'dl-conttags', 'data-k': 'cont-a', 'aria-label': 'Début des mots-clés', value: t.a });
+  inp.addEventListener('input', () => { t.a = inp.value; tell(); }); inp.addEventListener('change', () => { t.a = inp.value = cleanPath(inp.value); tell(); }); tell();
   return h('div', { class: 'card2', id: 'contcfg' }, h('b', {}, 'Mots-clés ajoutés avec le pays'),
-    row('a', 'Début du premier mot-clé', t.sub ? '/ continent / sous-continent' : '/ continent'), row('b', 'Début du second mot-clé', '/ continent'),
-    h('label', { class: 'switch' }, h('span', { class: 't' }, 'Sous-continents'), h('input', { type: 'checkbox', 'data-k': 'cont-sub', checked: t.sub || null, onchange: (e) => { t.sub = e.target.checked; renderLibrary(); } })),
-    h('div', { class: 'row' }, ok), tagList('dl-conttags'));
+    h('div', { class: 'controw' }, h('div', { class: 'small muted' }, 'Début des mots-clés'), h('div', { class: 'row one' }, inp, tagListBtn((v) => { t.a = v; renderLibrary(); })), h('div', { class: 'small muted contend' }, '/ continent, puis / continent / sous-continent')),
+    h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'newpart', onclick: () => askPart('') }, icon('plus'), 'Sous-continent'), ok), tagList('dl-conttags'));
 }
 // Button beside a field: a keyword chosen in the tree, or made there. run(path)
 const tagListBtn = (run, at = () => '') => h('button', { class: 'ghost io', type: 'button', title: 'Choisir dans la liste des mots-clés', 'aria-label': 'Choisir dans la liste des mots-clés', 'data-k': 'tree',
@@ -13223,7 +13243,7 @@ function linkScan() {
 }
 const LINK_HOW = { same: 'Même nom', near: 'Nom proche', often: 'Souvent ensemble sur les photos' };
 // Photos that lack the keyword of their place
-const linkLate = () => placeGives() ? state.items.filter(it => it.meta && linkTags(it).some(t => !(cur(it, 'tags') || []).some(x => under(x, t)))) : [];
+const linkLate = () => placeGives() ? state.items.filter(it => it.meta && linkTags(it).some(t => !tagThere(cur(it, 'tags') || [], t))) : [];
 function openLinks() {
   if (state.loading) return toast('Lecture des photos en cours…');
   const d = openSheet({ calm: true, cls: 'wide', id: 'linksdlg' }), pick = new Map(), more = new Map(); let only = '';
@@ -14068,7 +14088,7 @@ const TODO = {
   rule: { label: 'Automatisations', find: groupsBy((items, put) => { for (const r of askedRules()) { const l = ruleSays(r); for (const it of items) if (ruleHits(r, it) && r.do.some(a => doValue(it, a, r))) put(r.id, l, it, () => doRule(it, r)); } }) },
   cam: { label: 'Auteur d\'après l\'appareil', find: groupsBy((items, put) => { for (const it of items) { const a = camAuthor(it); if (a) put(`${camOf(it)}|${a}`, `${a} · ${camOf(it)}`, it, () => camSet([it], '', a)); } }) },
   link: { label: 'Mots-clés automatiques', find: groupsBy((items, put) => {
-    if (placeGives()) for (const it of items) for (const t of linkTags(it)) if (!(cur(it, 'tags') || []).some(x => under(x, t))) put(t, t, it, () => tagsMore(it, [t]));
+    if (placeGives()) for (const it of items) for (const t of linkTags(it)) if (!tagThere(cur(it, 'tags') || [], t)) put(t, t, it, () => tagsMore(it, [t]));
     for (const r of autoRules()) for (const e of findAutoTags(r.k, items)) if (!e.bad.length) for (const t of e.add) put(t, t, e.it, () => tagsMore(e.it, [t]));
   }) },
   event: { label: 'Voyages et événements déjà nommés', find: groupsBy((items, put) => {
@@ -14826,13 +14846,15 @@ function placeBlocks(body, lands = false) {
   libUi.folds = [[treeBranches(root, matches), view]];
   const led = (path) => [...leads].flatMap(([p, l]) => under(p, path) ? l : []);
   const list = (path) => { const l = led(path); actionSheet(`Ce qui mène à « ${blockLabel(path)} »`, 'Corrections du GPS et modèles de lieu', l.map(x => ({ icon: x.fix ? 'target' : 'place', label: x.name, note: x.fix ? 'correction' : 'modèle', run: () => x.fix ? geoFixMenu(x.fix) : tplMenu(x.tpl) }))); };
-  // Countries under a node, by landKey()
-  const under1 = (full) => [...paths].filter(p => under(p, full)).map(p => blockNames(blockOf(p))).filter(o => o.country);
+  // Continents of the countries under a node, by whole blocks: « France » of the Caraïbes is Martinique, not France
+  const conts = (full) => [...photos.keys(), ...seen.city.map(x => blockPath(cityNames(x))), ...seen.country.map(x => blockPath({ country: x.v }, 1))].filter(p => under(blockFull(p), full)).map(blockNames).filter(o => o.country).map(o => ({ key: landKey(o), c: contOf(o) }));
   const contMenu = (n) => {
-    const l = use.get(n.path) || [], o = under1(n.path)[0], c = o && contOf(o), part = c && n.path.split('/').length > 1;
+    const l = use.get(n.path) || [], c = (conts(n.path)[0] || {}).c, part = c && n.path.split('/').length > 1;
     actionSheet(blockLabel(n.path), null, [
       { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => showPhotos(l, `« ${blockLabel(n.path)} »`) },
-      c ? { icon: 'rename', label: 'Renommer', run: () => renameCont(part ? c.s0 : c.c0) } : null]);
+      ...(!c ? [] : part ? [{ icon: 'edit', label: 'Modifier le nom et les pays', run: () => askPart(c.c0, c.s) },
+        { icon: 'trash', label: 'Supprimer le sous-continent', danger: true, run: () => contChange(() => { for (const [k, e] of [...autoMem().cont]) if (e.c === c.c0 && e.s === c.s) putLand(k, e.v, e.c, ''); }) }]
+        : [{ icon: 'plus', label: 'Ajouter un sous-continent', run: () => askPart(c.c0) }, { icon: 'rename', label: 'Renommer', run: () => renameCont(c.c0) }])]);
   };
   const menu = (n) => {
     if (isContLevel(leafOf(n.path))) return contMenu(n);
@@ -14840,7 +14862,7 @@ function placeBlocks(body, lands = false) {
     actionSheet(blockLabel(n.path), n.path.split('/').slice(0, -1).reverse().map(x => x.replace(CONT_MARK, '').replace(/∕/g, '/')).join(', ') || null, [
       { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => showPhotos(l, `Lieu « ${blockLabel(n.path)} »`) },
       { icon: 'edit', label: 'Modifier', run: () => editBlock(at) },
-      land ? { icon: 'place', label: 'Changer de continent', run: () => { const os = under1(n.path); askCont(blockLabel(n.path), [...new Set(os.map(landKey))], contOf(os[0])); } } : null,
+      land ? { icon: 'place', label: 'Continent et sous-continent', run: () => { const l = conts(n.path); askCont(blockLabel(n.path), [...new Set(l.map(x => x.key))], l[0] && l[0].c); } } : null,
       k ? { icon: 'target', label: 'Ce qui y mène', note: String(k), run: () => list(n.path) } : null,
       !l.length && known.length ? { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => libBatch(() => known.forEach(x => libDel('autotags', x.key))) } : null]);
   };
