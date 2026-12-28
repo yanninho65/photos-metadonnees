@@ -6766,10 +6766,22 @@ const autoSig = () => autoRules().map(r => r.k + '=' + r.p).concat([...autoMem()
 // « / » and « | » separate the levels of a keyword: not kept inside a value
 const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
 const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(v));
-const autoIs = (t, r, v) => autoHas(t, r, v) && fold(leafOf(t)) === fold(v);
-// Keyword of a value: the level of a deeper keyword that says it, else start/value
+// « Paris 15 Vaugirard », « Lyon 03 »: a district the GPS gives as a city → its city, whose keyword it goes under (Ville/Paris/Paris 15 Vaugirard); '' for any other
+const districtTown = (v) => (/^(paris|lyon|marseille)[\s,(-]+\d{1,2}(?!\d)/i.exec(String(v).trim()) || ['', ''])[1];
+const autoTown = (r, v) => r.k === 'city' ? districtTown(v) : '';
+// Said at its place: a district under its city, or where the user linked it
+const autoAt = (t, r, v) => { const town = autoTown(r, v); return autoHas(t, r, v) && (!town || autoHas(parentOf(t), r, town) || linkAll(linkOf(r.k, v)).includes(t)); };
+const autoIs = (t, r, v) => autoAt(t, r, v) && fold(leafOf(t)) === fold(v);
+// Keyword of a value no photo keyword says: the one the user linked or put deeper in the tree (Ville/New York/Brooklyn; only one, none at start/value), a district under its city, else start/value
+function autoHome(r, v) {
+  const rules = autoRules(), town = autoTown(r, v), flat = `${r.p}/${v}`;
+  const l = autoOwn([...(PLACE_L[r.k] ? linkAll(linkOf(r.k, v)) : []), ...(tagWords().get(nameWords(v).join(' ')) || [])], r, rules).filter(t => autoIs(t, r, v)), put = [...new Set(l)];
+  if (put.length && (town || put.length === 1) && !put.some(t => fold(t) === fold(flat))) return put[0];
+  return town ? `${autoHome(r, town.slice(0, 1).toUpperCase() + town.slice(1).toLowerCase())}/${v}` : flat;
+}
+// Keyword of a value: the level of a deeper keyword that says it, else its place in the tree
 function autoPath(own, r, v) {
-  const t = own.find(x => autoHas(x, r, v)); if (!t) return `${r.p}/${v}`;
+  const t = own.find(x => autoAt(x, r, v)); if (!t) return autoHome(r, v);
   const l = t.split('/'), n = r.p.split('/').length; return l.slice(0, n + 1 + l.slice(n).findIndex(x => fold(x) === fold(v))).join('/');
 }
 const autoUnder = (t, p) => fold(t).startsWith(fold(p) + '/');
@@ -6792,10 +6804,10 @@ function withAutoTags(it, field, change) {
   mine.forEach((r, i) => {
     const now = autoVals(it, r), has = (l, v) => l.some(x => fold(x) === fold(v));
     const gone = before[i].filter(v => !has(now, v)), come = now.filter(v => !has(before[i], v)); if (!gone.length && !come.length) return;
-    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v))));
+    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v)) || gone.some(v => autoTown(r, v) && fold(leafOf(t)) === fold(v))));
     tags = tags.filter(t => !off.has(t));
     for (const v of come) {
-      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => autoHas(t, r, v))])];
+      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => field in it.edits ? autoAt(t, r, v) : autoHas(t, r, v))])];
       const own = autoOwn(tags, r, rules);
       // Field back to the file's value: its keywords as they were
       if (own.some(t => autoIs(t, r, v)) || (own.some(t => autoHas(t, r, v)) && !(field in it.edits))) continue;
@@ -6814,9 +6826,10 @@ function findAutoTags(k, list) {
     const vals = autoVals(it, r); if (!vals.length) continue;
     const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
     // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
-    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !isGivenTag(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !said.flat().some(v => autoHas(t, r, v))) : [];
+    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !isGivenTag(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !said.flat().some(v => autoHas(t, r, v) || fold(leafOf(t)) === fold(autoTown(r, v)))) : [];
+    const flat = own.filter(t => !linked.has(t) && !bad.includes(t) && vals.some(v => autoHas(t, r, v) && !autoAt(t, r, v))); bad.push(...flat); // a district beside its city
     if (!miss.length && !bad.length) continue;
-    const add = miss.map(v => autoPath(own, r, v)), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
+    const add = miss.map(v => autoPath(own, r, v)), seg = !flat.length && bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
     out.push({ it, add, bad, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
       { k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } },
       ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${seg[0]}`, hint: 'garder le mot-clé', run: () => r.F.put(it, seg[0]) }] : [])] });
@@ -13470,7 +13483,8 @@ const placeTags = () => allKnownTags().filter(t => !under(t, peopleRoot()));
 // → path, '' = never asked again, null = not now
 async function askPlaceTag(f, v, it, r, o = {}) {
   const title = `${PLACE_L[f]} « ${v} »`, name = placeLeaf(v) || v.replace(/\//g, '-'), found = r ? r.tags.slice(0, 6) : [];
-  const at = r && r.how === 'near' ? parentOf(found[0]) : placeParent(f, it), make = [at, name].filter(Boolean).join('/');
+  const town = f === 'city' ? districtTown(name) : '', top = placeParent(f, it);
+  const at = town ? (linkOf(f, town) || {}).tag || (found[0] && fold(leafOf(found[0])) === fold(town) ? found[0] : [top, town].filter(Boolean).join('/')) : r && r.how === 'near' ? parentOf(found[0]) : top, make = [at, name].filter(Boolean).join('/');
   for (;;) { // closed without a choice in the tree: back to the question
     const pick = await new Promise(res => {
       let a = null; const act = (icon, label, k) => ({ icon, label, run: () => res(a = k) });
@@ -13641,7 +13655,7 @@ const needsZone = (r) => r.do.some(a => a.v === GPS_NAME || /\[(continent|sous-c
 async function ruleZones(rules, items) { if (rules.some(needsZone)) try { await loadGpsZones(items.filter(it => it.meta)); } catch (e) { console.warn('zones', e); } }
 function fillTokens(it, v, tag = false) {
   let miss = false;
-  const out = v.replace(RULE_TOKEN_RE, (_, k) => { let x = String(RULE_TOKENS[k][1](it) || '').trim(); if (tag) x = x.replace(/\s*[/|]\s*/g, '-'); if (!x && !(k === 'sous-continent' && ruleCont(it))) miss = true; return x; });
+  const out = v.replace(RULE_TOKEN_RE, (_, k, at) => { let x = String(RULE_TOKENS[k][1](it) || '').trim(); if (tag) x = x.replace(/\s*[/|]\s*/g, '-'); if (tag && k === 'ville' && v[at - 1] === '/' && districtTown(x)) x = `${districtTown(x)}/${x}`; if (!x && !(k === 'sous-continent' && ruleCont(it))) miss = true; return x; });
   return miss ? '' : tag ? cleanPath(out) : out.trim();
 }
 // Keywords of an action on this photo that it does not have: one per author when the author is in it
@@ -15523,4 +15537,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { fillTokens, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
