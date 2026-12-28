@@ -6786,6 +6786,15 @@ function findAutoTags(k, list) {
   }
   return out;
 }
+// Photos of a country without the keywords of its continent and sub-continent, or with those of another
+function findContTags(list) {
+  return !contCfg().on ? [] : list.flatMap(it => {
+    const pl = cur(it, 'place'), now = contTags(pl); if (!now.length || isMts(it)) return [];
+    const tags = cur(it, 'tags') || [], add = now.filter(t => !tags.includes(t)), bad = tags.filter(t => isContTag(t) && !now.includes(t)); if (!add.length && !bad.length) return [];
+    return [{ it, add, bad, from: `${pl.country || pl.countryCode} : ${contSays(contOf(pl))} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`,
+      to: [{ k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } }] }];
+  });
+}
 async function openAutoTags() {
   await ignTake();
   const d = openSheet({ calm: true, id: 'autotagdlg' });
@@ -6908,11 +6917,13 @@ const CK_INFO = {
   chars: ['Des accents ont été remplacés par « Ã© », « � » ou « ? » par un logiciel.', 'Le texte s\'affiche mal partout, et une recherche avec le bon accent ne trouve pas la photo.', '« Ã© » est décodé à coup sûr. Pour « � » et « ? », la lettre est perdue : la proposition vient de vos autres textes ou de mots français courants. Relisez-la, ou tapez le bon texte.'],
   people: ['Un visage porte un nom, mais ce nom manque dans les mots-clés.', 'Les logiciels qui ne lisent pas les visages (Explorateur Windows, Google Photos…) ne trouvent pas la photo avec ce nom.', 'Le nom est ajouté aux mots-clés, sous « Personnes ». Le visage ne change pas.'],
 };
+CK_INFO.cont = ['La photo a un pays, mais il lui manque le mot-clé du continent ou celui du sous-continent où vous avez rangé ce pays, ou elle a celui d\'un autre. Un pays sans sous-continent n\'est pas une erreur.',
+  'Une recherche ou un regroupement par mot-clé oublie la photo, ou la montre dans le mauvais continent.', 'Les mots-clés manquants sont ajoutés et ceux d\'un autre continent ou sous-continent retirés, d\'après le pays. Si c\'est le pays qui est faux, corrigez-le dans la photo : les mots-clés suivent. Les continents se règlent dans Bibliothèque ▸ Lieux ▸ Continent.'];
 for (const [k, F] of Object.entries(AUTO_FIELDS)) CK_INFO['auto-' + k] = [`Le champ « ${F.label} » et le mot-clé prévu dans Paramètres ▸ Mots-clés automatiques ne disent pas la même chose, ou le mot-clé manque. Un sous-mot-clé plus précis n'est pas une erreur, mais il ne remplace pas le mot-clé lui-même.`,
   'Une recherche ou un regroupement par mot-clé ne donne pas les mêmes photos que par le champ.', '« Corriger le mot-clé » ajoute celui du champ et retire celui qui le contredit.' + (F.put ? ' « Garder le mot-clé » change au contraire le champ.' : '')];
 const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure de prise de vue', 'c-offset': 'Fuseau horaire', 'c-tags': 'Mots-clés', 'c-title': 'Titre et légende', 'c-desc': 'Titre et légende',
   'c-author': 'Auteur et droits', 'c-rights': 'Auteur et droits', 'c-rating': 'Titre et légende', 'c-gps': 'Localisation', 'c-place': 'Localisation', date: 'Date et heure de prise de vue', zone: 'Fuseau horaire',
-  far: 'Localisation', where: 'Localisation', tags: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
+  far: 'Localisation', where: 'Localisation', tags: 'Mots-clés', cont: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 // A date or a zone still to be saved writes the Samsung zone by itself
@@ -6996,6 +7007,7 @@ const CHECKS = [
   { k: 'far', label: 'Position improbable', whole: true, find: findFarPositions },
   { k: 'tags', label: 'Mots-clés en double', whole: true, find: findTagVariants },
   ...Object.entries(AUTO_FIELDS).map(([k, F]) => ({ k: 'auto-' + k, label: `${F.label} : mot-clé différent ou absent`, find: (l) => findAutoTags(k, l) })),
+  { k: 'cont', label: 'Continent : mot-clé différent ou absent', find: findContTags },
   { k: 'people', label: 'Personne sans mot-clé', find: (l) => l.flatMap(it => {
     const leaves = new Set((cur(it, 'tags') || []).map(leafOf)), miss = [...new Set((cur(it, 'faces') || []).map(f => f.name).filter(n => n && !leaves.has(n)))];
     return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), hint: 'ajouter aux mots-clés', run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];

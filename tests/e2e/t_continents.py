@@ -51,6 +51,13 @@ async def main():
             # Kept by the first version (two starts, its own sub-continents): put right when saved again
             await pg.evaluate(f"(() => {{ {M}.libPut('autotags', 'continents', {{ a: 'Lieux', b: 'Continent', sub: 1, names: {{}} }}); const i = {it('mart')}; {M}.setEdit(i, 'tags', ['Continent/Amérique', 'Lieux/Amérique/Caraïbes', 'Lieux/Amérique/Fête', 'x']); {M}.afterEdit([i]); {M}.openLibrary('places'); }})()")
             await pg.click('#contcfg [data-k=contsave]'); await yes(); await pg.wait_for_timeout(200); assert await tags('mart') == ['Lieux/Amérique/Fête', 'x', 'Lieux/Amérique'], await tags('mart'); assert not await pg.is_visible('#contcfg [data-k=contsave]')
+            # « Vérifier »: missing or wrong keywords, put right in one tap; a country without sub-continent is no error
+            await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+            await pg.evaluate(f"(() => {{ {M}.libPut('autotags', 'continent|CO', {{ c: 'Amérique', s: 'Sud', v: 'Colombie' }}); const set = (i, t) => {M}.setEdit(i, 'tags', t); set({it('bogota')}, ['Lieux/Europe', 'x', 'Lieux/Amérique']); set({it('paris')}, ['Lieux/Europe', 'Lieux/Europe/Paris']); set({it('mart')}, ['y']); {M}.afterEdit({M}.state.items); }})()")
+            assert await pg.evaluate(f"{M}.findProblems({M}.state.items).groups.filter(g => g.k === 'cont').map(g => g.list.map(e => e.it.name).sort())") == [['bogota.jpg', 'mart.jpg']]
+            await pg.evaluate(f"void {M}.openCheck('cont')"); f = '#checkdlg [data-k=cont] li:has-text("bogota.jpg")'; await pg.wait_for_selector(f); await pg.locator(f).scroll_into_view_if_needed(); await shot('check'); await pg.click(f + ' button[data-k=fix]'); assert await tags('bogota') == ['x', 'Lieux/Amérique', 'Lieux/Amérique/Sud'], await tags('bogota')
+            await pg.click('#checkdlg [data-k=cont] button[data-k=fix]'); assert await tags('mart') == ['y', 'Lieux/Amérique']; assert await pg.evaluate(f"!{M}.findProblems({M}.state.items).groups.some(g => g.k === 'cont')")
+            await pg.evaluate(f"{M}.libDel ? {M}.libDel('autotags', 'continent|CO') : {M}.libPut('autotags', 'continent|CO', {{ c: 'Amérique', s: '', v: 'Colombie' }})")
             # The keyword of the start renamed: the start follows
             await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
             # Automations
