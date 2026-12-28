@@ -105,7 +105,7 @@ async def main():
         vals = await pg.eval_on_selector_all(f'{loc} .grid3 input, {loc} .grid2 input', 'els => els.map(e => e.value)')
         print('fields:', vals)
         assert vals[0] == '48.8606' and vals[1] == '2.3376'
-        assert vals[3:] == ['Musée du Louvre, 99 Rue de Rivoli', 'Paris', 'Île-de-France', 'France', 'FR'], vals
+        assert vals[3:] == ['Musée du Louvre, 99 Rue de Rivoli', 'Paris', 'Paris', 'Île-de-France', 'France', 'FR'], vals
         await pg.click(f'{loc} button[title="Appliquer la localisation"]')
         ed = await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'IMG_0001.heic').edits")
         print('edits:', ed.get('gps'), ed.get('place'))
@@ -121,7 +121,7 @@ async def main():
         await pg.click(f'{loc} .results .res >> nth=0')
         vals = await pg.eval_on_selector_all(f'{loc} .grid2 input', 'els => els.map(e => e.value)')
         print('photon fields:', vals)
-        assert vals == ['White House, 1600 Pennsylvania Avenue Northwest', 'Washington', 'District of Columbia', 'États-Unis', 'US'], vals
+        assert vals == ['White House, 1600 Pennsylvania Avenue Northwest', 'Washington', '', 'District of Columbia', 'États-Unis', 'US'], vals
 
         # A city name still lists the offline cities
         await pg.fill(f'{loc} input[type=search]', 'Lyon')

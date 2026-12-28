@@ -73,7 +73,7 @@ async def main():
             for n in 'bd': await ask(n); await pg.click(F + ' [data-k=back]')
             assert await fixes() == [] and await names('d') == d0
             if e0[0] is None: # far from any city: the country alone
-                await ask('e', 'true'); assert await pg.locator(F + ' input[type=text]').count() == 1; await pg.fill(F + ' input >> nth=0', 'Au large'); await pg.click(F + ' [data-k=ok]'); assert (await names('e'))[2] == 'Au large'
+                await ask('e', 'true'); assert await pg.locator(F + '[open] input[type=text]').count() == 1; await pg.fill(F + ' input >> nth=0', 'Au large'); await pg.click(F + ' [data-k=ok]'); assert (await names('e'))[2] == 'Au large'
             assert not errs, errs; await ctx.close()
         await b.close(); print('OK')
 asyncio.run(main())

@@ -31,7 +31,7 @@ async def main():
             await pg.click('#panel section[data-title="Localisation"] button[title="Appliquer la localisation"]')
         A = 'dialog.sheet[open] .sheetbtn:has-text("%s")'
         async def asked(title): await pg.wait_for_selector(f'dialog.sheet[open]:has-text("{title}")')
-        gone = lambda: pg.wait_for_function("!document.querySelector('dialog.sheet[open]')")
+        gone = lambda: pg.wait_for_function("(async () => { const open = () => document.querySelector('dialog.sheet[open]'); if (open()) return false; await new Promise(r => setTimeout(r, 250)); return !open(); })()") # and what follows the closing done
         # country then city, one tap each: the keyword is proposed whole, under the wider place
         await place('rome.jpg', Pays='Portugal', Ville='Porto', **{'Région / État': ''})
         await asked('Pays « Portugal »'); await pg.screenshot(path='tests/output/newtag.png'); await pg.click(A % 'Créer « Lieux/Portugal »')

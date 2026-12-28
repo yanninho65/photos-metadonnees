@@ -4834,12 +4834,15 @@ const MAP_ZOOM = 16; // one photo: street level
 function sectionPlace(items) {
   // Several photos: the name stays over each field (its text can be the values' count)
   const multi = items.length > 1;
-  const NAMES = { lat: 'Latitude', lon: 'Longitude', alt: 'Altitude (m)', sublocation: 'Lieu précis', city: 'Ville', state: 'Région / État', country: 'Pays', countryCode: 'Code pays' };
+  const NAMES = { lat: 'Latitude', lon: 'Longitude', alt: 'Altitude (m)', sublocation: 'Lieu précis', city: 'Ville', state: 'Région / État', country: 'Pays', countryCode: 'Code pays', dept: 'Département' };
   const named = (k, el) => multi ? h('label', { class: 'fl' + (k === 'sublocation' ? ' full' : '') }, NAMES[k], el) : el;
   const mk = (k, get, cls = '') => fillField(h('input', { type: 'text', class: cls }), NAMES[k], fileValues(items, get));
   const gpsOf = (k) => (it) => { const g = cur(it, 'gps'); return g ? g[k] : ''; };
   const lat = mk('lat', gpsOf('lat'), 'num'), lon = mk('lon', gpsOf('lon'), 'num'), alt = mk('alt', gpsOf('alt'), 'num');
   const fields = Object.fromEntries(Object.keys(EMPTY_PLACE).map(k => [k, mk(k, it => (cur(it, 'place') || {})[k])]));
+  fields.city.addEventListener('focus', () => { etGeo({ type: 'geoSearch', query: 'paris' }).catch(() => {}); }, { once: true }); // the offline cities are read while it is typed
+  // Département (France): not a field of the file, given by the city or by its keyword
+  const dep = fillField(h('input', { type: 'text', 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; });
   const gpsDirty = () => { lat.dataset.d = '1'; };
   // Different positions: latitude, longitude and altitude are taken together
   const firstAt = new Map(); // position → first photo that has it
@@ -4870,8 +4873,8 @@ function sectionPlace(items) {
   const moveTemp = () => { const gg = readGps(); if (gg && map) { setTemp(gg.lat, gg.lon); map.setView([gg.lat, gg.lon], Math.max(map.getZoom(), MAP_ZOOM), { animate: false }); } };
   lat.addEventListener('change', moveTemp); lon.addEventListener('change', moveTemp);
 
-  const apply = () => {
-    let changed = false, fresh = null;
+  const apply = async () => {
+    let changed = false, fresh = null; const before = new Map(items.map(it => [it, cur(it, 'place')])), dept = dep.dataset.d ? dep.value.trim() : '';
     if (lat.dataset.d) {
       const gg = readGps();
       if (!gg) return toast('Coordonnées invalides (latitude −90 à 90, longitude −180 à 180).', 'error');
@@ -4890,16 +4893,23 @@ function sectionPlace(items) {
         for (const k of dirtyKeys) pl[k] = fields[k].value.trim();
         setEdit(it, 'place', pl);
       }
-      changed = true; fresh = newPlaces(items); learnPlaces(items, true);
+      changed = true;
     }
-    if (!changed) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
-    afterEdit(items);
-    if (dirtyKeys.length) askPlaceLinks(items, fresh);
+    if (!changed && !dept) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
+    // Before anything is drawn or learnt: a city is never kept with the region of the one before
+    const typed = new Set(dirtyKeys); if (['city', 'state'].some(k => typed.has(k))) await fillAbove(items, typed, before);
+    if (dept) await giveDept(items, dept);
+    if (dirtyKeys.length || dept) { fresh = newPlaces(items); learnPlaces(items, true); }
+    if (changed) afterEdit(items);
+    if (fresh) askPlaceLinks(items, fresh);
   };
   const clearGps = () => { for (const it of items) setEdit(it, 'gps', null); afterEdit(items); };
-  // Continent of the country, as it is typed
+  // Continent of the country and département of the city, as they are typed
   const contLine = h('div', { class: 'small muted', id: 'contline' }), tellCont = () => {
-    const l = new Set(items.map(it => { const pl = { ...cur(it, 'place') }; for (const k of ['country', 'state', 'city', 'countryCode']) if (fields[k].dataset.d) pl[k] = fields[k].value.trim(); if (fields.country.dataset.d && !fields.countryCode.dataset.d) pl.countryCode = ''; return [contSays(contOf(pl)), deptOf(pl, gpsZoneOf(it))].filter(Boolean).join(' · '); }));
+    const l = new Set(items.map(it => { const pl = { ...cur(it, 'place') }; for (const k of ['country', 'state', 'city', 'countryCode']) if (fields[k].dataset.d) pl[k] = fields[k].value.trim(); if (fields.country.dataset.d && !fields.countryCode.dataset.d) pl.countryCode = ''; return contSays(contOf(pl)); }));
+    if (!dep.dataset.d && ['country', 'state', 'city'].some(k => fields[k].dataset.d)) {
+      const ds = new Set(items.map(it => { const pl = { ...cur(it, 'place') }; for (const k of ['country', 'state', 'city']) if (fields[k].dataset.d) pl[k] = fields[k].value.trim(); return deptOf(pl, gpsZoneOf(it)); })); dep.value = ds.size === 1 ? [...ds][0] : '';
+    }
     contLine.textContent = l.size === 1 ? [...l][0] : ''; contLine.classList.toggle('hidden', !contLine.textContent);
   };
   for (const k of ['country', 'state', 'city', 'countryCode']) for (const e of ['input', 'change']) fields[k].addEventListener(e, tellCont); tellCont();
@@ -5003,7 +5013,7 @@ function sectionPlace(items) {
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
     h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)),
-    h('div', { class: 'grid2' }, Object.entries(fields).map(([k, el]) => named(k, el))), contLine,
+    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : [named(k, el)]), tagListOf('dl-ldept', deptNames())), contLine,
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: 'Appliquer la localisation' }, 'Appliquer'),
       h('button', { class: 'ghost', title: 'Remplir les noms de lieu d\'après la position', onclick: reverse }, 'Noms du GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, icon('plus'), 'Modèle'),
@@ -13122,13 +13132,13 @@ function startCard(o) {
 // start chosen in Bibliothèque ▸ Lieux ▸ Dép. (none before it is).
 const townNorm = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\bste\b/g, 'sainte').replace(/\bst\b/g, 'saint');
 const DEPT_LANDS = { GP: 'Guadeloupe', MQ: 'Martinique', GF: 'Guyane', RE: 'La Réunion', YT: 'Mayotte' };
-let deptFr = null; // { names: Map(normalized → name), region: Map(name → normalized region), towns: Map(commune → [names of its départements]), main: Map(commune → the one meant) }
+let deptFr = null; // { names: Map(normalized → name), region: Map(name → normalized region), regionName: Map(name → region), towns: Map(commune → [names of its départements]), main: Map(commune → the one meant) }
 function deptTable() {
   if (deptFr) return deptFr;
-  const T = { names: new Map(), region: new Map(), towns: new Map(), main: new Map() };
+  const T = { names: new Map(), region: new Map(), regionName: new Map(), towns: new Map(), main: new Map() };
   for (const line of (document.getElementById('communes')?.textContent || '').split('\n')) {
     const [name, region, list] = line.split('|'); if (!list) continue;
-    T.names.set(townNorm(name), name); T.region.set(name, townNorm(region));
+    T.names.set(townNorm(name), name); T.region.set(name, townNorm(region)); T.regionName.set(name, region);
     for (let t of list.split(';')) { if (t.endsWith('*')) T.main.set(t = t.slice(0, -1), name); addTo(T.towns, t, name); }
   }
   return deptFr = T;
@@ -13158,7 +13168,11 @@ function deptFind(o, zone) {
   return v ?? deptAuto(o, zone);
 }
 const deptOf = (o, zone) => deptFind(o, zone) || '';
-const deptOn = (it) => deptOf(cur(it, 'place'), gpsZoneOf(it));
+// Of a photo: without a city, the one of its keyword (a département given alone)
+function deptOn(it) {
+  const pl = cur(it, 'place'), d = deptOf(pl, gpsZoneOf(it)); if (d || !pl || pl.city || !inFrance(pl)) return d;
+  const l = (cur(it, 'tags') || []).filter(isDeptTag); return l.length === 1 ? deptNames().find(x => fold(contSeg(x)) === fold(leafOf(l[0]))) || '' : '';
+}
 // Positions read for the photos whose city does not tell
 async function deptZones(items) { const l = items.filter(it => it.meta && cur(it, 'gps') && !gpsZoneOf(it) && deptFind(cur(it, 'place')) === null); if (l.length) try { await loadGpsZones(l); } catch (e) { console.warn('zones', e); } }
 const deptCfg = () => { const e = autoMem().deptCfg, a = (e && e.a) || ''; return { a, on: !!a }; };
@@ -13220,6 +13234,84 @@ async function fillDepts() {
     got.push([e, deptNames().find(d => fold(d) === fold(x.v)) || contSeg(x.v)]);
   }
   if (got.length) contChange(() => { for (const [e, v] of got) putDept(e, v); });
+}
+// --- Levels above a city, a département or a region given alone: region, country and its code.
+// Region and country of a département
+function deptAbove(name) {
+  const T = deptTable(), d = T.names.get(townNorm(name)), cc = d && Object.keys(DEPT_LANDS).find(k => townNorm(DEPT_LANDS[k]) === townNorm(d)) || 'FR';
+  return d ? { state: T.regionName.get(d), country: landName(cc), countryCode: cc } : null;
+}
+// Places this name can be: { state, country, countryCode, pop }: those already written by the user (own), else the communes of France and the offline cities
+// land: country written beside or before; the offline cities (read once, some seconds) only when the rest does not settle it
+async function cityAbove(city, land = '') {
+  const own = autoMem().seen.city.filter(x => fold(x.v) === fold(city) && x.w[2]).map(x => { const { state, country, countryCode } = cityNames(x); return { state, country, countryCode, own: true }; });
+  const T = deptTable(), key = townNorm(city), main = T.main.get(key), fr = deptGuess(city, '').map(d => ({ ...deptAbove(d), dept: d, pop: d === main ? 1e4 : 0 }));
+  let db = []; const sure = (own.length === 1 && (!land || fold(own[0].country) === fold(land))) || (fr.length > 0 && land && landKey({ country: land }) === 'FR');
+  const slow = sure ? 0 : setTimeout(() => toast('Recherche de la ville…'), 700);
+  if (!sure) try { for (const n of spellings(city)) db.push(...(await etGeo({ type: 'geoSearch', query: n })).filter(r => fold(r.city) === fold(n))); } catch (e) { console.warn('cities', e); }
+  clearTimeout(slow);
+  const all = [...own], at = (x) => `${landKey({ country: x.country, countryCode: x.countryCode })}|${townNorm(x.state)}`;
+  for (const x of [...fr, ...db.map(r => ({ state: geoName(r.countryCode, r.region), country: landName(r.countryCode, r.country), countryCode: r.countryCode, pop: r.population || 0 }))]) {
+    const e = all.find(y => at(y) === at(x) || (!y.state && y.countryCode === x.countryCode)); // the same: how large it is
+    if (e) e.pop = Math.max(e.pop || 0, x.pop); else all.push(x);
+  }
+  return all;
+}
+// → the one meant: what is written beside it, the position of the photos, the only one or by far the largest; else asked. now: names before the change
+async function placeMeant(city, o, now, items) {
+  const all = await cityAbove(city, o.country || (now && now.country) || ''), eq = (a, b) => fold(a || '') === fold(b || ''), inLand = (x, c) => eq(x.country, c) || landKey(x) === landKey({ country: c });
+  let l = all; if (o.country) l = l.filter(x => inLand(x, o.country)); if (o.state) l = l.filter(x => eq(x.state, o.state));
+  if (!l.length) return null;
+  const one = (m) => { if (m.length < 2) return m[0]; const own = m.filter(x => x.own); if (own.length === 1) return own[0]; const p = [...m].sort((a, b) => (b.pop || 0) - (a.pop || 0)); return p[0].pop >= 5000 && p[0].pop >= 10 * (p[1].pop || 0) ? p[0] : null; };
+  await loadGpsZones(items).catch(e => console.warn('zones', e));
+  const z = items.map(gpsZoneOf).find(Boolean), here = z ? l.filter(x => x.countryCode === z.cc) : [], near = here.filter(x => eq(x.state, geoName(z.cc, z.region)));
+  if (near.length === 1) return near[0]; if (here.length) return one(here) || askWhich(city, here);
+  if (!o.country && now && now.country) { // in the country already written when it can be; elsewhere only for a town that is known
+    const same = l.filter(x => inLand(x, now.country)); if (same.length) { const st = same.filter(x => now.state && eq(x.state, now.state)); return st.length === 1 ? st[0] : one(same) || askWhich(city, same); }
+    l = l.filter(x => x.own || x.pop >= 20000); if (!l.length) return null;
+  }
+  return one(l) || askWhich(city, l);
+}
+const askWhich = (city, l) => new Promise(res => {
+  let x = null; const d = actionSheet(`« ${city} »`, 'Plusieurs villes portent ce nom', [...l].sort((a, b) => (b.own ? 1 : 0) - (a.own ? 1 : 0) || (b.pop || 0) - (a.pop || 0)).slice(0, 10).map(v => ({ icon: 'place', label: [v.dept && v.dept !== v.state ? v.dept : '', v.state, v.country].filter(Boolean).join(', '), run: () => { x = v; } })), { cancel: 'Laisser ainsi' });
+  d.addEventListener('close', () => setTimeout(() => res(x), 60));
+});
+// After a change of the place of these photos by hand: the names not typed that are above the one typed. typed: Set of fields
+async function fillAbove(items, typed, before) {
+  const by = new Map();
+  for (const it of items) { const pl = cur(it, 'place') || {}, now = before.get(it) || {}; addTo(by, JSON.stringify([pl.city, pl.state, pl.country, now.city, now.state, now.country]), it); }
+  for (const l of by.values()) {
+    const pl = cur(l[0], 'place') || {}, now = before.get(l[0]) || {}, o = { state: typed.has('state') ? pl.state : '', country: typed.has('country') ? pl.country : '' }; let r = null;
+    if (typed.has('city') && pl.city) { if (!(o.state && o.country)) r = await placeMeant(pl.city, o, fold(now.city || '') === fold(pl.city) ? { country: pl.country, state: pl.state } : now, l); }
+    else if (o.state && !typed.has('country') && !pl.city) {
+      const T = deptTable(), st = townNorm(o.state), seen = [...new Map(autoMem().seen.state.filter(x => fold(x.v) === fold(o.state) && x.w[2]).map(x => [fold(x.w[2]), { country: x.w[2], countryCode: x.w[3] || '' }])).values()];
+      const d = [...T.region].find(([, v]) => v === st); r = seen.length === 1 ? seen[0] : d ? deptAbove(d[0]) : null; if (r) r = { ...r, state: o.state };
+    }
+    if (!r) continue;
+    for (const it of l) {
+      const was = { ...EMPTY_PLACE, ...cur(it, 'place') }, to = { ...was };
+      if (!typed.has('state') && r.state) to.state = r.state; if (!typed.has('country') && r.country) to.country = r.country;
+      if (!typed.has('countryCode') && (r.countryCode || to.country !== was.country)) to.countryCode = r.countryCode || '';
+      if (!same(was, to)) setEdit(it, 'place', to);
+    }
+  }
+}
+// A département typed in Localisation: with a city, that of the city; alone, its region and country, and its keyword
+async function giveDept(items, v) {
+  const name = deptNames().find(x => fold(x) === fold(v)) || v, up = deptAbove(name), done = []; if (!up && !items.some(it => inFrance(cur(it, 'place') || {}))) return toast(`« ${v} » n'est pas un département français.`, 'error');
+  const cities = new Map(); for (const it of items) { const pl = cur(it, 'place') || {}; if (pl.city && inFrance(pl)) { const k = deptKey(pl), e = cities.get(k); e ? e.items.push(it) : cities.set(k, { k, o: { ...pl }, items: [it] }); } }
+  for (const e of cities.values()) {
+    const old = deptOf(e.o, gpsZoneOf(e.items[0])); if (fold(old) === fold(name)) continue;
+    if (old && !await askSheet(`Mettre « ${e.o.city} » dans ${name} ?`, `Cette ville est dans ${old}. Le changement vaut pour toutes ses photos.`, { label: 'Changer' })) continue;
+    putDept(e, name); done.push(...e.items);
+  }
+  const alone = items.filter(it => !(cur(it, 'place') || {}).city);
+  if (alone.length && up) {
+    for (const it of alone) { setEdit(it, 'place', { ...EMPTY_PLACE, ...cur(it, 'place'), ...up }); if (deptCfg().on) { const t = `${deptCfg().a}/${contSeg(name)}`; putTags(it, [...(cur(it, 'tags') || []).filter(x => !isDeptTag(x)), t]); addKnownTag(t); } }
+    done.push(...alone); if (!deptCfg().on) toast('Région et pays remplis. Pour garder aussi le département, choisissez son mot-clé dans Bibliothèque ▸ Lieux ▸ Dép.');
+  }
+  for (const it of done) tagsMore(it, givenTags(it).filter(t => !tagThere(cur(it, 'tags') || [], t)));
+  if (done.length) afterEdit(done);
 }
 // Bibliothèque ▸ Lieux ▸ Dép.: the start of its keywords, the cities by département
 function placeDepts(body) {
@@ -15333,4 +15425,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
