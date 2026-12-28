@@ -11765,7 +11765,7 @@ async function boot() {
     apk.ready.then(() => document.body.classList.toggle('indexed', apkIndex()));
     apk.onIndex = onIndexEvent; apk.onNotif = () => toast('Notifications bloquées par Android.', '', { label: 'Autoriser', run: askNotif });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { takeStored(); nqLoad(); } });
-    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); await xvLoad(); autoPlan(); await districtOffer(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
+    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); await xvLoad(); autoPlan(); districtOffer(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
   }
   // Start the engines early so the first folder opens faster (phone: after the photos of the index).
   const engines = () => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'));
@@ -13483,15 +13483,40 @@ function moveDistricts() {
   const home = autoHome(r, 'Paris'), pairs = was.map(t => [t, `${home}/${districtQuarter(leafOf(t))}`]).filter(([a, b]) => a !== b); // names chosen before anything is taken off
   libBatch(() => {
     splitDistricts(items); if (pairs.length) moveTags(pairs, () => '', true);
-    for (const x of autoMem().seen.city) if (districtOf(x.v)) { libDel('autotags', x.key); const n = { ...EMPTY_PLACE, city: 'Paris', state: x.w[1] || '', country: x.w[2] || '', countryCode: x.w[3] || '' }; libPut('autotags', seenKey('city', n), { s: 'Ville connue', p: 'Paris', w: ['', n.state, n.country, n.countryCode] }); }
-    for (const [k, e] of autoMem().geo) if (districtOf(e.city || '') || districtOf((e.z && e.z.city) || '')) libDel('autotags', 'geo|' + k);
-    for (const [k, e] of autoMem().links) if (k.startsWith('city|') && districtOf(linkValue(e))) libDel('autotags', 'lien|' + k);
-    for (const n of libKeys(lib(), 'places')) { const { t, ...e } = lib().places[n]; if (districtOf(e.city || '')) libPut('places', n, { ...e, city: 'Paris', quarter: districtQuarter(e.city) }); }
+    cityIsQuarter(v => districtOf(v), 'Paris', districtQuarter);
+    for (const [k, e] of autoMem().geo) if (districtOf((e.z && e.z.city) || '')) libDel('autotags', 'geo|' + k);
   });
   touch(null); afterEdit(items); return items;
 }
+// Library, once cities (is(name, country)) have become quarters of a town: known names, corrections of the GPS, links, templates
+function cityIsQuarter(is, town, name) {
+  for (const x of autoMem().seen.city) if (is(x.v, x.w[2] || '')) { libDel('autotags', x.key); const n = { ...EMPTY_PLACE, city: town, state: x.w[1] || '', country: x.w[2] || '', countryCode: x.w[3] || '' }, k = seenKey('city', n), e = lib().autotags[k]; if (!e || e.del) libPut('autotags', k, { s: 'Ville connue', p: town, w: ['', n.state, n.country, n.countryCode] }); }
+  for (const e of [...autoMem().geo.values()]) if (e.city && is(e.city, e.country || '')) { const { t, ...o } = e; putGeoFix({ ...o, city: town }); }
+  for (const [k, e] of autoMem().links) if (k.startsWith('city|') && is(linkValue(e), '')) libDel('autotags', 'lien|' + k);
+  for (const n of libKeys(lib(), 'places')) { const { t, ...e } = lib().places[n]; if (e.city && is(e.city, e.country || '')) libPut('places', n, { ...e, city: town, quarter: [name(e.city), e.quarter].filter(Boolean).join(' ; ') }); }
+}
+// A city of the list that is a quarter of another one (Glover Park → Washington): photos as pending edits, library. o: its names, items: its photos
+async function askCityQuarter(o, items) {
+  const r = cityRule(); if (!r) return toast('Choisissez d\'abord le début du mot-clé « Ville » dans Paramètres ▸ Mots-clés automatiques.', 'error');
+  const v = o.city, others = autoMem().seen.city.filter(x => fold(x.v) !== fold(v) && fold(x.w[2] || '') === fold(o.country || '')), near = others.filter(x => fold(x.w[1] || '') === fold(o.state || ''));
+  const a = await askText(`« ${v} » est un quartier de…`, { sub: items.length ? `${plural(items.length, 'photo')} à enregistrer ensuite` : '', hint: 'Ville', label: 'Déplacer', value: districtOf(v) ? 'Paris' : '', options: [...new Set([...near, ...others].map(x => x.v))] });
+  const town = a && a.v.trim(); if (!town) return; if (fold(town) === fold(v)) return toast('Choisissez une autre ville.', 'error');
+  const from = autoHome(r, contSeg(v)), to = `${autoHome(r, contSeg(town))}/${contSeg(v)}`, is = (x, land) => fold(x) === fold(v) && (!land || fold(land) === fold(o.country || ''));
+  libBatch(() => {
+    for (const it of items) { const had = quartersOn(it); setEdit(it, 'place', { ...cur(it, 'place'), city: town }); putTags(it, (cur(it, 'tags') || []).filter(t => t !== from)); putQuarter(it, [...quartersOn(it), v, ...had]); }
+    cityIsQuarter(is, town, x => x); addKnownTag(to); if (from !== to && !allKnownTags().some(t => t !== from && under(t, from))) { state.knownTags.delete(from); libDel('tags', from); }
+  });
+  touch(null); if (items.length) afterEdit(items); renderLibrary(); toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu déplacé', 'ok');
+}
+// Button of the lists of places, as long as an arrondissement is written as a city
+function districtsBtn() {
+  const known = cityRule() ? autoMem().seen.city.filter(x => districtOf(x.v)).length : 0, n = districtItems().length; if (!known && !n) return '';
+  return h('div', { class: 'row' }, h('button', { class: 'grow', 'data-k': 'districts', onclick: () => { const l = moveDistricts(); renderLibrary(); toast(l.length ? `${plural(l.length, 'photo')} à enregistrer` : 'Arrondissements déplacés', 'ok'); } }, icon('move'), `Arrondissements → quartiers de Paris${n ? ` (${n})` : ''}`));
+}
 async function districtOffer(force) {
-  if (NIGHT || (!force && navigator.webdriver) || state.saving || $('dialog[open]') || autoMem().noDistrict) return;
+  if (NIGHT || (!force && navigator.webdriver) || autoMem().noDistrict || !districtItems().length) return;
+  for (let i = 0; i < 60 && (state.saving || $('dialog[open]')); i++) await sleep(2000);
+  if (state.saving || $('dialog[open]')) return;
   const n = districtItems().length; if (!n) return;
   actionSheet('Arrondissements de Paris', `${plural(n, 'photo')} avec un arrondissement comme ville`, [
     { icon: 'place', label: 'Passer en quartiers de Paris', run: () => { const l = moveDistricts(); toast(`${plural(l.length, 'photo')} à enregistrer`, 'ok'); } },
@@ -15274,7 +15299,7 @@ function quarterMenu(x) {
 }
 function placeQuarters(body) {
   const all = quarterList(), q = fold(libUi.filter.trim()), hit = all.filter(x => fold([x.v, x.o.city, x.o.state, x.o.country].join(' ')).includes(q)), max = libUi.placeN || 60;
-  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(),
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), districtsBtn(),
     hit.length ? h('div', { class: 'card2', id: 'knownquarters' }, h('ul', { class: 'flat' }, hit.slice(0, max).map(x => h('li', {}, h('span', { class: 'grow' }, h('b', {}, x.v), h('div', { class: 'small muted' }, [x.o.city, x.o.state, x.o.country].filter(Boolean).join(' · '))),
       useChip(x.items.length, () => showPhotos(x.items, `Quartier « ${x.v} »`)), moreBtn('Actions', () => quarterMenu(x)))))) : libNone('Aucun quartier.'),
     hit.length > max ? h('button', { class: 'text', onclick: () => { libUi.placeN = max + 200; renderLibrary(); } }, `Afficher la suite (${hit.length - max})`) : '');
@@ -15350,10 +15375,11 @@ function placeBlocks(body, lands = false) {
       land ? { icon: 'place', label: 'Continent et sous-continent', run: () => { const l = conts(n.path); askCont(blockLabel(n.path), [...new Set(l.map(x => x.key))], l[0] && l[0].c); } } : null,
       at.split('/').length === 3 && blockNames(at).city ? { icon: 'place', label: 'Département', run: () => askDept(blockLabel(n.path), deptOf(blockNames(at)), cityKeys(n.path)) } : null,
       at.split('/').length === 3 && blockNames(at).city ? { icon: 'plus', label: 'Ajouter un quartier', run: () => addKnownQuarter(blockNames(at).city) } : null,
+      at.split('/').length === 3 && blockNames(at).city ? { icon: 'move', label: 'Mettre en quartier d\'une ville', run: () => askCityQuarter(blockNames(at), l) } : null,
       k ? { icon: 'target', label: 'Ce qui y mène', note: String(k), run: () => list(n.path) } : null,
       !l.length && known.length ? { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => libBatch(() => known.forEach(x => libDel('autotags', x.key))) } : null]);
   };
-  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), lands ? contCard() : deptRegionsBtn(), [...root.values()].some(matches) ? h('div', { class: 'card2', id: 'placeblocks' }, treeList(root, { matches, view, redraw: renderLibrary,
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), lands ? contCard() : deptRegionsBtn(), lands ? '' : districtsBtn(), [...root.values()].some(matches) ? h('div', { class: 'card2', id: 'placeblocks' }, treeList(root, { matches, view, redraw: renderLibrary,
     node: (n, kids) => ({ cls: isContLevel(leafOf(n.path)) && !quarters.has(n.path) ? ' cont' : '', attrs: { 'data-path': isContLevel(leafOf(n.path)) ? null : blockOf(n.path), 'data-cont': isContLevel(leafOf(n.path)) ? noMarks(n.path) : null, onclick: (e) => { if (kids && e.target.closest('.lbl')) { view.set(n.path, !view.has(n.path)); renderLibrary(); } } } }),
     row: (n, open) => { // folded: also what leads to the levels inside
       const at = blockOf(n.path), cont = isContLevel(leafOf(n.path)), k = cont ? 0 : (open ? leads.get(n.path) || [] : led(n.path)).length, none = !cont && leafOf(at) === BLOCK_NONE[BLOCK_F[at.split('/').length - 1]];
@@ -15443,13 +15469,14 @@ function knownPlaces(body) {
     renamePlace(f, [x], to, l.length && await askPhotosToo(`Remplacer « ${x.v} » par « ${to} » aussi dans les photos ?`, l.length) ? l : []);
   };
   body.append(h('h3', { class: 'libsub' }, 'Lieux connus'),
-    placeSeg(), f === 'state' ? deptRegionsBtn() : '',
+    placeSeg(), f === 'state' ? deptRegionsBtn() : f === 'city' ? districtsBtn() : '',
     hit.length ? h('div', { class: 'card2', id: 'knownplaces' }, h('ul', { class: 'flat' }, hit.slice(0, max).map(x => {
       const l = photos(x), link = linkOf(f, x.v), ed = isEditing('vu', x.key);
       return h('li', {}, ed ? inlineInput(x.v, (v) => rename(x, v)) : h('span', { class: 'grow' }, h('b', {}, x.v), h('div', { class: 'small muted' }, [x.w[0], x.w[1], x.w[2], link && link.tag ? '→ ' + linkAll(link).join(' ; ') : ''].filter(Boolean).join(' · '))),
         ed ? null : useChip(l.length, () => showPhotos(l, `${PLACE_L[f]} « ${x.v} »`)),
         ed ? null : moreBtn('Actions', () => actionSheet(x.v, null, [
           { icon: 'rename', label: 'Renommer', run: () => startEdit('vu', x.key) },
+          f === 'city' ? { icon: 'move', label: 'Mettre en quartier d\'une ville', run: () => askCityQuarter(cityNames(x), l) } : null,
           { icon: 'trash', label: 'Retirer de la liste', danger: true, run: () => libDel('autotags', x.key) }])));
     }))) : libNone('Aucun lieu.'),
     hit.length > max ? h('button', { class: 'text', onclick: () => { libUi.placeN = max + 200; renderLibrary(); } }, `Afficher la suite (${hit.length - max})`) : '');
