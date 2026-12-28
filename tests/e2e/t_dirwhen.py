@@ -42,6 +42,9 @@ async def main():
         # ignored, taken back
         await pg.click(g('B/Match 2016-04') + ' [data-k="no"]'); await pg.wait_for_selector(g('B/Match 2016-04'), state='detached')
         await pg.click(D + ' .xrow:has-text("Match") button'); await pg.wait_for_selector(g('B/Match 2016-04'))
+        # « Nuit avec la veille » off (settings): the photos of the night are of another day
+        await pg.evaluate("(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.querySelector('#btn-more').click(); document.querySelector('#opt-nighteve').click(); })()")
+        w2 = dict(await when()); print(w2); assert w2['N/19-10-05 Fête'] == 3 and w2['N/Réveillon 2018'] == 1 and w2['N/19-10-26 Matin'] == 3
         assert not errs, errs
         print('OK t_dirwhen'); await b.close()
 asyncio.run(main())

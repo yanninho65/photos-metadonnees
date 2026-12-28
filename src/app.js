@@ -11021,7 +11021,7 @@ function phoneTodo() {
 }
 // Paramètres ▸ Téléphone: state of the index, night analyses, what is left to do, excluded folders, read again.
 async function drawPhoneSettings() {
-  const box = $('#phone-set'); box.classList.toggle('hidden', !apkIndex()); $('#row-faceauto').classList.toggle('hidden', apkIndex());
+  const box = $('#phone-set'); box.classList.toggle('hidden', !apkIndex()); $('#row-faceauto').classList.toggle('hidden', apkIndex()); $('#row-nighteve').classList.toggle('hidden', !apkIndex());
   if (!apkIndex()) return;
   const todo = phoneTodo(), file = h('div'), drawFile = async () => file.replaceChildren(...await fileBox(drawFile)); drawFile();
   const draw = () => {
@@ -11276,7 +11276,7 @@ async function pickFolder(o) {
   render(); d.showModal();
 }
 // « Déplacer »: into one folder, or by date into folders made from a pattern (the page used last comes back)
-const moveBy = () => ({ date: 0, p: 'Photos/[AAAA]/[MM]-[JJ]', night: 1, ...lsJson('pm.moveBy', {}) });
+const moveBy = () => ({ date: 0, p: 'Photos/[AAAA]/[MM]-[JJ]', ...lsJson('pm.moveBy', {}) });
 const putMoveBy = (o) => lsSet('pm.moveBy', JSON.stringify({ ...moveBy(), ...o }));
 const movePages = (items, date) => (d) => segBtns([[0, 'Un dossier'], [1, 'Par date']], date, (v) => { if (v === date) return; putMoveBy({ date: v }); d.close(); openMove(items); }, { attr: 'move' });
 const openMove = (items) => moveBy().date ? openMoveByDate(items) : openMoveTo(items);
@@ -11395,17 +11395,19 @@ function filePattern(a, sample, once = false) {
   return [h('div', { class: 'row' }, inp, move && state.phone ? startDirBtn(inp, tell) : null), renameTokens(inp, tell, move ? FOLDER_TOKENS : RENAME_TOKENS.filter(([t]) => fine(t))),
     models.length ? h('div', { class: 'fchips' }, models.map(([n, v]) => fchip(false, n, () => set(v), { k: n, title: v }))) : null, ex].filter(Boolean);
 }
-const moveNights = () => moveBy().night ? nightDays() : new Map();
+// Paramètres ▸ « Nuit avec la veille » (pm.nightEve): moves by date, and dates of the folder names (dirWhen())
+const nightEve = () => lsGet('pm.nightEve', '1') !== '0';
+const moveNights = () => nightEve() ? nightDays() : new Map();
 // Patterns kept: library autotags « rang|name » = { f: whole path } (first version: b = folder it starts from)
 const RANK = 'rang|', MOVE_ROWS = 100;
 const ranks = () => Object.entries(lib().autotags).filter(([k, e]) => k.startsWith(RANK) && !e.del).map(([k, e]) => ({ k, n: k.slice(RANK.length), f: [e.b, e.f].filter(Boolean).join('/') })).sort((a, b) => byFr(a.n, b.n));
 async function openMoveByDate(items) {
   if (!await allFilesAccess().catch(e => { toast(e.message, 'error'); return false; })) return;
   await refreshFolders(true);
-  const o = moveBy(); let night = !!o.night, nights = null, plan = null;
+  const o = moveBy(); let plan = null; const nights = moveNights();
   const d = openSheet({ calm: true, id: 'movedatedlg' });
   const input = patternInput(o.p);
-  const mine = h('div', { class: 'fchips', 'data-k': 'models' }), opts = h('div', { class: 'fchips' }), list = h('div', { class: 'moveplan' }), okBtn = h('button', { 'data-k': 'ok', onclick: () => go() }, 'Déplacer');
+  const mine = h('div', { class: 'fchips', 'data-k': 'models' }), list = h('div', { class: 'moveplan' }), okBtn = h('button', { 'data-k': 'ok', onclick: () => go() }, 'Déplacer');
   input.setAttribute('aria-label', 'Modèle de dossiers');
   const isOn = (r) => samePattern(r.f, input.value); let last = ''; // model touched last: proposed again as the name of what is changed
   const save = async () => {
@@ -11421,8 +11423,7 @@ async function openMoveByDate(items) {
     mine.replaceChildren(...all.map(r => fchip(r === on, r.n, () => { last = r.n; input.value = r.f; draw(); }, { k: r.n, title: r.f })),
       on ? h('button', { class: 'fchip', 'data-k': 'drop', title: `Supprimer le modèle « ${on.n} »`, 'aria-label': `Supprimer le modèle « ${on.n} »`, onclick: () => drop(on) }, icon('trash'))
         : h('button', { class: 'fchip plus', 'data-k': 'save', onclick: save }, icon('plus'), 'Enregistrer ce modèle'));
-    opts.replaceChildren(fchip(night, 'Nuit avec la veille', () => { night = !night; draw(); }, { k: 'night', title: 'Les photos prises avant 6 h, à la suite de la soirée, vont dans le dossier de la veille' }));
-    plan = f ? moveByDatePlan(items, f, night ? nights || (nights = nightDays()) : new Map()) : null;
+    plan = f ? moveByDatePlan(items, f, nights) : null;
     const rows = plan ? [...plan.to].sort((a, b) => NAME_ORDER.compare(a[0], b[0])) : [], line = (l, n, c = '') => h('div', { class: 'moverow' + c }, h('span', { class: 'nm' }, l), h('span', { class: 'cnt' }, n));
     list.replaceChildren(...rows.slice(0, MOVE_ROWS).map(([p, l]) => line(p, plural(l.length, 'photo') + (plan.isNew(p) ? ' · nouveau' : ''))),
       ...[rows.length > MOVE_ROWS ? line(`… et ${plural(rows.length - MOVE_ROWS, 'autre')}`, '', ' muted') : null,
@@ -11432,12 +11433,12 @@ async function openMoveByDate(items) {
     head.textContent = rows.length ? plural(rows.length, 'dossier') : 'Résultat';
     okBtn.disabled = !rows.length || !!plan.bad;
   };
-  const go = () => { putMoveBy({ p: folderPattern(input.value), night: night ? 1 : 0 }); d.close(); moveItems([...plan.to], plan.none.length); };
+  const go = () => { putMoveBy({ p: folderPattern(input.value) }); d.close(); moveItems([...plan.to], plan.none.length); };
   input.addEventListener('input', draw);
   input.addEventListener('change', () => { input.value = folderPattern(input.value); }); // nothing redrawn: a button being pressed would miss its click
   const res = sheetSec('Résultat', list), head = res.firstElementChild;
   d.append(sheetHead('Déplacer vers', filesLabel(items)), 
-    sheetSec('Ranger dans', h('div', { class: 'row' }, input, startDirBtn(input, draw)), renameTokens(input, draw, FOLDER_TOKENS), mine, opts), res,
+    sheetSec('Ranger dans', h('div', { class: 'row' }, input, startDirBtn(input, draw)), renameTokens(input, draw, FOLDER_TOKENS), mine), res,
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn));
   footTools(d, movePages(items, 1)(d));
   draw(); d.showModal();
@@ -11564,6 +11565,7 @@ async function boot() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   $('#btn-open').onclick = openFolder; $('#btn-back').onclick = leaveShared;
   const more = $('#moredlg');
+  $('#opt-nighteve').onchange = (e) => { lsSet('pm.nightEve', e.target.checked ? '1' : '0'); };
   $('#opt-faceauto').onchange = (e) => { lsSet('pm.faceAuto', e.target.checked ? '1' : '0'); if (e.target.checked) faceAutoSoon(); };
   more.addEventListener('click', (e) => {
     if (e.target === more) return more.close();
@@ -11658,7 +11660,7 @@ async function boot() {
 }
 
 function openSettings() {
-  $('#opt-faceauto').checked = faceAutoOn();
+  $('#opt-faceauto').checked = faceAutoOn(); $('#opt-nighteve').checked = nightEve();
   $('#btn-undo').classList.toggle('hidden', !undo.last); if (undo.last) $('#btn-undo .note').textContent = undoText();
   drawPhoneSettings();
   leaveField(); $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
@@ -14292,7 +14294,7 @@ function dirNear(shapes) {
 }
 // → { info: Map(path → { n, a, b: first and last day }), same: [group], near: [group], dated: [group] }; group = { kind, k, l: [paths], loose: only a part in common }
 function folderAudit() {
-  const last = dirLastOnly(), key = [dataVer, libRev, last, JSON.stringify(alb.dates), ...phone.excluded].join('|');
+  const last = dirLastOnly(), key = [dataVer, libRev, last, nightEve(), JSON.stringify(alb.dates), ...phone.excluded].join('|');
   if (folderAuditMemo && folderAuditMemo.key === key && folderAuditMemo.lib === lib()) return folderAuditMemo;
   const own = new Map(), info = new Map();
   const more = (m, p, x) => { const e = m.get(p); if (!e) { m.set(p, { ...x }); return; } e.n += x.n; if (x.a && (!e.a || x.a < e.a)) e.a = x.a; if (x.b > e.b) e.b = x.b; };
@@ -14350,7 +14352,7 @@ function folderAudit() {
 // Folders whose name gives another date than theirs: the date chosen for the album, else those of the photos (sub-folders
 // too), all of them within the days of the name → [{ p, span, bad: photos of other days, whole: all of them, a, b: their first and last date, own }]
 function dirWhen(paths, off) {
-  const fine = new Set(off.filter(o => o.id.startsWith(DIR_OFF + 'when|')).flatMap(o => o.l)), by = new Map(), H = 36e5;
+  const fine = new Set(off.filter(o => o.id.startsWith(DIR_OFF + 'when|')).flatMap(o => o.l)), by = new Map(), H = 36e5, eve = nightEve();
   for (const p of paths) { const span = !fine.has(p) && dirSpan(leafOf(p)); if (span) by.set(p, { p, span, all: [] }); }
   if (!by.size) return [];
   const ups = new Map();
@@ -14366,7 +14368,7 @@ function dirWhen(paths, off) {
     if (own) { const t = dtMs(own.replace(/-/g, ':') + ' 00:00:00'); if (t != null && (t < from || t >= end)) out.push({ p, span, bad: [], own }); continue; }
     const bad = []; let last = null; // last photo of the evening, then of the night that goes on
     for (const { it, t } of all.sort((x, y) => x.t - y.t)) {
-      if (t >= from && (t < end || (t < end + DIR_NIGHT * H && last != null && t - last <= DIR_BREAK * H))) last = t; else bad.push(it);
+      if (t >= from && (t < end || (eve && t < end + DIR_NIGHT * H && last != null && t - last <= DIR_BREAK * H))) last = t; else bad.push(it);
     }
     if (!bad.length) continue;
     const l = bad.map(it => cur(it, 'date')).sort(); out.push({ p, span, bad, whole: bad.length === all.length, a: l[0], b: l[l.length - 1] });

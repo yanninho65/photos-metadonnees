@@ -32,7 +32,12 @@ async def main():
         l = await plan(); print(l)
         assert l[:4] == ['photo à ranger/2026/12-24 = 3 photos · nouveau', 'photo à ranger/2026/12-25 = 2 photos · nouveau', 'photo à ranger/2027/01-01 = 1 photo · nouveau', 'Sans date : ne bougent pas = 1 photo'], l
         # night by its own day
-        await pg.click(D + '[data-k=night]'); assert (await plan())[0].endswith('12-24 = 2 photos · nouveau'); await pg.click(D + '[data-k=night]')
+        assert await pg.locator(D + '[data-k=night]').count() == 0
+        async def night(): # in the settings; the window is opened again
+            await pg.click(D + '.frow button:has-text("Annuler")'); await pg.click('#btn-more'); await pg.click('#row-nighteve'); await pg.locator('#row-nighteve').scroll_into_view_if_needed(); await pg.screenshot(path='tests/output/nighteve.png'); await pg.click('#moredlg [data-act=close]')
+            await opened(); await pg.wait_for_selector(D); await pattern('Photo à ranger/[AAAA]/[MM]-[JJ]')
+        await night(); assert (await plan())[0].endswith('12-24 = 2 photos · nouveau'), await plan()
+        await night(); assert (await plan())[0].endswith('12-24 = 3 photos · nouveau'), await plan()
         # tokens, « / » included
         await pattern(''); assert await pg.is_disabled(D + '[data-k=ok]')
         for t in ['[AAAA]', '/', '[MM]']: await pg.click(D + f'[data-t="{t}"]')
