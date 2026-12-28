@@ -3717,7 +3717,7 @@ async function extractMotion(l) {
     try { for (const it of l) { const f = await motionFile(it); download(new Blob([f.data], { type: f.ext === 'mov' ? 'video/quicktime' : 'video/mp4' }), f.name); } } catch (e) { toast('Extraction impossible : ' + e.message, 'error'); }
     return;
   }
-  await newVideos(l, { why: 'pour créer la vidéo à côté de la photo', doing: 'Extraction', one: extractOne, min: 3, stopped: 'Extraction arrêtée.',
+  return newVideos(l, { why: 'pour créer la vidéo à côté de la photo', doing: 'Extraction', one: extractOne, min: 3, stopped: 'Extraction arrêtée.',
     ok: (n) => `${plural(n, 'vidéo')} extraite${n > 1 ? 's' : ''} à côté de ${n > 1 ? 'leur' : 'la'} photo.`, bad: (n) => `${plural(n, 'vidéo')} non extraite${n > 1 ? 's' : ''}.` });
 }
 function setMotion(l, v) { for (const it of l) setEdit(it, 'motion', v); afterEdit(l); }
@@ -3778,12 +3778,14 @@ const convertRun = (l, aside) => newVideos(l, { why: 'pour créer le MP4 à côt
   ok: (n, moved) => `${plural(n, 'vidéo')} convertie${n > 1 ? 's' : ''} en MP4${moved ? ` · ${moved} .mts dans « ${BACKUP_DIR} »` : ''}.`,
   bad: (n) => `${plural(n, 'vidéo')} non convertie${n > 1 ? 's' : ''}, .mts intact${n > 1 ? 's' : ''}.` });
 // One new video beside each of these files: one(it, app, run, told) → { note, item }; after(it, app): then, what is done with the file
+// → those made ({ uri, from: its photo })
 async function newVideos(l, { why, doing, one, after, ok, bad, stopped, min = 1 }) {
   const app = apkIndex() && l.every(natUri);
   if (app) try { if (!await allFilesAccess(why)) return; } catch (e) { return toast(e.message, 'error'); }
   if (state.saving) return;
+  const all = [];
   await saveLocked(async () => {
-    const run = { stop: false }, total = l.length, made = [], errors = [], notes = []; let moved = 0;
+    const run = { stop: false }, total = l.length, made = all, errors = [], notes = []; let moved = 0;
     state.saving = true; updateSaveButton(); jobStart('conv', total, () => { run.stop = true; }, min);
     try {
       await startEngines();
@@ -3792,13 +3794,13 @@ async function newVideos(l, { why, doing, one, after, ok, bad, stopped, min = 1 
         jobTell('conv', i, total);
         try {
           const r = await one(it, app, run, (p) => setStatus(`${doing} ${i + 1} / ${total} · ${p} %`));
-          made.push(r); if (r.note) notes.push(`${it.name} : ${r.note}`);
+          made.push(r); r.from = it; if (r.note) notes.push(`${it.name} : ${r.note}`);
           if (after) try { await after(it, app); moved++; } catch (e) { notes.push(`${it.name} : resté à sa place (${e.message})`); }
         } catch (e) { if (!run.stop) errors.push(`${it.name} : ${e.message}`); }
       }
     } catch (e) { errors.push(e.message); }
     finally { state.saving = false; updateSaveButton(); jobTell('conv', made.length, total, 'end'); }
-    if (app) { idx('idxSync').catch(() => {}); await phonePull().catch(() => {}); }
+    if (app) { if (made.length) await idx('idxReindex', { uris: made.map(x => x.uri).filter(Boolean) }).catch(() => {}); idx('idxSync').catch(() => {}); await phonePull().catch(() => {}); }
     else { const l2 = made.map(r => r.item).filter(Boolean); if (l2.length) await readAllMeta(l2); }
     renderGrid(); renderPanel(); showCount();
     if (made.length) toast(ok(made.length, moved), 'ok');
@@ -3806,6 +3808,7 @@ async function newVideos(l, { why, doing, one, after, ok, bad, stopped, min = 1 
     if (notes.length) toast(notes.slice(0, 3).join(' | '));
     if (errors.length) toast(`${bad(errors.length)} ${errors.slice(0, 3).join(' | ')}`, 'error');
   });
+  return all;
 }
 // These fields of a file, and its camera, as the page writes them in any video
 function videoArgs(it, ext, fields) {
@@ -13119,7 +13122,7 @@ const RULE_DO = { tags: 'Mot-clé', author: 'Auteur', rights: 'Copyright', title
 const RULE_FLAG = ['xvideo', 'still'], RULE_FILE = ['rename', 'move'], NO_AUTO_NAME = /\[(n|nom)\]/; // would change the name again each time
 const fileRule = (it, f) => { for (const r of autoMem().rules) { const a = r.do.find(x => x.f === f); if (a && ruleHits(r, it)) return a; } return null; };
 const doText = (a) => RULE_FLAG.includes(a.f) ? RULE_DO[a.f] : `${RULE_DO[a.f] || a.f} « ${a.v} »`;
-const whenSays = (x) => !x.auto ? 'À proposer' : x.at ? `Tous les jours à ${x.at}` : 'Quand le téléphone charge';
+const whenSays = (x) => !x.auto ? 'À la main' : x.at ? `Tous les jours à ${x.at}` : 'Quand le téléphone charge';
 // Those proposed in « À traiter »; the others are done by themselves on the phone (autoFiles())
 const askedRules = () => autoMem().rules.filter(x => !(x.auto && state.phone));
 const ruleSays = (r) => `${[r.if.filter(ruleActive).map(filterRuleText).join(r.any ? ' ou ' : ' et '), r.from ? `à partir du ${r.from.split('-').reverse().join('/')}` : ''].filter(Boolean).join(', ') || '…'} → ${r.do.map(doText).join(', ') || '…'}`;
@@ -13249,6 +13252,35 @@ async function autoFiles(until, charge) {
   if (videos || named || moved || errs) { const say = await idbGet('nightdone') || { ok: 0, gone: 0 }, sum = (k, n) => (say[k] || 0) + n; await idbSet('nightdone', { ...say, t: at, access: 0, videos: sum('videos', videos), named: sum('named', named), moved: sum('moved', moved), ferr: sum('ferr', errs) }); }
   return out;
 }
+// « Lancer maintenant »: one automation, on the page, whatever its time; same order as autoFiles(). Photos with pending edits are left alone.
+async function ruleNow(r) {
+  if (state.saving || job.runs.size) return toast('Attendez la fin du travail en cours.', 'error');
+  const act = (f) => r.do.find(a => a.f === f && a.v), ren = act('rename'), move = act('move'), xv = act('xvideo');
+  try { if ((ren || move || xv) && !await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
+  await refreshFolders(true);
+  const all = state.items.filter(it => ruleHits(r, it)), free = all.filter(it => !hasEdits(it)), needs = (it) => xv && !isVideo(it) && it.meta.motion && !xvHas(it);
+  const away = new Set(move ? [...moveByDatePlan(free, folderPattern(move.v), moveNights()).to.values()].flat() : []);
+  let l = free.filter(it => needs(it) || away.has(it) || r.do.some(a => a.f === 'rename' ? renameValue(it, a) : doValue(it, a, r)));
+  if (!l.length) return toast(!all.length ? `Aucune photo ne correspond${r.from ? ` (prises à partir du ${r.from.split('-').reverse().join('/')})` : ''}.` : free.length < all.length ? 'Enregistrez d\'abord les photos modifiées.' : 'Rien à faire : ces photos sont déjà traitées.');
+  if (!await askSheet(`Lancer sur ${plural(l.length, 'photo')} ?`, ruleSays(r), { icon: 'play', label: 'Lancer maintenant' })) return;
+  $$('#autorulesdlg[open], #moredlg[open]').forEach(x => x.close());
+  const videos = [], todoV = l.filter(needs);
+  if (todoV.length) {
+    for (const v of await extractMotion(todoV) || []) { const o = state.items.find(it => it.src && it.src.media === v.uri); if (o) videos.push(o); }
+    l = l.filter(it => !needs(it)); // not taken out: left as it is
+  }
+  l.forEach(it => doRule(it, r, false)); const put = l.filter(hasEdits);
+  if (put.length) { afterEdit(put); await saveAll(put); l = l.filter(it => !hasEdits(it)); } // not saved: neither renamed nor moved
+  l = [...l, ...videos]; if (!l.length) return;
+  const names = ren ? l.map(it => [it, renameValue(it, ren)]).filter(x => x[1]) : [];
+  if (names.length) {
+    const x = await renameLots(names); renderGrid(); renderPanel(); queueViewer(); await phoneAfterSave(x.done);
+    if (x.done.length) toast(`${plural(x.done.length, 'photo')} renommée${x.done.length > 1 ? 's' : ''}`, 'ok');
+    if (x.bad.length) toast(`${plural(x.bad.length, 'photo')} non renommée${x.bad.length > 1 ? 's' : ''}`, 'error');
+    if (x.cut) return;
+  }
+  if (move) { const p = moveByDatePlan(l, folderPattern(move.v), moveNights()); if (p.bad) toast(`Dossier impossible : ${p.bad}`, 'error'); else if (p.to.size) await moveItems([...p.to], p.none.length); }
+}
 // A camera whose photos nearly all have the same author, but not all of them
 function guessRules() {
   const by = new Map(), out = [];
@@ -13275,7 +13307,8 @@ function openAutoRules() {
     const rules = autoMem().rules, guess = guessRules();
     const line = (r, ...more) => h('li', {}, h('span', { class: 'grow' }, h('div', { class: 'autowhen' }, icon(!r.auto ? 'apply' : r.at ? 'clock' : 'charge'), whenSays(r)), ruleSays(r), loaded.length ? h('div', { class: 'small muted' }, plural(n(r), 'photo')) : null), ...more);
     return [sheetHead('Automatisations'),
-      rules.length ? h('div', { class: 'sheetsec' }, h('ul', { class: 'flat' }, rules.map(r => line(r, moreBtn('Actions', () => actionSheet('Automatisation', ruleSays(r), [
+      rules.length ? h('div', { class: 'sheetsec' }, h('ul', { class: 'flat' }, rules.map(r => line(r, state.phone ? h('button', { class: 'icon', 'data-k': 'run', title: 'Lancer maintenant', 'aria-label': 'Lancer maintenant', onclick: () => ruleNow(r) }, icon('play')) : null, moreBtn('Actions', () => actionSheet('Automatisation', ruleSays(r), [
+        ...(state.phone ? [{ icon: 'play', label: 'Lancer maintenant', run: () => ruleNow(r) }] : []),
         { icon: 'edit', label: 'Modifier', run: () => edit(r) },
         { icon: 'trash', label: 'Supprimer', danger: true, run: () => { libDel('autotags', r.id); autoPlan(); draw(); } }])))))) : emptyBox(icon('clock', 'hero'), 'Aucune automatisation'),
       guess.length ? sheetSec('Proposées', h('ul', { class: 'flat' }, guess.map(g => line(g, h('button', { class: 'ghost', 'data-k': 'guess', onclick: () => { putRule({ ...fresh(), ...g }); draw(); } }, icon('plus'), 'Ajouter'))))) : null,
@@ -13312,8 +13345,9 @@ function openAutoRules() {
       ed = null; draw();
     };
     return [sheetHead('Automatisation'),
-      state.phone ? sheetSec('Quand', segBtns([['ask', 'Proposer', 'Dans « À traiter »'], ['charge', 'En charge'], ['at', 'À une heure']], !ed.auto ? 'ask' : ed.at ? 'at' : 'charge', (v) => { ed.auto = v === 'ask' ? 0 : 1; ed.at = v === 'at' ? ed.at || '21:00' : ''; if (ed.auto) today(); draw(); }, { attr: 'when' }),
-        ed.auto && ed.at ? h('label', { class: 'row' }, h('span', { class: 'grow' }, 'Tous les jours à'), h('input', { type: 'time', 'data-k': 'at', value: ed.at, onchange: (e) => { ed.at = e.target.value || ed.at; } })) : null) : null,
+      state.phone ? sheetSec('Quand', segBtns([['ask', 'À la main'], ['charge', 'En charge'], ['at', 'À une heure']], !ed.auto ? 'ask' : ed.at ? 'at' : 'charge', (v) => { ed.auto = v === 'ask' ? 0 : 1; ed.at = v === 'at' ? ed.at || '21:00' : ''; if (ed.auto) today(); draw(); }, { attr: 'when' }),
+        ed.auto && ed.at ? h('label', { class: 'row' }, h('span', { class: 'grow' }, 'Tous les jours à'), h('input', { type: 'time', 'data-k': 'at', value: ed.at, onchange: (e) => { ed.at = e.target.value || ed.at; } })) : null,
+        ed.auto ? null : h('div', { class: 'small muted' }, 'Rien ne se fait tout seul : vous la lancez avec ▶, ou photo par photo dans « À traiter ».')) : null,
       sheetSec('Quelles photos', ...ed.if.map((r, i) => ruleRow(r, { id: 'dl-if-' + i, loaded, upd: (ch) => { Object.assign(r, ch); draw(); }, drop: () => { ed.if.splice(i, 1); draw(); } })),
         ed.if.length > 1 ? segBtns([['all', 'Toutes les conditions'], ['any', 'Au moins une']], ed.any ? 'any' : 'all', (v) => { ed.any = v === 'any'; draw(); }) : null,
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { ed.if.push({ f: 'folder', op: 'has', v: '' }); draw(); } }, icon('plus'), 'Condition')),

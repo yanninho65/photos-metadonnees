@@ -1,6 +1,6 @@
 """Automations of a time of the day (Android app, mock bridge, page ?heure=1): video of a motion photo taken out, motion taken off, author, keyword, name
 and folder in one run; the video goes with its photo; once only; a video that cannot be taken out leaves the photo as it is; not due, nothing else done.
-Window: time asked, told to the app (op autoAt). Usage: python3 tests/e2e/t_auto.py http://localhost:8765/apk.html"""
+« Lancer maintenant ». Window: time asked, told to the app (op autoAt). Usage: python3 tests/e2e/t_auto.py http://localhost:8765/apk.html"""
 import asyncio, json, sys, time
 from playwright.async_api import async_playwright
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
@@ -54,6 +54,13 @@ async def main():
         r, log = await run(); print('same day', r['s'], log); assert r['s'] == 0 and not log
         # told at the opening
         pg = await page(); m = await pg.inner_text('.toast:has-text("Automatisations")'); print(m); assert '2 photos enregistrées' in m and '1 vidéo extraite' in m and 'erreur' in m
+        # « Lancer maintenant »: the photo left aside, whatever the time; nothing left afterwards
+        await pg.click('#btn-more'); await pg.click('[data-act=autorules]'); await pg.click(R + '[data-k=run]'); ASK = 'dialog.ask[open] '
+        await pg.wait_for_selector(ASK + ':text("Lancer sur 1 photo ?")'); await pg.screenshot(path='tests/output/auto_now.png'); await pg.click(ASK + '.sheetbtn:has-text("Lancer maintenant")')
+        await pg.wait_for_function("__photoMeta.state.items.filter(i => i.rel === 'Tri/Fixe').length === 5 && !__photoMeta.state.items.some(i => i.rel === 'DCIM/Camera')", timeout=60000)
+        x = await pg.evaluate("__photoMeta.state.items.filter(i => i.name.endsWith('.heic')).map(i => i.name)"); print(x); assert len(x) == 1 and x[0].startswith('Auto 2026-12-'), x # date of the file, read again
+        d = await pg.evaluate("[...__mockFs].filter(([k, f]) => f.data && k.endsWith('.heic')).map(([k, f]) => [k, new TextDecoder('latin1').decode(f.data)])"); assert len(d) == 1 and 'Yann' in d[0][1] and 'Lieux/Ici' in d[0][1] and len(d[0][1]) < size[D + 'MOTION_0008.heic']
+        await pg.wait_for_function("!__photoMeta.state.saving"); await pg.click('#btn-more'); await pg.click('[data-act=autorules]'); await pg.click(R + '[data-k=run]'); await pg.wait_for_selector('.toast:has-text("Aucune photo ne correspond")')
         assert not errs, errs
         print('OK t_auto'); await b.close()
 asyncio.run(main())
