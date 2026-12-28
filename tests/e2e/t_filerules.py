@@ -24,9 +24,9 @@ async def main():
         await pg.evaluate("document.querySelector('[data-act=autorules]').click()"); await pg.click(R + '[data-k=new]')
         await pg.select_option(R + '.rule select[aria-label=Champ] >> nth=0', 'folder')
         await pg.fill(R + '.rule input[placeholder=Valeur] >> nth=0', 'DCIM/Camera'); await pg.keyboard.press('Tab')
-        do = R + '.sheetsec:has(.flabel:text-matches("^(Remplir|Faire)")) '
+        do = R + '.sheetsec:has(.flabel:text-is("Faire")) '
         await pg.select_option(do + 'select[aria-label=Champ]', 'rename'); assert await pg.input_value(R + '[data-k=from]') # today by itself
-        await pg.fill(R + '[data-f=rename] .pattern', '[AAAA][MM][JJ]_[hh][mm][ss]_[n]'); await pg.click(do + 'button:has-text("Valeur")')
+        await pg.fill(R + '[data-f=rename] .pattern', '[AAAA][MM][JJ]_[hh][mm][ss]_[n]'); await pg.click(do + 'button:has-text("Action")')
         await pg.select_option(do + 'select[aria-label=Champ] >> nth=1', 'move'); await pg.fill(R + '[data-f=move] .pattern', 'Photo à ranger/YYYY/MM-DD')
         await pg.fill(R + '[data-k=from]', '2026-12-24'); await pg.dispatch_event(R + '[data-k=from]', 'change')
         await pg.click(R + '[data-k=save]'); await pg.wait_for_selector('.toast.error') # [n] refused
@@ -44,7 +44,7 @@ async def main():
         await pg.keyboard.press('Escape'); await pg.evaluate(f"(() => {{ const l = {P}.state.items; l.forEach(i => {{ i.rename = null; }}); {P}.afterEdit(l); }})()")
         # without asking: confirmed with the number, then the new photos by themselves; those with edits, before the day or put elsewhere stay
         await pg.evaluate("document.querySelector('[data-act=autorules]').click()"); await pg.click(R + 'li button.more'); await pg.click('dialog[open] .sheetbtn:has-text("Modifier")')
-        await pg.click(R + '[data-k=auto]'); await pg.click(R + '[data-k=save]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Enregistrer la règle")') if await pg.locator('dialog.ask[open]').count() else None; await pg.wait_for_selector(R + 'li:has-text("à la prochaine charge")'); await pg.keyboard.press('Escape')
+        await pg.click(R + '[data-when=charge]'); await pg.click(R + '[data-k=save]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Enregistrer")') if await pg.locator('dialog.ask[open]').count() else None; await pg.wait_for_selector(R + 'li:has-text("Quand le téléphone charge")'); await pg.keyboard.press('Escape')
         await pg.wait_for_timeout(1500) # the library is kept
         # with the app open nothing moves; the page of the charge does it, once, and tells it at the next opening
         STATE = "() => ({ idx: __mockIndex, fs: [...__mockFs].filter(([k, f]) => f.data).map(([k, f]) => [k, [...f.data]]) })"
@@ -63,7 +63,7 @@ async def main():
         x = await charge(); print('charge', x); assert x[0] == 4 and not x[1], x # 2 renamed, 2 moved
         x = await charge(); assert x == (0, False, 0), x # nothing more: a name with « _1 » is not taken again
         pg = await page(); await pg.wait_for_function('window.__photoMeta && __photoMeta.state.items.length === 6')
-        m = await pg.inner_text('.toast:has-text("Pendant la charge")'); print(m); assert '2 photos renommées' in m and '2 photos rangées' in m and 'enregistrée' not in m
+        m = await pg.inner_text('.toast:has-text("Automatisations")'); print(m); assert '2 photos renommées' in m and '2 photos rangées' in m and 'enregistrée' not in m
         w = await where(); print(w); assert w[0] == 'DCIM/Camera/P0.jpg' and w[-2:] == ['Photo à ranger/2026/12-26/20261226_080000.jpg', 'Photo à ranger/2026/12-26/20261226_080000_1.jpg'], w
         await pg.evaluate("document.querySelector('#btn-more').click()"); await pg.click('#btn-night'); await pg.wait_for_selector('#nightdlg [data-k=rules]'); await pg.screenshot(path='tests/output/filerules_charge.png'); await pg.keyboard.press('Escape'); await pg.keyboard.press('Escape'); await pg.keyboard.press('Escape')
         # under « Renommer »: models = name and folder in one tap; made, changed, deleted there; three at most

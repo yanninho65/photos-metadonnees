@@ -98,4 +98,19 @@ l = ls(); print('rule', len(l), l[:3], flush=True)
 if len(l) != N - 1: print(log(), flush=True)
 assert len(l) == N - 1 and all(x.startswith('Essai-nuit') for x in l), l
 time.sleep(10); start(); until("__photoMeta.state.items.filter(i => i.rel === 'DCIM/Tri/Essai' && i.name.startsWith('Essai-nuit')).length", N - 1); assert ls() == l
+# An automation of a time of the day, unplugged, app left: exact alarm → video taken out, motion off, author, keyword, name, folder (video too)
+sh('shell', 'mkdir', '-p', '/sdcard/DCIM/Auto'); sh('push', 'tests/fixtures/MOTION_0006.jpg', '/sdcard/DCIM/Auto/', check=True); sh('shell', 'content', 'call', '--method', 'scan_volume', '--uri', 'content://media', '--arg', 'external_primary')
+until("__photoMeta.state.items.filter(i => i.rel === 'DCIM/Auto').length", 1); sh('shell', 'dumpsys', 'battery', 'unplug')
+now = int(sh('shell', 'date', '+%s').strip()); at = sh('shell', 'date', '-d', f'@{now + 150}', '+%H:%M').strip(); print('automation at', at, flush=True)
+page("__photoMeta.putRule({ id: 'regle|h', any: false, if: [{ f: 'folder', op: 'is', v: 'DCIM/Auto' }], do: [{ f: 'xvideo', v: '1' }, { f: 'still', v: '1' }, { f: 'author', v: 'Yann' }, { f: 'tags', v: 'Lieux/Ici' }, { f: 'rename', v: 'Auto' }, { f: 'move', v: 'DCIM/Tri/Heure' }], auto: 1, at: '%s' })" % at)
+page("window.PhotosMetaApk.idx('autoAt', { at: ['%s'] })" % at); time.sleep(4); sh('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+clock = lambda: sh('logcat', '-d', '-s', 'PhotosMetaClock', 'PhotosMetaNight', 'PhotosMetaJob', 'AndroidRuntime')[-5000:]; got = []
+for i in range(120):
+    got = sorted(sh('shell', 'ls', '/sdcard/DCIM/Tri/Heure').split()) if 'Heure' in sh('shell', 'ls', '/sdcard/DCIM/Tri') else []
+    if len(got) == 2: break
+    time.sleep(3)
+print('automation', got, clock(), flush=True); assert len(got) == 2 and 'Auto.jpg' in got and any(x.startswith('Auto.m') for x in got), got
+assert not sh('shell', 'ls', '/sdcard/DCIM/Auto').split(); n = [int(x) for x in sh('shell', 'stat', '-c', '%s', '/sdcard/DCIM/Tri/Heure/Auto.jpg').split()]; assert n[0] < os.path.getsize('tests/fixtures/MOTION_0006.jpg'), n
+assert sh('shell', 'grep', '-l', 'Lieux/Ici', '/sdcard/DCIM/Tri/Heure/Auto.jpg').strip()
+time.sleep(5); start(); until("document.querySelectorAll('.toast').length > 0 && [...document.querySelectorAll('.toast')].some(x => x.textContent.includes('Automatisations'))", True, 10)
 print('OK night')

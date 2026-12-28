@@ -361,6 +361,7 @@ class MainActivity : Activity() {
             "idxExclude" -> { index.setExcluded(j.getString("rel"), j.optBoolean("on", true)); true }
             "idxBackground" -> { index.setBackground(j.optBoolean("on", true)); true }
             "idxLevel" -> { index.setLevel(j.getInt("level")); true }
+            "autoAt" -> { val l = j.getJSONArray("at"); AutoClock.set(applicationContext, (0 until l.length()).map { l.getString(it) }); true }
             "idxReset" -> { index.reset(); true }
             "idxReindex" -> index.reindex(uriList(j))
             "idxFind" -> RawJson(index.find(j))

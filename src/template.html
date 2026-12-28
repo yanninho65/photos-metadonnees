@@ -74,13 +74,14 @@ button.suggitem.on { background: var(--tonal); color: var(--accent); outline: 2p
 @media (hover: hover) { button.icon:hover { background: var(--surface2); filter: none; } }
 
 /* Fields */
-input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], select, textarea {
+input[type=text], input[type=url], input[type=search], input[type=number], input[type=datetime-local], input[type=time], select, textarea {
   font: inherit; padding: 9px 12px; border: 2px solid transparent; border-radius: var(--r-ctl); background: var(--surface2); color: var(--ink); min-width: 0; outline: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 ::placeholder { color: var(--muted); opacity: 1; }
 textarea { width: 100%; resize: vertical; }
 textarea.pattern { resize: none; field-sizing: content; overflow-wrap: anywhere; }
 input.n { width: 64px; }
+.autowhen { display: flex; align-items: center; gap: 6px; font-weight: 600; } .autowhen .ic { width: 18px; height: 18px; color: var(--accent); }
 .filedo { padding: 4px 0 8px; } .filedo .io { flex: none; }
 .combos { margin: 8px 0 0; } .comborow { display: flex; align-items: center; } .comborow > .sheetbtn { flex: 1; min-width: 0; text-align: left; } .comborow > .icon { flex: none; }
 #movedatedlg .io, #combodlg .io { flex: none; }
@@ -1173,9 +1174,9 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
   <div class="sheethead">Paramètres</div>
   <div class="sheetacts">
     <button id="btn-lib" class="sheetbtn" data-act="lib"><i data-ic="library"></i>Bibliothèque</button>
+    <button class="sheetbtn" data-act="autorules"><i data-ic="clock"></i>Automatisations</button>
     <button class="sheetbtn" data-act="autotags"><i data-ic="tag"></i>Mots-clés automatiques</button>
     <button class="sheetbtn" data-act="incomplete"><i data-ic="filter"></i>Photo incomplète</button>
-    <button class="sheetbtn" data-act="autorules"><i data-ic="apply"></i>Règles automatiques</button>
     <button class="sheetbtn" data-act="langs"><i data-ic="place"></i>Langue des noms de lieux</button>
     <button class="sheetbtn" data-act="dupfields"><i data-ic="copy"></i>Doublons : champs comparés</button>
   </div>

@@ -46,6 +46,7 @@ class AnalysisService : Service() {
             Log.w(TAG, "foreground", e)
             // Without this service, in short sessions; once the work that started it is over
             if (action == NIGHT) { val index = PhotoIndex.get(this); main.postDelayed({ index.scheduleCharge(60_000L, 2, System.currentTimeMillis()) }, 5000) }
+            if (action == CLOCK) AutoClock.work(applicationContext)
             finish(false)
             return START_NOT_STICKY
         }
@@ -56,6 +57,7 @@ class AnalysisService : Service() {
         lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "photosmeta:analysis").apply { setReferenceCounted(false) }
         tick.run()
         if (action == NIGHT || kept == NIGHT) offScreen("", true)
+        else if (action == CLOCK) offScreen(NightFaces.CLOCK, false)
         else if (kept.isNotEmpty()) offScreen(kept, false)
         else if (synchronized(jobs) { jobs.isEmpty() }) endSoon()
         return START_STICKY
@@ -63,10 +65,12 @@ class AnalysisService : Service() {
 
     /** The page in a WebView never shown; what: "faces|checks|dups", or "" for the settings; night: the work of a charge. */
     private fun offScreen(what: String, night: Boolean) {
-        hidden = true; stopped = false
+        val timed = what == NightFaces.CLOCK
+        hidden = true; stopped = false; clock = timed
         thread(name = "analysis") {
             val end = System.currentTimeMillis() + MAX_MS
             val stop = { stopped || ended || MainActivity.visible || (night && !charging()) }
+            if (timed) try { PhotoIndex.get(this).sync() } catch (e: Exception) { Log.w(TAG, "sync", e) }
             var more = true
             var round = 0
             while (more && round < 6 && !stop() && end - System.currentTimeMillis() > 120_000L) {
@@ -76,10 +80,11 @@ class AnalysisService : Service() {
             }
             // The next one: the rest soon (unplugged, app opened: as soon as it charges again), else after a while
             if (night) PhotoIndex.get(this).scheduleCharge(if (stopped) PhotoIndex.HOLD_MS else if (more || stop()) PhotoIndex.AGAIN_MS else PhotoIndex.REST_MS)
-            hidden = false
+            if (timed && !stopped && (more || stop())) AutoClock.plan(applicationContext, true)
+            hidden = false; clock = false
             val left = synchronized(jobs) { jobs.keys.retainAll(ofPage); jobs.isNotEmpty() } // the app opened meanwhile may be saving
             if (!MainActivity.visible) synchronized(resume) { resume.clear() } // done: nothing left for the page to go on with
-            main.post { if (left && !stopped) { keepJobs(); show(); endSoon() } else finish(!night && !stopped && !MainActivity.visible) }
+            main.post { if (left && !stopped) { keepJobs(); show(); endSoon() } else finish(!night && !timed && !stopped && !MainActivity.visible) }
         }
     }
 
@@ -138,6 +143,7 @@ class AnalysisService : Service() {
         val saving = l.any { it.first == SAVES }
         val title = when {
             pause.isNotEmpty() -> "Analyse en pause : $pause"
+            clock -> "Automatisations"
             saving && l.size > 1 -> "Enregistrement et analyse des photos"
             saving || (l.isEmpty() && lastSave && !hidden) -> "Enregistrement des photos"
             else -> "Analyse des photos"
@@ -212,6 +218,7 @@ class AnalysisService : Service() {
         private const val ID = 7
         private const val STOP = "stop"
         private const val NIGHT = "night"
+        private const val CLOCK = "clock"
         private const val SAVES = "saves"
         private const val KEEP = "going"
         private const val MAX_MS = 5 * 3600_000L + 30 * 60_000L
@@ -222,6 +229,7 @@ class AnalysisService : Service() {
         @Volatile private var inst: AnalysisService? = null
         @Volatile private var hidden = false
         @Volatile private var stopped = false
+        @Volatile private var clock = false // hidden: the automations of a time of the day
         @Volatile private var phone = false
         @Volatile private var last = ""
         @Volatile private var lastSave = false
@@ -288,6 +296,10 @@ class AnalysisService : Service() {
             return try { ctx.startForegroundService(Intent(ctx, AnalysisService::class.java).setAction(NIGHT)); true }
             catch (e: Exception) { Log.w(TAG, "night", e); false }
         }
+
+        /** The automations of a time of the day (AutoClock: an exact alarm allows it from the background). */
+        fun startClock(ctx: Context): Boolean = try { ctx.startForegroundService(Intent(ctx, AnalysisService::class.java).setAction(CLOCK)); true }
+            catch (e: Exception) { Log.w(TAG, "clock", e); false }
 
         /** Notifications have just been allowed: shown at once. */
         fun refresh() { inst?.show() }

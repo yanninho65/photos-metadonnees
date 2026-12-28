@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object NightFaces {
     private const val TAG = "PhotosMetaNight"
+    const val CLOCK = "clock" // what: the automations of a time of the day alone
     private fun uri(j: JSONObject) = android.net.Uri.parse(j.getString("uri"))
     private fun uris(j: JSONObject): List<android.net.Uri> { val l = j.getJSONArray("uris"); return (0 until l.length()).map { android.net.Uri.parse(l.getString(it)) } }
 
@@ -51,6 +52,7 @@ object NightFaces {
         val index = PhotoIndex.get(app)
         val files = MediaFiles(app)
         val writer = MediaWriter(app, files)
+        val made = HashSet<String>()
         val wrote = AtomicBoolean(false) // the page is saving photos
         val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app)).build()
         var web: WebView? = null
@@ -81,6 +83,12 @@ object NightFaces {
                     "writeEnd" -> writer.end(uri(j))
                     "renameMedia" -> writer.rename(uri(j), j.getString("name"))
                     "moveMedia" -> writer.move(uris(j), j.getString("rel")) // rules of the user (page: autoFiles())
+                    // Videos of motion photos (automations): only a file made just before is dropped
+                    "newBegin" -> { wrote.set(true); writer.beginNew(uri(j)) }
+                    "newSync" -> writer.sync()
+                    "newEnd" -> { val e = writer.endNew(uri(j), j.getString("name"), android.util.Base64.decode(j.getString("head"), android.util.Base64.DEFAULT)); made.add(e.getString("uri")); wrote.set(false); e }
+                    "newCancel" -> { writer.close(); wrote.set(false); true }
+                    "newDrop" -> { if (!made.remove(uri(j).toString())) throw IllegalStateException("Fichier inconnu"); writer.dropNew(uri(j)) }
                     "backupMedia" -> writer.backup(uri(j), j.optString("dir", "_originaux"))
                     "night" -> {
                         val n = j.optInt("n", 0)
@@ -131,7 +139,7 @@ object NightFaces {
                 }
                 // An off-screen WebView still needs a size for the page's layout
                 w.layout(0, 0, 1080, 1920)
-                w.loadUrl("${MainActivity.ORIGIN}/assets/index.html?nuit=1&fin=$end${if (what.isEmpty()) "" else "&quoi=" + android.net.Uri.encode(what)}")
+                w.loadUrl("${MainActivity.ORIGIN}/assets/index.html?nuit=1&fin=$end${if (what.isEmpty()) "" else if (what == CLOCK) "&heure=1" else "&quoi=" + android.net.Uri.encode(what)}")
             } catch (e: Exception) {
                 Log.w(TAG, "start", e); done.countDown()
             }

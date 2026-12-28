@@ -51,6 +51,7 @@
           case 'idxLevel': window.__mockIndex.level = j.level; res = true; break;
           case 'job': (window.__mockJobs = window.__mockJobs || []).push(j); res = true; break;
           case 'jobResume': res = window.__mockResume || []; window.__mockResume = []; break;
+          case 'autoAt': window.__mockAt = j.at; res = true; break;
           case 'askBattery': case 'askNotif': res = true; break;
           // Saves put off to the night (window.__mockNightSave): when the app plans them, files as MediaStore has them now
           case 'nightSaves': window.__mockSavesAt = j.at; res = true; break;
