@@ -2245,11 +2245,13 @@ for (const [k, levels] of Object.keys(PLACE_LEVELS).map((k, i, l) => [k, l.slice
 
 // "Afficher seulement": photos WITH a value (minimum rating, period, day / month / year each optional (0 = any), keyword
 // or person, brands and cameras (null = any, else a list), around a place).
-const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', day: 0, month: 0, year: 0, today: 0, tags: [], words: [], brand: null, camera: null, near: null, type: '', folder: null });
+const HAS_EMPTY = () => ({ minRating: 0, from: '', to: '', day: 0, month: 0, year: 0, today: 0, tags: [], words: [], brand: null, camera: null, near: null, type: '', folder: null, wait: '' });
+// Changes not written yet (has.wait): all, still to be validated, or waiting for the next charge
+const WAITS = { all: ['En attente', hasEdits, 'Modifications en attente'], now: ['À enregistrer', isDirty, 'Modifications à enregistrer'], charge: ['À la prochaine charge', it => hasEdits(it) && !isDirty(it), 'Modifications à la prochaine charge'] };
 facet.has = HAS_EMPTY();
 function hasCount() {
   const x = facet.has;
-  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.day || x.month || x.year ? 1 : 0) + (x.brand ? 1 : 0) + (x.camera ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0) + (x.folder ? 1 : 0);
+  return (x.minRating ? 1 : 0) + (x.from || x.to ? 1 : 0) + x.tags.length + (x.words || []).length + (x.day || x.month || x.year ? 1 : 0) + (x.brand ? 1 : 0) + (x.camera ? 1 : 0) + (x.near ? 1 : 0) + (x.type ? 1 : 0) + (x.folder ? 1 : 0) + (x.wait ? 1 : 0);
 }
 function kmBetween(a, b) {
   const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad;
@@ -2290,6 +2292,7 @@ function matchesHas(it) {
   for (const w of x.words || []) if (hasWord(it, w.q) === !!w.not) return false;
   if (x.brand && !x.brand.includes(brandOf(it))) return false;
   if (x.camera && !x.camera.includes(camOf(it))) return false;
+  if (x.wait && !WAITS[x.wait][1](it)) return false;
   if (x.type && typeOf(it) !== x.type) return false;
   if (x.folder && !inFolders(x.folder, it.rel || '')) return false;
   if (x.near) { const g = cur(it, 'gps'); if (!g || kmBetween(g, x.near) > x.near.km) return false; }
@@ -2574,6 +2577,7 @@ function facetSummary(f = facet) {
   for (const w of x.words) parts.push(`${w.not ? 'Sans mot-clé contenant' : 'Mot-clé contenant'} « ${w.q} »`);
   const rules = ((f.rules && f.rules.list) || []).filter(ruleActive);
   if (rules.length) parts.push(rules.map(filterRuleText).join(f.rules.any ? ' ou ' : ' et '));
+  if (x.wait) parts.push(WAITS[x.wait][2]);
   if (x.type) parts.push('Type : ' + x.type.toLowerCase());
   if (x.brand) parts.push('Marque : ' + x.brand.map(b => b || 'inconnue').join(', '));
   if (x.camera) parts.push('Appareil : ' + x.camera.map(camLabel).join(', '));
@@ -3094,10 +3098,11 @@ let statsMemo = null;
 function filterStats() {
   const k = dataVer + '|' + peopleRoot();
   if (statsMemo && statsMemo.k === k && statsMemo.items === state.items) return statsMemo;
-  const o = statsMemo = { k, items: state.items, missing: new Map(MISSING.map(m => [m, 0])), rating: [0, 0, 0, 0, 0, 0], type: new Map(), brands: new Map(), cams: new Map(), camBrand: new Map(), folders: new Map(), years: new Set(), tags: new Set() };
+  const o = statsMemo = { k, items: state.items, missing: new Map(MISSING.map(m => [m, 0])), rating: [0, 0, 0, 0, 0, 0], type: new Map(), brands: new Map(), cams: new Map(), camBrand: new Map(), folders: new Map(), years: new Set(), tags: new Set(), wait: { all: 0, now: 0, charge: 0 } };
   for (const it of state.items) {
     tally(o.folders, it.rel || '');
     if (!it.meta) continue;
+    if (hasEdits(it)) { o.wait.all++; o.wait[isDirty(it) ? 'now' : 'charge']++; }
     for (const m of MISSING) if (m.test(it)) o.missing.set(m, o.missing.get(m) + 1);
     for (let r = Math.min(5, Number(cur(it, 'rating')) || 0); r >= 1; r--) o.rating[Math.floor(r)]++;
     tally(o.type, typeOf(it));
@@ -3315,6 +3320,9 @@ function hasFilterSection(chip) {
   const anchor = sel().find(it => cur(it, 'gps'));
   return h('div', { class: 'sheetsec fsec fhas' },
     h('div', { class: 'flabel' }, 'Afficher seulement les photos…'),
+    h('div', { class: 'fsub' }, 'Avec des modifications'),
+    h('div', { class: 'fchips', id: 'facet-wait' }, chip(!x.wait, 'Toutes', null, () => set({ wait: '' })),
+      ...Object.entries(WAITS).filter(([k]) => k === 'all' || x.wait === k || stats.wait.charge).map(([k, [label, , title]]) => chip(x.wait === k, label, stats.wait[k], () => set({ wait: x.wait === k ? '' : k }), title))),
     h('div', { class: 'fsub' }, 'Avec une note d\'au moins'),
     h('div', { class: 'fchips', id: 'facet-rating' }, chip(!x.minRating, 'Toutes', null, () => set({ minRating: 0 })),
       ...[1, 2, 3, 4, 5].map(r => chip(x.minRating === r, r + '★', stats.rating[r] || null, () => set({ minRating: x.minRating === r ? 0 : r }), `Note de ${r} étoile${r > 1 ? 's' : ''} ou plus`))),
@@ -5924,6 +5932,7 @@ function updateSaveButton() {
   if (pb) { const t = saveRun ? laterItems().length : n ? pendingTotal() : 0; pb.disabled = !n && !saveRun; $('span:not(.ic)', pb).textContent = (saveRun ? 'Ensuite' : 'Modifications') + (t ? ` (${t})` : ''); pb.dataset.n = t || ''; }
   if (pendDlg) renderPending();
   document.body.classList.toggle('dirty', n > 0); cutFollow(); nqFollow();
+  if (facet.has.wait && !state.saving && facetStale()) refreshFacet(); // saved or undone: leaves the filter
 }
 
 async function uniqueIn(dir, name, exclude) {
@@ -6789,11 +6798,13 @@ const keepsOriginal = (it) => ['exif', 'xmp', 'iptc'].some(k => {
 });
 const fixLabel = (k) => FIX_LABELS[k] || FIELD_LABELS[k];
 
-// --- Automatic keywords (Paramètres): a field gives the keyword « start/value ». Library entry autotags[field] = { p: start, s: label }.
+// --- Automatic keywords (Paramètres): a field gives the keyword « start/value ». Library entry autotags[field] = { p: start, x: suffix, s: label }.
+// With a suffix (« (auteur) »), the keyword is « start/value (auteur) » (autoName()).
 // Filling a field follows it in the keywords (withAutoTags, from setEdit); « Vérifier » lists the photos where they differ.
 // A deeper keyword (Ville/Paris/Paris 15) is right for Paris, but the value's own keyword (Ville/Paris) must be there too.
 const placeField = (k, label) => ({ label, f: 'place', get: it => [(cur(it, 'place') || {})[k]],
   put: (it, v) => setEdit(it, 'place', { ...EMPTY_PLACE, ...cur(it, 'place'), [k]: v }) });
+const AUTO_TOKEN = { year: 'AAAA', country: 'pays', city: 'ville', author: 'auteur', camera: 'appareil' }; // the same value in an automation: « Auteur/[auteur] »
 const AUTO_FIELDS = {
   sublocation: placeField('sublocation', 'Lieu précis'), city: placeField('city', 'Ville'), state: placeField('state', 'Région / État'), country: placeField('country', 'Pays'),
   author: { label: 'Auteur', f: 'author', get: it => cur(it, 'author') || [], put: (it, v) => setEdit(it, 'author', [v]) },
@@ -6802,26 +6813,38 @@ const AUTO_FIELDS = {
 };
 function autoRules() {
   const c = lib().autotags, out = [];
-  for (const k of Object.keys(AUTO_FIELDS)) if (c[k] && !c[k].del && c[k].p) out.push({ k, p: c[k].p, F: AUTO_FIELDS[k] });
+  for (const k of Object.keys(AUTO_FIELDS)) if (c[k] && !c[k].del && c[k].p) out.push({ k, p: c[k].p, x: c[k].x || '', F: AUTO_FIELDS[k] });
+  // Suffix, and the start is for this field alone: the keyword without its suffix is an old one (autoOld())
+  for (const r of out) r.old = !!r.x && !out.some(o => o !== r && fold(o.p) === fold(r.p));
   return out;
 }
-const autoSig = () => autoRules().map(r => r.k + '=' + r.p).concat([...autoMem().links.values()].map(l => linkAll(l).join())).join('|');
+const autoSig = () => autoRules().map(r => r.k + '=' + r.p + '/' + r.x).concat([...autoMem().links.values()].map(l => linkAll(l).join())).join('|');
 // « / » and « | » separate the levels of a keyword: not kept inside a value
 const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
-const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(v));
+// Name of the keyword of a value (with the suffix, never twice), and the value a name says
+const autoBare = (r, name) => r.x && name.length > r.x.length && fold(name).endsWith(fold(r.x)) ? name.slice(0, -r.x.length) : name;
+const autoName = (r, v) => autoBare(r, v) + r.x;
+const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(autoName(r, v)));
+// Keyword written before the suffix was chosen → the same with it, else null
+function autoOld(t, r, v) {
+  if (!r.old || !autoUnder(t, r.p) || autoHas(t, r, v)) return null;
+  const l = t.split('/'), n = r.p.split('/').length, i = l.findIndex((x, j) => j >= n && fold(x) === fold(v)); if (i < 0) return null;
+  l[i] = autoName(r, v); return l.join('/');
+}
+const autoSays = (t, r, v) => autoHas(t, r, v) || !!autoOld(t, r, v);
 // Arrondissement of Paris written as a city (« Paris 15 Vaugirard », « Paris XV », « Paris XVe ») → { n, … }, else null. Written in Roman figures (Yann's choice)
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
 const districtOf = (v) => { const m = /^(paris[\s,(-]+)(?:(\d{1,2})(?!\d)|([ivx]+)(?=(?:er|e|è?me|ᵉ)?(?!\p{L})))/iu.exec(String(v).trim()), n = m ? m[2] ? +m[2] : ROMAN.indexOf(m[3].toUpperCase()) : 0; return n > 0 && n <= 20 ? { n, head: m[1], roman: m[3] || '' } : null; };
-const autoIs = (t, r, v) => autoHas(t, r, v) && fold(leafOf(t)) === fold(v);
+const autoIs = (t, r, v) => autoHas(t, r, v) && fold(leafOf(t)) === fold(autoName(r, v));
 // Keyword of a value no photo keyword says: the one the user linked or put deeper in the tree (Ville/New York/Brooklyn; only one, none at start/value), else start/value
 function autoHome(r, v) {
-  const flat = `${r.p}/${v}`, l = [...new Set(autoOwn([...(PLACE_L[r.k] ? linkAll(linkOf(r.k, v)) : []), ...(tagWords().get(nameWords(v).join(' ')) || [])], r, autoRules()).filter(t => autoIs(t, r, v)))];
+  const name = autoName(r, v), flat = `${r.p}/${name}`, l = [...new Set(autoOwn([...(PLACE_L[r.k] ? linkAll(linkOf(r.k, v)) : []), ...(tagWords().get(nameWords(name).join(' ')) || [])], r, autoRules()).filter(t => autoIs(t, r, v)))];
   return l.length === 1 ? l[0] : flat;
 }
 // Keyword of a value: the level of a deeper keyword that says it, else its place in the tree
 function autoPath(own, r, v) {
   const t = own.find(x => autoHas(x, r, v)); if (!t) return autoHome(r, v);
-  const l = t.split('/'), n = r.p.split('/').length; return l.slice(0, n + 1 + l.slice(n).findIndex(x => fold(x) === fold(v))).join('/');
+  const l = t.split('/'), n = r.p.split('/').length; return l.slice(0, n + 1 + l.slice(n).findIndex(x => fold(x) === fold(autoName(r, v)))).join('/');
 }
 const autoUnder = (t, p) => fold(t).startsWith(fold(p) + '/');
 // Keywords under the start of a rule, without those of a rule whose start is deeper
@@ -6843,13 +6866,13 @@ function withAutoTags(it, field, change) {
   mine.forEach((r, i) => {
     const now = autoVals(it, r), has = (l, v) => l.some(x => fold(x) === fold(v));
     const gone = before[i].filter(v => !has(now, v)), come = now.filter(v => !has(before[i], v)); if (!gone.length && !come.length) return;
-    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoHas(t, r, v)) && !now.some(v => autoHas(t, r, v))));
+    const off = new Set(autoOwn(tags, r, rules).filter(t => gone.some(v => autoSays(t, r, v)) && !now.some(v => autoSays(t, r, v))));
     tags = tags.filter(t => !off.has(t));
     for (const v of come) {
-      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => autoHas(t, r, v))])];
+      tags = [...new Set([...tags, ...autoOwn(it.meta.tags || [], r, rules).filter(t => autoSays(t, r, v)).map(t => field in it.edits ? autoOld(t, r, v) || t : t)])];
       const own = autoOwn(tags, r, rules);
       // Field back to the file's value: its keywords as they were
-      if (own.some(t => autoIs(t, r, v)) || (own.some(t => autoHas(t, r, v)) && !(field in it.edits))) continue;
+      if (own.some(t => autoIs(t, r, v)) || (own.some(t => autoSays(t, r, v)) && !(field in it.edits))) continue;
       const t = autoPath(own, r, v); addKnownTag(t); tags = [...tags, t];
     }
   });
@@ -6863,14 +6886,15 @@ function findAutoTags(k, list) {
   const mates = rules.filter(x => fold(x.p) === fold(r.p)), out = [], linked = new Set([...autoMem().links.values()].flatMap(linkAll));
   for (const it of list) {
     const vals = autoVals(it, r); if (!vals.length) continue;
-    const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
+    const tags = cur(it, 'tags') || [], own = autoOwn(tags, r, rules), old = new Map(), miss = vals.filter(v => !own.some(t => autoIs(t, r, v)));
+    if (r.old) for (const t of own) if (!linked.has(t) && !isGivenTag(t)) for (const v of vals) { const n = autoOld(t, r, v); if (n) { old.set(t, n); break; } }
     // Several fields under the same start: a keyword is wrong only when all of them are filled and none says it
-    const said = mates.map(x => autoVals(it, x)), bad = said.every(l => l.length) ? own.filter(t => !linked.has(t) && !isGivenTag(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !said.flat().some(v => autoHas(t, r, v))) : [];
+    const said = mates.map(x => autoVals(it, x)), full = said.every(l => l.length), bad = own.filter(t => old.has(t) || (full && !linked.has(t) && !isGivenTag(t) && !(upTags().has(t) && own.some(x => x !== t && under(x, t))) && !mates.some((x, i) => said[i].some(v => autoHas(t, x, v)))));
     if (!miss.length && !bad.length) continue;
-    const add = miss.map(v => autoPath(own, r, v)), seg = bad.length === 1 && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
+    const now = own.map(t => old.get(t) || t), add = [...new Set([...old.values(), ...miss.map(v => autoPath(now, r, v))])].filter(t => !tags.includes(t)), seg = bad.length === 1 && !old.size && vals.length === 1 && miss.length ? bad[0].split('/').slice(r.p.split('/').length) : [];
     out.push({ it, add, bad, from: `${r.F.label} : ${vals.join('; ')} · ${bad.length ? 'mot-clé : ' + bad.join(', ') : 'mot-clé absent : ' + add.join(', ')}`, to: [
       { k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } },
-      ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${seg[0]}`, hint: 'garder le mot-clé', run: () => r.F.put(it, seg[0]) }] : [])] });
+      ...(r.F.put && seg.length === 1 ? [{ k: 'field', label: 'Corriger le champ', text: `${r.F.label} : ${autoBare(r, seg[0])}`, hint: 'garder le mot-clé', run: () => r.F.put(it, autoBare(r, seg[0])) }] : [])] });
   }
   return out;
 }
@@ -6886,6 +6910,28 @@ function findGiven(list, of, is, say) {
       to: [{ k: 'fix', label: 'Corriger le mot-clé', text: [...add.map(t => '+ ' + t), ...bad.map(t => '− ' + t)].join('  '), hint: 'corriger le mot-clé', run: () => { putTags(it, [...tags.filter(t => !bad.includes(t)), ...add]); add.forEach(t => addKnownTag(t)); } }] }];
   });
 }
+// Start and suffix of a field; a suffix that begins with a word or a bracket is set apart by a space
+const putStart = (k, p, x) => p ? libPut('autotags', k, { p, ...(x ? { x } : {}), s: AUTO_FIELDS[k].label + (x ? ` (suffixe « ${x.trim()} »)` : '') }) : libDel('autotags', k);
+const cleanSuffix = (v) => v.replace(/\s*[/|;]\s*/g, '-').replace(/\s+/g, ' ').trimEnd().replace(/^ ?(?=[\p{L}\p{N}([{])/u, ' ');
+const suffixText = (x) => x.replace(/^ (?=[\p{L}\p{N}([{])/u, '');
+// Suffix changed: the keywords of the values already met take it (library, photos as pending edits), if agreed. was: the suffix before
+async function suffixTags(k, was) {
+  const rules = autoRules(), r = rules.find(x => x.k === k); if (!r) return;
+  const before = { ...r, x: was }, n = r.p.split('/').length, mates = rules.filter(x => x !== r && fold(x.p) === fold(r.p)), pairs = new Map();
+  const vals = (x) => new Set([...state.items.flatMap(it => it.meta ? autoVals(it, x) : []), ...(autoMem().seen[x.k] || []).map(e => contSeg(e.v)), ...(x.k === 'author' ? [...state.knownAuthors, ...libKeys(lib(), 'authors')].map(contSeg) : [])].map(fold));
+  const mine = vals(r), others = mates.map(x => [x, vals(x)]);
+  for (const t of autoOwn(treeTags(), r, rules)) { // the first level that is a value: what is under it follows
+    const l = t.split('/'), i = l.findIndex((x, j) => j >= n && mine.has(fold(autoBare(before, x)))); if (i < 0) continue;
+    if (others.some(([x, set]) => set.has(fold(autoBare(x, l[i]))) && autoName(x, autoBare(x, l[i])) === l[i])) continue; // says the value of another field
+    const to = autoName(r, autoBare(before, l[i])); if (to !== l[i]) pairs.set(l.slice(0, i + 1).join('/'), [...l.slice(0, i), to].join('/'));
+  }
+  const token = AUTO_TOKEN[k] && `${r.p}/[${AUTO_TOKEN[k]}]`, a = token + was, b = token + r.x, made = token ? autoMem().rules.filter(x => x.do.some(y => y.f === 'tags' && y.v === a)) : [];
+  if (!pairs.size && !made.length) return;
+  const l = pairs.size ? [...pairs] : [[a, b]], on = state.items.filter(it => (cur(it, 'tags') || []).some(t => l.some(([p]) => under(t, p)))).length;
+  if (!await askSheet(l.length > 1 ? `Renommer aussi les ${l.length} mots-clés existants ?` : 'Renommer aussi le mot-clé existant ?', l.slice(0, 6).map(([a, b]) => `${a} → ${leafOf(b)}`).join(' · ') + (l.length > 6 ? ' …' : '') + (on ? ` · ${plural(on, 'photo')} à enregistrer ensuite` : ''), { icon: 'rename', label: 'Renommer' }, 'Ne pas renommer')) return;
+  libBatch(() => { for (const x of made) putRule({ ...x, do: x.do.map(y => y.f === 'tags' && y.v === a ? { ...y, v: b } : y) }); });
+  if (pairs.size) moveTags(l, () => '', true);
+}
 async function openAutoTags() {
   await ignTake();
   const d = openSheet({ calm: true, id: 'autotagdlg' });
@@ -6897,13 +6943,19 @@ async function openAutoTags() {
     txt.textContent = n ? 'Voir les photos à corriger' : 'Toutes les photos sont conformes'; note.textContent = n ? plural(n, 'photo') : '';
   };
   const start = (k, F) => {
-    const e = lib().autotags[k], inp = wrapInput(e && !e.del ? e.p : '', { class: 'grow', list: 'dl-autotags', 'data-k': k, 'aria-label': F.label });
+    const e = lib().autotags[k], on = e && !e.del ? e : {}, now = () => autoRules().find(r => r.k === k) || { p: '', x: '' };
+    const inp = wrapInput(on.p || '', { class: 'grow', list: 'dl-autotags', 'data-k': k, 'aria-label': F.label });
+    const suf = wrapInput(suffixText(on.x || ''), { class: 'autosuf', placeholder: 'suffixe', 'data-suf': k, 'aria-label': `${F.label} : suffixe`, disabled: !on.p || null });
+    inp.addEventListener('input', () => { suf.disabled = !cleanPath(inp.value); });
     inp.addEventListener('change', () => {
-      const p = cleanPath(inp.value); inp.value = p; if (p === (autoRules().find(r => r.k === k) || { p: '' }).p) return;
-      if (p) libPut('autotags', k, { p, s: F.label }); else libDel('autotags', k);
-      count();
+      const p = cleanPath(inp.value), o = now(); inp.value = p; if (p === o.p) return;
+      putStart(k, p, cleanSuffix(suf.value)); suf.disabled = !p; count();
     });
-    return h('label', { class: 'orderrow autorow' }, h('span', { class: 'autolbl' }, F.label), inp, h('span', { class: 'muted' }, '/ …'));
+    suf.addEventListener('change', async () => {
+      const x = cleanSuffix(suf.value), o = now(); suf.value = suffixText(x); if (!o.p || x === o.x) return;
+      putStart(k, o.p, x); count(); await suffixTags(k, o.x); count();
+    });
+    return h('div', { class: 'orderrow autorow' }, h('span', { class: 'autolbl' }, F.label), inp, h('span', { class: 'muted' }, '/ …'), suf);
   };
   const edit = async (f, e) => { if (await askLink(f, e)) { draw(); count(); } };
   const linkRow = ([k, e]) => { const f = k.slice(0, k.indexOf('|')); return h('div', { class: 'xrow', 'data-key': k }, h('span', { class: 't' }, linkValue(e), h('small', {}, `${PLACE_L[f] || ''} → ${linkAll(e).join(' ; ') || 'ne pas proposer'}`)),
@@ -6911,11 +6963,11 @@ async function openAutoTags() {
     h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${e.p}`, 'data-k': 'droplink', onclick: () => { libDel('autotags', 'lien|' + k); draw(); count(); } }, icon('close'))); };
   const find = sheetFind(d, 'Chercher un lieu ou un mot-clé', '', () => draw());
   function draw() {
-    const y = d.scrollTop, c = lib().autotags, fields = Object.entries(AUTO_FIELDS).filter(([k, F]) => find.hit(F.label, c[k] && !c[k].del ? c[k].p : ''));
+    const y = d.scrollTop, c = lib().autotags, fields = Object.entries(AUTO_FIELDS).filter(([k, F]) => find.hit(F.label, ...(c[k] && !c[k].del ? [c[k].p, c[k].x || ''] : [])));
     const l = [...autoMem().links].filter(([k, e]) => PLACE_L[k.slice(0, k.indexOf('|'))] && find.hit(linkValue(e), ...linkAll(e), PLACE_L[k.slice(0, k.indexOf('|'))])).sort((a, b) => byFr(linkValue(a[1]), linkValue(b[1])));
     const S = (key, sec) => { sec.dataset.k = key; return sec; };
     find.show(h('div', {}, sheetHead('Mots-clés automatiques', '« / » : niveaux'), tagList('dl-autotags')), [
-      fields.length ? S('starts', sheetSec('Début du mot-clé par champ', ...fields.map(([k, F]) => start(k, F)))) : null,
+      fields.length ? S('starts', sheetSec('Début et suffixe du mot-clé par champ', ...fields.map(([k, F]) => start(k, F)))) : null,
       l.length || !find.on ? S('links', sheetSec('Un lieu donne des mots-clés', find.on ? null : h('div', { class: 'row' }, h('button', { class: 'ghost', 'data-k': 'compare', onclick: () => { d.close(); openLinks(); } }, icon('search'), 'Comparer lieux et mots-clés')),
         l.length ? h('div', { class: 'xlist' }, ...l.map(linkRow)) : null)) : null,
       find.on ? null : h('div', { class: 'sheetacts' }, h('button', { class: 'sheetbtn', 'data-k': 'continents', onclick: () => { d.close(); libUi.placeF = 'continent'; openLibrary('places'); } }, icon('place'), 'Continents'), h('button', { class: 'sheetbtn', 'data-k': 'departements', onclick: () => { d.close(); libUi.placeF = 'dept'; openLibrary('places'); } }, icon('place'), 'Départements')), find.on ? null : foot].filter(Boolean),
@@ -12361,7 +12413,7 @@ async function rewriteTags(change, what, rule, sure) {
     const n = f(t);
     if (n !== t) { state.knownTags.delete(t); if (n) addLevels(state.knownTags, n); }
   }
-  for (const r of autoRules()) { const n = f(r.p); if (n && n !== r.p) libPut('autotags', r.k, { p: n, s: r.F.label }); }
+  for (const r of autoRules()) { const n = f(r.p); if (n && n !== r.p) putStart(r.k, n, r.x); }
   libBatch(() => { // what gives a keyword gives the new one
     const put = (kind, k, ch) => { const { t, ...e } = lib()[kind][k]; libPut(kind, k, { ...e, ...ch }); };
     for (const [k, e] of Object.entries(lib().autotags)) {
@@ -13455,10 +13507,12 @@ const linkOf = (f, v) => autoMem().links.get(`${f}|${fold(v)}`);
 // --- Quartier: level under the city, optional. Not a field of the file: one or several keywords right under the one of the city
 // (Ville/Paris/Paris XV), so it needs the automatic start of « Ville ». A change of city takes it off (withAutoTags()).
 const cityRule = () => { const m = autoMem(); return m.cityRule !== undefined ? m.cityRule : (m.cityRule = autoRules().find(r => r.k === 'city') || null); };
+// Is this level of a keyword the city (also as written before the suffix)?
+const cityLevel = (r, city) => { const a = fold(autoName(r, city)), b = r.old ? fold(city) : a; return (x) => { const y = fold(x); return y === a || y === b; }; };
 function quartersOn(it) {
   const r = it.meta && cityRule(), c = r && placeOf(it, 'city'); if (!c) return [];
-  const v = fold(c.replace(/\s*[/|]\s*/g, '-')), n = r.p.split('/').length, out = [];
-  for (const t of cur(it, 'tags') || []) if (autoUnder(t, r.p)) { const l = t.split('/'); for (let i = n; i < l.length - 1; i++) if (fold(l[i]) === v) { if (!out.includes(l[i + 1])) out.push(l[i + 1]); break; } }
+  const says = cityLevel(r, contSeg(c)), n = r.p.split('/').length, out = [];
+  for (const t of cur(it, 'tags') || []) if (autoUnder(t, r.p)) { const l = t.split('/'); for (let i = n; i < l.length - 1; i++) if (says(l[i])) { if (!out.includes(l[i + 1])) out.push(l[i + 1]); break; } }
   return out;
 }
 const quarterOn = (it) => quartersOn(it).join(' ; ');
@@ -13466,15 +13520,15 @@ const quarterOn = (it) => quartersOn(it).join(' ; ');
 function putQuarter(it, q) {
   const r = cityRule(), v = r && autoVals(it, r)[0]; if (!v || !it.meta) return false;
   const l = [...new Map((Array.isArray(q) ? q : String(q || '').split(';')).map(x => contSeg(x.trim())).filter(Boolean).map(x => [fold(x), x])).values()];
-  const tags = cur(it, 'tags') || [], home = autoPath(autoOwn(tags, r, autoRules()), r, v), to = l.map(x => `${home}/${x}`), out = tags.filter(t => !autoUnder(t, home) || to.some(x => under(t, x)));
+  const had = cur(it, 'tags') || [], tags = [...new Set(had.map(t => autoOld(t, r, v) || t))], home = autoPath(autoOwn(tags, r, autoRules()), r, v), to = l.map(x => `${home}/${x}`), out = tags.filter(t => !autoUnder(t, home) || to.some(x => under(t, x)));
   for (const t of [home, ...to]) if (!out.includes(t)) { out.push(t); addKnownTag(t); }
-  if (same(out, tags)) return false; putTags(it, out); return true;
+  if (same(out, had)) return false; putTags(it, out); return true;
 }
 const addQuarter = (it, q) => putQuarter(it, [...quartersOn(it), q]);
 // Quarters of a city (of all: none given), from the keywords
 function knownQuarters(city = '') {
-  const r = cityRule(); if (!r) return []; const n = r.p.split('/').length, cities = new Set(autoMem().seen.city.map(x => fold(x.v))), out = new Set();
-  for (const t of allKnownTags()) if (autoUnder(t, r.p)) { const l = t.split('/'); if (l.length > n + 1 && (city ? fold(l[l.length - 2]) === fold(city) : cities.has(fold(l[l.length - 2])))) out.add(leafOf(t)); }
+  const r = cityRule(); if (!r) return []; const n = r.p.split('/').length, cities = new Set(autoMem().seen.city.flatMap(x => [fold(x.v), fold(autoName(r, x.v))])), says = city && cityLevel(r, city), out = new Set();
+  for (const t of allKnownTags()) if (autoUnder(t, r.p)) { const l = t.split('/'); if (l.length > n + 1 && (city ? says(l[l.length - 2]) : cities.has(fold(l[l.length - 2])))) out.add(leafOf(t)); }
   return [...out];
 }
 // Quarter of a position: as written on the user's photos there, else the name of the offline database
@@ -13486,13 +13540,13 @@ function splitDistricts(items) {
   for (const it of items) {
     const v = placeOf(it, 'city'), r = cityRule(); if (!r || !districtOf(v)) continue; const q = districtQuarter(v);
     setEdit(it, 'place', { ...cur(it, 'place'), city: 'Paris' });
-    const tags = cur(it, 'tags') || [], left = tags.filter(t => !(autoUnder(t, r.p) && fold(leafOf(t)) === fold(v))); if (left.length !== tags.length) putTags(it, left);
+    const tags = cur(it, 'tags') || [], left = tags.filter(t => !(autoUnder(t, r.p) && cityLevel(r, v)(leafOf(t)))); if (left.length !== tags.length) putTags(it, left);
     addQuarter(it, q);
   }
 }
 function moveDistricts() {
   const items = districtItems(), r = cityRule(), was = allKnownTags().filter(t => autoUnder(t, r.p) && districtOf(leafOf(t)));
-  const home = autoHome(r, 'Paris'), pairs = was.map(t => [t, `${home}/${districtQuarter(leafOf(t))}`]).filter(([a, b]) => a !== b); // names chosen before anything is taken off
+  const home = autoHome(r, 'Paris'), pairs = was.map(t => [t, `${home}/${districtQuarter(autoBare(r, leafOf(t)))}`]).filter(([a, b]) => a !== b); // names chosen before anything is taken off
   libBatch(() => {
     splitDistricts(items); if (pairs.length) moveTags(pairs, () => '', true);
     cityIsQuarter(v => districtOf(v), 'Paris', districtQuarter);
@@ -13558,10 +13612,11 @@ function newPlaces(items) {
 // Where the keyword of a new place would go: with those of the same field when they are kept together (Villes/…), else under
 // the keyword of the wider place (Lieux/France/…)
 function placeParent(f, it) {
-  const mem = autoMem(), m = tagWords(), wider = PLACE_F.slice(PLACE_F.indexOf(f) + 1);
-  const tagOf = (x, v) => (linkOf(x, v) || {}).tag || (m.get(nameWords(v).join(' ')) || [])[0] || '';
+  const mem = autoMem(), m = tagWords(), wider = PLACE_F.slice(PLACE_F.indexOf(f) + 1), rules = autoRules();
+  const named = (x, v) => { const r = rules.find(y => y.k === x); return nameWords(r ? autoName(r, v) : v).join(' '); };
+  const tagOf = (x, v) => (linkOf(x, v) || {}).tag || (m.get(named(x, v)) || m.get(nameWords(v).join(' ')) || [])[0] || '';
   const by = new Map(); for (const { v } of mem.seen[f]) { const p = parentOf(tagOf(f, v)); if (p) tally(by, p); }
-  const top = (byCount(by)[0] || [''])[0], names = new Set(wider.flatMap(x => mem.seen[x].map(y => nameWords(y.v).join(' '))));
+  const top = (byCount(by)[0] || [''])[0], names = new Set(wider.flatMap(x => mem.seen[x].flatMap(y => [nameWords(y.v).join(' '), named(x, y.v)])));
   if (top && !names.has(nameWords(leafOf(top)).join(' '))) return top;
   for (const x of wider) { const v = placeOf(it, x), t = v && tagOf(x, v); if (t) return t; }
   return top;
@@ -13667,7 +13722,7 @@ function tagWords() {
 function linkFind(f, v) {
   const rules = autoRules(), own = rules.find(r => r.k === f), W = nameWords(v), m = tagWords();
   const fit = (l) => (l || []).filter(t => !rules.some(r => r !== own && autoUnder(t, r.p)));
-  const get = (how, l) => { l = fit(l); if (!l.length || (own && l.some(t => autoUnder(t, own.p)))) return null; return { how, tags: l }; };
+  const get = (how, l) => { l = fit(l); if (!l.length || (own && [...l, ...(m.get(nameWords(autoName(own, v)).join(' ')) || [])].some(t => autoUnder(t, own.p)))) return null; return { how, tags: l }; };
   const same = m.get(W.join(' ')); if (same) return get('same', same);
   if (own || STREET.test(fold(v))) return null;
   for (let n = Math.min(4, W.length - 1); n > 0; n--) for (let i = 0; i + n <= W.length; i++) {
@@ -13738,7 +13793,7 @@ function openLinks() {
     d.replaceChildren(...[sheetHead('Lieux et mots-clés', list.length + starts.length ? `${list.length + starts.length} à associer` : 'Tout est associé'),
       late.length ? h('div', { class: 'row' }, h('button', { class: 'grow', 'data-k': 'late', onclick: () => { for (const it of late) tagsMore(it, linkTags(it)); afterEdit(late); draw(); } }, icon('tag'), `Ajouter les mots-clés à ${plural(late.length, 'photo')}`)) : null,
       ...starts.filter(x => !only || x.f === only).map(x => sheetSec(`${PLACE_L[x.f]} : tous sous « ${x.p} »`, h('p', { class: 'small muted' }, `${x.n} sur ${x.of} y sont déjà. Les autres y seront ajoutés.`),
-        h('div', { class: 'row one' }, h('button', { 'data-k': 'start', onclick: () => { libPut('autotags', x.f, { p: x.p, s: AUTO_FIELDS[x.f].label }); draw(); } }, icon('check'), 'Associer tous'),
+        h('div', { class: 'row one' }, h('button', { 'data-k': 'start', onclick: () => { putStart(x.f, x.p); draw(); } }, icon('check'), 'Associer tous'),
           h('button', { class: 'ghost', 'data-k': 'nostart', onclick: () => { libPut('autotags', `lien|${x.f}|*`, { no: 1, s: `${PLACE_L[x.f]} → mot-clé`, p: 'un par un' }); draw(); } }, 'Un par un')))),
       ...Object.keys(LINK_HOW).map(sec), saveRow(d, dirty)].filter(Boolean));
     footTools(d, segBtns([['', 'Tous'], ...PLACE_F.map(f => [f, PLACE_L[f], plural(n(f), 'proposition')])], only, (v) => { only = v; d.scrollTop = 0; draw(); }, { id: 'links-seg' }));
@@ -13991,8 +14046,8 @@ function tagIdeas(items) {
     if (under(t, peopleRoot()) || isGivenTag(t)) continue; const v = fold(leafOf(t)), p = parentOf(t);
     if (/^(19|20)\d\d$/.test(v)) count('AAAA', p); else if (land.has(v) || (v.length > 3 && landCode(v))) count('pays', p); else if (city.has(v)) count('ville', p); else if (who.has(v)) count('auteur', p); else if (cams.has(v)) count('appareil', p);
   }
-  const start = Object.fromEntries(autoRules().map(r => [{ year: 'AAAA', country: 'pays', city: 'ville', author: 'auteur', camera: 'appareil' }[r.k], r.p]));
-  const made = ['AAAA', 'pays', 'ville', 'auteur', 'appareil'].map(k => { const p = start[k] || (tops[k] ? byCount(tops[k])[0][0] : k === 'AAAA' ? 'Année' : ''); return p ? `${p}/[${k}]` : ''; });
+  const start = Object.fromEntries(autoRules().map(r => [AUTO_TOKEN[r.k], r]));
+  const made = ['AAAA', 'pays', 'ville', 'auteur', 'appareil'].map(k => { const r = start[k], p = r ? r.p : tops[k] ? byCount(tops[k])[0][0] : k === 'AAAA' ? 'Année' : ''; return p ? `${p}/[${k}]${r ? r.x : ''}` : ''; });
   const seen = new Map(); for (const it of items) for (const t of keywordsOf(it)) tally(seen, t);
   return [...new Set([...made, ...byCount(seen).slice(0, 4).map(x => x[0])])].filter(Boolean);
 }
@@ -15302,7 +15357,7 @@ function quarterList() {
   for (const x of autoMem().seen.city) addTo(cities, fold(x.v), cityNames(x));
   for (const k of use.keys()) { const i = k.indexOf('|'), o = blockNames(k.slice(i + 1)); addTo(met, k.slice(0, i) + '|' + fold(o.city), o); }
   for (const t of allKnownTags()) if (autoUnder(t, r.p)) {
-    const l = t.split('/'); if (l.length < n + 2) continue; const v = l.at(-1), c = fold(l.at(-2)), on = met.get(fold(v) + '|' + c) || (cities.get(c) || []).slice(0, 1);
+    const l = t.split('/'); if (l.length < n + 2) continue; const v = l.at(-1), c = fold(autoBare(r, l.at(-2))), on = met.get(fold(v) + '|' + c) || (cities.get(c) || []).slice(0, 1);
     for (const o of on) add(t, v, o);
   }
   return [...out.values()].sort((a, b) => byFr(a.v, b.v));
@@ -15726,4 +15781,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

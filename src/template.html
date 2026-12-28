@@ -695,7 +695,8 @@ dialog.sheet.rowedit { width: min(520px, 96vw); }
 .orderlist { padding: 4px 6px; }
 .orderrow { display: flex; align-items: center; gap: 4px; padding: 4px 0 4px 8px; border-top: 1px solid var(--line); }
 .orderrow:first-child { border-top: 0; }
-.autorow { padding-left: 0; gap: 8px; } .autolbl { width: 104px; flex: none; } .autorow textarea { min-width: 0; } .autorow .muted { flex: none; }
+.autorow { padding-left: 0; gap: 8px; } .autolbl { width: 104px; flex: none; } .autorow textarea { min-width: 0; } .autorow .muted { flex: none; } .autorow .autosuf { flex: 1; width: 0; }
+@media (max-width: 480px) { .autorow { gap: 6px; } .autorow .autolbl { width: 64px; } .autorow textarea { padding-inline: 9px; } }
 .grip { touch-action: none; cursor: grab; }
 .orderrow.held { position: relative; z-index: 3; background: var(--surface2); border-radius: 14px; border-color: transparent; box-shadow: var(--shadow), 0 4px 14px rgba(0,0,0,.2); }
 .orderrow.held .grip { cursor: grabbing; color: var(--accent); }

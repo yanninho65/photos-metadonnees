@@ -55,6 +55,8 @@ async def main():
         await pg.tap(L + ' button[title="Appliquer la localisation"]')
         assert await pg.evaluate("__photoMeta.state.items.every(i => i.edits.gps.lat === 45.4342 && i.edits.gps.lon === 12.3388)")
         # title and authors: applied at once
+        for _ in range(6): # the region just written is a new name: its keyword is asked too
+            await pg.wait_for_timeout(250); await pg.evaluate("document.querySelectorAll('dialog.sheet[open]').forEach(d => { if (d.querySelector('.cancel')) d.close(); })")
         T = sec('Titre et légende'); A = sec('Auteur et droits')
         for x in (T, A):
             if await pg.locator(x + '.closed').count(): await pg.click(x + ' h3')
