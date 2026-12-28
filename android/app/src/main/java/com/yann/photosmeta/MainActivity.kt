@@ -335,7 +335,7 @@ class MainActivity : Activity() {
             "trashed" -> trashed()
             "originals" -> originals()
             "allFiles" -> allFiles()
-            "moveMedia" -> moveMedia(uriList(j), j.getString("rel"))
+            "moveMedia" -> writer.move(uriList(j), j.getString("rel"))
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
             "moveDir" -> moveDir(j.getString("rel"), j.getString("to"))
             "mergeDir" -> mergeDir(j.getString("rel"), j.getString("to"))
@@ -626,38 +626,7 @@ class MainActivity : Activity() {
 
     private fun needAllFiles() = writer.needAllFiles()
 
-    /** A folder of the phone from its path under the storage ("DCIM/Vacances"); never outside it nor in Android/. */
-    private fun cleanRel(rel: String): String {
-        val parts = rel.trim('/').split('/')
-        if (parts.any { it.isBlank() || it == "." || it == ".." } || parts[0].equals("Android", ignoreCase = true))
-            throw FsError("Dossier non autorisé : $rel", "NotAllowedError")
-        return parts.joinToString("/")
-    }
-
-    /** Moves photos into a folder of the same storage (created if needed). Result: { moved: [uri], errors: [text] }. */
-    private fun moveMedia(uris: List<Uri>, to: String): JSONObject {
-        needAllFiles()
-        val rel = cleanRel(to)
-        val moved = mutableListOf<Uri>()
-        val errors = JSONArray()
-        val paths = mutableListOf<String>()
-        for (u in uris) {
-            val info = writer.info(u)
-            val src = info?.data?.let { File(it) }
-            if (info == null || src == null || info.rel == null) { errors.put("${info?.name ?: u} : introuvable"); continue }
-            val root = src.parentFile?.path?.removeSuffix("/" + info.rel.trim('/')) ?: continue
-            val dir = File(root, rel)
-            if (dir.path == src.parent) continue
-            if (!dir.isDirectory && !dir.mkdirs()) { errors.put("Impossible de créer $rel"); break }
-            val dst = DirMerge.freeFile(dir, src.name)
-            if (!src.renameTo(dst)) { errors.put("${info.name} : déplacement refusé"); continue }
-            moved.add(u); paths.add(src.path); paths.add(dst.path)
-        }
-        if (paths.isNotEmpty()) MediaScannerConnection.scanFile(this, paths.toTypedArray(), null, null)
-        index.reindex(moved)
-        index.requestSync()
-        return JSONObject().put("moved", JSONArray(moved.map { it.toString() })).put("errors", errors)
-    }
+    private fun cleanRel(rel: String) = writer.cleanRel(rel)
 
     /** Renames a folder in place; the index follows at once. Result: the new path. */
     private fun renameDir(from: String, name: String): String {

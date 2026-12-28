@@ -80,6 +80,7 @@ object NightFaces {
                     "chunk" -> { writer.chunk(android.util.Base64.decode(j.getString("b64"), android.util.Base64.DEFAULT)); return }
                     "writeEnd" -> writer.end(uri(j))
                     "renameMedia" -> writer.rename(uri(j), j.getString("name"))
+                    "moveMedia" -> writer.move(uris(j), j.getString("rel")) // rules of the user (page: autoFiles())
                     "backupMedia" -> writer.backup(uri(j), j.optString("dir", "_originaux"))
                     "night" -> {
                         val n = j.optInt("n", 0)

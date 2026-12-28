@@ -21,13 +21,13 @@ async def main():
         plan = lambda: pg.evaluate("[...document.querySelectorAll('#movedatedlg .moverow')].map(r => [...r.children].map(x => x.textContent).join(' = '))")
         opened = lambda f='true': pg.evaluate(f"void {P}.openMove({P}.state.items.filter(i => {f}))")
         async def pattern(t): await pg.fill(D + '.pattern', t); await pg.dispatch_event(D + '.pattern', 'change')
-        # from the tree to « Par date »; proposed: the photos' own folder
+        # from the tree to « Par date »; what is typed is the whole path
         await opened(); await pg.click('#movedlg [data-move="1"]'); await pg.wait_for_selector(D)
-        assert await pg.locator('#movedlg').count() == 0 and await pg.inner_text(D + '[data-k=base]') == 'DCIM/Camera'
+        assert await pg.locator('#movedlg').count() == 0 and await pg.input_value(D + '.pattern') == 'Photos/[AAAA]/[MM]-[JJ]'
         l = await plan(); print(l)
-        assert l[0] == 'DCIM/Camera/2026/12-24 = 3 photos · nouveau' and l[-1] == 'Sans date : ne bougent pas = 1 photo', l
-        # start: the storage itself; bare letters understood; folder known under another case kept
-        await pg.click(D + '[data-k=base]'); await pg.click('#movedlg label[title="Stockage interne"]'); await pg.click('#movedlg .frow button:has-text("Choisir")')
+        assert l[0] == 'Photos/2026/12-24 = 3 photos · nouveau' and l[-1] == 'Sans date : ne bougent pas = 1 photo', l
+        # existing folder chosen: it takes the place of the beginning; bare letters understood; folder known under another case kept
+        await pg.click(D + '[data-k=base]'); await pg.click('#movedlg label[title="DCIM"]'); await pg.click('#movedlg .frow button:has-text("Choisir")'); assert await pg.input_value(D + '.pattern') == 'DCIM/[AAAA]/[MM]-[JJ]'
         await pattern('Photo à ranger/YYYY/MM-DD'); assert await pg.input_value(D + '.pattern') == 'Photo à ranger/[YYYY]/[MM]-[DD]'
         l = await plan(); print(l)
         assert l[:4] == ['photo à ranger/2026/12-24 = 3 photos · nouveau', 'photo à ranger/2026/12-25 = 2 photos · nouveau', 'photo à ranger/2027/01-01 = 1 photo · nouveau', 'Sans date : ne bougent pas = 1 photo'], l
@@ -43,10 +43,6 @@ async def main():
         await pg.click(D + '[data-k=save]'); await pg.fill('.asktext input', 'À ranger'); await pg.click('.asktext [data-k=ok]')
         await pg.wait_for_selector(D + '[data-k="À ranger"].on'); await pg.screenshot(path='tests/output/movedate.png')
         await pattern('[AAAA]'); assert await pg.locator(D + '[data-k="À ranger"].on').count() == 0
-        # three at most
-        for n, f in [('Deux', '[AAAA]'), ('Trois', '[AAAA]/[MM]'), ('Quatre', '[AA]')]:
-            await pattern(f); await pg.click(D + '[data-k=save]'); await pg.fill('.asktext input', n); await pg.click('.asktext [data-k=ok]'); await pg.wait_for_timeout(200)
-        await pg.wait_for_selector('.toast.error:has-text("3 modèles au plus")'); assert await pg.locator(D + '[data-k=models] .fchip:not(.plus)').count() == 3
         await pg.click(D + '[data-k="À ranger"]'); assert await pg.input_value(D + '.pattern') == 'Photo à ranger/[AAAA]/[MM]-[JJ]'
         assert await pg.evaluate("(() => { const r = document.querySelector('#movedatedlg').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [...document.querySelectorAll('#movedatedlg button')].every(b => b.getBoundingClientRect().right <= innerWidth); })()")
         await pg.click(D + '[data-k=ok]'); await pg.wait_for_function(f"{P}.state.items.filter(i => i.rel !== 'DCIM/Camera').length === 6")

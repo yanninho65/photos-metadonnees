@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -121,6 +122,40 @@ class MediaWriter(private val ctx: Context, private val files: MediaFiles) {
     fun info(u: Uri): Info? = cr.query(u, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME,
         MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATA), null, null, null)
         ?.use { c -> if (c.moveToFirst()) Info(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2), c.getString(3)) else null }
+
+    /** A folder of the phone from its path under the storage ("DCIM/Vacances"); never outside it nor in Android/. */
+    fun cleanRel(rel: String): String {
+        val parts = rel.trim('/').split('/')
+        if (parts.any { it.isBlank() || it == "." || it == ".." } || parts[0].equals("Android", ignoreCase = true))
+            throw MainActivity.FsError("Dossier non autorisé : $rel", "NotAllowedError")
+        return parts.joinToString("/")
+    }
+
+    /** Moves photos into a folder of the same storage (created if needed). Result: { moved: [uri], errors: [text] }. */
+    fun move(uris: List<Uri>, to: String): JSONObject {
+        needAllFiles()
+        val rel = cleanRel(to)
+        val index = PhotoIndex.get(ctx)
+        val moved = mutableListOf<Uri>()
+        val errors = JSONArray()
+        val paths = mutableListOf<String>()
+        for (u in uris) {
+            val info = info(u)
+            val src = info?.data?.let { File(it) }
+            if (info == null || src == null || info.rel == null) { errors.put("${info?.name ?: u} : introuvable"); continue }
+            val root = src.parentFile?.path?.removeSuffix("/" + info.rel.trim('/')) ?: continue
+            val dir = File(root, rel)
+            if (dir.path == src.parent) continue
+            if (!dir.isDirectory && !dir.mkdirs()) { errors.put("Impossible de créer $rel"); break }
+            val dst = DirMerge.freeFile(dir, src.name)
+            if (!src.renameTo(dst)) { errors.put("${info.name} : déplacement refusé"); continue }
+            moved.add(u); paths.add(src.path); paths.add(dst.path)
+        }
+        if (paths.isNotEmpty()) MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
+        index.reindex(moved)
+        index.requestSync()
+        return JSONObject().put("moved", JSONArray(moved.map { it.toString() })).put("errors", errors)
+    }
 
     /** Lets the Gallery see the new contents (date, place…) at once. */
     private fun rescan(u: Uri) {

@@ -81,8 +81,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 textarea { width: 100%; resize: vertical; }
 textarea.pattern { resize: none; field-sizing: content; overflow-wrap: anywhere; }
 input.n { width: 64px; }
-.dirfrom { max-width: 100%; justify-content: flex-start; } .dirfrom span:not(.ic) { overflow-wrap: anywhere; text-align: left; }
 .filedo { padding: 4px 0 8px; } .filedo .io { flex: none; }
+.combos { margin: 8px 0 0; } .comborow { display: flex; align-items: center; } .comborow > .sheetbtn { flex: 1; min-width: 0; text-align: left; } .comborow > .icon { flex: none; }
+#movedatedlg .io, #combodlg .io { flex: none; }
 .frow > .also { flex: 1 1 100%; min-width: 0; margin: 0; }
 .sheetbtn .alsonote { display: block; text-align: left; color: var(--muted); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
 .moverow { display: flex; align-items: baseline; gap: 10px; padding: 7px 4px; border-top: 1px solid var(--line); } .moverow:first-child { border-top: 0; }

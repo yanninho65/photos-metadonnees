@@ -87,4 +87,15 @@ if written() != N - 1: print(log(), flush=True)
 assert written() == N - 1; time.sleep(8); start(); until('__photoMeta.nq.items.size', 0)
 bad = [f for f in sh('shell', 'ls -l /sdcard/DCIM/Night').splitlines() if re.search(r'\s0\s\d{4}-', f)]; assert not bad, bad
 assert until(f"{mine}.length + '/' + {mine}.filter(i => i.meta.title === 'Essai-nuit').length", f'{N - 1}/{N - 1}')
+# A rule of the user: renamed (all the same name: _1, _2…) then moved during the charge, once
+page("__photoMeta.putRule({ id: 'regle|t', any: false, if: [{ f: 'title', op: 'is', v: 'Essai-nuit' }], do: [{ f: 'rename', v: '[titre]' }, { f: 'move', v: 'DCIM/Tri/Essai' }], auto: 1 })"); time.sleep(4)
+sh('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3); ls = lambda: sorted(x for x in sh('shell', 'ls', '/sdcard/DCIM/Tri/Essai').split() if x.endswith('.jpg'))
+for i in range(80):
+    if i % 20 == 0: night()
+    if len(ls()) == N - 1: break
+    time.sleep(3)
+l = ls(); print('rule', len(l), l[:3], flush=True)
+if len(l) != N - 1: print(log(), flush=True)
+assert len(l) == N - 1 and all(x.startswith('Essai-nuit') for x in l), l
+time.sleep(10); start(); until("__photoMeta.state.items.filter(i => i.rel === 'DCIM/Tri/Essai' && i.name.startsWith('Essai-nuit')).length", N - 1); assert ls() == l
 print('OK night')

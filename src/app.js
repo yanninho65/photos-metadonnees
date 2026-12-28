@@ -115,13 +115,7 @@ const ISO3 = {"AW":"ABW","AF":"AFG","AO":"AGO","AI":"AIA","AX":"ALA","AL":"ALB",
 const FAVORITE_ZONES = ['Europe/Paris', 'America/New_York', 'America/Martinique', 'America/Guadeloupe',
   'America/Cayenne', 'America/Port-au-Prince', 'America/Santiago', 'America/Mexico_City', 'America/Bogota',
   'America/Sao_Paulo', 'Indian/Reunion', 'Pacific/Tahiti', 'Pacific/Noumea', 'Europe/London', 'UTC'];
-const RENAME_PRESETS = [
-  ['[AAAA][MM][JJ]_[hh][mm][ss]', '20261201_102030'],
-  ['[AAAA]-[MM]-[JJ]_[hh]-[mm]-[ss]', '2026-12-01_10-20-30'],
-  ['[AAAA]-[MM]-[JJ]_[nom]', '2026-12-01_IMG_1234'],
-  ['[AAAA]-[MM]-[JJ] Réunion [n]', '2026-12-01 Réunion 1, 2, 3…'],
-  ['[AAAA][MM][JJ]_[hh][mm][ss]_[titre]', '20261201_102030_Titre'],
-];
+const RENAME_FIRST = '[AAAA][MM][JJ]_[hh][mm][ss]';
 const RENAME_TOKENS = [
   ['[AAAA]', 'Année'], ['[AA]', 'An'], ['[MM]', 'Mois'], ['[JJ]', 'Jour'],
   ['[hh]', 'Heure'], ['[mm]', 'Min'], ['[ss]', 'Sec'], ['[n]', 'N°'],
@@ -5140,7 +5134,7 @@ function refreshMapMarkers(items = (map && mapItems) || sel()) {
 }
 
 // --- Rename
-let lastPattern = RENAME_PRESETS[0][0], lastStart = 1;
+let lastPattern = RENAME_FIRST, lastStart = 1;
 // Rename pattern: whole text shown (it wraps), and the buttons that insert its elements
 function patternInput(value) {
   const el = h('textarea', { rows: 1, class: 'grow mono pattern', spellcheck: 'false' }); el.value = value || '';
@@ -5157,8 +5151,6 @@ const renameTokens = (input, upd, list = RENAME_TOKENS) => h('div', { class: 'to
 const renameSample = () => sel().find(it => it.meta) || state.items.find(it => it.meta && cur(it, 'date')) || state.items.find(it => it.meta) || null;
 function sectionRename(items) {
   const input = patternInput(lastPattern);
-  const presets = h('select', {}, h('option', { value: '' }, 'Exemples…'),
-    RENAME_PRESETS.map(([p, ex]) => h('option', { value: p }, ex)));
   const start = h('input', { type: 'number', min: 0, step: 1, value: lastStart, class: 'n' });
   const startRow = h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Le compteur [n] commence à'), start,
     h('span', { class: 'small muted' }, '(+1 par photo, sans zéro devant)'));
@@ -5177,7 +5169,6 @@ function sectionRename(items) {
     if (items.length > 3) lines.push('…');
     preview.textContent = lines.join('\n');
   };
-  presets.onchange = () => { if (presets.value) { input.value = presets.value; presets.value = ''; upd(); } };
   const mine = libKeys(lib(), 'renames');
   const myTemplates = h('select', { class: 'my-renames' }, h('option', { value: '' }, mine.length ? 'Mes modèles…' : 'Aucun modèle'),
     mine.map(n => h('option', { value: n }, n === lib().renames[n].p ? n : `${n} — ${lib().renames[n].p}`)));
@@ -5211,12 +5202,12 @@ function sectionRename(items) {
   };
   return section('Renommer',
     h('div', { class: 'row' }, input), tokens,
-    h('div', { class: 'row one' }, myTemplates, presets, h('button', { class: 'ghost', onclick: saveTemplate, title: 'Garder ce modèle (et la valeur de départ du compteur) dans la bibliothèque' }, icon('plus'), 'Modèle')),
+    h('div', { class: 'row one' }, myTemplates, h('button', { class: 'ghost', onclick: saveTemplate, title: 'Garder ce modèle (et la valeur de départ du compteur) dans la bibliothèque' }, icon('plus'), 'Modèle')),
     startRow, abbrRow, preview,
     h('div', { class: 'small muted' }, 'Votre texte et les éléments à insérer ; l\'extension est conservée.'),
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: items.length > 1 ? 'Renommer la sélection' : 'Renommer cette photo' }, 'Renommer'),
       pending ? h('button', { class: 'ghost', onclick: () => { items.forEach(i => { i.rename = null; i.renameN = null; }); afterEdit(items); } }, 'Ne pas renommer') : null),
-    state.phone && items.every(inPlaceOf) ? h('div', { class: 'fchips', 'data-k': 'ranks' }, modelMoves(items).map(x => h('button', { class: 'fchip', 'data-k': x.k, title: x.title ? `${x.title} (${x.note})` : null, onclick: x.run }, icon('move'), x.label))) : null,
+    state.phone && items.every(inPlaceOf) ? comboList(items) : null,
     pending ? h('div', { class: 'small' }, `${pending} photo(s) seront renommées à l'enregistrement (aperçu sous chaque vignette).`) : null);
 }
 
@@ -6249,10 +6240,10 @@ async function nqLoad() {
 async function nqReport() {
   const r = await idbGet('nightdone'); if (!r || document.visibilityState !== 'visible') return;
   await idb('readwrite', s => s.delete('nightdone')).catch(() => {});
-  if (r.access) return toast('Enregistrement en charge impossible : « Accès à tous les fichiers » n\'est plus autorisé.', 'error', { label: 'Autoriser', run: () => allFilesAccess(NQ_WHY).catch(e => toast(e.message, 'error')) });
+  if (r.access) return toast('Travail en charge impossible : « Accès à tous les fichiers » n\'est plus autorisé.', 'error', { label: 'Autoriser', run: () => allFilesAccess(NQ_WHY).catch(e => toast(e.message, 'error')) });
   if (r.ok) await undoLoad();
-  const s = (n) => n > 1 ? 's' : '', t = [`${plural(r.ok, 'photo')} enregistrée${s(r.ok)}`, r.gone ? `${plural(r.gone, 'photo')} introuvable${s(r.gone)} (supprimée${s(r.gone)})` : '', r.bad ? `${r.bad} en erreur` : ''].filter(Boolean).join(' · ');
-  toast(`Pendant la charge : ${t}`, r.bad ? 'error' : 'ok', r.bad ? { label: 'Voir', run: openPending } : r.ok && undo.last ? { label: 'Annuler', run: undoLast } : null);
+  const s = (n) => n > 1 ? 's' : '', t = [r.ok || !(r.named || r.moved || r.ferr) ? `${plural(r.ok, 'photo')} enregistrée${s(r.ok)}` : '', r.named ? `${plural(r.named, 'photo')} renommée${s(r.named)}` : '', r.moved ? `${plural(r.moved, 'photo')} rangée${s(r.moved)}` : '', r.ferr ? `${plural(r.ferr, 'photo')} à ranger en erreur` : '', r.gone ? `${plural(r.gone, 'photo')} introuvable${s(r.gone)} (supprimée${s(r.gone)})` : '', r.bad ? `${r.bad} en erreur` : ''].filter(Boolean).join(' · ');
+  toast(`Pendant la charge : ${t}`, r.bad || r.ferr ? 'error' : 'ok', r.bad ? { label: 'Voir', run: openPending } : r.ok && undo.last ? { label: 'Annuler', run: undoLast } : null);
 }
 // Now or at the next charge → 'now', 'night' or null
 const NQ_WHY = 'pour enregistrer vos photos pendant la charge, sans vous';
@@ -10626,7 +10617,6 @@ async function phonePull() {
     } while (phone.again);
   } catch (e) { toast('Index du téléphone illisible : ' + e.message, 'error'); }
   finally { phone.pulling = false; }
-  clearTimeout(autoRun.timer); autoRun.timer = setTimeout(autoFiles, 1500);
 }
 function phoneUpdated(fresh) {
   const tags = new Set(), authors = new Set();
@@ -10910,6 +10900,7 @@ async function openNight() {
         h('select', { id: 'charge-level', onchange: (e) => { const level = Number(e.target.value); idx('idxLevel', { level }).then(() => { phone.status = { ...phone.status, level }; }, err => toast(err.message, 'error')); } },
           CHARGE_LEVELS.map(v => h('option', { value: v, selected: v === st.level || null }, v ? `${v} %` : 'Aucune')))),
       sw('Mise à jour des photos', 'à chaque charge', !!st.bg, (e) => { const on = e.target.checked; idx('idxBackground', { on }).then(() => { phone.status = { ...phone.status, bg: on }; }, err => toast(err.message, 'error')); }),
+      chargeRules().length ? h('button', { class: 'sheetbtn', 'data-k': 'rules', onclick: () => { d.close(); openAutoRules(); } }, icon('apply'), 'Règles : renommer et ranger', h('span', { class: 'note' }, String(chargeRules().length))) : null,
       sw('Analyse des visages', st.facesAt ? last(st.facesN, 'photo', 'analysée', st.facesAt) : 'avec la mise à jour', faceAutoOn(), pref('pm.faceAuto')),
       sw('Contrôle des fichiers', st.checksAt ? last(st.checksN, 'fichier', 'contrôlé', st.checksAt) : 'après les visages', checkAutoOn(), pref('pm.checkAuto')),
       sw('Préparation des doublons', st.dupsAt ? last(st.dupsN, 'photo', 'préparée', st.dupsAt) : 'après le contrôle', dupAutoOn(), pref('pm.dupAuto')),
@@ -11113,25 +11104,34 @@ async function askWrite(media) {
 }
 async function renameFile(it) {
   if (state.phone) await refreshFolders();
-  const r = await askText('Renommer le fichier', { sub: it.name, value: baseName(it.name), also: state.phone ? modelMoves([it]) : [] }), base = r && sanitizeName(r.v);
-  if (!base) return;
-  if (base !== baseName(it.name) && !await renameNow(it, base)) return;
-  if (r.also) await r.also();
-}
-// → true once renamed
-async function renameNow(it, base) {
+  const r = await askText('Renommer le fichier', { sub: it.name, value: baseName(it.name), also: state.phone ? (d) => comboList([it], d) : null }), base = r && sanitizeName(r.v);
+  if (!base || base === baseName(it.name)) return;
   const ext = extOf(it.name);
   const apk = window.PhotosMetaApk, run = () => apk.renameMedia(it.src.media, base + (ext ? '.' + ext : ''));
   let e = null;
   try {
-    if (!await apk.writeAccess([it.src.media])) { toast('Android n\'a pas autorisé la modification.', 'error'); return false; }
+    if (!await apk.writeAccess([it.src.media])) return toast('Android n\'a pas autorisé la modification.', 'error');
     try { e = await run(); }
-    catch (x) { if (x.name !== 'NeedAllFilesError') throw x; if (!await allFilesAccess()) return false; e = await run(); }
-  } catch (x) { toast('Renommage impossible : ' + x.message, 'error'); return false; }
+    catch (x) { if (x.name !== 'NeedAllFilesError') throw x; if (!await allFilesAccess()) return; e = await run(); }
+  } catch (x) { toast('Renommage impossible : ' + x.message, 'error'); return; }
   const name = (e && e.name) || base; renamedHere(it, name);
   renderGrid(); renderPanel(); queueViewer(); updateSaveButton();
   if (state.phone) await phoneAfterSave([it]);
-  toast(`Renommé : ${name}`, 'ok'); return true;
+  toast(`Renommé : ${name}`, 'ok');
+}
+// Files renamed one after the other: pairs [[photo, name without extension]] → { done, bad }; over(): stop
+async function renameLots(pairs, over = () => false) {
+  const done = [], bad = []; let stop = false, seen = 0;
+  jobStart('move', pairs.length, () => { stop = true; }, Infinity);
+  try {
+    for (const [it, base] of pairs) {
+      if (stop || over()) break;
+      try { const ext = extOf(it.name), e = await window.PhotosMetaApk.renameMedia(it.src.media, base + (ext ? '.' + ext : '')); renamedHere(it, (e && e.name) || base); done.push(it); }
+      catch (x) { console.warn('rename', it.name, x); bad.push(it); }
+      jobTell('move', ++seen, pairs.length);
+    }
+  } finally { jobTell('move', seen, pairs.length, 'end'); }
+  return { done, bad, cut: seen < pairs.length };
 }
 // The page after a file of the phone took another name
 function renamedHere(it, name) {
@@ -11198,7 +11198,7 @@ async function pickFolder(o) {
   render(); d.showModal();
 }
 // « Déplacer »: into one folder, or by date into folders made from a pattern (the page used last comes back)
-const moveBy = () => ({ date: 0, base: null, p: '[AAAA]/[MM]-[JJ]', night: 1, ...lsJson('pm.moveBy', {}) });
+const moveBy = () => ({ date: 0, p: 'Photos/[AAAA]/[MM]-[JJ]', night: 1, ...lsJson('pm.moveBy', {}) });
 const putMoveBy = (o) => lsSet('pm.moveBy', JSON.stringify({ ...moveBy(), ...o }));
 const movePages = (items, date) => (d) => segBtns([[0, 'Un dossier'], [1, 'Par date']], date, (v) => { if (v === date) return; putMoveBy({ date: v }); d.close(); openMove(items); }, { attr: 'move' });
 const openMove = (items) => moveBy().date ? openMoveByDate(items) : openMoveTo(items);
@@ -11210,6 +11210,11 @@ function openMoveTo(items) {
 const FOLDER_TOKENS = [['/', '/ Sous-dossier'], ...RENAME_TOKENS.slice(0, 4)];
 const folderPattern = (s) => s.replace(/\[[^\]]*\]|(?<![\p{L}\d])(?:AAAA|YYYY|AA|YY|MM|JJ|DD)+(?![\p{L}\d])/gu, (m) => m[0] === '[' ? m : m.replace(/AAAA|YYYY|AA|YY|MM|JJ|DD/g, '[$&]'))
   .split('/').map(x => x.trim()).filter(Boolean).join('/');
+// Beside a pattern: folder chosen in the tree, in place of the fixed folders it starts with
+const startDirBtn = (input, upd) => h('button', { class: 'ghost io', 'data-k': 'base', title: 'Choisir un dossier existant', 'aria-label': 'Choisir un dossier existant', onclick: () => {
+  const l = folderPattern(input.value).split('/'), k = l.findIndex(x => x.includes('['));
+  pickFolder({ title: 'Ranger dans', ok: 'Choisir', from: [], off: () => false, go: (p) => { input.value = [p, ...(k < 0 ? [] : l.slice(k))].filter(Boolean).join('/'); upd(); } });
+} }, icon('folder'));
 const DATE_PART = { YYYY: 'AAAA', YY: 'AA', DD: 'JJ' };
 const samePattern = (a, b) => { const f = (s) => folderPattern(s).replace(/\[(YYYY|YY|DD)\]/g, (_, k) => `[${DATE_PART[k]}]`); return f(a) === f(b); };
 // Days of the photos of the night that go on with the evening (same rule as dirWhen()): Map date → day before
@@ -11224,12 +11229,12 @@ function nightDays() {
   return out;
 }
 // → { to: Map folder → photos to move, there: photos in their folder already, none: photos without date, bad: folder refused }
-function moveByDatePlan(items, base, pattern, nights) {
+function moveByDatePlan(items, pattern, nights) {
   const to = new Map(), known = new Map(), memo = new Map(), none = []; let there = 0, bad = '';
   for (const p of (phone.folders || new Map()).keys()) for (const l of levels(p)) known.set(l.toLocaleLowerCase('fr'), l);
   const parts = pattern.split('/').filter(Boolean), dated = DATE_TOKEN_RE.test(pattern), byDay = !/\[(hh|HH|mm|ss|SS|n|nom|titre|auteur|appareil)\]/.test(pattern);
   const place = (it, date) => {
-    const p = cleanFolder([base, ...parts.map(x => renderPattern(x, it, null, date) || '')].join('/')); let out = '';
+    const p = cleanFolder(parts.map(x => renderPattern(x, it, null, date) || '').join('/')); let out = '';
     for (const x of p.split('/')) { const q = out ? `${out}/${x}` : x; out = known.get(q.toLocaleLowerCase('fr')) || q; } // a folder known under another case
     return out;
   };
@@ -11243,49 +11248,97 @@ function moveByDatePlan(items, base, pattern, nights) {
   }
   return { to, there, none, bad, isNew: (p) => !known.has(p.toLocaleLowerCase('fr')) };
 }
-// Under a renaming: each pattern kept, one tap to move these photos by it ([{ k, label, note, title, run }], for askText({ also })); none kept: the window
-function modelMoves(items) {
-  const l = ranks().map(r => {
-    const f = [r.b, r.f].filter(Boolean).join('/'), plan = moveByDatePlan(items, '', f, moveNights()), to = [...plan.to.keys()];
-    return plan.bad || !to.length ? null : { k: 'rank-' + r.n, label: `Ranger : ${r.n}`, title: f, note: to.length > 1 ? plural(to.length, 'dossier') : to[0], run: () => moveByPattern(items, f) };
-  }).filter(Boolean);
-  return l.length || ranks().length ? l : [{ k: 'rank', label: 'Ranger par date…', run: () => openMoveByDate(items) }];
+// Models under « Renommer »: a name and a folder, in one tap (library autotags « combo|name » = { r: pattern of names, f: of folders }), COMBO_MAX at most
+const COMBO = 'combo|', COMBO_MAX = 3; // Yann's wish
+const combos = () => Object.entries(lib().autotags).filter(([k, e]) => k.startsWith(COMBO) && !e.del).map(([k, e]) => ({ k, n: k.slice(COMBO.length), r: e.r || '', f: e.f || '' })).sort((a, b) => byFr(a.n, b.n));
+// d: window to close first
+function comboList(items, d = null) {
+  const el = h('div', { class: 'also combos' });
+  const draw = () => {
+    const l = combos(), one = items.length === 1 ? items[0] : null, nights = one && l.length ? moveNights() : null;
+    const note = (c) => { if (!one) return `${c.f}/${c.r}`; const n = c.r ? renderPattern(c.r, one, 1) : baseName(one.name), p = moveByDatePlan([one], c.f, nights); return n && !p.none.length ? `${[...p.to.keys()][0] || one.rel}/${n}.${extOf(one.name)}` : 'Photo sans date'; };
+    el.replaceChildren(...[...l.map(c => h('div', { class: 'comborow' }, h('button', { class: 'sheetbtn', 'data-k': 'combo-' + c.n, onclick: () => { if (d) d.close(); comboRun(items, c); } }, icon('move'), h('span', {}, c.n, h('small', { class: 'alsonote' }, note(c)))),
+      h('button', { class: 'icon', title: `Modifier ou supprimer « ${c.n} »`, 'aria-label': `Modifier ou supprimer « ${c.n} »`, 'data-k': 'edit-' + c.n, onclick: () => openCombo(c, items, draw) }, icon('edit')))),
+      l.length < COMBO_MAX ? h('button', { class: 'text', 'data-k': 'combo-new', onclick: () => openCombo(null, items, draw) }, icon('plus'), 'Modèle : renommer et ranger') : null].filter(Boolean));
+  };
+  draw(); return el;
 }
-async function moveByPattern(items, f) {
+async function comboRun(items, c) {
   try { if (!await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
+  if (job.runs.has('move')) return toast('Un déplacement est déjà en cours.', 'error');
   await refreshFolders(true);
-  const plan = moveByDatePlan(items, '', f, moveNights()); if (plan.to.size && !plan.bad) await moveItems([...plan.to], plan.none.length);
+  const plan = moveByDatePlan(items, c.f, moveNights()), no = new Set(plan.none); if (plan.bad) return toast(`Dossier impossible : ${plan.bad}`, 'error');
+  // The names first: a photo keeps its place in the count, those without date are left alone
+  const names = !c.r ? [] : renameOrder(items.filter(it => !no.has(it))).map((it, i) => [it, renderPattern(c.r, it, i + 1)]).filter(([it, n]) => n && n !== baseName(it.name));
+  const r = names.length ? await renameLots(names) : { done: [], bad: [], cut: false };
+  if (r.done.length) { renderGrid(); renderPanel(); queueViewer(); updateSaveButton(); await phoneAfterSave(r.done); }
+  if (r.bad.length) toast(`${plural(r.bad.length, 'photo')} non renommée${r.bad.length > 1 ? 's' : ''}`, 'error');
+  if (r.cut) return toast(`Arrêté : ${plural(r.done.length, 'photo')} renommée${r.done.length > 1 ? 's' : ''}`);
+  if (plan.to.size) await moveItems([...plan.to], plan.none.length);
+  else toast(r.done.length ? `${plural(r.done.length, 'photo')} renommée${r.done.length > 1 ? 's' : ''}, déjà à ${r.done.length > 1 ? 'leur' : 'sa'} place` : no.size ? 'Photos sans date : rien n\'a changé' : 'Déjà renommé et rangé', r.done.length ? 'ok' : '');
+}
+// A model made or changed (c: null = new); done() once kept or deleted
+function openCombo(c, items, done) {
+  const d = openSheet({ calm: true, id: 'combodlg' }), a = { f: 'rename', v: c ? c.r : lastPattern }, b = { f: 'move', v: c ? c.f : moveBy().p };
+  let k = 1; while (combos().some(x => x.n === `Modèle ${k}`)) k++;
+  const name = h('input', { type: 'text', class: 'grow', value: c ? c.n : `Modèle ${k}`, 'aria-label': 'Nom du modèle' }), sample = () => items.find(it => cur(it, 'date')) || items[0];
+  const save = async () => {
+    const n = name.value.trim(), r = a.v.trim(), f = folderPattern(b.v); if (!n) return name.focus();
+    if (!r || !f) return toast('Il faut un nom et un dossier.', 'error');
+    if (SYSTEM_DIR.test(f)) return toast('Dossier réservé à Android.', 'error');
+    if (!DATE_TOKEN_RE.test(r) && !/\[(n|nom)\]/.test(r)) return toast('Ajoutez une date, [n] ou [nom], sinon toutes les photos auraient le même nom.', 'error');
+    if ((!c || c.n !== n) && combos().some(x => x.n === n) && !await askReplace(`le modèle « ${n} »`)) return;
+    libBatch(() => { if (c && c.n !== n) libDel('autotags', c.k); libPut('autotags', COMBO + n, { r, f, s: 'Renommer et ranger', p: `${f}/${r}` }); });
+    d.close(); done();
+  };
+  d.append(sheetHead(c ? 'Modifier le modèle' : 'Nouveau modèle', 'Renommer et ranger'), sheetSec('Nom du modèle', h('div', { class: 'row' }, name)),
+    sheetSec('Renommer', ...filePattern(a, sample)), sheetSec('Ranger dans', ...filePattern(b, sample)),
+    h('div', { class: 'frow' }, c ? h('button', { class: 'ghost io', title: 'Supprimer ce modèle', 'aria-label': 'Supprimer ce modèle', 'data-k': 'del', onclick: async () => { if (!await askDelete(`Supprimer le modèle « ${c.n} » ?`)) return; libDel('autotags', c.k); d.close(); done(); } }, icon('trash')) : null,
+      h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer')));
+  d.showModal();
+}
+// Name (a.f 'rename') or folder ('move'): pattern written in a.v, its elements, the patterns kept, and what it gives on sample(); once: elements that
+// would change the name again each time left out (rules)
+function filePattern(a, sample, once = false) {
+  const move = a.f === 'move', inp = patternInput(a.v), ex = h('div', { class: 'small mono prev' }), set = (v) => { inp.value = v; tell(); };
+  const tell = () => {
+    a.v = inp.value; const it = sample();
+    const t = !it || !a.v.trim() ? '' : move ? [...moveByDatePlan([it], folderPattern(a.v), new Map()).to.keys()][0] : renderPattern(a.v, it, once ? null : 1);
+    ex.textContent = t ? `${it.name} → ${t}${move ? '' : '.' + extOf(it.name)}` : '';
+  };
+  inp.setAttribute('aria-label', move ? 'Dossier' : 'Nom'); inp.addEventListener('input', tell); inp.addEventListener('change', () => { if (move) set(folderPattern(inp.value)); });
+  const fine = (v) => !once || !NO_AUTO_NAME.test(v), models = move ? ranks().map(r => [r.n, r.f]) : libKeys(lib(), 'renames').map(n => [n, lib().renames[n].p || '']).filter(x => fine(x[1])); tell();
+  return [h('div', { class: 'row' }, inp, move && state.phone ? startDirBtn(inp, tell) : null), renameTokens(inp, tell, move ? FOLDER_TOKENS : RENAME_TOKENS.filter(([t]) => fine(t))),
+    models.length ? h('div', { class: 'fchips' }, models.map(([n, v]) => fchip(false, n, () => set(v), { k: n, title: v }))) : null, ex].filter(Boolean);
 }
 const moveNights = () => moveBy().night ? nightDays() : new Map();
-// Patterns kept: library autotags « rang|name » = { b: folder they start from, f: pattern }
-const RANK = 'rang|', RANK_MAX = 3, MOVE_ROWS = 100; // RANK_MAX: user's wish, each is a button under a renaming
-const ranks = () => Object.entries(lib().autotags).filter(([k, e]) => k.startsWith(RANK) && !e.del).map(([k, e]) => ({ k, n: k.slice(RANK.length), b: e.b || '', f: e.f || '' })).sort((a, b) => byFr(a.n, b.n));
+// Patterns kept: library autotags « rang|name » = { f: whole path } (first version: b = folder it starts from)
+const RANK = 'rang|', MOVE_ROWS = 100;
+const ranks = () => Object.entries(lib().autotags).filter(([k, e]) => k.startsWith(RANK) && !e.del).map(([k, e]) => ({ k, n: k.slice(RANK.length), f: [e.b, e.f].filter(Boolean).join('/') })).sort((a, b) => byFr(a.n, b.n));
 async function openMoveByDate(items) {
   if (!await allFilesAccess().catch(e => { toast(e.message, 'error'); return false; })) return;
   await refreshFolders(true);
-  const o = moveBy(), here = new Set(items.map(it => it.rel)); let base = o.base ?? (here.size === 1 ? [...here][0] : ''), night = !!o.night, nights = null, plan = null;
+  const o = moveBy(); let night = !!o.night, nights = null, plan = null;
   const d = openSheet({ calm: true, id: 'movedatedlg' });
-  const input = patternInput(o.p), from = h('button', { class: 'ghost dirfrom', 'data-k': 'base', title: 'Dossier de départ', onclick: () => pickFolder({ title: 'Ranger dans', ok: 'Choisir', from: [base], off: () => false, go: (p) => { base = p; draw(); } }) });
+  const input = patternInput(o.p);
   const mine = h('div', { class: 'fchips', 'data-k': 'models' }), opts = h('div', { class: 'fchips' }), list = h('div', { class: 'moveplan' }), okBtn = h('button', { 'data-k': 'ok', onclick: () => go() }, 'Déplacer');
   input.setAttribute('aria-label', 'Modèle de dossiers');
-  const isOn = (r) => r.b === base && samePattern(r.f, input.value);
+  const isOn = (r) => samePattern(r.f, input.value); let last = ''; // model touched last: proposed again as the name of what is changed
   const save = async () => {
     const f = folderPattern(input.value); if (!f) return toast('Le modèle est vide.', 'error');
-    const r = await askText('Nouveau modèle de dossiers', { hint: 'Nom', value: [base, f].filter(Boolean).join('/').replace(/[[\]]/g, ''), label: 'Enregistrer' }); if (!r) return;
+    const r = await askText('Nouveau modèle de dossiers', { hint: 'Nom', value: last || f.replace(/[[\]]/g, ''), label: 'Enregistrer' }); if (!r) return;
     const e = lib().autotags[RANK + r.v];
-    if (!(e && !e.del) && ranks().length >= RANK_MAX) return toast(`${RANK_MAX} modèles au plus : supprimez-en un, ou reprenez son nom pour le remplacer.`, 'error');
     if (e && !e.del && !await askReplace(`le modèle « ${r.v} »`)) return;
-    input.value = f; libPut('autotags', RANK + r.v, { b: base, f, s: 'Modèle de dossiers', p: [base, f].filter(Boolean).join('/') }); draw();
+    input.value = f; libPut('autotags', RANK + r.v, { f, s: 'Modèle de dossiers', p: f }); draw();
   };
   const drop = async (r) => { if (await askDelete(`Supprimer le modèle « ${r.n} » ?`)) { libDel('autotags', r.k); draw(); } };
   const draw = () => {
     const all = ranks(), on = all.find(isOn), f = folderPattern(input.value);
-    from.replaceChildren(icon('folder'), h('span', {}, base || folderLabel('')));
-    mine.replaceChildren(...all.map(r => fchip(r === on, r.n, () => { base = r.b; input.value = r.f; draw(); }, { k: r.n, title: [r.b, r.f].filter(Boolean).join('/') })),
+    mine.replaceChildren(...all.map(r => fchip(r === on, r.n, () => { last = r.n; input.value = r.f; draw(); }, { k: r.n, title: r.f })),
       on ? h('button', { class: 'fchip', 'data-k': 'drop', title: `Supprimer le modèle « ${on.n} »`, 'aria-label': `Supprimer le modèle « ${on.n} »`, onclick: () => drop(on) }, icon('trash'))
         : h('button', { class: 'fchip plus', 'data-k': 'save', onclick: save }, icon('plus'), 'Enregistrer ce modèle'));
     opts.replaceChildren(fchip(night, 'Nuit avec la veille', () => { night = !night; draw(); }, { k: 'night', title: 'Les photos prises avant 6 h, à la suite de la soirée, vont dans le dossier de la veille' }));
-    plan = f ? moveByDatePlan(items, base, f, night ? nights || (nights = nightDays()) : new Map()) : null;
+    plan = f ? moveByDatePlan(items, f, night ? nights || (nights = nightDays()) : new Map()) : null;
     const rows = plan ? [...plan.to].sort((a, b) => NAME_ORDER.compare(a[0], b[0])) : [], line = (l, n, c = '') => h('div', { class: 'moverow' + c }, h('span', { class: 'nm' }, l), h('span', { class: 'cnt' }, n));
     list.replaceChildren(...rows.slice(0, MOVE_ROWS).map(([p, l]) => line(p, plural(l.length, 'photo') + (plan.isNew(p) ? ' · nouveau' : ''))),
       ...[rows.length > MOVE_ROWS ? line(`… et ${plural(rows.length - MOVE_ROWS, 'autre')}`, '', ' muted') : null,
@@ -11295,12 +11348,12 @@ async function openMoveByDate(items) {
     head.textContent = rows.length ? plural(rows.length, 'dossier') : 'Résultat';
     okBtn.disabled = !rows.length || !!plan.bad;
   };
-  const go = () => { putMoveBy({ base, p: folderPattern(input.value), night: night ? 1 : 0 }); d.close(); moveItems([...plan.to], plan.none.length); };
+  const go = () => { putMoveBy({ p: folderPattern(input.value), night: night ? 1 : 0 }); d.close(); moveItems([...plan.to], plan.none.length); };
   input.addEventListener('input', draw);
   input.addEventListener('change', () => { input.value = folderPattern(input.value); }); // nothing redrawn: a button being pressed would miss its click
   const res = sheetSec('Résultat', list), head = res.firstElementChild;
-  d.append(sheetHead('Déplacer vers', filesLabel(items)), sheetSec('Ranger dans', h('div', { class: 'row' }, from)),
-    sheetSec('Modèle de dossiers', h('div', { class: 'row' }, input), renameTokens(input, draw, FOLDER_TOKENS), mine, opts), res,
+  d.append(sheetHead('Déplacer vers', filesLabel(items)), 
+    sheetSec('Ranger dans', h('div', { class: 'row' }, input, startDirBtn(input, draw)), renameTokens(input, draw, FOLDER_TOKENS), mine, opts), res,
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn));
   footTools(d, movePages(items, 1)(d));
   draw(); d.showModal();
@@ -11317,25 +11370,30 @@ function openMoveFolder(rel) {
 }
 // lots: [[folder, photos]] (folders created if needed), by small groups so that it can be stopped between two; undated: photos left where they are
 const MOVE_LOT = 100;
-async function moveItems(lots, undated = 0) {
-  if (job.runs.has('move')) return toast('Un déplacement est déjà en cours.', 'error');
-  const total = lots.reduce((n, [, l]) => n + l.length, 0), w = lots.some(([, l]) => l.some(isVideo)) ? 'fichier' : 'photo', errors = [], used = new Set();
+// → { n: moved, used: folders, errors, cut: stopped (or time over: until) before the end }
+async function moveLots(lots, until = Infinity) {
+  const total = lots.reduce((n, [, l]) => n + l.length, 0), errors = [], used = new Set();
   let n = 0, seen = 0, stop = false;
   jobStart('move', total, () => { stop = true; }, Infinity); // no notification: short work
   try {
-    for (const [to, l] of lots) for (let i = 0; i < l.length && !stop; i += MOVE_LOT) {
+    for (const [to, l] of lots) for (let i = 0; i < l.length && !stop && Date.now() < until; i += MOVE_LOT) {
       const part = l.slice(i, i + MOVE_LOT);
       try { const r = await window.PhotosMetaApk.moveMedia(mediaOf(part), to); n += r.moved.length; if (r.moved.length) used.add(to); errors.push(...r.errors); }
       catch (e) { errors.push(`${folderLabel(to)} : ${e.message}`); }
       jobTell('move', seen += part.length, total);
     }
   } finally { jobTell('move', seen, total, 'end'); }
+  return { n, used, errors, cut: seen < total };
+}
+async function moveItems(lots, undated = 0) {
+  if (job.runs.has('move')) return toast('Un déplacement est déjà en cours.', 'error');
+  const { n, used, errors, cut } = await moveLots(lots), w = lots.some(([, l]) => l.some(isVideo)) ? 'fichier' : 'photo';
   if (state.phone) await phonePull();
   await refreshFolders(true);
   showCount();
   const left = undated ? ` · ${plural(undated, 'photo')} sans date` : '', where = used.size > 1 ? `dans ${used.size} dossiers` : `dans « ${[...used][0]} »`;
   if (errors.length) toast(`${plural(n, w)} déplacé(s), ${plural(errors.length, 'erreur')}. ${errors.slice(0, 3).join(' | ')}`, 'error');
-  else toast((stop && seen < total ? 'Arrêté : ' : '') + (n ? `${plural(n, w)} ${where}` : 'Déjà dans ce dossier') + left, 'ok');
+  else toast((cut ? 'Arrêté : ' : '') + (n ? `${plural(n, w)} ${where}` : 'Déjà dans ce dossier') + left, 'ok');
 }
 // Folders Android and the camera expect under their own name are left alone.
 const canRenameFolder = (rel) => !!rel && !/^(Android(\/.*)?|DCIM|DCIM\/Camera|Pictures|Movies|Music|Download|Documents|Alarms|Audiobooks|Notifications|Podcasts|Recordings|Ringtones)$/i.test(rel);
@@ -11522,12 +11580,18 @@ function openSettings() {
   leaveField(); $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
 }
 
+// Rows of the index changed since the last reading (page of the charge: nothing is drawn)
+async function phoneRows() {
+  for (const it of state.items) if (it.mid != null) phone.byMid.set(it.mid, it);
+  for (let more = true; more;) { const r = await idx('idxRows', { after: phone.seq, limit: 2000 }); for (const row of r.rows) phoneUpsert(row); phone.seq = Math.max(phone.seq, r.seq); more = r.more; }
+}
+
 // Phone charging (Android app, IndexWorker after the index update; « night » in the code): the page is loaded off screen with ?nuit=1&fin=<ms>; it
 // analyses the faces of the photos not analysed yet, newest first, then checks the files, until then; tells
 // the app (op 'night').
 async function nightRun() {
   const apk = window.PhotosMetaApk;
-  let s = 0, n = 0, c = 0, d = 0, left = 0, why = 'ok';
+  let s = 0, n = 0, c = 0, d = 0, left = 0, why = 'ok', files = null; // files: renamed and moved by the rules
   try {
     if (!apk) throw new Error('hors de l\'application');
     await apk.ready;
@@ -11541,19 +11605,15 @@ async function nightRun() {
       if (apk.nightSave) { saves = await nqNight(fin - 40000); s = saves.s; }
       if (saves && saves.left) left = 1;
       await undoOld();
+      if (bg && chargeRules().length && !job.stopped && Date.now() < fin - 60000) { await phoneRows(); files = await autoFiles(fin - 40000); s += files.n; if (files.left) left = 1; }
     }
     const on = (kind, auto) => asked ? asked.includes(kind) : nightWants(kind, bg && auto()), faces = on('faces', faceAutoOn), checks = on('checks', checkAutoOn), dups = on('dups', dupAutoOn);
-    if (saves && job.stopped) left = 0;
+    if ((saves || files) && job.stopped) left = 0;
     else if (!faces && !checks && !dups) why = 'off';
     else if (!apkIndex()) why = 'index';
     else {
       state.phone = true;
-      let seq = 0, more = true;
-      while (more) {
-        const r = await idx('idxRows', { after: seq, limit: 2000 });
-        for (const row of r.rows) { const p = phoneProps(row); phone.byMid.set(p.mid, addItem(p)); }
-        seq = Math.max(seq, r.seq); more = r.more;
-      }
+      await phoneRows();
       const rev = libRev;
       if (faces) n = await faceScanRun(await facePending(), { bg: true, until: fin - 20000 });
       const facesLeft = async () => (await facePending()).length + state.items.filter(it => faceNeedsFull(it) && !faceErrOf(it)).length;
@@ -11676,7 +11736,7 @@ function syncKey() {
 }
 // Yann's rule: on the computer he only opens folders. What only serves on the phone (duplicates and folder names put
 // aside, patterns of folders, settings of the app) stays out of the online backup: it is in the phone's file only (fileBackup()).
-const phoneOnly = (k) => k.startsWith('ign|d|') || k.startsWith('dossier|') || k.startsWith(RANK);
+const phoneOnly = (k) => k.startsWith('ign|d|') || k.startsWith('dossier|') || k.startsWith(RANK) || k.startsWith(COMBO);
 function libForSync() {
   const l = lib(), a = {};
   for (const [k, e] of Object.entries(l.autotags)) if (!phoneOnly(k)) a[k] = e;
@@ -11992,15 +12052,15 @@ const askText = (title, o = {}) => new Promise(res => {
   const day = o.type === 'date' ? dayField(o.value || '', title) : null;
   const quick = o.quick || [], d = openSheet({ cls: 'asktext', calm: !!day || (quick.length > 0 && touchMq.matches) }); let out = null, k = o.scopes && o.scopes[0][0];
   const input = day ? day.input : h('input', { type: 'text', value: o.value || '', 'aria-label': o.hint || title, list: o.options ? 'dl-ask' : null });
-  const go = (also) => { const v = day ? day.get() : input.value.trim(); if (v === null) toast('Cette date n\'existe pas.', 'error'); if (!v && !o.empty || v === null) return input.focus(); out = { v, k, also }; d.close(); };
+  const go = () => { const v = day ? day.get() : input.value.trim(); if (v === null) toast('Cette date n\'existe pas.', 'error'); if (!v && !o.empty || v === null) return input.focus(); out = { v, k }; d.close(); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   const seg = () => segBtns(o.scopes, k, (v) => { k = v; const s = $('.seg', d); s.replaceWith(seg()); }, { attr: 'scope' });
   d.addEventListener('close', () => res(out));
   d.append(sheetHead(title, o.sub), h('div', { class: 'askbody' }, day ? day.el : h('label', { class: 'fl' }, o.hint || '', input), o.scopes ? seg() : null,
     quick.length ? h('div', { class: 'fchips', 'data-k': 'quick' }, ...quick.map(v => fchip(false, v, () => { out = { v, k }; d.close(); }, { k: v }))) : null,
     o.options ? h('datalist', { id: 'dl-ask' }, o.options.map(v => h('option', { value: v }))) : null),
-    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: () => go() }, icon('check'), o.label || 'Renommer'),
-      o.also && o.also.length ? h('div', { class: 'sheetacts also' }, o.also.map(x => h('button', { class: 'sheetbtn', 'data-k': x.k, title: x.title || null, onclick: () => go(x.run) }, icon('move'), h('span', {}, x.label, x.note ? h('small', { class: 'alsonote' }, x.note) : null)))) : null));
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), o.label || 'Renommer'),
+      o.also ? o.also(d) : null));
   d.showModal(); if (!day && !(quick.length && touchMq.matches)) { input.focus(); input.select(); }
 });
 const subTags = (n) => `${plural(n, 'sous-mot')}-clé${n > 1 ? 's' : ''}`;
@@ -12500,8 +12560,9 @@ function joinLearned(from, to) {
 //   infos         { on, rows: [{ k, t, br }] } infos under the name in the large view (viewInfo())
 //   ign|c·t·d|nn  { m: { photo: [seconds, choice or 0] } } « Ignorer » of Vérifier, À traiter, Doublons (ignPut())
 //   reglages|pc   { v: { pm.key: text } } settings of the page on the computer (settingsUp())
-//   rang|name : pattern of folders { b, f } (« Déplacer » par date)
-//   dossier|, rang| and ign|d| : phone only, never online (phoneOnly())
+//   rang|name : pattern of folders { f } (« Déplacer » par date)
+//   combo|name : name and folder { r, f } (under « Renommer »)
+//   dossier|, rang|, combo| and ign|d| : phone only, never online (phoneOnly())
 const PLACE_F = ['sublocation', 'city', 'state', 'country'];
 const PLACE_L = { sublocation: 'Lieu', city: 'Ville', state: 'Région', country: 'Pays' };
 let autoMemo = null;
@@ -12970,7 +13031,7 @@ function openLinks() {
 
 // Rules: conditions of the filters → values. A field already filled is never replaced, a keyword is added.
 // rename (pattern) and move (pattern of folders, phone only): the first rule that a photo meets gives its name, its folder.
-// from: day the photos count from; auto: renamed and moved without asking (autoFiles()), the other values are always proposed.
+// from: day the photos count from; auto: renamed and moved at the next charge without asking (autoFiles()), the other values are always proposed.
 const RULE_DO = { tags: 'Mot-clé', author: 'Auteur', rights: 'Copyright', title: 'Titre', ...PLACE_L, rename: 'Renommer', move: 'Ranger dans' };
 const RULE_FILE = ['rename', 'move'], NO_AUTO_NAME = /\[(n|nom)\]/; // would change the name again each time
 const fileRule = (it, f) => { for (const r of autoMem().rules) { const a = r.do.find(x => x.f === f); if (a && ruleHits(r, it)) return a; } return null; };
@@ -13011,50 +13072,47 @@ function ruleMoves(items) {
   const nights = moveNights(), by = new Map();
   for (const it of items) { const a = fileRule(it, 'move'); if (a) addTo(by, a, it); }
   return rules.map(r => {
-    const a = r.do.find(x => x.f === 'move'), p = moveByDatePlan(by.get(a) || [], '', folderPattern(a.v), nights);
+    const a = r.do.find(x => x.f === 'move'), p = moveByDatePlan(by.get(a) || [], folderPattern(a.v), nights);
     return { r, to: p.to, items: p.bad ? [] : [...p.to.values()].flat() };
   }).filter(x => x.items.length);
 }
+const ruleLots = (items) => { const m = new Map(); for (const x of ruleMoves(items)) for (const [p, l] of x.to) m.set(p, [...(m.get(p) || []), ...l]); return [...m]; };
 async function moveByRules(items) {
   try { if (!await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
   await refreshFolders(true);
-  const lots = new Map(); for (const x of ruleMoves(items)) for (const [p, l] of x.to) lots.set(p, [...(lots.get(p) || []), ...l]);
-  if (lots.size) await moveItems([...lots]);
+  const lots = ruleLots(items); if (lots.length) await moveItems(lots);
   if (todo.redraw) todo.redraw();
 }
-// Rules « sans demander »: new photos renamed then moved, after each reading of the index, nothing else going on.
-// Left alone: photos with pending edits, put aside in « À traiter », or that failed once (until the app is opened again).
-const autoRun = { on: false, bad: new Set(), timer: 0 };
-async function autoFiles() {
-  const apk = window.PhotosMetaApk, busy = () => NIGHT || !state.phone || phone.pulling || (phone.status && phone.status.running) || state.saving || job.runs.size || $('dialog[open]') || document.visibilityState !== 'visible';
-  if (autoRun.on || busy() || !autoMem().rules.some(r => r.auto)) return;
-  autoRun.on = true;
-  try {
-    if (!await apk.allFiles()) return;
-    await ignTake(); if (busy()) return;
-    const mine = (f) => {
-      const l = new Map(autoMem().rules.filter(r => r.auto).map(r => [r.do.find(a => a.f === f), r])); l.delete(undefined);
-      return !l.size ? [] : state.items.filter(it => { if (autoRun.bad.has(it.mid) || hasEdits(it)) return false; const r = l.get(fileRule(it, f)); return r && !ignHas('t', it, f === 'move' ? 'move' : 'rule', r.id); });
-    };
-    const names = mine('rename').map(it => [it, doValue(it, fileRule(it, 'rename'))]).filter(x => x[1]), done = []; let stop = false, failed = 0;
-    if (names.length) {
-      jobStart('move', names.length, () => { stop = true; }, Infinity);
-      try {
-        for (const [i, [it, base]] of names.entries()) {
-          if (stop) break;
-          try { const ext = extOf(it.name), e = await apk.renameMedia(it.src.media, base + (ext ? '.' + ext : '')); renamedHere(it, (e && e.name) || base); done.push(it); }
-          catch (x) { console.warn('rule', it.name, x); autoRun.bad.add(it.mid); failed++; }
-          jobTell('move', i + 1, names.length);
-        }
-      } finally { jobTell('move', names.length, names.length, 'end'); }
-      if (stop) for (const [it] of names) autoRun.bad.add(it.mid);
-      renderGrid(); renderPanel(); queueViewer(); await phoneAfterSave(done);
-      toast(`${plural(done.length, 'photo')} renommée${done.length > 1 ? 's' : ''} par vos règles${failed ? `, ${plural(failed, 'erreur')}` : ''}`, failed ? 'error' : 'ok');
-    }
-    const l = stop ? [] : ruleMoves(mine('move')).flatMap(x => x.items);
-    if (l.length) { await moveByRules(l); for (const x of ruleMoves(l)) for (const it of x.items) autoRun.bad.add(it.mid); } // still there: refused or stopped
-  } catch (e) { console.warn('auto rules', e); }
-  finally { autoRun.on = false; }
+// Rules « sans demander »: photos renamed then moved while the phone charges, by the page of the charge (nightRun(), rows of the index read).
+// Left alone: photos with changes put off or put aside in « À traiter »; those that failed, for a day (kv autoBad { id: time }).
+// → { n: photos done, left: time over }. Told at the next opening (nightdone: named, moved, ferr).
+const chargeRules = () => autoMem().rules.filter(r => r.auto && r.do.some(a => RULE_FILE.includes(a.f)));
+async function autoFiles(until) {
+  const apk = window.PhotosMetaApk, rules = chargeRules(), out = { n: 0, left: false }; if (!rules.length) return out;
+  const say = { ...(await idbGet('nightdone') || { ok: 0, gone: 0 }), t: Date.now(), access: 0 };
+  if (!await apk.allFiles()) { await idbSet('nightdone', { ...say, access: 1 }); return out; }
+  await ignTake(); await refreshFolders(true);
+  const bad = Object.fromEntries(Object.entries(await idbGet('autoBad') || {}).filter(([, t]) => Date.now() - t < 864e5)), waits = new Set((await nqAll()).map(e => e.k));
+  const mine = (f) => {
+    const l = new Map(rules.map(r => [r.do.find(a => a.f === f), r])); l.delete(undefined);
+    return !l.size ? [] : state.items.filter(it => { if (it.mid == null || bad[it.mid] || waits.has(it.mid) || hasEdits(it)) return false; const r = l.get(fileRule(it, f)); return r && !ignHas('t', it, f === 'move' ? 'move' : 'rule', r.id); });
+  };
+  const names = mine('rename').map(it => [it, doValue(it, fileRule(it, 'rename'))]).filter(x => x[1]), done = []; let stop = false, errs = 0;
+  const over = () => stop || job.stopped || Date.now() > until;
+  if (names.length) {
+    const r = await renameLots(names, over); done.push(...r.done); errs += r.bad.length; for (const it of r.bad) bad[it.mid] = Date.now(); if (r.cut) out.left = stop = true;
+    await phoneAfterSave(done);
+  }
+  let moved = 0;
+  const lots = over() ? [] : ruleLots(mine('move'));
+  if (lots.length) {
+    const r = await moveLots(lots, until); moved = r.n; errs += r.errors.length; if (r.cut) out.left = true;
+    await phoneRows();
+    if (!r.cut) for (const [p, l] of lots) for (const it of l) if (it.rel.toLowerCase() !== p.toLowerCase()) bad[it.mid] = Date.now(); // still elsewhere: refused
+  }
+  await idbSet('autoBad', bad); out.n = done.length + moved;
+  if (out.n || errs) await idbSet('nightdone', { ...say, named: (say.named || 0) + done.length, moved: (say.moved || 0) + moved, ferr: (say.ferr || 0) + errs });
+  return out;
 }
 // A camera whose photos nearly all have the same author, but not all of them
 function guessRules() {
@@ -13074,13 +13132,13 @@ function guessRules() {
   return out;
 }
 function openAutoRules() {
-  const d = openSheet({ calm: true, cls: 'wide', id: 'autorulesdlg', onClose: () => setTimeout(autoFiles, 300) });
+  const d = openSheet({ calm: true, cls: 'wide', id: 'autorulesdlg' });
   const loaded = state.items.filter(it => it.meta), n = (r) => loaded.filter(it => ruleHits(r, it)).length;
   let ed = null; // the rule being edited
   const edit = (r) => { ed = JSON.parse(JSON.stringify(r)); draw(); }, fresh = () => ({ id: 'regle|' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), any: false });
   const list = () => {
     const rules = autoMem().rules, guess = guessRules();
-    const line = (r, ...more) => h('li', {}, h('span', { class: 'grow' }, ruleSays(r), loaded.length ? h('div', { class: 'small muted' }, plural(n(r), 'photo') + (r.auto ? ' · sans demander' : '')) : null), ...more);
+    const line = (r, ...more) => h('li', {}, h('span', { class: 'grow' }, ruleSays(r), loaded.length ? h('div', { class: 'small muted' }, plural(n(r), 'photo') + (r.auto ? ' · à la prochaine charge' : '')) : null), ...more);
     return [sheetHead('Règles automatiques'),
       rules.length ? h('div', { class: 'sheetsec' }, h('ul', { class: 'flat' }, rules.map(r => line(r, moreBtn('Actions', () => actionSheet('Règle', ruleSays(r), [
         { icon: 'edit', label: 'Modifier', run: () => edit(r) },
@@ -13092,27 +13150,9 @@ function openAutoRules() {
   const form = () => {
     const known = (f) => f === 'tags' ? allKnownTags() : f === 'author' ? libKeys(lib(), 'authors') : PLACE_L[f] ? [...new Set(autoMem().seen[f].map(x => x.v))].sort(byFr) : [];
     const files = () => ed.do.some(a => RULE_FILE.includes(a.f));
-    // Name or folder: pattern, its elements, the patterns kept, and what it gives on a photo
-    const fileRow = (a, pick, drop) => {
-      const move = a.f === 'move', inp = patternInput(a.v), ex = h('div', { class: 'small mono prev' }), set = (v) => { inp.value = v; tell(); };
-      const tell = () => {
-        a.v = inp.value; const it = loaded.find(x => ruleHits(ed, x) && cur(x, 'date')) || renameSample();
-        const t = !it || !a.v.trim() ? '' : move ? [...moveByDatePlan([it], '', folderPattern(a.v), new Map()).to.keys()][0] : renderPattern(a.v, it, null);
-        ex.textContent = t ? `${it.name} → ${t}${move ? '' : '.' + extOf(it.name)}` : '';
-      };
-      inp.setAttribute('aria-label', RULE_DO[a.f]); inp.addEventListener('input', tell); inp.addEventListener('change', () => { if (move) set(folderPattern(inp.value)); });
-      const models = move ? ranks().map(r => [r.n, [r.b, r.f].filter(Boolean).join('/')]) : libKeys(lib(), 'renames').map(n => [n, lib().renames[n].p || '']).filter(x => !NO_AUTO_NAME.test(x[1])); tell();
-      const start = () => { // the fixed folders at the beginning are replaced by the one chosen
-        const l = folderPattern(inp.value).split('/'), k = l.findIndex(x => x.includes('['));
-        pickFolder({ title: 'Ranger dans', ok: 'Choisir', from: [], off: () => false, go: (p) => set([p, ...(k < 0 ? [] : l.slice(k))].filter(Boolean).join('/')) });
-      };
-      return h('div', { class: 'filedo', 'data-f': a.f }, h('div', { class: 'rule' }, pick, h('span', { class: 'grow' }), drop),
-        h('div', { class: 'row' }, inp, move && state.phone ? h('button', { class: 'ghost io', title: 'Choisir le dossier de départ', 'aria-label': 'Choisir le dossier de départ', onclick: start }, icon('folder')) : null),
-        renameTokens(inp, tell, move ? FOLDER_TOKENS : RENAME_TOKENS.filter(([t]) => !NO_AUTO_NAME.test(t))),
-        models.length ? h('div', { class: 'fchips' }, models.map(([n, v]) => fchip(false, n, () => set(v), { k: n, title: v }))) : null, ex);
-    };
+    const fileRow = (a, pick, drop) => h('div', { class: 'filedo', 'data-f': a.f }, h('div', { class: 'rule' }, pick, h('span', { class: 'grow' }), drop), ...filePattern(a, () => loaded.find(x => ruleHits(ed, x) && cur(x, 'date')) || renameSample(), true));
     // First value of an action just chosen
-    const firstOf = (f) => f === 'rights' ? `© [AAAA] ${lsGet('pm.lastAuthor', '')}`.trim() : f === 'rename' ? (NO_AUTO_NAME.test(lastPattern) ? RENAME_PRESETS[0][0] : lastPattern) : f === 'move' ? [moveBy().base, moveBy().p].filter(Boolean).join('/') : '';
+    const firstOf = (f) => f === 'rights' ? `© [AAAA] ${lsGet('pm.lastAuthor', '')}`.trim() : f === 'rename' ? (NO_AUTO_NAME.test(lastPattern) ? RENAME_FIRST : lastPattern) : f === 'move' ? moveBy().p : '';
     const doRow = (a, i) => {
       const inp = h('input', { type: 'text', class: 'grow', value: a.v, 'aria-label': 'Valeur', placeholder: 'Valeur', list: 'dl-do-' + i });
       inp.addEventListener('input', () => { a.v = inp.value; }); inp.addEventListener('change', () => { a.v = a.f === 'tags' ? cleanPath(inp.value) : inp.value.trim(); });
@@ -13131,9 +13171,10 @@ function openAutoRules() {
       if (ed.do.some(a => a.f === 'rename' && NO_AUTO_NAME.test(a.v))) return stay('Pas de [n] ni de [nom] dans une règle : le nom changerait à chaque fois.');
       if (ed.do.some(a => a.f === 'move' && SYSTEM_DIR.test(a.v))) return stay('Dossier réservé à Android.');
       if (ed.auto && !await allFilesAccess().catch(e => { toast(e.message, 'error'); return false; })) return stay();
-      if (ed.auto && n(ed) && !await askSheet(`${plural(n(ed), 'photo')} dès maintenant ?`, 'Renommées et rangées sans autre question, puis les prochaines.', { icon: 'check', label: 'Enregistrer la règle' })) return stay();
+      if (ed.auto && n(ed) && !await askSheet(`${plural(n(ed), 'photo')} à la prochaine charge ?`, 'Renommées et rangées sans autre question, puis les nouvelles à chaque charge.', { icon: 'check', label: 'Enregistrer la règle' })) return stay();
       if (!(ed.if.length || ed.from) || !ed.do.length) { toast('Il faut au moins une condition et une valeur.', 'error'); if (!ed.if.length && !ed.from) ed.if = [{ f: 'camera', op: 'is', v: '' }]; if (!ed.do.length) ed.do = [{ f: 'author', v: '' }]; draw(); return; }
-      ed.do.filter(a => a.f === 'tags').forEach(a => addKnownTag(a.v)); putRule(ed); ed = null; draw();
+      ed.do.filter(a => a.f === 'tags').forEach(a => addKnownTag(a.v)); putRule(ed); if (ed.auto && phone.status && phone.status.bg === false) toast('« Mise à jour des photos » est coupée : rien ne se fera en charge.', 'error', { label: 'Régler', run: openNight });
+      ed = null; draw();
     };
     return [sheetHead('Règle automatique'),
       sheetSec('Quand', ...ed.if.map((r, i) => ruleRow(r, { id: 'dl-if-' + i, loaded, upd: (ch) => { Object.assign(r, ch); draw(); }, drop: () => { ed.if.splice(i, 1); draw(); } })),
@@ -13143,7 +13184,7 @@ function openAutoRules() {
       sheetSec(files() ? 'Faire' : 'Remplir, si c\'est vide', ...ed.do.map(doRow),
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { ed.do.push({ f: 'tags', v: '' }); draw(); } }, icon('plus'), 'Valeur')),
         ed.do.some(a => a.f === 'rights' || a.f === 'title') ? h('p', { class: 'small muted' }, '[AAAA] : année de la photo') : null,
-        files() && state.phone ? h('label', { class: 'switch' }, h('span', { class: 't' }, 'Renommer et ranger sans demander'), h('input', { type: 'checkbox', 'data-k': 'auto', checked: ed.auto || null, onchange: (e) => { ed.auto = e.target.checked ? 1 : 0; } })) : null),
+        files() && state.phone ? h('label', { class: 'switch' }, h('span', { class: 't' }, 'Renommer et ranger sans demander', h('small', {}, 'à la prochaine charge')), h('input', { type: 'checkbox', 'data-k': 'auto', checked: ed.auto || null, onchange: (e) => { ed.auto = e.target.checked ? 1 : 0; } })) : null),
       h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => { ed = null; draw(); } }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer'))];
   };
   const draw = () => { const y = d.scrollTop; d.replaceChildren(...(ed ? form() : list()).filter(Boolean)); d.scrollTop = y; };
@@ -14665,4 +14706,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { putRule, autoFiles, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { putRule, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
