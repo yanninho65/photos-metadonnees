@@ -3704,6 +3704,7 @@ let xvDone = new Set();
 const xvKey = (it) => `${it.mid ?? 'i' + it.id}|${(it.meta && it.meta.date) || ''}`, xvHas = (it) => xvDone.has(xvKey(it));
 const xvLoad = async () => { xvDone = new Set([...xvDone, ...(await idbGet('xvDone') || [])]); };
 async function extractOne(it, app) {
+  if (it.meta && it.meta.light) await hydrate([it], { quiet: true });
   const { name, ext, data } = await motionFile(it), head = data.slice(0, 16), rest = data.subarray(16), { out, target } = await videoBeside(it, name, app); let got;
   try { await out.put(head); await out.put(rest); got = await out.end(head); } catch (e) { await out.cancel(); throw e; }
   await readBack(out, got, app, head, data.length, crc(0, rest), async () => {});
@@ -11326,8 +11327,8 @@ function moveByDatePlan(items, pattern, nights) {
   }
   return { to, there, none, bad, isNew: (p) => !known.has(p.toLocaleLowerCase('fr')) };
 }
-// Models under « Renommer »: a name and a folder, in one tap (library autotags « combo|name » = { r: pattern of names, f: of folders }), COMBO_MAX at most
-const COMBO = 'combo|', COMBO_MAX = 3; // Yann's wish
+// Models under « Renommer »: a name and a folder, in one tap (library autotags « combo|name » = { r: pattern of names, f: of folders })
+const COMBO = 'combo|';
 const combos = () => Object.entries(lib().autotags).filter(([k, e]) => k.startsWith(COMBO) && !e.del).map(([k, e]) => ({ k, n: k.slice(COMBO.length), r: e.r || '', f: e.f || '' })).sort((a, b) => byFr(a.n, b.n));
 // d: window to close first
 function comboList(items, d = null) {
@@ -11338,15 +11339,12 @@ function comboList(items, d = null) {
     el.replaceChildren(...[...l.map(c => h('div', { class: 'comborow' }, h('button', { class: 'sheetbtn', 'data-k': 'combo-' + c.n, onclick: () => { if (d) d.close(); comboRun(items, c); } }, icon('move'), h('span', {}, c.n, h('small', { class: 'alsonote' }, note(c)))),
       h('button', { class: 'icon', title: `Dupliquer « ${c.n} »`, 'aria-label': `Dupliquer « ${c.n} »`, 'data-k': 'copy-' + c.n, onclick: () => comboCopy(c, items, draw) }, icon('copy')),
       h('button', { class: 'icon', title: `Modifier ou supprimer « ${c.n} »`, 'aria-label': `Modifier ou supprimer « ${c.n} »`, 'data-k': 'edit-' + c.n, onclick: () => openCombo(c, items, draw) }, icon('edit')))),
-      l.length < COMBO_MAX ? h('button', { class: 'text', 'data-k': 'combo-new', onclick: () => openCombo(null, items, draw) }, icon('plus'), 'Modèle : renommer et ranger') : null].filter(Boolean));
+      h('button', { class: 'text', 'data-k': 'combo-new', onclick: () => openCombo(null, items, draw) }, icon('plus'), 'Modèle : renommer et ranger')].filter(Boolean));
   };
   draw(); return el;
 }
-// The copy opens, kept once saved → false when there are too many already
-function comboCopy(c, items, done) {
-  if (combos().length >= COMBO_MAX) { toast(`${COMBO_MAX} modèles au plus : supprimez-en un d'abord.`, 'error'); return false; }
-  openCombo(null, items, done, { ...c, n: copyName(c.n, x => combos().some(y => y.n === x)) }); return true;
-}
+// The copy opens, kept once saved
+const comboCopy = (c, items, done) => openCombo(null, items, done, { ...c, n: copyName(c.n, x => combos().some(y => y.n === x)) });
 async function comboRun(items, c) {
   try { if (!await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
   if (job.runs.has('move')) return toast('Un déplacement est déjà en cours.', 'error');
@@ -11381,7 +11379,7 @@ function openCombo(c, items, done, from = c) {
   d.append(sheetHead(c ? 'Modifier le modèle' : 'Nouveau modèle', 'Renommer et ranger'), sheetSec('Nom du modèle', h('div', { class: 'row' }, name)),
     sheetSec('Renommer', ...filePattern(a, sample)), sheetSec('Ranger dans', ...filePattern(b, sample)),
     h('div', { class: 'frow' }, c ? h('button', { class: 'ghost io', title: 'Supprimer ce modèle', 'aria-label': 'Supprimer ce modèle', 'data-k': 'del', onclick: async () => { if (!await askDelete(`Supprimer le modèle « ${c.n} » ?`)) return; libDel('autotags', c.k); d.close(); done(); } }, icon('trash')) : null,
-      c ? h('button', { class: 'ghost io', title: 'Dupliquer ce modèle', 'aria-label': 'Dupliquer ce modèle', 'data-k': 'copy', onclick: () => { if (comboCopy({ n: c.n, r: a.v, f: b.v }, items, done)) d.close(); // as shown, the model itself does not change
+      c ? h('button', { class: 'ghost io', title: 'Dupliquer ce modèle', 'aria-label': 'Dupliquer ce modèle', 'data-k': 'copy', onclick: () => { d.close(); comboCopy({ n: c.n, r: a.v, f: b.v }, items, done); // as shown, the model itself does not change
         } }, icon('copy')) : null,
       h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer')));
   d.showModal();
@@ -13159,16 +13157,21 @@ function doValue(it, a, r) {
   if (!a.v.includes('[AAAA]')) return a.v;
   const p = dtParts(cur(it, 'date')); return p ? a.v.replaceAll('[AAAA]', String(p[0])) : '';
 }
-function doRule(it, r, named = true) { // named: its name too
-  for (const a of r.do) {
-    const v = a.f === 'rename' && !named ? '' : doValue(it, a, r); if (!v) continue;
-    if (a.f === 'tags') tagsMore(it, [v]);
-    else if (a.f === 'still') setEdit(it, 'motion', false);
-    else if (a.f === 'rename') { it.rename = a.v; it.renameN = null; }
-    else if (a.f === 'author') { const l = splitAuthors(v); setEdit(it, 'author', l); l.forEach(x => addKnownAuthor(x)); }
-    else if (PLACE_L[a.f]) fillPlaceOf(it, { [a.f]: v });
-    else setEdit(it, a.f, v);
-  }
+function doAct(it, a, r) {
+  const v = doValue(it, a, r); if (!v) return;
+  if (a.f === 'tags') tagsMore(it, [v]);
+  else if (a.f === 'still') setEdit(it, 'motion', false);
+  else if (a.f === 'rename') { it.rename = a.v; it.renameN = null; }
+  else if (a.f === 'author') { const l = splitAuthors(v); setEdit(it, 'author', l); l.forEach(x => addKnownAuthor(x)); }
+  else if (PLACE_L[a.f]) fillPlaceOf(it, { [a.f]: v });
+  else setEdit(it, a.f, v);
+}
+const doRule = (it, r) => stepsOf(r).forEach(a => doAct(it, a, r));
+// Actions in the order chosen by the user; the motion is only taken off after its video is out
+function stepsOf(r) {
+  const l = r.do.filter(a => a.v && RULE_DO[a.f]), s = l.findIndex(a => a.f === 'still'), x = l.findIndex(a => a.f === 'xvideo');
+  if (s >= 0 && s < x) { const [a] = l.splice(s, 1); l.splice(x, 0, a); }
+  return l;
 }
 const putRule = (r) => libPut('autotags', r.id, { any: r.any ? 1 : 0, if: r.if, do: r.do, ...(r.from ? { from: r.from } : {}), ...(r.auto ? { auto: 1, ...(r.at ? { at: r.at } : {}) } : {}), s: 'Automatisation', p: `${whenSays(r)} : ${ruleSays(r)}` });
 // Photos that the rules put in another folder: [{ r, items, to: Map folder → photos }]
@@ -13189,8 +13192,7 @@ async function moveByRules(items) {
   if (todo.redraw) todo.redraw();
 }
 // Automations: rules done by themselves, off screen, by the page of the charge (nightRun()) or started at their time by the app (?heure=1, AutoClock.kt).
-// In this order: videos taken out, values written (entries of « Prochaine charge » written at once: undo, errors and retries are theirs), names, folders.
-// A video taken out goes with its photo. What fails stops there for this photo, tried again a day later (kv autoBad { id: time }). Left alone: photos with
+// Actions of each one in its order (ruleSteps()); values written as entries of « Prochaine charge » at once: undo, errors and retries are theirs. What fails stops there for this photo, tried again a day later (kv autoBad { id: time }). Left alone: photos with
 // changes put off, put aside in « À traiter ». → { n: things done, left: time over }. Told at the next opening (nightdone: videos, named, moved, ferr).
 const chargeRules = () => autoMem().rules.filter(r => r.auto && !r.at);
 // Those of a time of the day: due when that time has passed since the last run (kv autoLast { id: time }) and since the last change of the rule
@@ -13205,57 +13207,49 @@ async function autoFiles(until, charge) {
   if (!await apk.allFiles()) { await idbSet('nightdone', { ...(await idbGet('nightdone') || { ok: 0, gone: 0 }), t: at, access: 1 }); return out; }
   await phoneRows(); await xvLoad(); await ignTake(); await refreshFolders(true);
   const bad = Object.fromEntries(Object.entries(await idbGet('autoBad') || {}).filter(([, t]) => at - t < 864e5)), waits = new Set((await nqAll()).map(e => e.k)), wrote = await idbGet('autoWrote') || {};
-  // What each photo gets, decided once: a rule may no longer match after its first action
-  const own = new Map(), mine = () => state.items.filter(it => own.has(it.mid)), fail = (it) => { bad[it.mid] = at; errs++; own.delete(it.mid); };
+  // Which photos, and which rule names or moves each of them (the first one that it meets), decided once: a rule may no longer match after its first action
+  const own = new Map(), kin = new Map(), fail = (k) => { bad[k] = at; errs++; };
   for (const it of state.items) {
     if (it.mid == null || bad[it.mid] || waits.has(it.mid) || hasEdits(it)) continue;
     const hits = rules.filter(r => ruleHits(r, it) && !ignHas('t', it, 'rule', r.id)); if (!hits.length) continue;
-    const first = (f) => { const a = fileRule(it, f); return a && hits.some(r => r.do.some(x => x.f === f && x.v === a.v)) ? a : null; };
-    own.set(it.mid, { hits, rename: first('rename'), move: first('move') });
+    const first = (f) => (autoMem().rules.find(r => r.do.some(a => a.f === f && a.v) && ruleHits(r, it)) || {}).id;
+    own.set(it.mid, { hits: new Set(hits.map(r => r.id)), rename: first('rename'), move: first('move') });
   }
-  // 1. Videos of motion photos
-  const xv = mine().filter(it => !isVideo(it) && it.meta.motion && !xvHas(it) && own.get(it.mid).hits.some(r => r.do.some(a => a.f === 'xvideo'))), made = [];
-  if (xv.length) {
-    await startEngines(); jobStart('conv', xv.length, () => { stop = true; });
-    for (const [i, it] of xv.entries()) {
-      if (over()) { cutAt(); for (const x of xv.slice(i)) own.delete(x.mid); break; }
-      try { await hydrate([it], { quiet: true }); made.push([(await extractOne(it, true)).uri, own.get(it.mid)]); videos++; } catch (e) { console.warn('auto video', it.name, e); fail(it); }
-      jobTell('conv', i + 1, xv.length);
-    }
-    jobTell('conv', videos, xv.length, 'end');
-    if (made.length) {
-      await idx('idxReindex', { uris: made.map(m => m[0]) }).catch(e => console.warn('reindex', e)); await phoneRows();
-      for (const [uri, o] of made) { const v = state.items.find(it => it.src.media === uri); if (v) own.set(v.mid, { ...o, hits: [] }); }
-    }
-  }
-  // 2. Values of the fields, motion taken off
-  const put = [];
-  for (const it of over() ? [] : mine()) {
-    for (const r of own.get(it.mid).hits) doRule(it, r, false);
-    if (!hasEdits(it)) continue;
-    const sig = JSON.stringify(it.edits); if (wrote[it.mid] === sig) { clearEdits(it); continue; } // written once already, the file does not keep it
-    wrote[it.mid] = sig; put.push(it);
-  }
-  if (put.length) {
-    const keys = new Set(put.map(it => it.mid)); await nqPut(put);
-    out.n += (await nqNight(until, keys)).s;
-    phone.seq = 0; phone.byMid.clear(); await phoneRows();
-    for (const e of await nqAll()) if (keys.has(e.k)) { own.delete(e.k); if (e.err) bad[e.k] = at; else { delete wrote[e.k]; cutAt(); } } // not written: neither renamed nor moved
-  }
-  // 3. Names
-  const names = over() ? [] : mine().map(it => { const a = own.get(it.mid).rename; return [it, a && renameValue(it, a)]; }).filter(x => x[1]);
-  if (names.length) {
-    const r = await renameLots(names, over); named = r.done.length; r.bad.forEach(fail); if (r.cut) { stop = true; cutAt(); }
-    await phoneAfterSave(r.done);
-  }
-  // 4. Folders
-  const by = new Map(), lots = new Map(); for (const it of over() ? [] : mine()) { const a = own.get(it.mid).move; if (a) addTo(by, a.v, it); }
-  for (const [v, l] of by) { const p = moveByDatePlan(l, folderPattern(v), moveNights()); if (p.bad) { errs++; continue; } for (const [to, x] of p.to) lots.set(to, [...(lots.get(to) || []), ...x]); }
-  if (lots.size) {
-    const r = await moveLots([...lots], until); moved = r.n; errs += r.errors.length; if (r.cut) cutAt();
-    await phoneRows();
-    if (!r.cut) for (const [to, l] of lots) for (const it of l) if (it.rel.toLowerCase() !== to.toLowerCase()) bad[it.mid] = at; // refused
-  }
+  const does = (r) => ({ over, names: (k, f) => own.has(k) && own.get(k)[f] === r.id,
+    async extract(l) {
+      const made = []; let done = 0; await startEngines(); jobStart('conv', l.length, () => { stop = true; });
+      for (const it of l) {
+        if (over()) { cutAt(); break; }
+        try { made.push({ uri: (await extractOne(it, true)).uri, from: it.mid }); videos++; } catch (e) { console.warn('auto video', it.name, e); fail(it.mid); own.delete(it.mid); }
+        jobTell('conv', ++done, l.length);
+      }
+      jobTell('conv', made.length, l.length, 'end');
+      if (made.length) { await idx('idxReindex', { uris: made.map(m => m.uri) }).catch(e => console.warn('reindex', e)); await phoneRows(); }
+      return made;
+    },
+    async write(l) {
+      const put = [], lost = [];
+      for (const it of l) { // written once already and the file does not keep it: not again
+        const sig = JSON.stringify(it.edits); if (wrote[it.mid] === sig) clearEdits(it); else { wrote[it.mid] = sig; put.push(it); }
+      }
+      if (!put.length) return lost;
+      const keys = new Set(put.map(it => it.mid)); await nqPut(put);
+      out.n += (await nqNight(until, keys)).s;
+      phone.seq = 0; phone.byMid.clear(); await phoneRows(); // the other photos are read again too: nqNight() leaves the page empty
+      for (const e of await nqAll()) if (keys.has(e.k)) { lost.push(e.k); own.delete(e.k); if (e.err) bad[e.k] = at; else { delete wrote[e.k]; cutAt(); } } // neither renamed nor moved
+      return lost;
+    },
+    async rename(l) {
+      const x = await renameLots(l, over); named += x.done.length; x.bad.forEach(it => { fail(it.mid); own.delete(it.mid); }); if (x.cut) { stop = true; cutAt(); }
+      await phoneAfterSave(x.done); await phoneRows(); return x.bad;
+    },
+    async move(l, pattern) {
+      const p = moveByDatePlan(l, pattern, moveNights()); if (p.bad) { errs++; return; } if (!p.to.size) return;
+      const x = await moveLots([...p.to], until); moved += x.n; errs += x.errors.length; if (x.cut) cutAt();
+      await phoneRows();
+      if (!x.cut) for (const [to, m] of p.to) for (const it of m) if (it.rel.toLowerCase() !== to.toLowerCase()) bad[it.mid] = at; // refused
+    } });
+  for (const r of rules) { if (over()) break; const ids = [...own].filter(([, o]) => o.hits.has(r.id)).map(([k]) => k); if (ids.length) await ruleSteps(r, ids, kin, does(r)); }
   if (over()) cutAt();
   const here = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => phone.byMid.has(Number(k))));
   await idbSet('autoBad', here(bad)); await idbSet('autoWrote', here(wrote));
@@ -13264,7 +13258,7 @@ async function autoFiles(until, charge) {
   if (videos || named || moved || errs) { const say = await idbGet('nightdone') || { ok: 0, gone: 0 }, sum = (k, n) => (say[k] || 0) + n; await idbSet('nightdone', { ...say, t: at, access: 0, videos: sum('videos', videos), named: sum('named', named), moved: sum('moved', moved), ferr: sum('ferr', errs) }); }
   return out;
 }
-// « Lancer maintenant »: one automation, on the page, whatever its time; same order as autoFiles(). Photos with pending edits are left alone.
+// « Lancer maintenant »: one automation, on the page, whatever its time. Photos with pending edits are left alone.
 async function ruleNow(r) {
   if (state.saving || job.runs.size) return toast('Attendez la fin du travail en cours.', 'error');
   const act = (f) => r.do.find(a => a.f === f && a.v), ren = act('rename'), move = act('move'), xv = act('xvideo');
@@ -13276,22 +13270,45 @@ async function ruleNow(r) {
   if (!l.length) return toast(!all.length ? `Aucune photo ne correspond${r.from ? ` (prises à partir du ${r.from.split('-').reverse().join('/')})` : ''}.` : free.length < all.length ? 'Enregistrez d\'abord les photos modifiées.' : 'Rien à faire : ces photos sont déjà traitées.');
   if (!await askSheet(`Lancer sur ${plural(l.length, 'photo')} ?`, ruleSays(r), { icon: 'play', label: 'Lancer maintenant' })) return;
   $$('#autorulesdlg[open], #moredlg[open]').forEach(x => x.close());
-  const videos = [], todoV = l.filter(needs);
-  if (todoV.length) {
-    for (const v of await extractMotion(todoV) || []) { const o = state.items.find(it => it.src && it.src.media === v.uri); if (o) videos.push(o); }
-    l = l.filter(it => !needs(it)); // not taken out: left as it is
+  let stop = false;
+  await ruleSteps(r, l.map(it => it.mid), new Map(), { over: () => stop, names: () => true,
+    extract: async (x) => (await extractMotion(x) || []).map(m => ({ uri: m.uri, from: m.from.mid })),
+    write: async (x) => { afterEdit(x); await saveAll(x); await phonePull(); return x.filter(hasEdits).map(it => it.mid); }, // not saved: neither renamed nor moved
+    rename: async (x) => {
+      const y = await renameLots(x); renderGrid(); renderPanel(); queueViewer(); await phoneAfterSave(y.done); stop = y.cut;
+      if (y.done.length) toast(`${plural(y.done.length, 'photo')} renommée${y.done.length > 1 ? 's' : ''}`, 'ok');
+      if (y.bad.length) toast(`${plural(y.bad.length, 'photo')} non renommée${y.bad.length > 1 ? 's' : ''}`, 'error');
+      return y.bad;
+    },
+    move: async (x, pattern) => { const p = moveByDatePlan(x, pattern, moveNights()); if (p.bad) toast(`Dossier impossible : ${p.bad}`, 'error'); else if (p.to.size) await moveItems([...p.to], p.none.length); } });
+}
+// The actions of an automation on photos of the phone (ids), one after the other for all of them, in its order. A video taken out holds what its photo has
+// by then (changes not written yet too), and follows it in the next actions. Values are kept as edits and written before a renaming, a move and at the end.
+// kin: id of a photo → its videos. does: { over(), extract(items) → [{ uri, from }], write(items) → ids not written, rename(pairs) → photos in error,
+// move(items, pattern), names(id, f): this rule names / moves this photo }
+async function ruleSteps(r, ids, kin, does) {
+  const keys = new Map(ids.flatMap(k => [k, ...(kin.get(k) || [])].map(x => [x, k]))), lose = (it) => { clearEdits(it); keys.delete(it.mid); for (const v of kin.get(it.mid) || []) keys.delete(v); };
+  const items = () => [...keys.keys()].map(k => phone.byMid.get(k)).filter(Boolean), isKin = (it) => keys.get(it.mid) !== it.mid;
+  const flush = async () => { const l = items().filter(hasEdits); if (l.length) for (const k of await does.write(l)) keys.delete(k); };
+  for (const a of stepsOf(r)) {
+    if (does.over()) break;
+    if (a.f === 'xvideo') {
+      const l = items().filter(it => !isKin(it) && !isVideo(it) && it.meta.motion && !xvHas(it)); if (!l.length) continue;
+      for (const m of await does.extract(l)) {
+        const v = state.items.find(it => it.src && it.src.media === m.uri); if (!v || v.mid == null) continue;
+        addTo(kin, m.from, v.mid); keys.set(v.mid, m.from);
+      }
+      l.filter(it => !xvHas(it)).forEach(lose); // left as it is
+    } else if (a.f === 'rename') {
+      await flush();
+      const l = items().filter(it => does.names(keys.get(it.mid), 'rename')).map(it => [it, renameValue(it, a)]).filter(x => x[1]);
+      if (l.length && !does.over()) for (const it of await does.rename(l)) keys.delete(it.mid);
+    } else if (a.f === 'move') {
+      await flush();
+      const l = items().filter(it => does.names(keys.get(it.mid), 'move')); if (l.length && !does.over()) await does.move(l, folderPattern(a.v));
+    } else for (const it of items()) if (!(a.f === 'still' && isKin(it))) doAct(it, a, r);
   }
-  l.forEach(it => doRule(it, r, false)); const put = l.filter(hasEdits);
-  if (put.length) { afterEdit(put); await saveAll(put); l = l.filter(it => !hasEdits(it)); } // not saved: neither renamed nor moved
-  l = [...l, ...videos]; if (!l.length) return;
-  const names = ren ? l.map(it => [it, renameValue(it, ren)]).filter(x => x[1]) : [];
-  if (names.length) {
-    const x = await renameLots(names); renderGrid(); renderPanel(); queueViewer(); await phoneAfterSave(x.done);
-    if (x.done.length) toast(`${plural(x.done.length, 'photo')} renommée${x.done.length > 1 ? 's' : ''}`, 'ok');
-    if (x.bad.length) toast(`${plural(x.bad.length, 'photo')} non renommée${x.bad.length > 1 ? 's' : ''}`, 'error');
-    if (x.cut) return;
-  }
-  if (move) { const p = moveByDatePlan(l, folderPattern(move.v), moveNights()); if (p.bad) toast(`Dossier impossible : ${p.bad}`, 'error'); else if (p.to.size) await moveItems([...p.to], p.none.length); }
+  await flush();
 }
 // A camera whose photos nearly all have the same author, but not all of them
 function guessRules() {
@@ -13365,13 +13382,20 @@ function openAutoRules() {
         ed.if.length > 1 ? segBtns([['all', 'Toutes les conditions'], ['any', 'Au moins une']], ed.any ? 'any' : 'all', (v) => { ed.any = v === 'any'; draw(); }) : null,
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { ed.if.push({ f: 'folder', op: 'has', v: '' }); draw(); } }, icon('plus'), 'Condition')),
         h('label', { class: 'row' }, h('span', { class: 'grow' }, 'Photos prises à partir du'), h('input', { type: 'date', 'data-k': 'from', value: ed.from || '', onchange: (e) => { ed.from = e.target.value; draw(); } }))),
-      sheetSec('Faire', ...ed.do.map(doRow),
+      sheetSec('Faire', h('div', { class: 'orderlist steps' }, ...ed.do.map((a, i) => h('div', { class: 'orderrow', 'data-t': i }, doRow(a, i)))),
         h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { ed.do.push({ f: 'tags', v: '' }); draw(); } }, icon('plus'), 'Action')),
         ed.do.some(a => a.f !== 'tags' && !RULE_FLAG.includes(a.f) && !RULE_FILE.includes(a.f)) ? h('p', { class: 'small muted' }, 'Un champ déjà rempli n\'est pas remplacé.') : null,
         ed.do.some(a => a.f === 'rights' || a.f === 'title') ? h('p', { class: 'small muted' }, '[AAAA] : année de la photo') : null),
       h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => { ed = null; draw(); } }, 'Annuler'), h('button', { 'data-k': 'save', onclick: save }, icon('check'), 'Enregistrer'))];
   };
-  const draw = () => { const y = d.scrollTop; d.replaceChildren(...(ed ? form() : list()).filter(Boolean)); d.scrollTop = y; };
+  const draw = () => {
+    const y = d.scrollTop; d.replaceChildren(...(ed ? form() : list()).filter(Boolean)); d.scrollTop = y;
+    if (ed && ed.do.length > 1) dragOrder($('.steps', d), (rows) => {
+      ed.do = rows.map(x => ed.do[x.dataset.t]); const l = stepsOf(ed);
+      if (l.length === ed.do.length && l.some((a, i) => a !== ed.do[i])) { ed.do = l; toast('Le mouvement est supprimé après l\'extraction de la vidéo.'); }
+      draw();
+    });
+  };
   draw(); d.showModal();
 }
 

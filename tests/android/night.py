@@ -112,5 +112,6 @@ for i in range(120):
 print('automation', got, clock(), flush=True); assert len(got) == 2 and 'Auto.jpg' in got and any(x.startswith('Auto.m') for x in got), got
 assert not sh('shell', 'ls', '/sdcard/DCIM/Auto').split(); n = [int(x) for x in sh('shell', 'stat', '-c', '%s', '/sdcard/DCIM/Tri/Heure/Auto.jpg').split()]; assert n[0] < os.path.getsize('tests/fixtures/MOTION_0006.jpg'), n
 assert sh('shell', 'grep', '-l', 'Lieux/Ici', '/sdcard/DCIM/Tri/Heure/Auto.jpg').strip()
+assert sh('shell', 'grep -l Lieux/Ici /sdcard/DCIM/Tri/Heure/Auto.m*').strip() and sh('shell', 'grep -l Yann /sdcard/DCIM/Tri/Heure/Auto.m*').strip() # the video too
 time.sleep(5); start(); until("document.querySelectorAll('.toast').length > 0 && [...document.querySelectorAll('.toast')].some(x => x.textContent.includes('Automatisations'))", True, 10)
 print('OK night')

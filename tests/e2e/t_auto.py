@@ -37,6 +37,15 @@ async def main():
             await pg.select_option(do + f'select[aria-label=Champ] >> nth={i}', f)
             if v: await pg.fill(R + f'[data-f={f}] .pattern' if f in ('rename', 'move') else do + '.rval input >> nth=-1', v); await pg.keyboard.press('Tab')
         await pg.screenshot(path='tests/output/auto_form.png'); await pg.evaluate("document.querySelector('#autorulesdlg').scrollTop = 1e6"); await pg.screenshot(path='tests/output/auto_form2.png')
+        # order of the actions: dragged; the motion always after its video
+        steps = lambda: pg.eval_on_selector_all(R + '.steps > .orderrow select[aria-label=Champ]', 'l => l.map(x => x.value)'); assert await steps() == ['xvideo', 'still', 'author', 'tags', 'rename', 'move'], await steps()
+        async def key(i, k): await pg.focus(R + f'.steps > .orderrow >> nth={i} >> .grip'); await pg.keyboard.press(k); await pg.wait_for_timeout(100)
+        await key(3, 'ArrowUp'); assert await steps() == ['xvideo', 'still', 'tags', 'author', 'rename', 'move']; await key(2, 'ArrowDown'); assert await steps() == ['xvideo', 'still', 'author', 'tags', 'rename', 'move']
+        await key(1, 'ArrowUp'); assert await steps() == ['xvideo', 'still', 'author', 'tags', 'rename', 'move'], await steps(); await pg.wait_for_selector('.toast:has-text("après l\'extraction")')
+        g = await pg.locator(R + '.steps > .orderrow >> nth=2 >> .grip').bounding_box(); y = await pg.locator(R + '.steps > .orderrow >> nth=3').bounding_box()
+        await pg.mouse.move(g['x'] + 10, g['y'] + 10); await pg.mouse.down(); await pg.mouse.move(g['x'] + 10, y['y'] + y['height'], steps=8); await pg.mouse.up(); assert await steps() == ['xvideo', 'still', 'tags', 'author', 'rename', 'move'], await steps()
+        assert await pg.evaluate("[...document.querySelectorAll('#autorulesdlg button, #autorulesdlg input')].every(b => b.getBoundingClientRect().right <= innerWidth)")
+        await pg.screenshot(path='tests/output/auto_steps.png')
         await pg.click(R + '[data-k=save]'); await pg.click('dialog.ask[open] .sheetbtn:has-text("Enregistrer")'); await pg.wait_for_selector(R + '.autowhen:has-text("Tous les jours à 07:05")'); await pg.screenshot(path='tests/output/auto_list.png')
         await pg.wait_for_function("JSON.stringify(window.__mockAt) === '[\"07:05\"]'"); await pg.wait_for_timeout(1500)
         # not proposed: it is done by itself
@@ -50,10 +59,11 @@ async def main():
         assert rows() == ['DCIM/Camera/MOTION_0008.heic', 'Tri/Fixe/Auto 2026-12-27.jpg', 'Tri/Fixe/Auto 2026-12-27_1.jpg', 'Tri/Fixe/MOTION_0006.mp4'] or 'DCIM/Camera/MOTION_0008.heic' in rows() and len(rows()) == 4, rows()
         fs = dict((k, bytes(d)) for k, d in keep['fs']); assert len(fs[D + 'MOTION_0008.heic']) == size[D + 'MOTION_0008.heic']
         one = [x for x in keep['idx']['rows'] if x[0] == 1][0]; mine = [v for k, v in fs.items() if b'Lieux/Ici' in v and not k.endswith(('.mp4', '.mov'))]; print(one[2:4], [len(x) for x in mine]); assert len(mine) == 2 and all(b'Yann' in x for x in mine)
+        vid = [v for k, v in fs.items() if k.endswith(('.mp4', '.mov'))][0]; assert b'Yann' in vid and b'Lieux/Ici' in vid # taken out before these were added: it gets them too
         assert sum(k.endswith('.mp4') or k.endswith('.mov') for k in fs) == 1 and min(len(x) for x in mine) < size[D + 'MOTION_0006.jpg']
         r, log = await run(); print('same day', r['s'], log); assert r['s'] == 0 and not log
         # told at the opening
-        pg = await page(); m = await pg.inner_text('.toast:has-text("Automatisations")'); print(m); assert '2 photos enregistrées' in m and '1 vidéo extraite' in m and 'erreur' in m
+        pg = await page(); m = await pg.inner_text('.toast:has-text("Automatisations")'); print(m); assert '3 photos enregistrées' in m and '1 vidéo extraite' in m and 'erreur' in m
         # « Lancer maintenant »: the photo left aside, whatever the time; nothing left afterwards
         await pg.click('#btn-more'); await pg.click('[data-act=autorules]'); await pg.click(R + '[data-k=run]'); ASK = 'dialog.ask[open] '
         await pg.wait_for_selector(ASK + ':text("Lancer sur 1 photo ?")'); await pg.screenshot(path='tests/output/auto_now.png'); await pg.click(ASK + '.sheetbtn:has-text("Lancer maintenant")')
