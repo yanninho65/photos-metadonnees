@@ -705,6 +705,69 @@ function renameOrder(items) {
   return [...items].sort((a, b) => PLAIN_ORDER.compare(key.get(a), key.get(b)) || NAME_ORDER.compare(a.name, b.name));
 }
 
+// Elements of a pattern that these photos do not have: [{ k, items, cam: camera without short name }]
+const LACKS = { date: [DATE_TOKEN_RE, it => !dtParts(cur(it, 'date'))], titre: [/\[titre\]/, it => !(cur(it, 'title') || '').trim()],
+  auteur: [/\[auteur\]/, it => !(cur(it, 'author') || []).length], appareil: [/\[appareil\]/, it => !camOf(it)] };
+const lacksOf = (pattern, items) => [...Object.entries(LACKS).map(([k, [re, no]]) => ({ k, items: re.test(pattern) ? items.filter(no) : [] })).filter(x => x.items.length),
+  ...camerasToName(pattern, items).map(cam => ({ k: 'abr', cam, items: items.filter(it => camOf(it) === cam) }))];
+// The pattern without some of its elements, nor the separators they leave: « [AAAA]-[MM] Noël » without date → « Noël »
+function withoutTokens(pattern, re) {
+  const out = pattern.replace(re, '\0');
+  return out.replace(/[_\-. ]*(?:\0[_\-. ]*)+/g, (m, at) => at === 0 || at + m.length === out.length ? '' : (/[_\-. ]/.exec(m) || [''])[0]);
+}
+// Before a renaming: what is missing is asked (written in the photos as pending edits; a short name goes to the library), or left out of the name.
+// → null when closed, else { of(it): the pattern for this photo, filled: photos changed }. more: pattern of folders used with it (its date)
+function askLacks(pattern, items, more = '') {
+  const l = lacksOf(pattern + (DATE_TOKEN_RE.test(more) ? '[AAAA]' : ''), items), text = new Map(); // text: written in the name only (no camera in the photo)
+  const of = (it) => {
+    let p = text.has(it) ? pattern.replaceAll('[appareil]', () => text.get(it)) : pattern;
+    for (const [k, [re, no]] of Object.entries(LACKS)) if (re.test(p) && no(it)) p = withoutTokens(p, k === 'date' ? new RegExp(DATE_TOKEN_RE.source, 'g') : new RegExp(re.source, 'g'));
+    if (/\[appareil\]/.test(p) && !cameraShort(camOf(it))) p = withoutTokens(p, /\[appareil\]/g);
+    return p;
+  };
+  if (!l.length) return Promise.resolve({ of, filled: [] });
+  return new Promise(res => {
+    const d = openSheet({ calm: true, id: 'lacksdlg' }), gets = [], filled = new Set(); let out = null;
+    d.addEventListener('close', () => res(out));
+    const go = (put) => {
+      if (put) {
+        const vals = gets.map(g => g.get()); if (vals.some(v => v === null)) return toast('Secondes : de 0 à 59.', 'error');
+        gets.forEach((g, i) => g.put(vals[i]));
+      }
+      out = { of, filled: [...filled] }; d.close();
+    };
+    const edit = (it, f, v) => { setEdit(it, f, v); if (hasEdits(it)) filled.add(it); };
+    const field = (aria, names) => { const e = h('input', { type: 'text', class: 'grow', 'aria-label': aria }); return [e, h('div', { class: 'row' }, e), names && names.length ? h('div', { class: 'fchips' }, names.map(n => fchip(false, n, () => { e.value = n; }, { k: n }))) : null]; };
+    const row = ({ k, items: li, cam }) => {
+      const some = items.length > 1 ? ` (${plural(li.length, 'photo')})` : '';
+      if (k === 'date') {
+        const named = li.filter(it => dateFromName(it.origName)), many = li.length > 1; let byName = many && named.length > 0;
+        const at = dateTimeField(many || !named.length ? null : dateFromName(li[0].origName).date);
+        const chip = () => fchip(byName, `Celle du nom de fichier (${named.length})`, () => { byName = !byName; const c = $('[data-k=byname]', d); c.replaceWith(chip()); }, { k: 'byname' });
+        gets.push({ get: at.get, put: (v) => { for (const it of li) { const n = byName && dateFromName(it.origName); if (n || v) edit(it, 'date', n ? n.date : v); } } });
+        return sheetSec('Date' + some, h('div', { class: at.kids.length > 1 ? 'row one shift' : 'row' }, ...at.kids), many && named.length ? h('div', { class: 'fchips' }, chip()) : null);
+      }
+      if (k === 'auteur') {
+        const names = byCount(new Map([...libUse('author', it => cur(it, 'author') || [])].map(([a, x]) => [a, x.length]))).slice(0, 4).map(x => x[0]), [e, el, chips] = field('Auteur', names);
+        gets.push({ get: () => e.value.trim(), put: (v) => { const a = splitAuthors(v); if (a.length) { li.forEach(it => edit(it, 'author', a)); a.forEach(x => addKnownAuthor(x)); } } });
+        return sheetSec('Auteur' + some, el, chips);
+      }
+      if (k === 'titre') {
+        const [e, el] = field('Titre'); gets.push({ get: () => e.value.trim(), put: (v) => { if (v) li.forEach(it => edit(it, 'title', v)); } });
+        return sheetSec('Titre' + some, el);
+      }
+      const [e, el] = field(cam || 'Appareil');
+      gets.push({ get: () => sanitizeName(e.value.replace(/[[\]]/g, '')), put: (v) => { if (!v) return; if (cam) putAbbr('camera', cam, v, ''); else li.forEach(it => text.set(it, v)); } });
+      return sheetSec(cam ? `Abréviation de « ${cam} »` : 'Appareil' + some, el);
+    };
+    d.append(sheetHead('Il manque des éléments', items.length > 1 ? `Pour renommer ${plural(items.length, 'photo')}` : items[0].name), ...l.map(row),
+      h('div', { class: 'sheetsec small muted' }, 'Un champ laissé vide : rien dans le nom.'),
+      h('div', { class: 'frow' }, h('button', { class: 'ghost', 'data-k': 'cancel', onclick: () => d.close() }, 'Annuler'),
+        h('button', { class: 'ghost', 'data-k': 'none', onclick: () => go(false) }, 'Ne rien mettre'), h('button', { 'data-k': 'ok', onclick: () => go(true) }, icon('check'), 'Continuer')));
+    d.showModal();
+  });
+}
+
 // Proposed new names for every item that has a rename pattern, without collisions
 function plannedNames() {
   const plan = new Map();
@@ -3955,14 +4018,22 @@ function afterEdit(items) {
 }
 
 // --- Date
-function sectionDate(items) {
-  const c = common(items, 'date');
-  const p = c.same ? dtParts(c.value) : null;
+// Date and time to type → { kids: its elements, get(): 'YYYY:MM:DD hh:mm:ss', '' when empty, null when it is wrong }
+function dateTimeField(value) {
   // The date and time picker of a phone has no seconds (and puts them back to 0): they get their own field there
-  const touch = touchMq.matches;
-  const input = h('input', { type: 'datetime-local', step: touch ? 60 : 1,
+  const p = dtParts(value), touch = touchMq.matches;
+  const input = h('input', { type: 'datetime-local', step: touch ? 60 : 1, 'aria-label': 'Date et heure',
     value: p ? `${p[0]}-${pad(p[1])}-${pad(p[2])}T${pad(p[3])}:${pad(p[4])}${touch ? '' : ':' + pad(p[5])}` : '' });
   const sec = touch ? h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 59, class: 'n', title: 'Secondes', 'aria-label': 'Secondes', value: p ? pad(p[5]) : '' }) : null;
+  return { kids: sec ? [input, sec, 's'] : [input], get: () => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(input.value); if (!m) return '';
+    const x = sec ? Number(sec.value || 0) : Number(m[6] || 0);
+    return Number.isInteger(x) && x >= 0 && x < 60 ? `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${pad(x)}` : null;
+  } };
+}
+function sectionDate(items) {
+  const c = common(items, 'date');
+  const at = dateTimeField(c.same ? c.value : null);
   const sign = h('select', {}, h('option', { value: '1' }, '+'), h('option', { value: '-1' }, '−'));
   const dd = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
   const hh = h('input', { type: 'number', min: 0, value: 0, class: 'n' });
@@ -3975,11 +4046,9 @@ function sectionDate(items) {
   mode.value = lastDateMode;
   mode.onchange = () => { lastDateMode = mode.value; };
   const applyDate = () => {
-    const v = input.value; if (!v) return toast('Indiquez une date.', 'error');
-    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(v);
-    const day = `${m[1]}:${m[2]}:${m[3]}`, s = sec ? Number(sec.value || 0) : Number(m[6] || 0);
-    if (!(Number.isInteger(s) && s >= 0 && s < 60)) return toast('Secondes : de 0 à 59.', 'error');
-    const time = `${m[4]}:${m[5]}:${pad(s)}`;
+    const v = at.get(); if (v === '') return toast('Indiquez une date.', 'error');
+    if (v === null) return toast('Secondes : de 0 à 59.', 'error');
+    const [day, time] = v.split(' ');
     let skipped = 0;
     for (const it of items) {
       if (mode.value === 'all') { setEdit(it, 'date', `${day} ${time}`); continue; }
@@ -4002,7 +4071,7 @@ function sectionDate(items) {
     afterEdit(items);
   };
   return section('Date et heure de prise de vue',
-    h('div', { class: sec ? 'row one shift' : 'row' }, input, ...(sec ? [sec, 's'] : []), h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
+    h('div', { class: at.kids.length > 1 ? 'row one shift' : 'row' }, ...at.kids, h('button', { onclick: applyDate }, multi(items) ? 'Appliquer à toutes' : 'Appliquer'), multiNote(c)),
     h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Appliquer'), mode),
     h('div', { class: 'row one shift' }, sign, dd, 'j', hh, 'h', mm, 'min', ss, 's',
       h('button', { onclick: applyShift }, 'Décaler')),
@@ -5169,7 +5238,7 @@ function sectionRename(items) {
     const order = renameOrder(items).slice(0, 3);
     const lines = order.map((it, i) => {
       const r = renderPattern(input.value, it, lastStart + i);
-      return r ? `${it.name} → ${r}.${extOf(it.name)}` : `${it.name} → (pas de date, non renommée)`;
+      return r ? `${it.name} → ${r}.${extOf(it.name)}` : `${it.name} → (date à renseigner)`;
     });
     if (items.length > 3) lines.push('…');
     preview.textContent = lines.join('\n');
@@ -5192,17 +5261,18 @@ function sectionRename(items) {
   };
   input.addEventListener('input', upd); start.addEventListener('input', upd); upd();
   const pending = items.filter(i => i.rename != null).length;
-  const apply = () => {
-    const pat = input.value;
+  const apply = async () => {
+    const pat = input.value, from = lastStart;
     if (!DATE_TOKEN_RE.test(pat) && !/\[n\]/.test(pat) && items.length > 1)
       return toast('Ajoutez un élément de date ou le compteur [n], sinon toutes les photos auraient le même nom.', 'error');
     if (!sanitizeName(pat.replace(TOKEN_RE, 'x'))) return toast('Le modèle est vide.', 'error');
-    let noDate = 0, n = lastStart;
+    const asked = await askLacks(pat, items); if (!asked) return;
+    let none = 0, n = from;
     for (const it of renameOrder(items)) {
-      if (DATE_TOKEN_RE.test(pat) && !dtParts(cur(it, 'date'))) { noDate++; it.rename = null; continue; }
-      it.rename = pat; it.renameN = n++;
+      const own = asked.of(it); if (!renderPattern(own, it, n)) { none++; it.rename = null; continue; } // nothing left of the name
+      it.rename = own; it.renameN = n++;
     }
-    if (noDate) toast(`${noDate} photo(s) sans date ne seront pas renommées.`);
+    if (none) toast(`${plural(none, 'photo')} non renommée${none > 1 ? 's' : ''} : il ne reste rien du modèle.`);
     afterEdit(items);
   };
   return section('Renommer',
@@ -11261,7 +11331,7 @@ function comboList(items, d = null) {
   const el = h('div', { class: 'also combos' });
   const draw = () => {
     const l = combos(), one = items.length === 1 ? items[0] : null, nights = one && l.length ? moveNights() : null;
-    const note = (c) => { if (!one) return `${c.f}/${c.r}`; const n = c.r ? renderPattern(c.r, one, 1) : baseName(one.name), p = moveByDatePlan([one], c.f, nights); return n && !p.none.length ? `${[...p.to.keys()][0] || one.rel}/${n}.${extOf(one.name)}` : 'Photo sans date'; };
+    const note = (c) => { if (!one) return `${c.f}/${c.r}`; const n = c.r ? renderPattern(c.r, one, 1) : baseName(one.name), p = moveByDatePlan([one], c.f, nights); return n && !p.none.length ? `${[...p.to.keys()][0] || one.rel}/${n}.${extOf(one.name)}` : 'Date à renseigner'; };
     el.replaceChildren(...[...l.map(c => h('div', { class: 'comborow' }, h('button', { class: 'sheetbtn', 'data-k': 'combo-' + c.n, onclick: () => { if (d) d.close(); comboRun(items, c); } }, icon('move'), h('span', {}, c.n, h('small', { class: 'alsonote' }, note(c)))),
       h('button', { class: 'icon', title: `Modifier ou supprimer « ${c.n} »`, 'aria-label': `Modifier ou supprimer « ${c.n} »`, 'data-k': 'edit-' + c.n, onclick: () => openCombo(c, items, draw) }, icon('edit')))),
       l.length < COMBO_MAX ? h('button', { class: 'text', 'data-k': 'combo-new', onclick: () => openCombo(null, items, draw) }, icon('plus'), 'Modèle : renommer et ranger') : null].filter(Boolean));
@@ -11271,16 +11341,19 @@ function comboList(items, d = null) {
 async function comboRun(items, c) {
   try { if (!await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
   if (job.runs.has('move')) return toast('Un déplacement est déjà en cours.', 'error');
+  const asked = await askLacks(c.r, items, c.f); if (!asked) return;
+  if (asked.filled.length) afterEdit(asked.filled);
   await refreshFolders(true);
-  const plan = moveByDatePlan(items, c.f, moveNights()), no = new Set(plan.none); if (plan.bad) return toast(`Dossier impossible : ${plan.bad}`, 'error');
-  // The names first: a photo keeps its place in the count, those without date are left alone
-  const names = !c.r ? [] : renameOrder(items.filter(it => !no.has(it))).map((it, i) => [it, renderPattern(c.r, it, i + 1)]).filter(([it, n]) => n && n !== baseName(it.name));
+  const plan = moveByDatePlan(items, c.f, moveNights()); if (plan.bad) return toast(`Dossier impossible : ${plan.bad}`, 'error');
+  // The names first; a photo still without date takes its name but stays in its folder
+  const names = !c.r ? [] : renameOrder(items).map((it, i) => [it, renderPattern(asked.of(it), it, i + 1)]).filter(([it, n]) => n && n !== baseName(it.name));
   const r = names.length ? await renameLots(names) : { done: [], bad: [], cut: false };
   if (r.done.length) { renderGrid(); renderPanel(); queueViewer(); updateSaveButton(); await phoneAfterSave(r.done); }
   if (r.bad.length) toast(`${plural(r.bad.length, 'photo')} non renommée${r.bad.length > 1 ? 's' : ''}`, 'error');
   if (r.cut) return toast(`Arrêté : ${plural(r.done.length, 'photo')} renommée${r.done.length > 1 ? 's' : ''}`);
   if (plan.to.size) await moveItems([...plan.to], plan.none.length);
-  else toast(r.done.length ? `${plural(r.done.length, 'photo')} renommée${r.done.length > 1 ? 's' : ''}, déjà à ${r.done.length > 1 ? 'leur' : 'sa'} place` : no.size ? 'Photos sans date : rien n\'a changé' : 'Déjà renommé et rangé', r.done.length ? 'ok' : '');
+  else toast(r.done.length ? `${plural(r.done.length, 'photo')} renommée${r.done.length > 1 ? 's' : ''}, déjà à ${r.done.length > 1 ? 'leur' : 'sa'} place` : plan.none.length ? 'Photos sans date : rien n\'a changé' : 'Déjà renommé et rangé', r.done.length ? 'ok' : '');
+  if (asked.filled.length) toast(`${plural(asked.filled.length, 'photo')} complétée${asked.filled.length > 1 ? 's' : ''} : reste à enregistrer.`, 'ok');
 }
 // A model made or changed (c: null = new); done() once kept or deleted
 function openCombo(c, items, done) {

@@ -30,6 +30,7 @@ async def main():
         print('pattern:', await pg.input_value(inp))
         print('preview:', await pg.text_content('#panel .prev'))
         await pg.click('#panel button[title="Renommer la sélection"]')
+        await pg.wait_for_selector('#lacksdlg'); print('asked:', await pg.eval_on_selector_all('#lacksdlg .flabel', 'l => l.map(x => x.textContent)')); await pg.click('#lacksdlg [data-k=none]')
         await pg.wait_for_timeout(300)
         await pg.screenshot(path='tests/output/s5.png')
         await pg.click('#btn-save')
