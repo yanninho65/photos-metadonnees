@@ -13114,16 +13114,16 @@ function askCont(label, keys, now) {
   d.showModal();
 }
 // Bibliothèque ▸ Lieux ▸ Continent: the keywords given (libUi.cont: typed, not kept yet)
-const contCard = () => startCard({ id: 'contcfg', k: 'cont', title: 'Mots-clés ajoutés avec le pays', label: 'Début des mots-clés', a: contCfg().a, again: !!contCfg().legacy, end: '/ continent, puis / continent / sous-continent', save: (a) => putContCfg({ a }),
+const contCard = () => startCard({ id: 'contcfg', k: 'cont', title: 'Mots-clés ajoutés avec le pays', label: 'Début des mots-clés', a: contCfg().a, again: !!contCfg().legacy, save: (a) => putContCfg({ a }),
   more: h('button', { class: 'ghost', 'data-k': 'newpart', onclick: () => askPart('') }, icon('plus'), 'Sous-continent') });
-// o: { id, k, title, label, a (start kept), again (to be saved again), end, save(a), more: button }
+// o: { id, k, title, label, a (start kept), again (to be saved again), save(a), more: button }
 function startCard(o) {
   const t = libUi.cont || (libUi.cont = { a: o.a }), save = () => { const a = cleanPath(t.a); libUi.cont = null; contChange(() => { o.save(a); if (a) addKnownTag(a); }); };
   const ok = h('button', { 'data-k': o.k + 'save', onclick: save }, icon('check'), 'Enregistrer'), tell = () => ok.classList.toggle('hidden', cleanPath(t.a) === o.a && !o.again);
   const inp = h('input', { type: 'text', class: 'grow', list: 'dl-conttags', 'data-k': o.k + '-a', 'aria-label': o.label, value: t.a });
   inp.addEventListener('input', () => { t.a = inp.value; tell(); }); inp.addEventListener('change', () => { t.a = inp.value = cleanPath(inp.value); tell(); }); tell();
   return h('div', { class: 'card2 startcfg', id: o.id }, h('b', {}, o.title),
-    h('div', { class: 'controw' }, h('div', { class: 'small muted' }, o.label), h('div', { class: 'row one' }, inp, tagListBtn((v) => { t.a = v; renderLibrary(); })), h('div', { class: 'small muted contend' }, o.end)),
+    h('div', { class: 'controw' }, h('div', { class: 'small muted' }, o.label), h('div', { class: 'row one' }, inp, tagListBtn((v) => { t.a = v; renderLibrary(); }))),
     h('div', { class: 'row' }, o.more, ok), tagList('dl-conttags'));
 }
 // --- Départements: between the region and the city, never written as a field: worked out from the city (France: list of its communes in the
@@ -13323,7 +13323,7 @@ function placeDepts(body) {
     actionSheet(label, top ? null : [e.cities[0].o.state, e.cities[0].o.country].filter(Boolean).join(', '), [{ icon: 'eye', label: 'Voir les photos', note: String(e.items.length), disabled: !e.items.length, run: () => showPhotos(e.items, `« ${label} »`) },
       none ? null : { icon: 'edit', label: top ? 'Modifier le nom et les villes' : 'Changer de département', run: () => askDept(label, deptOf(e.cities[0].o), e.cities.map(x => x.k)) }]); };
   const none = cities.filter(x => !deptOf(x.o) && !autoMem().dept.has(x.k)).length;
-  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), startCard({ id: 'deptcfg', k: 'dept', title: 'Mot-clé ajouté avec la ville', label: 'Début du mot-clé', a: deptCfg().a, end: '/ département', save: (a) => a ? libPut('autotags', 'departements', { a, s: 'Départements', p: `${a}/département` }) : libDel('autotags', 'departements'),
+  body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), startCard({ id: 'deptcfg', k: 'dept', title: 'Mot-clé ajouté avec la ville', label: 'Début du mot-clé', a: deptCfg().a, save: (a) => a ? libPut('autotags', 'departements', { a, s: 'Départements', p: `${a}/département` }) : libDel('autotags', 'departements'),
     more: h('button', { class: 'ghost', 'data-k': 'newdept', onclick: () => askDept('Département', '', []) }, icon('plus'), 'Département') }),
     none ? h('div', { class: 'row' }, h('button', { class: 'grow', 'data-k': 'filldepts', onclick: fillDepts }, icon('edit'), `Compléter ${plural(none, 'ville')} sans département`)) : '',
     [...root.values()].some(matches) ? h('div', { class: 'card2', id: 'placedepts' }, treeList(root, { matches, view, redraw: renderLibrary,
