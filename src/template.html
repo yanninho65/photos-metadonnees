@@ -772,10 +772,10 @@ button.ckthumb { flex: none; width: 64px; height: 64px; min-height: 0; padding: 
 .linkrow > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .linkrow > .grow .ic { font-size: 16px; color: var(--accent); vertical-align: -3px; }
 .todogrp .row.one.linkrow > select { flex: 1 1 0; }
 #links-seg button, #known-seg button { padding: 8px 4px; font-size: 13.5px; min-width: 0; }
-#known-seg button { padding: 8px 2px; font-size: 13px; }
-#contcfg { padding: 14px 16px; } .controw { margin: 10px 0; } .controw .row { margin: 4px 0 2px; } .contend { padding-left: 2px; } #contcfg .row:last-of-type { justify-content: flex-end; margin-bottom: 0; }
+#known-seg button { flex: 1 1 auto; padding: 8px 2px; font-size: 13px; }
+.startcfg { padding: 14px 16px; } .controw { margin: 10px 0; } .controw .row { margin: 4px 0 2px; } .contend { padding-left: 2px; } .startcfg .row:last-of-type { justify-content: flex-end; margin-bottom: 0; }
 .partlands { max-height: 46vh; overflow-y: auto; margin-top: 8px; }
-#placeblocks .node.cont > .lbl { font-weight: 600; }
+#placeblocks .node.cont > .lbl, #placedepts .node.cont > .lbl { font-weight: 600; }
 .filedo .fchips { margin: 6px 0; } .filedo .seg { margin: 4px 0 6px; } .rval > .io { flex: none; margin-left: 6px; }
 .abbrow { gap: 8px; } .abbrow .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .abbrow input { width: 110px; flex: none; } .abbrow select { width: 172px; flex: none; } .abbrow .io { flex: none; width: 42px; padding: 0; }
 .libsub { font-size: 17px; margin: 18px 6px 4px; }
@@ -1218,6 +1218,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 <!--MODELS-->
 <script id="wasm-perl" type="application/octet-stream">/*WASM_PERL*/</script>
 <script id="exiftool-lib" type="application/octet-stream">/*EXIFTOOL_LIB*/</script>
+<script type="text/plain" id="communes">/*COMMUNES*/</script>
 <script id="apps-script" type="text/plain">/*APPS_SCRIPT*/</script>
 <script>/*APP*/</script>
 </body>

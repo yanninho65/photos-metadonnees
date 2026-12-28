@@ -54,6 +54,7 @@ const parts = {
   '/*EXIFTOOL_LIB*/': readFileSync('.cache/exiftool_lib.gz').toString('base64'),
   '/*APP*/': esc(app.outputFiles[0].text),
   '/*APPS_SCRIPT*/': esc(appsScript()),
+  '/*COMMUNES*/': readFileSync('src/communes-fr.txt', 'utf8'), // France: départements and communes
 };
 
 // Google Apps Script backend for the online backup, shown in the page ready to copy:
