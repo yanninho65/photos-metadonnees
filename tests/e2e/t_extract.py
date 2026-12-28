@@ -55,16 +55,18 @@ async def save(pg, name):
 PRE = """(() => { const x = new XMLHttpRequest(); x.open('GET', 'fixtures/MOTION_0006.jpg', false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send();
   const t = x.responseText, d = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) d[i] = t.charCodeAt(i) & 255;
   const F = window.__mockFs; F.set('Photos', { dir: true }); F.set('Photos/MOTION_0006.jpg', { data: d, mtime: 1766000000000 });
-  window.__mockIndex = { rows: [[1, 'mock:Photos/MOTION_0006.jpg', 'Photos/', 'MOTION_0006.jpg', 'image/jpeg', d.length, 1766000000, 0, 0, 0, 0, 1, { 'File:FileType': 'JPEG', 'ExifIFD:DateTimeOriginal': '2026:07:14 10:00:00', 'XMP-GCamera:MotionPhoto': 1, 'XMP-dc:Title': 'Plage' }]], gone: [], excl: [], seq: 1 };
+  window.__mockIndex = { rows: [[1, 'mock:Photos/MOTION_0006.jpg', 'Photos/', 'MOTION_0006.jpg', 'image/jpeg', d.length, 1766000000, 0, 0, 0, 0, 1, { 'File:FileType': 'JPEG', 'ExifIFD:DateTimeOriginal': '2026:12:01 10:20:30', 'XMP-GCamera:MotionPhoto': 1 }]], gone: [], excl: [], seq: 1 };
   window.__mockMedia = true; window.__mockAll = true; })();"""
 async def app_mode(b):
     ctx = await b.new_context(viewport={'width': 384, 'height': 830}, has_touch=True, is_mobile=True, user_agent='Mozilla/5.0 (Linux; Android 16; SM-S948B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Mobile Safari/537.36 PhotosMetaApk/1.0.0')
     await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script=PRE)
     pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
     await pg.goto(BASE + 'apk.html'); await pg.wait_for_function(f"{S}.phone && {S}.items.length === 1", timeout=60000); await pg.wait_for_timeout(800)
+    # changes of the photo not saved yet go in the video too; the rest comes from the file itself, not from the index
+    await pg.evaluate("(() => { const P = __photoMeta, it = P.state.items[0]; P.setEdit(it, 'title', 'Plage'); P.setEdit(it, 'date', '2026:07:14 10:00:00'); P.setEdit(it, 'author', ['Ann B']); P.setEdit(it, 'tags', ['Lieux/Mer']); P.afterEdit([it]); })()")
     await pg.evaluate(SHOW, 'MOTION_0006.jpg'); await pg.click('.vacts [data-k=extract]')
     await pg.wait_for_function(f"!{S}.saving && __mockFs.has('Photos/MOTION_0006.mp4') && {S}.items.length === 2", timeout=60000); await pg.wait_for_selector('.toast:has-text("extraite")'); await pg.screenshot(path='tests/output/extract_app.png')
-    m = await pg.evaluate(f"async () => ({READ})(new File([__mockFs.get('Photos/MOTION_0006.mp4').data], 'a.mp4'), 'mp4')"); assert m['XMP-dc:Title'] == 'Plage' and m['Keys:CreationDate'].startswith('2026:07:14 10:00:00'), m
+    m = await pg.evaluate(f"async () => ({READ})(new File([__mockFs.get('Photos/MOTION_0006.mp4').data], 'a.mp4'), 'mp4')"); assert m['XMP-dc:Title'] == 'Plage' and 'Ann B' in str(m) and 'Mer' in str(m) and m['Keys:CreationDate'].startswith('2026:07:14 10:00:00'), m
     assert await pg.evaluate("document.body.classList.contains('big') && document.querySelector('.vname').textContent") == 'MOTION_0006.jpg'
     assert not errs, errs; await ctx.close()
 
