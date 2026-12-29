@@ -140,6 +140,7 @@ async def main():
           return __photoMeta.origDiff(it, [R('ExifIFD', 'ExifVersion', '0232'), R('GPS', 'GPSVersionID', '2.3.0.0'), R('IFD0', 'Make', 'B')], [R('IFD0', 'ImageWidth', '4000'), R('IFD1', 'ImageHeight', '384'), R('ExifIFD', 'OffsetSchema', '4100'), R('IFD0', 'OtherImage', 'x'), R('ExifIFD', 'ExifVersion', '0220'), R('ExifIFD', 'LensModel', 'X'), R('IFD0', 'Make', 'A')]).map(x => x.kind + ' ' + x.name); }""")
         print(k); assert [x for x in k if 'OffsetSchema' in x or 'OtherImage' in x] == ['idle OffsetSchema (EXIF)', 'idle OtherImage (photo)'], k
         k = [x for x in k if 'OffsetSchema' not in x and 'OtherImage' not in x]; assert k == ["idle Largeur de l'image (photo)", "idle Hauteur de l'image (vignette)", 'idle Version de la norme EXIF (EXIF)', "gone Modèle de l'objectif (EXIF)", "other Marque de l'appareil (photo)", 'new Version des champs GPS (GPS)'], k
+        k = await pg.evaluate("() => __photoMeta.origDiff({ ext: 'heic', meta: {} }, [], [{ g0: 'EXIF', g1: 'IFD0', tag: 'ImageWidth', val: '5712' }]).map(x => x.kind)"); assert k == ['idle'], k
         await pg.click('#origdlg button[data-k="del"]')
         await pg.wait_for_selector('#origdlg', state='detached', timeout=15000)
         LS = "(async () => { const o = []; for await (const [n] of (await window.__dir.getDirectoryHandle('_originaux')).entries()) o.push(n); return o; })()"

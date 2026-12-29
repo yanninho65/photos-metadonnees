@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { init, run } from '../src/etcore.mjs';
-import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, mendExif, headUnknown, warningsOf, splitVersion, versionArgs, writeError } from '../src/check.js';
+import { CHECK_ARGS, REPAIR_ARGS, REPAIR_COMPARE, damageOf, lostTags, isCut, zoneKey, ZONE_FIX, checkFiles, mendExif, headUnknown, warningsOf, splitVersion, withoutUsual, versionArgs, writeError } from '../src/check.js';
 
 await init(undefined, gunzipSync(readFileSync('.cache/exiftool_lib.gz')));
 const json = (r) => JSON.parse(r.stdout || '[]')[0] || {};
@@ -156,4 +156,15 @@ for (const name of ['VID_0001.mp4', 'IMG_0005.mov']) {
     assert.ok(video(fix).equals(video(a)), 'picture and sound untouched');
   }
   console.log('ok  zone key of ' + name);
+}
+
+// What a Samsung phone writes in every photo is not told, also in a result kept from before; the rest is
+{
+  const usual = ['Non-standard format (rational64u) for ExifIFD 0x9201 ShutterSpeedValue', 'Non-standard format (int16u) for GPS 0x0005 GPSAltitudeRef', '[minor] IFD0 tag 0x0100 ImageWidth is not allowed in JPEG'];
+  const real = 'Non-standard format (string) for GPS 0x0005 GPSAltitudeRef';
+  assert.deepEqual(warningsOf({ Warning: usual }), {});
+  assert.deepEqual(warningsOf({ Warning: [...usual, real] }), { order: [real] });
+  assert.deepEqual(withoutUsual({ warn: { order: usual, xmp: ['x'] }, fix: {} }).warn, { xmp: ['x'] });
+  assert.deepEqual(withoutUsual({ warn: { order: [usual[0], real] }, fix: {} }).warn, { order: [real] });
+  console.log('ok  usual warnings of Samsung photos left out');
 }

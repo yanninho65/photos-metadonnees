@@ -7,7 +7,7 @@ import { rawTabs } from './raw.js';
 import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
 import { MTS_EXTS, HEAD_BYTES, mtsToMp4, pieces, emptyMp4, metaBoxes, crc } from './mts.js';
-import { REPAIRS, HEAD_FIX, VIDEO_FIX, ZONE_FIX, headUnknown, splitVersion, versionArgs } from './check.js';
+import { REPAIRS, REPAIR_EXTS, HEAD_FIX, VIDEO_FIX, ZONE_FIX, headUnknown, splitVersion, withoutUsual, versionArgs } from './check.js';
 import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { makePatch, applyPatch, patchBytes } from './patch.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
@@ -7148,11 +7148,11 @@ const CK_TAGS = { LensInfo: 'focales et ouvertures de l\'objectif', LensMake: 'm
   SensitivityType: 'type de sensibilité ISO', RecommendedExposureIndex: 'sensibilité ISO conseillée', CompositeImage: 'photo assemblée à partir de plusieurs vues',
   ExifVersion: 'version de la norme EXIF', ComponentsConfiguration: 'ordre des couleurs', ColorSpace: 'espace de couleurs', FlashpixVersion: 'version du format Flashpix', YCbCrPositioning: 'placement des couleurs', XResolution: 'résolution horizontale',
   YResolution: 'résolution verticale', ResolutionUnit: 'unité de résolution', GPSVersionID: 'version des champs GPS', ExifImageWidth: 'largeur de l\'image', ExifImageHeight: 'hauteur de l\'image' };
-// Sizes repeated in the EXIF of a JPEG, where the standard does not allow them: the picture and its thumbnail hold their own
+// Sizes repeated in the EXIF of a JPEG, HEIC, PNG or WebP: the picture and its thumbnail hold their own (Samsung phones write them)
 // (ExifIFD: put there by mistake, its own fields are ExifImageWidth / ExifImageHeight). Thumbnail put in IFD0 by mistake
 // (Compression, OtherImage): moved to its place by the repair. OffsetSchema: note of Windows, wrong once the block is written again.
-const idleLoss = (it, g1, tag) => tag === 'OffsetSchema' || (['jpg', 'jpeg'].includes(etExt(it))
-  && ((/^(IFD[01]|ExifIFD)$/.test(g1) && /^Image(Width|Height)$/.test(tag)) || (g1 === 'IFD0' && /^(Compression|OtherImage)$/.test(tag))));
+const idleLoss = (it, g1, tag) => tag === 'OffsetSchema' || (REPAIR_EXTS.includes(etExt(it)) && /^(IFD[01]|ExifIFD)$/.test(g1) && /^Image(Width|Height)$/.test(tag))
+  || (/^jpe?g$/.test(etExt(it)) && g1 === 'IFD0' && /^(Compression|OtherImage)$/.test(tag));
 const realLost = (it, l) => l.filter(t => { const [g, n] = t.split(':'); return !idleLoss(it, g, n); });
 function ckRawText(w) {
   const m = /tag 0x[0-9a-f]+ (\w+) requires ExifVersion (\d\d)(\d)(\d)/.exec(w), a = !m && /^(?:\[minor\] )?Missing required .*tag 0x[0-9a-f]+ (\w+)$/i.exec(w), t = m || a; if (!t) return w;
@@ -7812,7 +7812,7 @@ async function checkLoad() {
     const v = checkSt.get(faceBase(it)); if (v && v.s === checkStamp(it) && !headUnknown(v.r)) takeCheck(it, v.r);
   }
 }
-function takeCheck(it, r) { it.fchk = r = splitVersion(r); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
+function takeCheck(it, r) { it.fchk = r = splitVersion(withoutUsual(r)); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
 const CHECK_BYTES = 64 * 1048576; // of files in a batch (read whole in a browser); the next batch is read meanwhile
 const checkPending = (l) => l.filter(it => it.meta && !it.fchk && !isMts(it));
 // ExifTool workers for the check of many files: the page's own and others beside it (less on a phone: memory, heat), ended after

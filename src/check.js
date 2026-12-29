@@ -30,6 +30,9 @@ const COMPARE = {
 export const REPAIR_ARGS = REPAIRS.exif, REPAIR_COMPARE = COMPARE.exif;
 
 const NOISE = /^\d+ Warning|^OK$|wrong extension|Validation incomplete/i;
+// How Samsung phones write every photo (S26): the values are read right by all, nothing to repair. A number kept in a neighbouring
+// format (same bytes, or wider), and the size of the picture repeated in IFD0 / IFD1 of a JPEG.
+const USUAL = /^(\[minor\] )?(Non-standard format \((rational64u\) for ExifIFD 0x[0-9a-f]+ (ShutterSpeedValue|BrightnessValue|ExposureCompensation)|int16u\) for GPS 0x0005 GPSAltitudeRef)|IFD[01] tag 0x010[01] Image(Width|Height) is not allowed in JPEG)$/i;
 const DAMAGE = /^(Invalid (offset|size)|Bad (offset|format|value|\S+ directory|\S+ (SubDirectory|OffsetPt))|Illegal \S+ directory|Short directory size|Suspicious \S+ offset|First entry for|Duplicate EXIF|Ignored bad IFD|Error reading|Truncated \S+ (directory|IFD)|.*directory .*(corrupt|bad)|Malformed (APP1 )?EXIF|Too many warnings)/i;
 // A tag newer than the EXIF version the file declares
 const NEWER = /requires ExifVersion (\d{4})/;
@@ -51,7 +54,7 @@ const all = (o) => [...new Set([o && o.Warning, o && o.Error, ...Object.entries(
 // o: ExifTool's JSON object for CHECK_ARGS → { kind: [warnings] }
 export function warningsOf(o) {
   const out = {};
-  for (const w of all(o)) if (!NOISE.test(w)) (out[warningKind(w)] || (out[warningKind(w)] = [])).push(w);
+  for (const w of all(o)) if (!NOISE.test(w) && !USUAL.test(w)) (out[warningKind(w)] || (out[warningKind(w)] = [])).push(w);
   return out;
 }
 export const damageOf = (o) => warningsOf(o).exif || [];
@@ -73,6 +76,11 @@ export const versionArgs = (warnings) => ['-EXIF:ExifVersion=' + warnings.map(w 
 const versionFix = () => ({ left: {}, lost: [] });
 // A result kept from before mendExif() looked at every segment (h < 2): the repair told then would have lost the EXIF
 export const headUnknown = (r) => (r.h || 0) < 2 && (r.warn.exif || []).some(w => /^Malformed APP1/.test(w));
+// A result kept from before USUAL was left out: the same without these warnings
+export function withoutUsual(r) {
+  if (!Object.values(r.warn).some(l => l.some(w => USUAL.test(w)))) return r;
+  return { ...r, warn: Object.fromEntries(Object.entries(r.warn).map(([k, l]) => [k, l.filter(w => !USUAL.test(w))]).filter(([, l]) => l.length)) };
+}
 // A result kept from before 'version' was a kind of its own (its warnings were among 'required')
 export function splitVersion(r) {
   const l = r.warn.required || [], v = l.filter(w => NEWER.test(w)); if (!v.length) return r;
