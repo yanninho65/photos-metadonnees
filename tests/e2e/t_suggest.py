@@ -64,7 +64,7 @@ async def main():
         # keywords: paths shown with ›, arrows + Enter pick
         T = 'section.tags'
         await pg.evaluate("""() => { const s = document.querySelector('#panel section.tags'); if (s && s.classList.contains('closed')) s.querySelector('h3').click(); }""")
-        ti = pg.locator(f'#panel {T} input[type=text]').first
+        ti = pg.locator(f'#panel {T} textarea').first
         await ti.focus(); await ti.type('lon')
         c = await chips(pg, '#panel ' + T); print('lon:', c)
         assert c == ['Lieux › Royaume-Uni › Londres'], c
