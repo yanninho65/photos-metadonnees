@@ -78,4 +78,4 @@ async def main():
         await w.wait_for_function("!__photoMeta.state.saving && __photoMeta.state.items.every(i => i.meta.title === 'dossier' && !Object.keys(i.edits).length)", timeout=30000)
         assert not errs, errs
         await b.close(); print('t_cutsave OK')
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

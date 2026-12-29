@@ -6120,10 +6120,12 @@ async function undoLast() { // → true when done
 // = { k: photo, t, edits, rename, n }), and which photo is being written ('cut:now' = { k, from: key of its contents before,
 // sum: SHA-256 of the new ones }). Opened again: cutOffer() proposes to go on, and puts back the photo cut in the middle.
 // A save stopped by the user leaves the same (cut.kept: photo → { k, v }), which follows its pending edits (cutFollow()).
+// Phone: the page ended by Android (memory) or closed, the save goes on by itself, off screen (cutNight()) or in the page opened again (cutGo()):
+// only the photos of that save (run = kv 'cut:run'), not what an older one or « Arrêter » left.
 const CUT = 'cut:e', CUT_DAYS = 30;
 const cut = { left: new Map(), kept: new Map(), now: null, bad: null, dlg: null };
 const cutKey = (it) => inPlaceOf(it) ? it.src.media : undoPath(it);
-const cutOf = (it, k) => ({ k, t: Date.now(), edits: it.edits, rename: it.rename, n: it.renameN });
+const cutOf = (it, k, run = 0) => ({ k, id: nqId(it), t: Date.now(), edits: it.edits, rename: it.rename, n: it.renameN, run, bak: $('#opt-backup').checked });
 const cutDrop = (keys, ...more) => { for (const k of keys) cut.left.delete(k); return idb('readwrite', s => { for (const k of [...keys].map(k => CUT + k).concat(more)) s.delete(k); }).catch(() => {}); };
 const cutOk = () => { cut.now = cut.bad = null; return cutDrop([], 'cut:now', 'cut:file', 'undo:big'); };
 // One save at a time among the tabs: another one's is not a save cut short
@@ -6133,7 +6135,8 @@ const saveElsewhere = async () => !!navigator.locks && (await navigator.locks.qu
 const saveOver = () => navigator.locks ? navigator.locks.request(SAVE_LOCK, { mode: 'shared' }, () => {}) : null;
 async function cutStart(items) {
   const l = items.map(it => [it, cutKey(it)]).filter(x => x[1]);
-  try { await idb('readwrite', s => { for (const [it, k] of l) s.put(cutOf(it, k), CUT + k); }); } catch (e) { console.warn('cut', e); return; }
+  const run = Date.now();
+  try { await idb('readwrite', s => { for (const [it, k] of l) s.put(cutOf(it, k, run), CUT + k); s.put(run, 'cut:run'); s.delete('cut:try'); }); } catch (e) { console.warn('cut', e); return; }
   for (const [it, k] of l) { cut.kept.set(it, { k, v: it.v }); cut.left.delete(k); }
 }
 // Before a photo is written over: e = its undo entry, whose copy serves when it is whole (else a copy of its own)
@@ -6185,16 +6188,65 @@ async function cutOffer() {
     l.length ? { icon: 'trash', label: 'Abandonner le reste', danger: true, run: async () => { if (await cutRepair()) cutDrop(l.map(e => e.k)); } } : null], { cancel: 'Plus tard' });
   cut.dlg.addEventListener('close', () => { cut.dlg = null; });
 }
-async function cutResume(l, by) {
+async function cutResume(l, by, sure = false) { // sure: goes on without a question, on top of what waits for the charge
   if (!await cutRepair()) return;
   const items = [];
   for (const e of l) {
     const it = by.get(e.k); if (state.byId.get(it.id) !== it) continue;
-    it.edits = { ...e.edits, ...it.edits }; if (it.rename == null) { it.rename = e.rename; it.renameN = e.n; }
+    it.edits = sure ? { ...it.edits, ...e.edits } : { ...e.edits, ...it.edits }; if (it.rename == null || (sure && e.rename != null)) { it.rename = e.rename; it.renameN = e.n; }
     touch(it); cut.kept.set(it, { k: e.k, v: it.v }); cut.left.delete(e.k); items.push(it);
   }
   afterEdit(items); undo.more = true;
-  try { await saveAll(); } finally { undo.more = false; }
+  try { await saveAll(sure ? items : null); } finally { undo.more = false; }
+}
+const cutRun = async () => { const run = await idbGet('cut:run'); return run ? [...cut.left.values()].filter(e => e.run === run) : []; };
+// The app opened again while its save was going on without it
+async function cutGo() {
+  await cutReady; await saveOver(); cut.left.clear(); cut.now = null; await cutLoad();
+  if (state.saving) return;
+  const by = new Map(state.items.map(it => [cutKey(it), it])); await cutCheck(by);
+  const l = (await cutRun()).filter(e => cut.left.has(e.k) && by.has(e.k));
+  if (l.length) await cutResume(l, by, true);
+}
+// The page off screen: the save goes on where it stopped → { s: photos written, left }. A photo that fails is left to the app. The photo in hand when
+// a page ended (kv 'cut:try' = { k, n: times }) goes last, and is left to the app the third time.
+async function cutNight(until) {
+  const apk = window.PhotosMetaApk; let s = 0, left = false;
+  await cutLoad();
+  await saveLocked(async (lock) => {
+    if ((navigator.locks && !lock) || !await apk.allFiles()) return;
+    const run = await cutRun(), tried = await idbGet('cut:try'), ids = [...run.map(e => e.id), ...(cut.now ? [(cut.left.get(cut.now.k) || {}).id || Number(cut.now.k.split('/').pop())] : [])].filter(Boolean), by = new Map();
+    for (let i = 0; i < ids.length; i += 400) for (const r of (await idx('idxFind', { ids: ids.slice(i, i + 400) })).rows) { const p = phoneProps(r); if (!by.has(p.src.media)) by.set(p.src.media, addItem(p)); }
+    await cutCheck(by); if (cut.bad && !await cutRepair()) return;
+    const late = (e) => tried && tried.k === e.k ? 1 : 0;
+    const all = run.filter(e => cut.left.has(e.k) && by.has(e.k) && !(late(e) && tried.n >= 3)).sort((a, b) => late(a) - late(b));
+    if (!all.length) return;
+    const list = all.map(e => by.get(e.k)), entry = new Map(all.map(e => [by.get(e.k), e]));
+    const take = (it) => { const e = entry.get(it); it.edits = JSON.parse(JSON.stringify(e.edits)); it.rename = e.rename; it.renameN = e.n; touch(it); };
+    const waits = new Map((await nqAll()).map(e => [e.k, e]));
+    for (const it of list) { const q = waits.get(nqId(it)); if (q) { it.nq = { e: q }; nq.items.add(it); } cut.kept.set(it, { k: entry.get(it).k, v: it.v }); } // written: no longer for the charge either
+    state.saving = true; saveStart(list.length, 1); let i = 0;
+    try {
+      await faceStamps(); faceKeepScans(list); list.forEach(take);
+      if (list.some(it => it.rename != null)) { await hydrate(list, { quiet: true }); list.forEach(take); }
+      saveRun = { left: new Set(list), wrote: new Set(), names: new Map(list.map(it => [it, it.rename])), total: list.length };
+      undo.more = !!undo.last; undoBegin();
+      const plan = plannedNames(); let wrote = [];
+      const reindex = async () => { if (wrote.length) await idx('idxReindex', { uris: wrote }).catch(e => console.warn('reindex', e)); wrote = []; };
+      for (; i < list.length; i++) {
+        const it = list[i], e = entry.get(it); if (state.saveStop || Date.now() > until) break;
+        await idbSet('cut:try', { k: e.k, n: late(e) ? tried.n + 1 : 1 });
+        if (it.meta.light) { const lot = list.slice(i, i + READ_MAX); await hydrate(lot, { quiet: true }); lot.forEach(take); }
+        jobTell('saves', i, list.length);
+        try { if (hasEdits(it)) await saveInPlace(it, plan, e.bak); wrote.push(it.src.media); s++; await cutDrop([e.k]); }
+        catch (x) { console.warn('cut', it.name, x); await idb('readwrite', st => st.put({ ...e, run: 0 }, CUT + e.k)); }
+        saveRun.left.delete(it); if (wrote.length >= 100) await reindex();
+      }
+      await reindex(); await undoEnd(); await idb('readwrite', st => st.delete('cut:try'));
+    } finally { left = i < list.length; saveRun = null; state.saving = false; jobTell('saves', i, list.length, 'end'); }
+  });
+  state.items = []; state.byId.clear(); nq.items.clear(); cut.kept.clear(); touch();
+  return { s, left };
 }
 // The photo cut in the middle, as it was before → false: not allowed, or not possible
 async function cutRepair() {
@@ -10824,7 +10876,7 @@ async function phoneOpen(view) {
   await phonePull();
   setStatus(phoneCount());
   if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
-  takeStored(); resumeJobs(); cutOffer().then(nqLoad);
+  takeStored(); resumeJobs();
 }
 function phoneSetView(v) {
   phone.view = v; lsSet('pm.phone.view', v);
@@ -11858,7 +11910,7 @@ async function nightRun() {
   try {
     if (!apk) throw new Error('hors de l\'application');
     await apk.ready;
-    // quoi=faces|checks|dups: analysis started by the user, taken over because the app was closed
+    // quoi=saves|faces|checks|dups: save or analysis started by the user, taken over because the app was closed
     const asked = (/[?&]quoi=([\w|]+)/.exec(decodeURIComponent(location.search)) || [])[1];
     const fin = Number((/[?&]fin=(\d+)/.exec(location.search) || [])[1]) || Date.now() + 8 * 60000;
     // First what the user validated for the night; the analyses then see the photos as written
@@ -11875,6 +11927,7 @@ async function nightRun() {
       await undoOld();
       if (!job.stopped && Date.now() < fin - 60000) { files = await autoFiles(fin - 40000, bg); s += files.n; if (files.left) left = 1; }
     }
+    if (asked && asked.includes('saves') && apkIndex()) { state.phone = true; saves = await cutNight(fin - 40000); s = saves.s; if (saves.left) left = 1; }
     const on = (kind, auto) => asked ? asked.includes(kind) : nightWants(kind, bg && auto()), faces = on('faces', faceAutoOn), checks = on('checks', checkAutoOn), dups = on('dups', dupAutoOn);
     if ((saves || files) && job.stopped) left = 0;
     else if (!faces && !checks && !dups) why = 'off';
@@ -11923,8 +11976,9 @@ async function takeStored() {
 }
 // An analysis the user had started, cut short by closing the app and reopening it, goes on in the page.
 async function resumeJobs() {
-  if (!hasJobs()) return;
-  const kinds = (await idx('jobResume').catch(() => null)) || [];
+  const kinds = hasJobs() && await idx('jobResume').catch(() => null) || [];
+  if (kinds.includes('saves')) { await nqLoad(); await cutGo().catch(e => console.warn('cut', e)); }
+  cutOffer().then(nqLoad);
   if (kinds.includes('faces')) await faceScanRun(await facePending(), { bg: true });
   if (kinds.includes('checks') && !job.stopped) { await checkLoad(); await checkFiles(state.items); }
   if (kinds.includes('dups') && !job.stopped && !dup.run) { dupScopeBack(); await dupSearch(); }

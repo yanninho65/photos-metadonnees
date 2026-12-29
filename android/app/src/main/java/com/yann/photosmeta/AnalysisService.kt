@@ -21,8 +21,8 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Keeps the long analyses (faces, file check, duplicates) and the saving of photos (SAVES: never paused, cannot go on without the
- * page, which holds the changes) going once the app is left: a foreground service with a notification
+ * Keeps the long analyses (faces, file check, duplicates) and the saving of photos (SAVES: never paused; its changes are kept by the
+ * page as it goes, so it goes on off screen too, with « Accès à tous les fichiers » only) going once the app is left: a foreground service with a notification
  * that shows how far they are and stops them. The work itself is done by the page, which tells its progress
  * (op 'job'): the app's own WebView (DAY), or one that is never shown (NightFaces) while charging (NIGHT) or when the app
  * was closed in the middle of an analysis. The app's page is kept awake by PageView. If Android ends the whole app, it
@@ -66,22 +66,27 @@ class AnalysisService : Service() {
     /** The page in a WebView never shown; what: "faces|checks|dups", or "" for the settings; night: the work of a charge. */
     private fun offScreen(what: String, night: Boolean) {
         val timed = what == NightFaces.CLOCK
-        hidden = true; stopped = false; clock = timed
+        val saves = SAVES in what.split("|")
+        hidden = true; stopped = false; clock = timed; cutSaves = saves
+        if (saves) synchronized(resume) { resume.add(SAVES) } // the app opened meanwhile goes on with it
         thread(name = "analysis") {
             val end = System.currentTimeMillis() + MAX_MS
             val stop = { stopped || ended || MainActivity.visible || (night && !charging()) }
             if (timed) try { PhotoIndex.get(this).sync() } catch (e: Exception) { Log.w(TAG, "sync", e) }
             var more = true
             var round = 0
-            while (more && round < 6 && !stop() && end - System.currentTimeMillis() > 120_000L) {
+            while (more && round < (if (saves) 20 else 6) && !stop() && end - System.currentTimeMillis() > 120_000L) {
                 more = try { NightFaces.run(this, end - System.currentTimeMillis(), round > 0, stop, what, night) { pause.isNotEmpty() } }
                     catch (e: Exception) { Log.w(TAG, "off screen", e); false }
                 round++
+                if (more && saves) for (i in 1..10) if (!stop()) Thread.sleep(1000) // ended for want of memory: a moment before the next one
             }
             // The next one: the rest soon (unplugged, app opened: as soon as it charges again), else after a while
             if (night) PhotoIndex.get(this).scheduleCharge(if (stopped) PhotoIndex.HOLD_MS else if (more || stop()) PhotoIndex.AGAIN_MS else PhotoIndex.REST_MS)
             if (timed && !stopped && (more || stop())) AutoClock.plan(applicationContext, true)
             hidden = false; clock = false
+            val cut = synchronized(jobs) { if (SAVES !in ofPage) jobs[SAVES] else null } // never told its end
+            if (cut != null && saves && !stopped && !MainActivity.visible) tellCut(cut)
             val left = synchronized(jobs) { jobs.keys.retainAll(ofPage); jobs.isNotEmpty() } // the app opened meanwhile may be saving
             if (!MainActivity.visible) synchronized(resume) { resume.clear() } // done: nothing left for the page to go on with
             main.post { if (left && !stopped) { keepJobs(); show(); endSoon() } else finish(!night && !timed && !stopped && !MainActivity.visible) }
@@ -111,11 +116,11 @@ class AnalysisService : Service() {
 
     private val keep by lazy { getSharedPreferences("analysis", Context.MODE_PRIVATE) }
     private var keptNow: String? = null
-    /** What to go on with if Android ends the app: NIGHT, "faces|checks|dups", or "" (nothing). */
+    /** What to go on with if Android ends the app: NIGHT, "saves|faces|checks|dups", or "" (nothing). */
     private fun keep(what: String) { if (what != keptNow) { keptNow = what; keep.edit().putString(KEEP, what).apply() } }
 
     // Only the phone's photos can be found again without the app's page
-    private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.filter { it != SAVES }.joinToString("|") } else "") }
+    private fun keepJobs() { if (!hidden) keep(if (phone) synchronized(jobs) { jobs.keys.filter { it != SAVES || allFiles() }.joinToString("|") } else "") }
 
     private fun charging() = PhotoIndex.get(this).plugged()
 
@@ -145,7 +150,7 @@ class AnalysisService : Service() {
             pause.isNotEmpty() -> "Analyse en pause : $pause"
             clock -> "Automatisations"
             saving && l.size > 1 -> "Enregistrement et analyse des photos"
-            saving || (l.isEmpty() && lastSave && !hidden) -> "Enregistrement des photos"
+            saving || (l.isEmpty() && (if (hidden) cutSaves else lastSave)) -> "Enregistrement des photos"
             else -> "Analyse des photos"
         }
         val b = builder(CHANNEL).setContentTitle(title).setContentText(text)
@@ -167,7 +172,7 @@ class AnalysisService : Service() {
     }
 
     private fun stopAll() {
-        if (hidden && synchronized(jobs) { SAVES in jobs && SAVES !in ofPage }) PhotoIndex.get(this).holdSaves()
+        if (hidden && !cutSaves && synchronized(jobs) { SAVES in jobs && SAVES !in ofPage }) PhotoIndex.get(this).holdSaves()
         stopped = true
         command("stop", "")
         synchronized(jobs) { jobs.clear(); ofPage.clear() }
@@ -194,10 +199,10 @@ class AnalysisService : Service() {
         stopSelf()
     }
 
-    /** The app was closed in the middle of a save: what was not written yet is lost with the page. */
+    /** A save cut short that cannot go on by itself: the app proposes the rest when it opens (page: cutOffer()). */
     private fun tellCut(c: IntArray) = try {
         notes.notify(ID + 2, builder(CHANNEL).setContentTitle("Enregistrement interrompu")
-            .setContentText("${c[0]} photos enregistrées sur ${c[1]} : l'application a été fermée").setAutoCancel(true).build())
+            .setContentText("${c[0]} photos enregistrées sur ${c[1]} : ouvrez l'application pour reprendre").setAutoCancel(true).build())
     } catch (e: Exception) { Log.w(TAG, "notify", e) }
 
     /** Android 15: 6 hours a day at most. */
@@ -230,6 +235,7 @@ class AnalysisService : Service() {
         @Volatile private var hidden = false
         @Volatile private var stopped = false
         @Volatile private var clock = false // hidden: the automations of a time of the day
+        @Volatile private var cutSaves = false // hidden: goes on with a save cut short
         @Volatile private var phone = false
         @Volatile private var last = ""
         @Volatile private var lastSave = false
@@ -316,9 +322,11 @@ class AnalysisService : Service() {
             appPage = null; appFree = null
             val s = inst
             val cut = synchronized(jobs) { if (ofPage.remove(SAVES)) jobs.remove(SAVES) else null } // the night's page may be saving too
-            if (cut != null) s?.tellCut(cut)
+            val goes = cut != null && !hidden && phone && allFiles()
+            if (cut != null && !goes) s?.tellCut(cut)
+            if (goes) { lastSave = true; last = "${LABELS[SAVES]} : ${NumberFormat.getIntegerInstance(Locale.FRANCE).format(cut!![1])}" }
             if (hidden) { synchronized(jobs) { jobs.keys.removeAll(ofPage); ofPage.clear() }; return }
-            val kinds = synchronized(jobs) { val k = jobs.keys.toList(); jobs.clear(); ofPage.clear(); k }
+            val kinds = synchronized(jobs) { val k = (if (goes) listOf(SAVES) else listOf()) + jobs.keys; jobs.clear(); ofPage.clear(); k }
             if (s == null) return
             if (kinds.isEmpty() || !phone) { s.finish(false); return }
             synchronized(resume) { resume.clear(); resume.addAll(kinds) }
@@ -328,6 +336,8 @@ class AnalysisService : Service() {
 
         /** Analyses to go on with in the page just opened. */
         fun takeResume(): List<String> = synchronized(resume) { val l = resume.toList(); resume.clear(); l }
+
+        private fun allFiles() = android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
 
         fun unrestricted(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
     }
