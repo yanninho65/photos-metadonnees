@@ -1689,15 +1689,23 @@ function applyTheme(t = lsGet('pm.theme', 'auto')) {
 // Search box, library pick and "Filtres" (missing values), then the sort: one entry per photo.
 const NAME_ORDER = new Intl.Collator('fr', { numeric: true });
 const dateKey = (it) => cur(it, 'date') || it.fileDate || '';
+const ruleVals = (...keys) => (it) => keys.flatMap(k => RULE_FIELDS[k].get(it)); // as the filters read them
 // Fields searched by the search box (chips above it, several at once; none = all), remembered in pm.searchIn.
+// Size, dimensions and position are left out: their figures would be found by any number typed.
 const SEARCH_IN = {
   name: { label: 'Nom', of: bothNames },
   title: { label: 'Titre et légende', of: it => [cur(it, 'title'), cur(it, 'desc')] },
   tags: { label: 'Mots-clés', of: it => keywordsOf(it) },
   people: { label: 'Personnes', of: it => peopleOf(it) },
-  author: { label: 'Auteur', of: it => cur(it, 'author') || [] },
-  place: { label: 'Lieu', of: it => [...Object.values(cur(it, 'place') || {}), quarterOn(it)] },
-  date: { label: 'Date', of: it => [dayWords(dateKey(it).slice(0, 10))] },
+  author: { label: 'Auteur', of: ruleVals('author', 'rights') },
+  place: { label: 'Lieu', of: it => [...Object.values(cur(it, 'place') || {}), ...ruleVals('quarter', 'department', 'subcontinent', 'continent')(it)] },
+  quarter: { label: 'Quartier', of: ruleVals('quarter') },
+  date: { label: 'Date', of: it => { const z = RULE_FIELDS.offset.get(it); return [dayWords(dateKey(it).slice(0, 10)), dateKey(it).slice(11, 16), z, z.replace('−', '-')]; } },
+  brand: { label: 'Marque', of: ruleVals('brand') },
+  camera: { label: 'Appareil', of: it => [camOf(it), cameraShort(camOf(it))] },
+  rating: { label: 'Note', of: it => { const n = RULE_FIELDS.rating.get(it); return n ? ['★'.repeat(n), plural(n, 'étoile')] : []; } },
+  // « Photo » is said of nearly all of them: only when this field is chosen
+  type: { label: 'Type', of: it => ruleVals('type', 'format')(it).filter(v => v !== 'Photo' || searchIn.has('type')) },
   folder: { label: 'Dossier', of: it => [it.rel] },
 };
 // Everything a day can be searched by: « 25/12/2026 25/12/26 vendredi 25 décembre 2026 »
@@ -1708,17 +1716,28 @@ function dayWords(day) {
   return w;
 }
 let searchIn = new Set(); // read in boot()
-// Folded search text of a photo, kept until the photo or the searched fields change.
+// Folded search text of a photo, kept until the photo, the library (names of cameras, continents…) or the searched fields change.
 function searchFolded(it, scope) {
   const k = (it.v || 0) + '|' + scope + (it.rename == null ? '' : '|' + newNameOf(it));
-  if (!it.sf || it.sf[0] !== k) it.sf = [k, fold(searchText(it))];
+  if (!it.sf || it.sf[0] !== k) it.sf = [k, searchText(it)];
   return it.sf[1];
 }
-function searchText(it) {
-  // « Tout »: every field of the chips; the keywords with their whole path, people included
-  if (!searchIn.size) return [...Object.entries(SEARCH_IN).flatMap(([k, x]) => k === 'tags' || k === 'people' ? [] : x.of(it)), ...(cur(it, 'tags') || [])].join(' ');
-  return [...searchIn].flatMap(k => SEARCH_IN[k].of(it)).join(' ');
+// Values shared by many photos (camera, place, day, keywords): folded once
+const foldedMemo = new Map();
+function foldedOnce(v) {
+  let f = foldedMemo.get(v);
+  if (f == null) { if (foldedMemo.size > 20000) foldedMemo.clear(); foldedMemo.set(v, f = fold(v)); }
+  return f;
 }
+const SEARCH_OWN = new Set(['name', 'title']); // one text per photo: not worth keeping
+function searchText(it) {
+  // « Tout »: every field of the chips (Quartier is in Lieu); the keywords with their whole path, people included
+  const all = !searchIn.size; let s = '';
+  for (const k of all ? SEARCH_ALL : searchIn) for (const v of SEARCH_IN[k].of(it)) if (v) s += (SEARCH_OWN.has(k) ? fold(v) : foldedOnce(v)) + ' ';
+  if (all) for (const t of cur(it, 'tags') || []) s += foldedOnce(t) + ' ';
+  return s;
+}
+const SEARCH_ALL = Object.keys(SEARCH_IN).filter(k => !['tags', 'people', 'quarter'].includes(k));
 // Lists drawn from all the photos for the current view, kept while nothing changes (a tap on a phone with tens of
 // thousands of photos would otherwise filter, sort and group them several times). Key: the view; dropped when dataVer moves.
 const viewMemos = new Map(); let viewMemosVer = -1;
@@ -1726,7 +1745,7 @@ const viewMemos = new Map(); let viewMemosVer = -1;
 const scopeSig = () => state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], state.recursive] : 0;
 function viewMemo() {
   if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
-  const sig = JSON.stringify([state.phone, state.filter, [...searchIn], state.sort, facet.group, facet.sub, fullPath(facet.group), fullPath(facet.sub), groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules, incSig(),
+  const sig = JSON.stringify([state.phone, state.filter, state.filter && libRev, [...searchIn], state.sort, facet.group, facet.sub, fullPath(facet.group), fullPath(facet.sub), groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules, incSig(),
     facet.keepVer, scopeSig(), peopleRoot()]);
   let m = viewMemos.get(sig);
   if (!m || m.items !== state.items || m.pick !== state.pick) {
@@ -1744,7 +1763,16 @@ function filteredItems() {
   const m = viewMemo();
   return m.list || (m.list = computeFiltered());
 }
-const searchTest = (f) => { const scope = [...searchIn].join() + '|' + peopleRoot(); return (it) => searchFolded(it, scope).includes(f); };
+const searchTest = (f) => { const scope = [...searchIn].join() + '|' + peopleRoot() + '|' + libRev; return (it) => searchFolded(it, scope).includes(f); };
+// Search box open: the texts are got ready by small slices, so that the first letter answers at once
+let warmRun = 0;
+async function searchWarm() {
+  const run = ++warmRun, l = state.items, test = searchTest('');
+  for (let i = 0; i < l.length;) {
+    await idle(); if (run !== warmRun || !searchOpen || l !== state.items) return;
+    for (const t = performance.now(); i < l.length && performance.now() - t < 12;) test(l[i++]);
+  }
+}
 // Shown by the search box, and no longer found since it was edited
 function searchStale(items) {
   const f = fold(state.filter.trim()); if (!f || review()) return false;
@@ -2732,7 +2760,7 @@ function setSearchOpen(open) {
   searchOpen = open;
   if (!open && state.filter) { state.filter = ''; $('#filter').value = ''; renderGrid(); }
   updateFloatbar();
-  if (open) $('#filter').focus();
+  if (open) { $('#filter').focus(); searchWarm(); }
 }
 // Search box put away, results kept (summary and × in the filter bar): Enter, a touch on the photos, Back key.
 function foldSearch() {
@@ -13403,7 +13431,8 @@ function deptFind(o, zone) {
 const deptOf = (o, zone) => deptFind(o, zone) || '';
 // Of a photo: without a city, the one of its keyword (a département given alone)
 function deptOn(it) {
-  const pl = cur(it, 'place'), d = deptOf(pl, gpsZoneOf(it)); if (d || !pl || pl.city || !inFrance(pl)) return d;
+  const pl = cur(it, 'place'); if (!pl || !(pl.country || pl.countryCode)) return '';
+  const d = deptOf(pl, gpsZoneOf(it)); if (d || pl.city || !inFrance(pl)) return d;
   const l = (cur(it, 'tags') || []).filter(isDeptTag); return l.length === 1 ? deptNames().find(x => fold(contSeg(x)) === fold(leafOf(l[0]))) || '' : '';
 }
 // Positions read for the photos whose city does not tell
