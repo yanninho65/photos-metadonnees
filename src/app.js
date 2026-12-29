@@ -8828,6 +8828,19 @@ const CLIP_FIELDS = [
   ['gps', 'Coordonnées GPS'], ['place', 'Noms de lieu']];
 const CLIP_DEFAULT = ['title', 'desc', 'rating', 'author', 'rights', 'tags', 'people', 'gps', 'place'];
 const isPersonTag = (t) => under(t, peopleRoot());
+// Levels of a place, pasted one by one (pm.pastePlaceOff: those left out). quarter is a keyword (quarterOn()), the country goes with its code
+const CLIP_PLACE = [['sublocation', 'Lieu précis'], ['quarter', 'Quartier'], ['city', 'Ville'], ['state', 'Région'], ['country', 'Pays']];
+// Keywords that say the place of a photo: keyword → Set of the levels it says. They are pasted, or kept, with these levels
+function placeTagLevels(it) {
+  const rules = autoRules(), tags = cur(it, 'tags') || [], pl = cur(it, 'place') || {}, m = new Map(), say = (t, k) => { if (!m.has(t)) m.set(t, new Set()); m.get(t).add(k); };
+  for (const r of rules) if (r.F.f === 'place') for (const v of autoVals(it, r)) for (const t of autoOwn(tags, r, rules)) if (autoSays(t, r, v)) say(t, r.k);
+  const cr = cityRule(), city = cr && autoVals(it, cr)[0];
+  if (city) for (const q of quartersOn(it)) for (const t of tags) if (autoUnder(t, cr.p) && autoSays(t, cr, city) && t.split('/').includes(q)) say(t, 'quarter');
+  for (const f of PLACE_F) if (pl[f]) for (const t of linkAll(linkOf(f, pl[f]))) if (tags.includes(t)) say(t, f);
+  for (const t of contTags(pl)) if (tags.includes(t)) say(t, 'country');
+  for (const t of deptTags(it)) if (tags.includes(t)) say(t, pl.city ? 'city' : 'state');
+  return m;
+}
 function clipHas(k, v) {
   if (v == null || v === '' || v === 0) return false;
   if (Array.isArray(v)) return v.length > 0;
@@ -8842,7 +8855,6 @@ function clipText(k, v) {
     case 'tags': return v.map(t => t.split('/').join(' › ')).join(' · ');
     case 'people': return v.map(t => t.split('/').pop()).join(', ');
     case 'gps': return `${v.lat}, ${v.lon}`;
-    case 'place': return [v.sublocation, v.city, v.state, v.country].filter(Boolean).join(', ');
     default: return String(v);
   }
 }
@@ -8852,7 +8864,7 @@ function copyMeta(it) {
   clip = { from: it.name, v: { date: cur(it, 'date'), offset: cur(it, 'offset'), title: cur(it, 'title'), desc: cur(it, 'desc'),
     rating: Number(cur(it, 'rating')) || 0, author: [...(cur(it, 'author') || [])], rights: cur(it, 'rights'),
     tags: tags.filter(t => !isPersonTag(t)), people: tags.filter(isPersonTag),
-    gps: cur(it, 'gps') ? { ...cur(it, 'gps') } : null, place: { ...(cur(it, 'place') || {}) } } };
+    gps: cur(it, 'gps') ? { ...cur(it, 'gps') } : null, place: { ...(cur(it, 'place') || {}), quarter: quarterOn(it) } }, says: placeTagLevels(it) };
   const n = CLIP_FIELDS.filter(([k]) => clipHas(k, clip.v[k])).length;
   toast(`Données copiées (${n} champ${n > 1 ? 's' : ''}).`, 'ok');
   renderPanel();
@@ -8864,31 +8876,54 @@ function pasteMeta(items) {
   const chosen = new Set(lsJson('pm.pasteFields', CLIP_DEFAULT));
   const avail = CLIP_FIELDS.filter(([k]) => clipHas(k, clip.v[k]));
   const d = openSheet({ id: 'pastedlg' });
+  // Place: the levels chosen (on); its box is ticked as long as there is one
+  const from = clip.v.place, levels = CLIP_PLACE.map(([k, label]) => [k, label, from[k] || (k === 'country' && from.countryCode) || '']).filter(l => l[2]), all = levels.map(l => l[0]);
+  const off = new Set(lsJson('pm.pastePlaceOff', [])), kept = () => { const l = all.filter(k => !off.has(k)); return l.length ? l : all; };
+  let on = new Set(chosen.has('place') ? kept() : []);
+  // Keywords to paste: without those that say a level left out
+  const tagsNow = () => clip.v.tags.filter(t => { const l = clip.says.get(t); return !l || [...l].every(k => on.has(k)); });
+  const tagText = h('div', { class: 'small muted' }), chips = h('div', { class: 'fchips' });
+  const drawPlace = () => {
+    chips.replaceChildren(...levels.map(([k, label, v]) => fchip(on.has(k), `${label} : ${v}`, () => { flipIn(on, k); drawPlace(); $(`[data-k="place-${k}"]`, chips).focus(); }, { k: 'place-' + k })));
+    const cb = $('input[data-k=place]', d); if (cb) cb.checked = on.size > 0;
+    tagText.textContent = clipText('tags', tagsNow()) || 'Seulement ceux du lieu';
+  };
   const boxes = avail.map(([k, label]) => {
-    const cb = h('input', { type: 'checkbox', 'data-k': k }); cb.checked = chosen.has(k);
-    return h('label', { class: 'rulelbl pasterow' }, cb, h('span', { class: 'grow' }, h('b', {}, label), h('div', { class: 'small muted' }, clipText(k, clip.v[k]))));
+    const cb = h('input', { type: 'checkbox', 'data-k': k }); cb.checked = k === 'place' ? on.size > 0 : chosen.has(k);
+    if (k === 'place') cb.addEventListener('change', () => { on = new Set(cb.checked ? all : []); drawPlace(); });
+    const row = h('label', { class: 'rulelbl' + (k === 'place' ? '' : ' pasterow') }, cb, h('span', { class: 'grow' }, h('b', {}, label), k === 'place' ? null : k === 'tags' ? tagText : h('div', { class: 'small muted' }, clipText(k, clip.v[k]))));
+    return k === 'place' ? h('div', { class: 'pasterow' }, row, chips) : row;
   });
   const replace = h('input', { type: 'checkbox' });
   const go = () => {
     const ks = $$('input[data-k]', d).filter(c => c.checked).map(c => c.dataset.k);
     if (!ks.length) return toast('Cochez au moins un champ.');
     lsSet('pm.pasteFields', JSON.stringify(ks));
+    if (on.size) lsSet('pm.pastePlaceOff', JSON.stringify([...[...off].filter(k => !all.includes(k)), ...all.filter(k => !on.has(k))]));
+    // A whole place takes the place of the one before; some levels leave the others as they are
+    const whole = on.has('city') && on.size === all.length, tags = tagsNow(); let missed = 0;
     for (const it of items) {
       for (const k of ks) {
         const v = clip.v[k];
         if (k === 'tags' || k === 'people') {
           const isP = k === 'people';
           let list = [...(cur(it, 'tags') || [])];
-          if (replace.checked) list = list.filter(t => isPersonTag(t) !== isP);
-          for (const t of v) if (!list.includes(t)) list.push(t);
+          if (replace.checked) { const says = isP || whole ? null : placeTagLevels(it); list = list.filter(t => isPersonTag(t) !== isP || (says && [...(says.get(t) || [])].some(l => !on.has(l)))); }
+          for (const t of isP ? v : tags) if (!list.includes(t)) list.push(t);
           setEdit(it, 'tags', list);
+        } else if (k === 'place') {
+          const { quarter, ...names } = v, to = whole ? names : { ...EMPTY_PLACE, ...cur(it, 'place') };
+          if (!whole) for (const f of PLACE_F) if (on.has(f)) { to[f] = names[f] || ''; if (f === 'country') to.countryCode = names.countryCode || ''; }
+          if (!same(to, { ...EMPTY_PLACE, ...cur(it, 'place') })) setEdit(it, 'place', to);
+          if (on.has('quarter')) { if (fold(placeOf(it, 'city')) === fold(names.city || '')) putQuarter(it, quarter); else missed++; } // never under another city
         } else setEdit(it, k, Array.isArray(v) ? [...v] : v && typeof v === 'object' ? { ...v } : v);
       }
     }
-    for (const k of ['tags', 'people']) if (ks.includes(k)) clip.v[k].forEach(t => addKnownTag(t));
+    for (const k of ['tags', 'people']) if (ks.includes(k)) (k === 'tags' ? tags : clip.v[k]).forEach(t => addKnownTag(t));
     d.close(); afterEdit(items);
-    toast(`${ks.length} champ${ks.length > 1 ? 's' : ''} collé${ks.length > 1 ? 's' : ''} sur ${plural(items.length, 'photo')}.`, 'ok');
+    toast(`${ks.length} champ${ks.length > 1 ? 's' : ''} collé${ks.length > 1 ? 's' : ''} sur ${plural(items.length, 'photo')}.${missed ? ` Quartier non collé sur ${plural(missed, 'photo')} : autre ville.` : ''}`, missed ? '' : 'ok');
   };
+  drawPlace();
   d.append(sheetHead('Coller les métadonnées', `De ${clip.from} sur ${plural(items.length, 'photo')} sélectionnée${items.length > 1 ? 's' : ''}`),
     h('div', { class: 'sheetsec pastebody' }, avail.length ? boxes : h('div', { class: 'small muted' }, 'La photo copiée n\'a aucune métadonnée à coller.')),
     avail.some(([k]) => k === 'tags' || k === 'people') ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' },
@@ -8896,7 +8931,7 @@ function pasteMeta(items) {
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'),
       h('button', { onclick: go, disabled: !avail.length || null }, icon('paste'), `Coller sur ${plural(items.length, 'photo')}`)));
   if (avail.length) footTools(d, null, h('button', { class: 'ghost gfold', title: 'Tout cocher / décocher', 'aria-label': 'Tout cocher / décocher', 'data-k': 'allfields', onclick: () => {
-    const cs = $$('input[data-k]', d), on = !cs.every(c => c.checked); cs.forEach(c => { c.checked = on; }); } }, icon('selectall'), h('span', {}, 'Tout / rien')));
+    const cs = $$('input[data-k]', d), to = !(cs.every(c => c.checked) && (!on.size || on.size === all.length)); cs.forEach(c => { c.checked = to; }); on = new Set(to ? all : []); drawPlace(); } }, icon('selectall'), h('span', {}, 'Tout / rien')));
   d.showModal();
 }
 
