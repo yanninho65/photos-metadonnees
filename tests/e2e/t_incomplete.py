@@ -79,7 +79,7 @@ async def main():
         # Automatic keywords: several for one place, the photos follow if agreed; search; change
         A = '#autotagdlg'; L = '#linkdlg'
         await pg.evaluate(f"void {M}.openAutoTags()"); await pg.wait_for_selector(A + '[open]'); await pg.click(A + ' [data-k=addlink]'); await pg.select_option(L + ' select', 'city'); await pg.fill(L + ' textarea[aria-label="Nom du lieu"]', 'Lyon')
-        await pg.fill(L + ' input[aria-label="Mot-clé"]', 'Lieux/Lyon ; Fêtes/Lumières'); await pg.click(L + ' [data-k=add]'); assert await pg.locator(L + ' .chip').count() == 2; await shot('link'); assert await fits(L); await pg.click(L + ' [data-k=ok]')
+        await pg.fill(L + ' textarea[aria-label="Mot-clé"]', 'Lieux/Lyon ; Fêtes/Lumières'); await pg.click(L + ' [data-k=add]'); assert await pg.locator(L + ' .chip').count() == 2; await shot('link'); assert await fits(L); await pg.click(L + ' [data-k=ok]')
         await pg.click('dialog.ask[open] .sheetbtn:has-text("Changer aussi")'); await pg.wait_for_timeout(200); assert await cur('both.jpg', 'tags') == ['Lieux/Lyon', 'Fêtes/Lumières'], await cur('both.jpg', 'tags')
         await pg.evaluate(f"{M}.libPut('autotags', 'lien|city|nice', {{ tag: 'Lieux/Nice', s: 'x', p: 'Nice → Lieux/Nice' }})") # as kept before
         await pg.click(A + ' [data-k=find]'); await pg.fill(A + ' input[type=search]', 'lumieres'); await pg.wait_for_timeout(100); assert await pg.locator(A + ' .xrow').count() == 1 and not await pg.locator(A + ' [data-k=starts]').count(); await shot('search')

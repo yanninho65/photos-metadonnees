@@ -67,7 +67,7 @@ async def main():
         assert g.get('place:Washington DC, District de Columbia, États-Unis') == '3 photos' and any(k.startswith('place:Lisbo') and k.endswith('Portugal') and v == '15 photos' for k, v in g.items()), g
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
         # Frequent place: named once, then proposed as a usual place
-        c = D + ' .corner >> nth=0'; await pg.fill(c + ' >> input[aria-label="Nom du lieu"]', 'Maison'); await pg.fill(c + ' >> input[aria-label="Mot-clé"]', 'Lieux/Maison'); await pg.click(c + ' >> [data-k=ok]')
+        c = D + ' .corner >> nth=0'; await pg.fill(c + ' >> input[aria-label="Nom du lieu"]', 'Maison'); await pg.fill(c + ' >> textarea[aria-label="Mot-clé"]', 'Lieux/Maison'); await pg.click(c + ' >> [data-k=ok]')
         assert await pg.evaluate(f"(e => [e.r, e.tag, e.sublocation, e.city])({M}.lib().places.Maison)") == [150, 'Lieux/Maison', 'Maison', 'Washington DC']
         assert (await pg.evaluate(G)).get('habit:Maison') == '19 photos', await pg.evaluate(G)
         # One photo left out of a group, a group put aside and back

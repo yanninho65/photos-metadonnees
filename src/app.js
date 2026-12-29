@@ -3278,7 +3278,7 @@ function hasFilterSection(chip) {
   from.onchange = () => set({ from: from.value }); to.onchange = () => set({ to: to.value });
   // Keyword or person
   const tagOpts = [...new Set([...allKnownTags(), ...knownPeople().map(personTag), ...stats.tags])].sort(byFr);
-  const tagIn = h('input', { type: 'text', list: 'dl-ftags', placeholder: 'Mot-clé ou personne', class: 'grow' });
+  const tagIn = wrapInput('', { list: 'dl-ftags', placeholder: 'Mot-clé ou personne', class: 'grow' });
   const addTag = () => {
     let v = tagIn.value.split('/').map(s => s.trim()).filter(Boolean).join('/'); if (!v) return;
     // A bare name matching a person or the last level of a keyword
@@ -4634,12 +4634,12 @@ function sectionTags(items) {
   }
   if (!sorted.length) chips.append(h('span', { class: 'muted small' }, only && all.length ? 'Aucun mot-clé en commun' : 'Aucun mot-clé'));
   const dl = tagList('dl-tags');
-  const input = h('input', { type: 'text', list: 'dl-tags', placeholder: 'Mot-clé', class: 'grow' });
+  const input = wrapInput('', { list: 'dl-tags', placeholder: 'Mot-clé', class: 'grow' });
   const add = () => {
     const tags = input.value.split(';').map(s => s.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
     if (!tags.length) return;
     const typing = document.activeElement === input; addTags(items, tags); input.value = '';
-    setTimeout(() => refocus($('section.tags input', editHost()), typing), 0);
+    setTimeout(() => refocus($('section.tags textarea', editHost()), typing), 0);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const sec = section('Mots-clés', editUi.dlg && onlyBtn ? h('div', { class: 'row one' }, onlyBtn) : null, chips, h('div', { class: 'row one' }, input, h('button', { onclick: add }, 'Ajouter'),
@@ -4869,9 +4869,9 @@ function sectionPlace(items) {
   const fields = Object.fromEntries(Object.keys(EMPTY_PLACE).map(k => [k, mk(k, it => (cur(it, 'place') || {})[k])]));
   fields.city.addEventListener('focus', () => { etGeo({ type: 'geoSearch', query: 'paris' }).catch(() => {}); }, { once: true }); // the offline cities are read while it is typed
   // Département (France): not a field of the file, given by the city or by its keyword
-  const dep = fillField(wrapInput('', { 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; });
+  const dep = fillField(wrapInput('', { 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; delete dep.dataset.auto; });
   // Quartier: the keyword under the one of the city (quarterOn()); offered: those of the city, then the districts around the position
-  const qrt = fillField(wrapInput('', { 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; });
+  const qrt = fillField(wrapInput('', { 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; delete qrt.dataset.auto; });
   qrt.dataset.suggest = 'dl-none'; qrt.title = 'Plusieurs quartiers : « ; »'; // several values: the part after the last « ; » is completed
   const putQrt = (v) => { qrt.value = v; qrt.dataset.d = '1'; }, qrtHad = multi ? fileValues(items, quarterOn) : []; let around = [];
   const offerQrt = () => {
@@ -4898,8 +4898,16 @@ function sectionPlace(items) {
   }
   for (const el of [lat, lon]) el.addEventListener('input', gpsDirty);
   alt.addEventListener('input', () => { alt.dataset.d = '1'; });
-  for (const el of Object.values(fields)) el.addEventListener('input', () => { el.dataset.d = '1'; });
-  suggestPlaces(fields, (k) => items.every(it => !(cur(it, 'place') || {})[k]), (k) => { fields[k].dataset.d = '1'; tellCont(); });
+  for (const el of Object.values(fields)) el.addEventListener('input', () => { el.dataset.d = '1'; delete el.dataset.auto; });
+  // Quartier and département that this place had before; what is typed, or already on the photos, is kept
+  const fillBefore = () => {
+    const at = (k) => fields[k].value.trim() || placeOf(items[0], k), had = placeBefore(at('sublocation'), at('city'), at('country'));
+    if (cityRule() && (!qrt.value.trim() || qrt.dataset.auto) && !items.some(quarterOn)) {
+      if (had.quarter) { putQrt(had.quarter); qrt.dataset.auto = '1'; } else if (qrt.dataset.auto) { qrt.value = ''; delete qrt.dataset.d; delete qrt.dataset.auto; }
+    }
+    if (had.dept && !dep.value.trim() && !items.some(deptOn)) { dep.value = had.dept; dep.dataset.d = '1'; dep.dataset.auto = '1'; }
+  };
+  suggestPlaces(fields, (k) => items.every(it => !(cur(it, 'place') || {})[k]), (k) => { fields[k].dataset.d = '1'; if (dep.dataset.auto) { dep.value = ''; delete dep.dataset.d; delete dep.dataset.auto; } tellCont(); }, () => { offerQrt(); fillBefore(); });
   lat.addEventListener('paste', (e) => {
     const t = (e.clipboardData || window.clipboardData).getData('text');
     const m = /(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)/.exec(t);
@@ -4947,6 +4955,7 @@ function sectionPlace(items) {
       else { for (const it of items) if (putQuarter(it, quarter)) changed = true; }
     }
     if (dirtyKeys.length || dept) { fresh = newPlaces(items); learnPlaces(items, true); }
+    if (typed.has('sublocation') || quarter != null) learnQuarters(items);
     if (changed) afterEdit(items);
     if (fresh) askPlaceLinks(items, fresh);
   };
@@ -4996,7 +5005,7 @@ function sectionPlace(items) {
       for (const r of online) {
         results.append(h('button', { class: 'res', onclick: async () => {
           lat.value = r.lat; lon.value = r.lon; alt.value = ''; gpsDirty();
-          fillPlace(r.quarter && r.place.sublocation === r.quarter ? { ...r.place, sublocation: '' } : r.place); if (cityRule() && r.quarter && r.place.city) putQrt(districtOf(r.quarter) ? districtName(r.quarter) : r.quarter);
+          fillPlace(r.quarter && r.place.sublocation === r.quarter ? { ...r.place, sublocation: '' } : r.place); if (cityRule() && r.quarter && r.place.city) putQrt(districtOf(r.quarter) ? districtName(r.quarter) : r.quarter); fillBefore();
           picked(`${r.title} sélectionné. Cliquez sur « Appliquer la localisation ».`);
           if (map) map.setView([r.lat, r.lon], r.zoom, { animate: false });
           try { const [z] = await etGeo({ type: 'geoZones', points: [[r.lat, r.lon]] }); if (z && z.zone) lastZone = z.zone; } catch { /* zone is optional */ }
@@ -5208,9 +5217,9 @@ async function searchPlaces(query, names = false) {
 }
 
 function applyPlaceTemplate(items, e) {
-  const pl = { sublocation: e.sublocation || '', city: e.city || '', state: e.state || '', country: e.country || '', countryCode: e.countryCode || '' };
+  const pl = { sublocation: e.sublocation || '', city: e.city || '', state: e.state || '', country: e.country || '', countryCode: e.countryCode || '' }, quarter = e.quarter || placeBefore(pl.sublocation, pl.city, pl.country).quarter;
   for (const it of items) {
-    setEdit(it, 'place', pl); if (e.quarter) putQuarter(it, e.quarter);
+    setEdit(it, 'place', pl); if (quarter) putQuarter(it, quarter);
     if (e.gps && isFinite(e.gps.lat) && isFinite(e.gps.lon)) setEdit(it, 'gps', { lat: e.gps.lat, lon: e.gps.lon, alt: e.gps.alt ?? null });
   }
   afterEdit(items);
@@ -7035,7 +7044,7 @@ function askLink(f, e) {
   return new Promise(res => {
     let ok = false; const d = openSheet({ calm: true, id: 'linkdlg', onClose: () => res(ok) }), tags = e ? linkAll(e) : [];
     const field = h('select', { 'aria-label': 'Champ' }, PLACE_F.map(k => h('option', { value: k, selected: k === f || null }, PLACE_L[k])));
-    const val = wrapInput(e ? linkValue(e) : '', { class: 'grow', placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' }), inp = h('input', { type: 'text', class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-link' });
+    const val = wrapInput(e ? linkValue(e) : '', { class: 'grow', placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' }), inp = wrapInput('', { class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-link' });
     attachSuggest(val); val.more = () => [...new Set(autoMem().seen[field.value].map(x => x.v))].map(x => ({ v: x, text: x }));
     const chips = h('div', { class: 'chips' }), draw = () => chips.replaceChildren(...tags.map(t => h('span', { class: 'chip', title: t }, t.includes('/') ? h('span', { class: 'par' }, parentOf(t) + '/') : null, leafOf(t),
       h('button', { class: 'x', title: 'Retirer', 'aria-label': `Retirer ${t}`, onclick: () => { tags.splice(tags.indexOf(t), 1); draw(); } }, '×'))));
@@ -12890,6 +12899,7 @@ function joinLearned(from, to) {
 //   continent|land { c, s, v } continent and sub-continent chosen for a country (contOf())
 //   departements  { a } start of the keywords a/département (deptCfg())
 //   departement|land|city|region { v, c, r, l } département the user gave a city, '' = none (deptOf())
+//   quartier|place|city|country { v } quartier last given to a precise place (learnQuarters(), placeBefore())
 //   langues       { d, by: { code: language } } language of the names of cities and regions (nameLang())
 //   quartiers     { no: 1 } arrondissements of Paris written as cities: not proposed any more (districtOffer())
 //   incomplet     { on: [keys of MISSING], tags: [keywords] } what a complete photo has (incDefs())
@@ -13151,14 +13161,34 @@ function learnPlaceNames(todo, explicit) {
     }
   });
 }
+// Quartier of a precise place: the last one given (library autotags['quartier|place|city|country'] = { v }), as it is not in the file's fields
+const quarterKey = (sub, city, country) => ['quartier', fold(sub), fold(city), fold(country)].join('|');
+function learnQuarters(items) {
+  const m = new Map(); for (const it of items) { const [a, c, l] = ['sublocation', 'city', 'country'].map(k => placeOf(it, k)); if (a && c) m.set(quarterKey(a, c, l), { v: quarterOn(it), p: `${a}, ${c}` }); }
+  libBatch(() => { for (const [k, { v, p }] of m) { const e = lib().autotags[k]; if (v) { if (!e || e.del || e.v !== v) libPut('autotags', k, { v, s: 'Quartier du lieu', p: `${p} → ${v}` }); } else if (e && !e.del) libDel('autotags', k); } });
+}
+// What this place had before → { quarter, dept }: said by the user, else the most often on the photos
+function placeBefore(sub, city, country) {
+  if (!city) return { quarter: '', dept: '' };
+  const e = sub && lib().autotags[quarterKey(sub, city, country)], q = new Map(), d = new Map(), [S, C, L] = [sub, city, country].map(fold), top = (m) => m.size ? byCount(m)[0][0] : '';
+  for (const it of state.items) {
+    if (!it.meta || fold(placeOf(it, 'city')) !== C || (L && fold(placeOf(it, 'country')) !== L)) continue;
+    const x = deptOn(it); if (x) tally(d, x);
+    if (S && fold(placeOf(it, 'sublocation')) === S) { const y = quarterOn(it); if (y) tally(q, y); }
+  }
+  return { quarter: (e && !e.del && e.v) || top(q), dept: top(d) };
+}
 // Suggestions of a place field: known names, with what they are in; the empty fields around are filled with it
-function suggestPlaces(fields, can, picked) {
+function suggestPlaces(fields, can, picked, done = () => {}) { // done(): all the fields are filled. dataset.auto = filled by the one before, not typed
   for (const f of PLACE_F) {
     const el = fields[f]; if (!el) continue;
     if (!el.setSuggest) attachSuggest(el);
     el.more = () => autoMem().seen[f].map(({ v, w }) => ({ v, text: [v, ...w.slice(0, 3)].filter((x, i, l) => x && l.indexOf(x) === i).join(' › '), run: () => {
       el.value = v; picked(f);
-      ['city', 'state', 'country', 'countryCode'].forEach((k, i) => { if (k !== f && w[i] && !fields[k].value.trim() && can(k)) { fields[k].value = w[i]; picked(k); } });
+      delete el.dataset.auto;
+      const up = ['city', 'state', 'country', 'countryCode'];
+      up.forEach((k, i) => { const auto = fields[k].dataset.auto; if (k === f || (f !== 'sublocation' && i < up.indexOf(f)) || !(auto || (w[i] && !fields[k].value.trim() && can(k)))) return; fields[k].value = w[i] || ''; fields[k].dataset.auto = '1'; picked(k); });
+      done();
     } }));
   }
 }
@@ -13288,7 +13318,7 @@ const contCard = () => startCard({ id: 'contcfg', k: 'cont', title: 'Mots-clés 
 function startCard(o) {
   const t = libUi.cont || (libUi.cont = { a: o.a }), save = () => { const a = cleanPath(t.a); libUi.cont = null; contChange(() => { o.save(a); if (a) addKnownTag(a); }); };
   const ok = h('button', { 'data-k': o.k + 'save', onclick: save }, icon('check'), 'Enregistrer'), tell = () => ok.classList.toggle('hidden', cleanPath(t.a) === o.a && !o.again);
-  const inp = h('input', { type: 'text', class: 'grow', list: 'dl-conttags', 'data-k': o.k + '-a', 'aria-label': o.label, value: t.a });
+  const inp = wrapInput(t.a, { class: 'grow', list: 'dl-conttags', 'data-k': o.k + '-a', 'aria-label': o.label });
   inp.addEventListener('input', () => { t.a = inp.value; tell(); }); inp.addEventListener('change', () => { t.a = inp.value = cleanPath(inp.value); tell(); }); tell();
   return h('div', { class: 'card2 startcfg', id: o.id }, h('b', {}, o.title),
     h('div', { class: 'controw' }, h('div', { class: 'small muted' }, o.label), h('div', { class: 'row one' }, inp, tagListBtn((v) => { t.a = v; renderLibrary(); }))),
@@ -14760,7 +14790,7 @@ const RADII = [50, 100, 150, 300, 500, 1000], radiusText = (m) => m >= 1000 ? `$
 const radiusSelect = (v) => h('select', { 'aria-label': 'Rayon', title: 'Rayon' }, [...new Set([...RADII, Number(v) || 150])].sort((a, b) => a - b).map(m => h('option', { value: m, selected: m === (Number(v) || 150) || null }, radiusText(m))));
 function cornerCard(c, redraw) {
   const names = namesOf(gpsZoneOf(c.items[0])) || {}, name = h('input', { type: 'text', class: 'grow', value: c.name, placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' });
-  const tag = h('input', { type: 'text', class: 'grow', list: 'dl-corner', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé' }), rad = radiusSelect(150);
+  const tag = wrapInput('', { class: 'grow', list: 'dl-corner', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé' }), rad = radiusSelect(150);
   const ok = async () => {
     const v = name.value.trim(); if (!v) return name.focus();
     const e = lib().places[v], old = e && !e.del ? (({ t, ...x }) => x)(e) : { sublocation: v, city: names.city || '', state: names.state || '', country: names.country || '', countryCode: names.countryCode || '' };
@@ -14997,7 +15027,7 @@ async function openTagAudit(q = '') {
     }), h('button', { class: 'text small', 'data-k': 'apart', onclick: () => separate(g) }, 'Ne pas comparer…'))),
     dups.length > more ? h('button', { class: 'text', onclick: () => { more += 100; draw(); } }, `Afficher la suite (${dups.length - more})`) : null);
   const apartSec = () => {
-    const list = tagApart(), shown = list.filter(x => hit(...x)), inp = (k, label) => h('input', { type: 'text', class: 'grow', list: 'dl-apart', 'data-k': k, 'aria-label': label, placeholder: label });
+    const list = tagApart(), shown = list.filter(x => hit(...x)), inp = (k, label) => wrapInput('', { class: 'grow', list: 'dl-apart', 'data-k': k, 'aria-label': label, placeholder: label });
     const a = inp('a', 'Mot-clé'), b = inp('b', 'Autre mot-clé');
     const add = () => { const p = cleanPath(a.value), q = cleanPath(b.value); if (!p || !q) return (p ? b : a).focus(); setTagApart([...list, [p, q]]); draw(); };
     return sheetSec('Ne pas comparer', shown.length ? h('div', { class: 'xlist' }, ...shown.map(x => h('div', { class: 'xrow' }, h('span', { class: 't' }, pairText(x)),

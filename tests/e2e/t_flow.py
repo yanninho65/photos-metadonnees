@@ -33,8 +33,8 @@ async def main():
         await pg.click('#btn-all')
         await pg.fill('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Conseil permanent OEA')
         await pg.press('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Tab')
-        await pg.fill('#panel section.tags input', 'Lieux/États-Unis/Washington; Événements/OEA')
-        await pg.press('#panel section.tags input', 'Enter')
+        await pg.fill('#panel section.tags textarea', 'Lieux/États-Unis/Washington; Événements/OEA')
+        await pg.press('#panel section.tags textarea', 'Enter')
         # remove the old tag from all
         await pg.evaluate("""() => { const {state, setEdit, afterEdit} = __photoMeta; const items = state.items;
             for (const it of items) setEdit(it, 'tags', it.edits.tags ? it.edits.tags.filter(t => t !== 'Ancien/Tag' && t !== 'Vieux') : []);

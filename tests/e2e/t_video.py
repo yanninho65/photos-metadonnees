@@ -76,8 +76,8 @@ async def main():
         await pg.click('#btn-all'); await pg.click('#btn-all') # the first one cancels the selection
         await pg.fill('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Réunion, été')
         await pg.press('#panel section:has(h3:text-is("Titre et légende")) textarea', 'Tab')
-        await pg.fill('#panel section.tags input', 'Lieux/États-Unis/Washington')
-        await pg.press('#panel section.tags input', 'Enter')
+        await pg.fill('#panel section.tags textarea', 'Lieux/États-Unis/Washington')
+        await pg.press('#panel section.tags textarea', 'Enter')
         await pg.evaluate("""() => { const {state, setEdit, afterEdit} = __photoMeta;
             for (const it of state.items) { setEdit(it, 'author', ['Yann Blanché']); setEdit(it, 'gps', {lat: 38.8951, lon: -77.0364, alt: null}); }
             const mov = state.items.find(i => i.name === 'IMG_0005.mov'); setEdit(mov, 'date', '2026:07:14 15:30:00');

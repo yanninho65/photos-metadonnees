@@ -114,8 +114,8 @@ async def main():
         assert await pg.evaluate("__photoMeta.state.rulesSkipped.has('Brouillon')")
         # ---- Adding the old keyword again (typed) forgets its saved change
         await pg.evaluate("""() => { __photoMeta.state.selected.clear(); __photoMeta.state.selected.add(__photoMeta.state.items[1].id); __photoMeta.renderPanel(); }""")
-        await pg.fill('#panel section.tags input', 'Brouillon')
-        await pg.press('#panel section.tags input', 'Enter')
+        await pg.fill('#panel section.tags textarea', 'Brouillon')
+        await pg.press('#panel section.tags textarea', 'Enter')
         await pg.wait_for_function("!__photoMeta.lib().tags['Brouillon'].del")
         await pg.evaluate("__photoMeta.state.items.forEach(i => { i.edits = {}; })")
         await load(pg, False)

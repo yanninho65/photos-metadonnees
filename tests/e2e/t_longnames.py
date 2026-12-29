@@ -50,7 +50,7 @@ async def main():
             await pg.evaluate("__photoMeta.setMobileTab(true)")
             await pg.evaluate("document.querySelectorAll('#panel section.closed h3').forEach(h => h.click())")
             await look('panel')
-            f = pg.locator('#panel section:has(h3:text-is("Mots-clés")) input[type=text]').first
+            f = pg.locator('#panel section:has(h3:text-is("Mots-clés")) textarea').first
             await f.fill(''); await f.type('S23'); await pg.wait_for_selector('.suggitem')
             await pg.locator('.sugglist').scroll_into_view_if_needed(); await look('suggest')
             got = await pg.evaluate("[...document.querySelectorAll('.suggitem')].map(e => [e.innerText, e.offsetHeight])"); print(got)

@@ -51,8 +51,8 @@ async def main():
         # Keywords row: add a keyword in the window
         await pg.click('#simpledlg .rawrow[data-row="Mots-clés"]')
         await pg.wait_for_selector('#editdlg[open] section.tags')
-        await pg.fill('#editdlg section.tags input', 'Vacances/Plage')
-        await pg.press('#editdlg section.tags input', 'Enter')
+        await pg.fill('#editdlg section.tags textarea', 'Vacances/Plage')
+        await pg.press('#editdlg section.tags textarea', 'Enter')
         await pg.wait_for_function("document.querySelector('#simpledlg .rawrow[data-row=\"Mots-clés\"]').textContent.includes('Plage')")
         await pg.wait_for_function("document.activeElement && document.activeElement.closest('#editdlg') != null", timeout=1000)
         await pg.keyboard.press('Escape')
