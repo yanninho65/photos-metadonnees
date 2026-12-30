@@ -861,10 +861,10 @@ function attachSuggest(inp, vals = null) {
   const draw = () => {
     const keep = (e) => e.preventDefault(); // the field keeps the focus
     const items = hits.map((x, i) => h('button', { type: 'button', class: 'suggitem' + (i === at ? ' on' : '') + (x.n && !x.v ? ' none' : ''), role: 'option', title: x.text,
-      onpointerdown: keep, onclick: () => pick(x) }, h('span', {}, x.text), x.n ? h('span', { class: 'cnt' }, String(x.n)) : null));
+      onpointerdown: keep, onclick: () => pick(x) }, h('span', {}, x.text), x.n ? h('span', { class: 'cnt' }, String(x.n)) : null)).map((b, i) => withMenu(b, hits[i].menu && (() => { const { menu } = hits[i]; hide(); leaveField(); menu(); })));
     if (hits.more) items.push(h('button', { type: 'button', class: 'suggitem more', onpointerdown: keep, onclick: () => { all = true; update(); } }, `+ ${hits.more}`));
     if (!box) {
-      box = h('div', { class: 'sugglist', role: 'listbox' });
+      box = h('div', { class: 'sugglist', role: 'listbox' }); menuHost(box);
       let anchor = inp.closest('.row, .inline, label') || inp;
       while (anchor.parentElement && /flex/.test(getComputedStyle(anchor.parentElement).display)
         && !getComputedStyle(anchor.parentElement).flexDirection.startsWith('column')) anchor = anchor.parentElement;
@@ -892,7 +892,7 @@ function attachSuggest(inp, vals = null) {
       seen.add(x.text); found.push([i === 0 ? 0 : /[\s/\-'’(.,]/.test(f[i - 1]) ? 1 : 2, x]);
     };
     if (!part().head) for (const x of vals || []) if (!x.run) add(x.v, x);
-    for (const x of inp.more ? inp.more() : []) add(x.v, x); // o.more(): [{ v, text, run }]
+    for (const x of inp.more ? inp.more() : []) add(x.v, x); // o.more(): [{ v, text, run, menu }] (menu: long press, right click)
     if (dl) for (const o of dl.options) add(o.value, { v: o.value, text: o.value.split('/').join(' › ') });
     found.sort((a, b) => a[0] - b[0] || byFr(a[1].text, b[1].text));
     hits = found.slice(0, SUGG_MAX).map(x => x[1]);
@@ -910,6 +910,62 @@ function attachSuggest(inp, vals = null) {
     else if (e.key === 'Enter' && at >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(hits[at]); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); hide(); }
   });
+}
+// Touch screen: the field touched glides to the top of what scrolls around it, so that it and its suggestions stay over the keyboard.
+// Room is added under the content (.lift, --lift) when it is too short for that, and taken back once the field is left.
+// Nothing for the fields of a bar (sticky, fixed). A finger on the screen stops the move.
+const LIFT_FIELDS = 'textarea, input:not([type]), input:is([type=text], [type=search], [type=number], [type=url], [type=tel], [type=email])';
+function setupLift() {
+  let el = null, host = null, room = 0, raf = 0, typed = false, tall = 0, leaving = 0;
+  const still = matchMedia('(prefers-reduced-motion: reduce)'), vv = window.visualViewport;
+  const seen = () => vv ? { top: vv.offsetTop, h: vv.height } : { top: 0, h: innerHeight };
+  const setRoom = (n) => { room = Math.max(0, Math.ceil(n)); host.classList.toggle('lift', room > 0); room ? host.style.setProperty('--lift', room + 'px') : host.style.removeProperty('--lift'); };
+  const hostOf = (x) => {
+    let first = null;
+    for (let p = x.parentElement; p && p !== document.body; p = p.parentElement) {
+      const c = getComputedStyle(p);
+      if (/auto|scroll/.test(c.overflowY)) { if (p.id === 'panel' || p.scrollHeight > p.clientHeight + 1) return p; first = first || p; }
+      if (p.tagName === 'DIALOG') break;
+      if (/sticky|fixed|absolute/.test(c.position)) return null;
+    }
+    return first;
+  };
+  // Where the content must be scrolled to; the room it needs is set on the way
+  const goal = () => {
+    const v = seen(), b = host.getBoundingClientRect(), at = el.closest('label.fl, .searchbox') || el; let top = 8;
+    for (const k of host.children) { const c = getComputedStyle(k); if (c.position === 'sticky' && c.top !== 'auto') top += k.offsetHeight; }
+    const y = Math.max(0, host.scrollTop + at.getBoundingClientRect().top - Math.max(b.top, v.top) - top), need = y + host.clientHeight - (host.scrollHeight - room);
+    // A window keeps its last row at the bottom: only what the keyboard covers
+    const n = host.closest('dialog') ? Math.min(need, b.bottom - v.top - v.h) : need; if (Math.abs(Math.max(0, n) - room) > 1) setRoom(n);
+    return y;
+  };
+  const glide = (to, end) => {
+    cancelAnimationFrame(raf); const from = host.scrollTop, t0 = performance.now(), ms = still.matches ? 1 : 280;
+    const step = () => {
+      raf = 0; if (!host || !host.isConnected) return;
+      const t = Math.min(1, (performance.now() - t0) / ms), y = to(); host.scrollTop = from + (y - from) * (1 - (1 - t) ** 3);
+      if (t < 1) raf = requestAnimationFrame(step); else if (end) end();
+    };
+    raf = requestAnimationFrame(step);
+  };
+  const lift = () => { if (el && el.isConnected && host) glide(goal); };
+  const over = () => host.scrollTop + host.clientHeight - (host.scrollHeight - room); // of the room, what is on the screen
+  const leave = () => {
+    el = null; if (!host || !room) { cancelAnimationFrame(raf); return; }
+    over() <= 0 ? setRoom(0) : glide(() => Math.min(host.scrollTop, Math.max(0, host.scrollHeight - room - host.clientHeight)), () => setRoom(0));
+  };
+  document.addEventListener('focusin', (e) => {
+    if (!touchMq.matches || !e.target.matches(LIFT_FIELDS) || e.target.readOnly) return;
+    clearTimeout(leaving); const to = hostOf(e.target);
+    if (host && host !== to && room) setRoom(0);
+    el = to ? e.target : null; host = to; typed = false; tall = seen().h; lift();
+  });
+  document.addEventListener('focusout', () => { clearTimeout(leaving); leaving = setTimeout(() => { if (el !== document.activeElement) leave(); }, 200); });
+  document.addEventListener('input', (e) => { if (e.isTrusted && e.target === el && !typed) { typed = true; lift(); } });
+  document.addEventListener('touchstart', () => { cancelAnimationFrame(raf); raf = 0; }, { capture: true, passive: true });
+  document.addEventListener('scroll', (e) => { if (!el && !raf && room && e.target === host) setRoom(Math.min(room, over())); }, { capture: true, passive: true });
+  // The keyboard comes: again with the place left; it goes: the room is taken back
+  (vv || window).addEventListener('resize', () => { if (!el) return; const { h } = seen(), up = h > tall + 80; tall = h; up ? leave() : lift(); });
 }
 // Bottom sheet dialog (class "sheet" + cls), removed from the page when closed. A click on the backdrop
 // closes it (unless backdrop is false). The caller fills it, then calls d.showModal().
@@ -2273,7 +2329,7 @@ function incFill() {
 }
 const upFirst = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 let incCount = null;
-// Categories, over the photos: how many there are with the filters and the search in use
+// Categories, over the photos: how many there are with the filters and the search in use; those without any are left out
 function renderIncbar() {
   const bar = $('#incbar'), on = !!facet.inc && !state.pick && state.items.length > 0 && !albumList(); bar.classList.toggle('hidden', !on); if (!on) return bar.replaceChildren();
   const D = incDefs(), sig = JSON.stringify([D.id, dataVer, state.filter, [...searchIn], [...facet.missing], facet.any, facet.has, facet.rules, scopeSig(), peopleRoot()]);
@@ -2282,7 +2338,8 @@ function renderIncbar() {
     for (const it of sortedScope()) { const l = incLacks(it); if (!l.length || (hit && !hit(it)) || !matchesMissing(it) || !matchesHas(it) || !matchesRules(it)) continue; tally(n, '*'); for (const d of l) tally(n, d.k); }
   }
   const x = $('.fchips', bar) ? $('.fchips', bar).scrollLeft : 0, chip = (k, label, title) => fchip(facet.inc === k, label, () => setInc(k), { k, n: incCount.n.get(k) || 0, title });
-  bar.replaceChildren(h('div', { class: 'fchips' }, chip('*', 'Toutes'), ...D.list.map(d => chip(d.k, d.label, d.none))), h('button', { class: 'ghost io', title: 'Définir une photo incomplète', 'aria-label': 'Définir une photo incomplète', 'data-k': 'set', onclick: openIncomplete }, icon('settings')));
+  bar.replaceChildren(h('div', { class: 'fchips' }, chip('*', 'Toutes'), ...D.list.filter(d => incCount.n.get(d.k) || facet.inc === d.k).map(d => chip(d.k, d.label, d.none))),
+    h('button', { class: 'ghost io danger', title: 'Fermer « Incomplet »', 'aria-label': 'Fermer « Incomplet »', 'data-k': 'close', onclick: () => setInc('') }, icon('close')), h('button', { class: 'ghost io', title: 'Définir une photo incomplète', 'aria-label': 'Définir une photo incomplète', 'data-k': 'set', onclick: openIncomplete }, icon('settings')));
   $('.fchips', bar).scrollLeft = x;
 }
 function openIncomplete() {
@@ -5059,6 +5116,7 @@ const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const osHidesPosition = () => IS_ANDROID && !(window.PhotosMetaApk && window.PhotosMetaApk.original);
 let map = null, mapPins = null, mapShown = '', tempMarker = null, mapTouched = false, mapRO = null;
 const MAP_ZOOM = 16; // one photo: street level
+let placeForm = null; // fields of « Localisation » as last drawn
 function sectionPlace(items) {
   // Several photos: the name stays over each field (its text can be the values' count)
   const multi = items.length > 1;
@@ -5074,9 +5132,16 @@ function sectionPlace(items) {
   // Quartier: the keyword under the one of the city (quarterOn()); offered: those of the city, then the districts around the position
   const qrt = fillField(wrapInput('', { 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; delete qrt.dataset.auto; });
   qrt.dataset.suggest = 'dl-none'; qrt.title = 'Plusieurs quartiers : « ; »'; // several values: the part after the last « ; » is completed
+  // After a change made from the menu of a proposal the section is drawn again: what was typed is put back (a name changed: the new one)
+  const form = placeForm = { lat, lon, alt, ...fields, dept: dep, quarter: qrt }, told = (was = {}, now = {}) => {
+    if (placeForm === form) return;
+    for (const [k, el] of Object.entries(form)) if (el.dataset.d && placeForm[k]) { placeForm[k].value = was[k] && fold(el.value.trim()) === fold(was[k]) ? now[k] || '' : el.value; Object.assign(placeForm[k].dataset, { d: '1', ...(el.dataset.auto ? { auto: '1' } : {}) }); }
+  };
+  // Photos of a proposal, and back to those being edited
+  const see = editUi.dlg ? null : (l, label) => { const { pick } = state, ids = [...state.selected]; showPhotos(l, label, { back: { label: 'Modifier', run: () => { state.pick = pick; state.selected.clear(); for (const id of ids) state.selected.add(id); renderGrid(); renderPanel(); if (isMobile()) setMobileTab(true); told(); } } }); };
   const putQrt = (v) => { qrt.value = v; qrt.dataset.d = '1'; }, qrtHad = multi ? fileValues(items, quarterOn) : []; let around = [];
   const offerQrt = () => {
-    const l = [...new Set([...around, ...knownQuarters(fields.city.value.trim() || placeOf(items[0], 'city'))])].filter(v => !qrtHad.some(x => x.v === v)).map(v => ({ v, text: v }));
+    const l = [...new Set([...around, ...knownQuarters(fields.city.value.trim() || placeOf(items[0], 'city'))])].filter(v => !qrtHad.some(x => x.v === v)).map(v => ({ v, text: v, menu: () => { const c = fold(fields.city.value.trim() || placeOf(items[0], 'city')), x = quarterList().find(x => fold(x.v) === fold(v) && fold(x.o.city) === c); x ? quarterMenu(x, see) : toast('Quartier sur aucune photo.'); } }));
     attachSuggest(qrt, [...qrtHad, ...l]); qrt.more = () => l;
   };
   offerQrt(); fields.city.addEventListener('change', offerQrt);
@@ -5108,7 +5173,7 @@ function sectionPlace(items) {
     }
     if (had.dept && !dep.value.trim() && !items.some(deptOn)) { dep.value = had.dept; dep.dataset.d = '1'; dep.dataset.auto = '1'; }
   };
-  suggestPlaces(fields, (k) => items.every(it => !(cur(it, 'place') || {})[k]), (k) => { fields[k].dataset.d = '1'; if (dep.dataset.auto) { dep.value = ''; delete dep.dataset.d; delete dep.dataset.auto; } tellCont(); }, () => { offerQrt(); fillBefore(); });
+  suggestPlaces(fields, (k) => items.every(it => !(cur(it, 'place') || {})[k]), (k) => { fields[k].dataset.d = '1'; if (dep.dataset.auto) { dep.value = ''; delete dep.dataset.d; delete dep.dataset.auto; } tellCont(); }, () => { offerQrt(); fillBefore(); }, (f, x) => placeMenu(f, x, see, told));
   lat.addEventListener('paste', (e) => {
     const t = (e.clipboardData || window.clipboardData).getData('text');
     const m = /(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)/.exec(t);
@@ -12347,7 +12412,7 @@ async function boot() {
     if (!state.picking && !state.pick) { state.selected.clear(); setPicking(true); }
     toggleSel(it.id); state.anchor = it.id; state.anchorPos = Number(c.dataset.pos); syncSelection();
   });
-  menuHost($('#grid')); onPinch($('#grid'));
+  menuHost($('#grid')); onPinch($('#grid')); setupLift();
   placeAll();
   fbarRO.observe($('#fbar'));
   gridList = makeList($('#grid'), { fast: $('#fastscroll'), bar: () => $(review() ? '#reviewbar' : '#fbar'), label: fsLabel, on: () => state.view === 'grid' });
@@ -13740,11 +13805,11 @@ function placeBefore(sub, city, country) {
   return { quarter: (e && !e.del && e.v) || top(q), dept: top(d) };
 }
 // Suggestions of a place field: known names, with what they are in; the empty fields around are filled with it
-function suggestPlaces(fields, can, picked, done = () => {}) { // done(): all the fields are filled. dataset.auto = filled by the one before, not typed
+function suggestPlaces(fields, can, picked, done, menu) { // done(): all the fields are filled. menu(field, entry of autoMem().seen). dataset.auto = filled by the one before, not typed
   for (const f of PLACE_F) {
     const el = fields[f]; if (!el) continue;
     if (!el.setSuggest) attachSuggest(el);
-    el.more = () => autoMem().seen[f].map(({ v, w }) => ({ v, text: [v, ...w.slice(0, 3)].filter((x, i, l) => x && l.indexOf(x) === i).join(' › '), run: () => {
+    el.more = () => autoMem().seen[f].map((x) => [x, x.v, x.w]).map(([x, v, w]) => ({ v, menu: () => menu(f, x), text: [v, ...w.slice(0, 3)].filter((x, i, l) => x && l.indexOf(x) === i).join(' › '), run: () => {
       el.value = v; picked(f);
       delete el.dataset.auto;
       const up = ['city', 'state', 'country', 'countryCode'];
@@ -16031,10 +16096,10 @@ function quarterList() {
   return [...out.values()].sort((a, b) => byFr(a.v, b.v));
 }
 const blockNamesOf = (it) => Object.fromEntries(BLOCK_F.map(f => [f, placeOf(it, f)]));
-function quarterMenu(x) {
+function quarterMenu(x, see = showPhotos) {
   const what = `« ${x.v} »`;
   actionSheet(x.v, `Quartier · ${placeText(x.o)}`, [
-    { icon: 'eye', label: 'Voir les photos', note: String(x.items.length), disabled: !x.items.length, run: () => showPhotos(x.items, `Quartier ${what}`) },
+    see && { icon: 'eye', label: 'Voir les photos', note: String(x.items.length), disabled: !x.items.length, run: () => see(x.items, `Quartier ${what}`) },
     { icon: 'rename', label: 'Renommer', run: async () => { const a = await askText(`Renommer ${what}`, { sub: x.o.city, value: x.v, label: 'Renommer' }), v = a && contSeg(a.v.trim()); if (v && v !== x.v) { moveTags([[x.path, parentOf(x.path) + '/' + v]], () => `Renommer ${what} en « ${v} »`); renderLibrary(); } } },
     { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le quartier ${what} ?`)) { await rewriteTags(t => under(t, x.path) ? null : t, `Retirer ${what}`, { path: x.path, to: null, kids: null }); renderLibrary(); } } }]);
 }
@@ -16134,7 +16199,7 @@ const tplMenu = (name) => actionSheet(name, 'Modèle de lieu', [
   { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le lieu « ${name} » ?`)) libDel('places', name); } }]);
 // New names for a block: its photos (to be saved), the known cities, the corrections and the templates that lead to it.
 // A region keeps its cities, a country its regions.
-function editBlock(path) {
+function editBlock(path, told = () => {}) { // told(names before, names now)
   const was = blockNames(path), depth = path.split('/').length, keys = BLOCK_F.slice(0, depth).reverse(), items = blockUse().get(path) || [];
   const d = openSheet({ id: 'blockdlg' }), { F, body } = placeInputs(keys, was), gps = items.filter(it => cur(it, 'gps'));
   const always = h('input', { type: 'checkbox', 'data-k': 'always' });
@@ -16169,7 +16234,7 @@ function editBlock(path) {
       }
     });
     for (const it of items) renameIn(it, to({ ...EMPTY_PLACE, ...cur(it, 'place') }));
-    if (items.length) { learnPlaces(items, true); afterEdit(items); }
+    if (items.length) { learnPlaces(items, true); afterEdit(items); told(was, v); }
     const next = blockPath({ ...was, ...v }, depth); // open as before under its new names
     touch(null); for (const p of [...libUi.openBloc].map(blockOf)) if (p && under(p, path)) libUi.openBloc.add(blockFull(next + p.slice(path.length))); addLevels(libUi.openBloc, blockFull(next), false); renderLibrary();
     toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu modifié', 'ok');
@@ -16198,12 +16263,62 @@ function addKnownPlace(f) {
     h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Ajouter')));
   d.showModal(); F[f].focus();
 }
+// Photos of a known name (x: entry of autoMem().seen[f])
+function photosOfPlace(f, x) {
+  const use = libUse('place|' + f, it => { const v = placeOf(it, f); return v ? [fold(v) + '|' + (f === 'country' ? '' : fold(placeOf(it, 'country')))] : []; });
+  return (use.get(fold(x.v) + '|' + (f === 'country' ? '' : fold(x.w[2] || ''))) || []).filter(it => f !== 'sublocation' || fold(placeOf(it, 'city')) === fold(x.w[0] || ''));
+}
+// Menu of a place proposed in « Localisation » (long press): its photos, every part of its name, delete. Photos changed = pending edits.
+// see(items, label) or null; told(names before, names now): after a change
+function placeMenu(f, x, see, told) {
+  let l = photosOfPlace(f, x), path = '';
+  if (f !== 'sublocation') { // the block it stands for; proposed with a region missing or another: the one of most photos
+    const n = BLOCK_F.indexOf(f) + 1, use = blockUse(); path = blockPath({ state: x.w[1], country: x.w[2], [f]: x.v }, n);
+    if (l.length && !use.has(path)) path = byCount(l.reduce((m, it) => (tally(m, blockPath(blockNamesOf(it), n)), m), new Map()))[0][0];
+    l = use.get(path) || [];
+  }
+  actionSheet(x.v, [l.length ? plural(l.length, 'photo') : 'Aucune photo', x.w.slice(0, 3).filter(w => w && fold(w) !== fold(x.v)).join(', ')].filter(Boolean).join(' · '), [
+    see && { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => see(l, `${PLACE_L[f]} « ${x.v} »`) },
+    { icon: 'rename', label: 'Renommer', note: f === 'country' ? null : f === 'state' ? 'région, pays' : f === 'city' ? 'ville, région, pays' : 'lieu, ville, région, pays', run: () => path ? editBlock(path, told) : editPlace(x, l, told) },
+    { icon: 'trash', label: 'Supprimer', danger: true, run: () => dropPlace(f, x, l, told) }]);
+}
+async function dropPlace(f, x, l, told) {
+  const go = (items) => {
+    libBatch(() => { libDel('autotags', x.key); if (f === 'sublocation') libDel('autotags', quarterKey(x.v, x.w[0], x.w[2])); });
+    if (items.length) { setPlaceIn(items, f, ''); afterEdit(items); told({ [f]: x.v }); }
+    toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu supprimé', 'ok');
+  };
+  if (!l.length) { if (await askDelete(`Supprimer « ${x.v} » ?`, 'Aucune photo à changer.')) go([]); return; }
+  actionSheet(`Supprimer « ${x.v} » ?`, null, [{ icon: 'trash', label: 'Supprimer aussi des photos', note: String(l.length), danger: true, run: () => go(l) }, { icon: 'close', label: 'Seulement des propositions', run: () => go([]) }]);
+}
+// New names for a precise place and what it is in, for its photos only (to be saved)
+function editPlace(x, items, told) {
+  const was = { ...cityNames({ v: x.w[0] || '', w: x.w }), sublocation: x.v }, d = openSheet({ id: 'placedlg' }), { F, body } = placeInputs(PLACE_F, was);
+  const go = () => {
+    const v = Object.fromEntries(PLACE_F.map(k => [k, F[k].value.trim()])), ch = PLACE_F.filter(k => v[k] !== was[k]); d.close(); if (!ch.length) return;
+    const to = (o) => { const n = { ...EMPTY_PLACE, ...o }; for (const k of ch) n[k] = v[k]; if (ch.includes('country')) n.countryCode = v.country ? landCode(v.country) || n.countryCode : ''; return n; };
+    const seen = autoMem().seen, fresh = new Set(ch.filter(k => v[k] && !seen[k].some(y => fold(y.v) === fold(v[k]))).map(k => linkKey(k, v[k]))), link = linkOf('sublocation', x.v), q = lib().autotags[quarterKey(x.v, was.city, was.country)], now = to(was);
+    libBatch(() => {
+      if (v.sublocation && ch.includes('sublocation') && link && link.tag && !linkOf('sublocation', v.sublocation)) putLink('sublocation', v.sublocation, linkAll(link)); // its keyword stays
+      libDel('autotags', x.key); if (v.sublocation) learnPlaceNames([now], true);
+      if (q && !q.del) { libDel('autotags', quarterKey(x.v, was.city, was.country)); if (v.sublocation && v.city) libPut('autotags', quarterKey(v.sublocation, v.city, v.country), { v: q.v, s: q.s, p: `${v.sublocation}, ${v.city} → ${q.v}` }); }
+      for (const name of libKeys(lib(), 'places')) { const { t, ...e } = lib().places[name]; if (['sublocation', 'city', 'country'].every(k => fold(e[k] || '') === fold(was[k]))) libPut('places', name, { ...e, ...to(e) }); }
+    });
+    for (const it of items) renameIn(it, to(cur(it, 'place')));
+    if (items.length) { afterEdit(items); told(was, now); }
+    toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu modifié', 'ok');
+    if (items.length) askPlaceLinks(items, fresh);
+  };
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'text') { e.preventDefault(); go(); } });
+  d.append(sheetHead(`Renommer « ${x.v} »`, items.length ? `${plural(items.length, 'photo')} à enregistrer ensuite` : 'Aucune photo'), body,
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Renommer')));
+  d.showModal(); refocus(F.sublocation, false);
+}
 // Every place name met (history), by field: rename (photos too), take off the list
 function knownPlaces(body) {
   const mem = autoMem(), f = libPlaceF(), q = fold(libUi.filter.trim());
   const all = mem.seen[f].slice().sort((a, b) => byFr(a.v, b.v)), hit = all.filter(x => fold([x.v, ...x.w].join(' ')).includes(q)), max = libUi.placeN || 60;
-  const count = libUse('place|' + f, it => { const v = placeOf(it, f); return v ? [fold(v) + '|' + (f === 'country' ? '' : fold(placeOf(it, 'country')))] : []; });
-  const photos = (x) => (count.get(fold(x.v) + '|' + (f === 'country' ? '' : fold(x.w[2] || ''))) || []).filter(it => f !== 'sublocation' || fold(placeOf(it, 'city')) === fold(x.w[0] || ''));
+  const photos = (x) => photosOfPlace(f, x);
   const rename = async (x, to) => {
     if (to === x.v) return;
     const l = photos(x);

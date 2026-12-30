@@ -36,6 +36,12 @@ async def main():
         await pg.click('#btn-view'); await pg.click('#place-chips [data-k=inc]'); await pg.wait_for_selector('#incbar .fchip')
         assert len(await shown()) == 4 and 'ok.jpg' not in await shown(); print(await heads(), await chips())
         assert [x.split(' ')[0:2] for x in await heads()] == [['Sans', 'GPS'], ['Sans', 'date'], ['Sans', 'auteur']] and await chips() == ['Toutes 4', 'GPS 2', 'Date 1', 'Auteur 2'], (await heads(), await chips()); await shot('all')
+        # A category without photo is left out, « Toutes » and the one looked at stay; the cross closes the view, filters and groups kept
+        await pg.evaluate(f"{M}.setFacet({{ has: {{ folder: ['DCIM/Camera'] }} }})"); assert await chips() == ['Toutes 1', 'Date 1'], await chips()
+        await pg.click('#incbar [data-k=date]'); await pg.evaluate(f"{M}.setFacet({{ group: 'folder', has: {{ folder: ['DCIM/A'] }} }})"); assert await chips() == ['Toutes 2', 'GPS 1', 'Date 0', 'Auteur 1'], await chips(); await shot('close')
+        await pg.click('#incbar [data-k=close]'); assert not await pg.is_visible('#incbar') and await shown() == ['noauthor.jpg', 'nogps.jpg'] and await pg.evaluate(f"{M}.facet.group") == 'folder', await shown()
+        await pg.click('#facetbar button.icon'); await pg.evaluate(f"{M}.setFacet({{ group: '{group0}' }})"); await pg.click('#btn-view'); await pg.click('#place-chips [data-k=inc]'); await pg.wait_for_selector('#incbar .fchip'); await pg.click('#incbar [data-k=close]'); assert await pg.evaluate(f"{M}.facet.group") == group0
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=inc]'); await pg.wait_for_selector('#incbar .fchip')
         # A keyword expected, one of its sub-keywords is enough
         await pg.click('#incbar [data-k=set]'); await pg.wait_for_selector('#incdlg[open]'); assert await fits('#incdlg'); await pg.click('#incdlg [data-k=addtag]'); await pg.click('#newtagdlg label[title="Continent"]'); await pg.click('#newtagdlg [data-k=ok]')
         await pg.wait_for_selector('#incdlg .xrow[data-tag="Continent"]'); await shot('set'); await pg.click('#incdlg .frow button:has-text("Fermer")')
