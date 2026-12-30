@@ -95,6 +95,20 @@ async def main():
         r = await pg.evaluate("""() => { const M = __photoMeta, c = M.state.items.find(i => i.name === 'C.jpg'); M.setEdit(c, 'faces', [{ name: 'Bob', x: 0.8, y: 0.8, w: 0.1, h: 0.12 }]);
           M.nameFaces(M.unknownFaces().filter(f => f.it === c && f.i === 1), 'Bob'); return M.cur(c, 'faces').map(f => [f.name, f.x, f.y]); }""")
         assert r == [['Bob', 0.5, 0.1]], r
+        # À identifier: a person already named taken off (× or a touch on the frame) or renamed; the face is to identify again, beside the one shown
+        await pg.evaluate("""() => { const M = __photoMeta, a = M.state.items.find(i => i.name === 'A.jpg'); M.setEdit(a, 'faces', [{ name: 'Ann', x: 0.2, y: 0.1, w: 0.1, h: 0.12 }]);
+          M.setEdit(a, 'tags', ['Personnes/Ann', 'Personnes/Seul']); M.afterEdit([a]); }""")
+        await pg.evaluate("__photoMeta.openPeople('todo')"); await pg.locator(f'#facesdlg .card[data-id="{a}:1"]').click(); await pg.wait_for_selector('#faceviewdlg .ufpeople .chip')
+        tot = int((await n()).split()[-1]); tags = lambda: pg.evaluate("__photoMeta.cur(__photoMeta.state.items.find(i => i.name === 'A.jpg'), 'tags')")
+        await pg.screenshot(path='tests/output/faceturn_chips.png')
+        await pg.locator('#faceviewdlg .face:not(.sel):not(.unnamed)').click(); await pg.click('dialog[open] .sheetbtn:has-text("Renommer")')
+        await pg.fill('.asktext[open] textarea, .asktext[open] input', 'Zoé'); await pg.click('.asktext[open] button:has-text("Renommer")'); await pg.wait_for_timeout(300)
+        assert await names() == ['Zoé'] and sorted(await tags()) == ['Personnes/Seul', 'Personnes/Zoé'], (await names(), await tags())
+        await pg.click('#faceviewdlg .ufpeople .chip:has-text("Seul") .x'); assert await tags() == ['Personnes/Zoé'], await tags()
+        at = await n(); await pg.click('#faceviewdlg .ufpeople .chip:has-text("Zoé") .x'); await pg.wait_for_timeout(200)
+        assert await names() == [] and not await tags() and int((await n()).split()[-1]) == tot + 1 and (await n()).split()[1] == at.split()[1], (await names(), await tags(), await n(), at)
+        assert await pg.locator('#faceviewdlg .face.unnamed').count() == 1 and await pg.locator('#faceviewdlg .ufpeople .chip').count() == 0
+        await pg.evaluate("__photoMeta.back()"); await pg.evaluate("__photoMeta.back()"); await pg.wait_for_timeout(300)
         # A wrong face among those learned proposes nothing
         w = await pg.evaluate("""() => { const M = __photoMeta, x = unit(0.6), was = M.faceMatcher()(near(x, 0.1)); M.learnFaces('Ann', [x]); return [was, M.faceMatcher()(near(x, 0.1))]; }"""); assert w == [None, None], w
         assert not errs, errs

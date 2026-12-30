@@ -9981,6 +9981,14 @@ function facesNamed(f, to) {
   }
   facesHeld = facesListOld = true; renderFaceViewer(m);
 }
+// À identifier: faces of the photo without a name again, put beside the one shown
+function facesBackIn(it, by) {
+  const m = facesMemo && facesMemo.m; if (!m || m.named || FACE_OFF[fui.show]) return;
+  const had = new Set(m.all.map(f => f.id)), l = unknownFaces([it]).filter(f => !f.off && !had.has(f.id)); if (!l.length) return;
+  const put = (a) => { const i = a.indexOf(by); return i < 0 ? a : [...a.slice(0, i + 1), ...l, ...a.slice(i + 1)]; };
+  m.all = m.all.concat(l); m.list = put(m.list); m.order = put(m.order); m.groups = m.groups.map(g => g.items.includes(by) ? { ...g, items: put(g.items) } : g);
+  for (const f of l) { m.counts.todo++; m.counts[f.sugg ? 'sugg' : 'nosugg']++; if (f.sure) m.counts.sure++; }
+}
 function facesTake(faces, to) {
   const m = facesMemo && facesMemo.m; if (!m || m.named || facesMemo.view !== facesView()) return false;
   const ids = new Set(faces.map(f => f.id)), c = m.counts, gone = to !== 'no' || fui.show === 'sugg' || fui.show === 'sure';
@@ -10393,6 +10401,25 @@ function renderFaceViewer(m) {
     const k = Math.min(8, Math.max(1.6, 0.45 / Math.max(zq.w, zq.h)));
     zoom1(k, 0.5 - (zq.x + zq.w / 2) * k, 0.5 - (zq.y + zq.h / 2) * k);
   };
+  // A person already on the photo: name taken off or changed (i: that frame only)
+  const rowsOf = (n, i) => m.named ? m.all.filter(f => f.it === it && f.name === n && (i == null || f.i === i))
+    : (cur(it, 'faces') || []).map((f, j) => ({ it, i: j, name: f.name, rect: { x: f.x, y: f.y, w: f.w, h: f.h } })).filter(f => f.name === n && (i == null || f.i === i));
+  const after = (l, to) => {
+    facesActAt = Date.now();
+    if (m.named && l.length) { for (const f of l.sort((a, b) => b.i - a.i)) facesNamed(f, to); return; }
+    facesBackIn(it, curF); facesHeld = facesListOld = true; renderFaceViewer(m); facesSoon();
+  };
+  const takeOff = (n, i) => {
+    const l = rowsOf(n, i);
+    if (l.length) unnameFaces(l); else { setEdit(it, 'tags', (cur(it, 'tags') || []).filter(t => t !== personTag(n))); facesEdited([it]); } // a keyword without a frame
+    toast(`Nom « ${n} » retiré · ${it.name}`, 'ok'); after(l, '');
+  };
+  const changeName = async (n, i) => {
+    const l = rowsOf(n, i), r = await askText(`Renommer « ${n} »`, { sub: it.name, value: n, options: knownPeople(), label: 'Renommer' }), to = r && r.v.trim().replace(/\//g, '-');
+    if (!to || to === n || fui.v !== v || v.it !== it) return;
+    renameFaces(l, to); toast(`« ${n} » → « ${to} » · ${it.name}`, 'ok'); after(l, to);
+  };
+  const nameMenu = (n, i) => () => actionSheet(n, it.name, [{ icon: 'person', label: 'Renommer', run: () => changeName(n, i) }, { icon: 'close', label: 'Retirer le nom', danger: true, run: () => takeOff(n, i) }]);
   const box = (r, cls, label, onclick) => layer.append(faceFrame(it, r, cls, label, onclick));
   const pickFace = (f) => () => {
     v.extra = null;
@@ -10403,10 +10430,10 @@ function renderFaceViewer(m) {
     (cur(it, 'faces') || []).forEach((f, i) => {
       if (!f.name) return;
       const lf = faces.find(x => x.i === i);
-      box(f, lf && lf.id === curF.id ? 'cur' : 'named', lf && lf.id === curF.id ? '' : f.name, lf ? pickFace(lf) : null);
+      box(f, lf && lf.id === curF.id ? 'cur' : 'named', lf && lf.id === curF.id ? '' : f.name, lf ? pickFace(lf) : nameMenu(f.name, i));
     });
   } else {
-    for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
+    (cur(it, 'faces') || []).forEach((f, i) => { if (f.name) box(f, 'named', f.name, nameMenu(f.name, i)); });
     for (const f of faces) if (f.id === curF.id || !namedAt(it, f.rect)) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), pickFace(f));
   }
   if (faceUi.off) for (const f of aside) box(f.rect, f === extra ? 'cur' : 'off', 'Ignoré', () => { v.extra = f.id; renderFaceViewer(m); });
@@ -10474,7 +10501,7 @@ function renderFaceViewer(m) {
     view,
     h('div', { class: 'ufinfo small muted' }, [it.rel ? it.rel + '/' + it.name : it.name, (dateKey(it) || '').slice(0, 16).replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3/$2/$1')].filter(Boolean).join(' · ')),
     h('div', { class: 'ufpeople' }, h('span', { class: 'small muted' }, 'Sur cette photo :'),
-      people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip', style: 'padding-right:12px' }, p)))
+      people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip' }, p, h('button', { class: 'x', title: `Retirer « ${p} » de cette photo`, onclick: () => takeOff(p) }, '×'))))
         : h('span', { class: 'small' }, ' aucune personne identifiée'),
       asideChip(aside, () => renderFaceViewer(m))),
     ...((cur(it, 'faces') || []).some(f => f.name) ? [rotateFacesRow([it], turned)] : []),
