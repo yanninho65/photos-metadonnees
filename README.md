@@ -97,7 +97,8 @@ Yann's standing wishes:
 | Previous / next photo by dragging the picture (finger, mouse) | `onSwipe(host, step, has, what)` (moves `what`, `.fwrap` by default; panel preview, large view, face viewer); `photoStep(d)` = step in the view shown (selection of one photo) |
 | Redraw while a drop-down list is open | `whenListClosed(run)` (`select:open`; `renderPanel()` waits by itself): any redraw not asked by the user goes through it |
 | Zoom of a picture (comparison, faces, large view `viewerZoom`; `onSwipe()` waits while zoomed) | `zoomPic(wrap, inner, z, told)` (pinch, wheel, double tap, drag; `told(z)` after each move) |
-| Field touched on a touch screen: glides to the top of what scrolls around it, over the keyboard with its suggestions | `setupLift()` (whole page by itself; `LIFT_FIELDS`; not the fields of a bar: sticky / fixed; room under the content `.lift::after` / `--lift`, taken back once left). Tests that tap right after typing: wait 400 ms. Test `t_placemenu` |
+| Field touched on a touch screen: glides to the top of what scrolls around it, over the keyboard with its suggestions | `setupLift()` (whole page by itself; `LIFT_FIELDS`; not the fields of a bar: sticky / fixed; room under the content `.lift::after` / `--lift`, taken back once left). A face to name (`.ckface`) glides with its picture. Tests that tap right after typing: wait 400 ms. Tests `t_placemenu`, `t_firstnames` |
+| Field « Nom » of a face touched, still empty: names in one tap | `firstNames(inp, () => faces)` on every such field (recognized, looks like, same day, same folder, most frequent `personUse()`; not those on the photo nor refused); any field: `inp.first = () => values`. Test `t_firstnames` |
 | Typing a name on a phone | `typingMode(dialog, selector)` (`.typing` hides what is not needed) |
 | Cards | `.card` > `.thumb` (`img`, `.chk`, badges) + `.cap` (`.nm`, `.dt`); CSS of lists on `.plist` (grid/list layout, sizes) |
 
@@ -409,7 +410,7 @@ Tests: `t_nightsave`, `tests/android/night.py` (`background=night`; low battery,
 ## Conventions
 
 - UI text French; code, comments, README, commits English.
-- Text field suggestions: give the input `list: '<datalist id>'` in `h()` → `attachSuggest()` (no browser datalist: chips `.sugglist` under the row after typing, ≤ `SUGG_MAX`, word starts, accent-free, completes after last « ; », arrows/Enter/Escape; picking fires `input` + `change`).
+- Text field suggestions: give the input `list: '<datalist id>'` in `h()` → `attachSuggest()` (no browser datalist: chips `.sugglist` under the row after typing, or once touched when empty with `inp.first`, ≤ `SUGG_MAX`, word starts, accent-free, completes after last « ; », arrows/Enter/Escape; picking fires `input` + `change`).
 - Reuse: `openSheet()`/`sheetHead()`, `searchPlaces()`, `addTiles()`, `withFaceApi()`/`findFaces()`, `pad()`, `plural()`, `structEsc()`.
 - Bar and save buttons: change label with `$('span:not(.ic)', btn)`, never `textContent`. Hover styles inside `@media (hover: hover)`.
 - `#grid` keeps `grid-auto-rows: max-content` (`t_layout.py`).
@@ -457,7 +458,7 @@ mkdir -p /tmp/site && cp dist/Photos-metadonnees.html /tmp/site/index.html && cp
 (cd /tmp/site && python3 -m http.server 8766 &) && python3 tests/e2e/t_install.py && python3 tests/e2e/t_share.py
 # APK page in Chrome with tests/e2e/mock_native.js
 node scripts/apk-assets.mjs && cp android/app/src/main/assets/index.html tests/apk.html && cp -r android/app/src/main/assets/parts tests/
-for t in t_waitfilter t_longlist t_manypins t_pickperf t_treefind t_subgroup t_continents t_depts t_above t_placeclean t_deptreg t_blocks t_geofix t_pins t_incomplete t_strip t_hdr t_nightsave t_photocheck t_checksel t_dirwhen t_cutsave t_cutgo t_placebefore t_placemenu t_placelevels t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_placelang t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_movedate t_filerules t_auto t_lacks t_mts t_apk_share t_shareback t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
+for t in t_waitfilter t_longlist t_manypins t_pickperf t_treefind t_subgroup t_continents t_depts t_above t_placeclean t_deptreg t_blocks t_geofix t_pins t_incomplete t_strip t_hdr t_nightsave t_photocheck t_checksel t_dirwhen t_cutsave t_cutgo t_placebefore t_placemenu t_firstnames t_placelevels t_stopbar t_paths t_filebackup t_libbar t_cams t_today t_diraudit t_groupmenu t_dupjob t_review t_scales t_newtag t_placelang t_mapsearch t_zoom t_dupnight t_tablet t_select t_apk t_tagaudit t_todo t_links t_abbr t_files t_movedate t_filerules t_auto t_lacks t_mts t_apk_share t_shareback t_apk_inplace t_cache t_checknight t_jobs t_native; do python3 tests/e2e/$t.py http://localhost:8765/apk.html; done
 python3 tests/kotlin/faces.py       # native faces = the page's, JpegScan.kt = jpegScan() (pip onnx onnxruntime; after run.sh for kotlinc)
 tests/kotlin/merge.sh               # DirMerge.kt on real files (after run.sh for kotlinc)
 tests/kotlin/run.sh                 # Kotlin reader = ExifTool on rich JPEG/HEIC/PNG/WebP/TIFF/MP4/MOV (/tmp/readfiles.jar)
