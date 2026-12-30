@@ -5644,23 +5644,41 @@ function setFaceName(it, i, name) {
   setFaces(it, faces); afterEdit([it]);
 }
 // Face frames placed for another orientation of the picture: turned as shown (k: 6 = ↻ 90°, 3 = 180°, 8 = ↺ 90°).
+const turnRect = (it, k, r) => { const o = dispOrient(it); return clampRect(mapRect(dispToStored, o, mapRect(storedToDisp, k, mapRect(storedToDisp, o, r)))); };
+function turnFaces(it, k) {
+  const faces = cur(it, 'faces') || []; if (isVideo(it) || !faces.length) return false;
+  setFaces(it, faces.map(f => ({ ...f, ...turnRect(it, k, f) })));
+  return true;
+}
 function rotateFaces(items, k) {
-  const done = [];
-  for (const it of items) {
-    const faces = cur(it, 'faces') || [];
-    if (isVideo(it) || !faces.length) continue;
-    const o = dispOrient(it);
-    setFaces(it, faces.map(f => ({ ...f, ...clampRect(mapRect(dispToStored, o, mapRect(storedToDisp, k, mapRect(storedToDisp, o, f)))) })));
-    done.push(it);
+  const done = items.filter(it => turnFaces(it, k));
+  if (done.length) facesEdited(done);
+}
+// Named frames written for another orientation of the picture: the turn (as in turnFaces()) that puts them on the faces
+// found by the analysis when they are not there as they stand, else 0.
+const turnMemo = new WeakMap();
+function framesTurn(it) {
+  const named = (cur(it, 'faces') || []).filter(f => f.name), scan = it.faceScan; if (!named.length || !scan || !scan.length || isVideo(it)) return 0;
+  const m = turnMemo.get(it); if (m && m.v === it.v && m.scan === scan) return m.k;
+  const on = (k) => { let n = 0, sum = 0; for (const f of named) { const q = k === 1 ? f : turnRect(it, k, f), x = Math.max(...scan.map(z => iou(z, q))); if (x > 0.3) { n++; sum += x; } } return { k, n, sum }; };
+  const now = on(1); let k = 0;
+  if (now.n < named.length) {
+    const best = [3, 6, 8].map(on).sort((a, b) => b.n - a.n || b.sum - a.sum)[0];
+    if (best.n > now.n && best.n * 2 >= named.length && (best.n > 1 || best.sum > 0.4)) k = best.k;
   }
-  if (done.length) afterEdit(done);
+  turnMemo.set(it, { v: it.v, scan, k });
+  return k;
 }
-function rotateFacesRow(items) {
+// The named faces of a photo where they really are
+const placedFaces = (it) => { const k = framesTurn(it), l = (cur(it, 'faces') || []).filter(f => f.name); return k ? l.map(f => ({ ...f, ...turnRect(it, k, f) })) : l; };
+function rotateFacesRow(items, then) {
   if (!items.some(it => (cur(it, 'faces') || []).length)) return null;
-  return h('div', { class: 'row one facerot' }, h('span', { class: 'small muted', title: 'Pivoter les cadres des visages' }, 'Cadres'), ...rotateBtns(items));
+  return h('div', { class: 'row one facerot' }, h('span', { class: 'small muted', title: 'Pivoter les cadres des visages' }, 'Cadres'), ...rotateBtns(items, then));
 }
-function rotateBtns(items) {
-  const b = (k, label, title) => h('button', { class: 'ghost', 'data-rot': k, title, onclick: () => rotateFaces(items, k) }, label);
+// One photo: the turn that puts the frames on the faces is the blue button. then: after the turn
+function rotateBtns(items, then = null) {
+  const good = items.length === 1 ? framesTurn(items[0]) : 0;
+  const b = (k, label, title) => h('button', { class: k === good ? 'good' : 'ghost', 'data-rot': k, title, onclick: () => { rotateFaces(items, k); if (then) then(); } }, label);
   return [b(8, '↺ 90°', 'Tourner les cadres des visages d\'un quart de tour à gauche'), b(3, '180°', 'Retourner les cadres des visages'),
     b(6, '↻ 90°', 'Tourner les cadres des visages d\'un quart de tour à droite')];
 }
@@ -5935,7 +5953,7 @@ async function learnFromFolder() {
       try {
         const cv = await photoCanvas(it);
         const o = dispOrient(it);
-        for (const f of (cur(it, 'faces') || []).filter(f => f.name)) {
+        for (const f of placedFaces(it)) {
           const r = mapRect(storedToDisp, o, f);
           // Crop around the region with a margin so the detector sees the whole face
           const mx = r.w * 0.4, my = r.h * 0.4;
@@ -7112,6 +7130,7 @@ const CK_FIXALL = 'La valeur choisie est écrite dans tous les champs, les autre
 const CK_INFO = {
   mts: ['Ce n\'est pas une erreur : les caméscopes enregistrent en AVCHD (.mts, .m2ts). Aucun mot-clé, lieu, titre ou auteur ne peut être écrit dans ce format.', 'La vidéo ne peut pas être classée comme les autres, et certains téléphones et navigateurs ne la lisent pas.', 'Un MP4 est créé à côté, sans recompression : chaque image et chaque son sont recopiés tels quels, avec la date, le fuseau, l\'appareil et la position s\'ils sont dans le .mts. Le MP4 est relu et comparé avant d\'être gardé. Le .mts n\'est jamais supprimé : il reste à sa place ou va dans « _originaux », au choix.'],
   face: ['La photo n\'a pas pu être ouverte pour y chercher les visages : fichier abîmé, vide, ou format que l\'appareil ne sait pas décoder.', 'Aucun visage n\'y est proposé. Le reste (date, lieu, mots-clés) n\'est pas touché.', '« Réessayer » relance l\'analyse. Si la photo ne s\'affiche pas non plus avec « Voir la photo », l\'image elle-même est abîmée : reprenez une version saine. L\'analyse repart seule si le fichier change.'],
+  turn: ['Les cadres des personnes nommées ont été écrits pour la photo dans un autre sens (photo tournée ensuite, ou logiciel qui compte autrement). Tels quels, ils tombent à côté des visages.', 'Les visages restent « à identifier » alors que les personnes sont déjà nommées, et l\'appli peut apprendre le mauvais visage.', 'Les cadres sont tournés pour arriver sur les visages trouvés par l\'analyse. Les noms, les mots-clés et la photo ne changent pas.'],
   cut: ['La fin du fichier manque : copie, téléchargement ou synchronisation interrompus.', 'Le bas de la photo peut être gris ou absent, et certains logiciels refusent de l\'ouvrir. Une vidéo peut ne pas se lire.', 'L\'image manquante n\'est plus dans le fichier : rien ne peut la recréer. Reprenez une version saine (historique des versions OneDrive, téléphone, appareil photo) ; « Copier le nom » aide à la retrouver.'],
   exif: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il fonctionne comme un sommaire : chaque ligne indique où se trouve une information. Ici, une ligne au moins renvoie au mauvais endroit, ou à un endroit illisible.', 'Les logiciels ne réagissent pas tous pareil : certains retrouvent l\'information, d\'autres n\'affichent plus la date, l\'appareil ou la position. Un prochain enregistrement peut échouer ou aggraver les dégâts. L\'image n\'est pas abîmée.', 'Le bloc EXIF est reconstruit avec tout ce qui est encore lisible ; ce qui serait perdu est indiqué sur le bouton. L\'image, les mots-clés et la vidéo d\'une photo animée ne changent pas. L\'original est toujours copié dans « _originaux », par sécurité.'],
   head: ['L\'EXIF est le bloc du fichier qui contient la date, l\'appareil, les réglages et la position. Il commence par une étiquette, « Exif ». Un logiciel de conversion ou de retouche l\'a écrite deux fois, et chaque enregistrement de la date par une ancienne version de cette page en ajoutait une. Les données sont intactes, juste derrière.', 'La Galerie et la plupart des logiciels ne trouvent plus l\'EXIF : la photo est classée à la date de dernière modification du fichier, sans appareil ni réglages.', 'Les étiquettes en trop sont retirées. Si l\'EXIF annonce une miniature qui n\'est plus dans le fichier, cette annonce est retirée aussi. La date, l\'appareil, les réglages, la position et l\'image ne changent pas. La correction se fait aussi à tout enregistrement de la photo.'],
@@ -7157,7 +7176,7 @@ for (const [k, F] of Object.entries(AUTO_FIELDS)) CK_INFO['auto-' + k] = [`Le ch
   'Une recherche ou un regroupement par mot-clé ne donne pas les mêmes photos que par le champ.', '« Corriger le mot-clé » ajoute celui du champ et retire celui qui le contredit.' + (F.put ? ' « Garder le mot-clé » change au contraire le champ.' : '')];
 const CK_SEC = { ext: 'Renommer', gps0: 'Localisation', 'c-date': 'Date et heure de prise de vue', 'c-offset': 'Fuseau horaire', 'c-tags': 'Mots-clés', 'c-title': 'Titre et légende', 'c-desc': 'Titre et légende',
   'c-author': 'Auteur et droits', 'c-rights': 'Auteur et droits', 'c-rating': 'Titre et légende', 'c-gps': 'Localisation', 'c-place': 'Localisation', date: 'Date et heure de prise de vue', zone: 'Fuseau horaire',
-  far: 'Localisation', where: 'Localisation', tags: 'Mots-clés', cont: 'Mots-clés', dept: 'Mots-clés', people: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
+  far: 'Localisation', where: 'Localisation', tags: 'Mots-clés', cont: 'Mots-clés', dept: 'Mots-clés', people: 'Personnes', turn: 'Personnes', enc: null, ...Object.fromEntries(Object.keys(AUTO_FIELDS).map(k => ['auto-' + k, 'Mots-clés'])) };
 const FIELD_SEC = (f) => (Object.entries(SECTION_FIELDS).find(([, l]) => l.includes(f)) || [])[0];
 // Warnings of the file check: kind → repair (REPAIRS in check.js); minor: no visible effect, shown on demand
 // A date or a zone still to be saved writes the Samsung zone by itself
@@ -7210,6 +7229,11 @@ const CHECKS = [
   { k: 'mts', label: 'Vidéo de caméscope à convertir (.mts)', find: (l) => l.filter(it => isMts(it) && !convertedOf(it)).map(it => ({ it, from: null, to: [{ k: 'fix', label: 'Convertir', text: 'Convertir en MP4', hint: 'même image, même son', run: () => convertSoon(it) }] })) },
   { k: 'cut', label: 'Fichier incomplet', tech: true, find: (l) => l.filter(it => it.fchk && it.fchk.cut).map(it => ({ it, from: null, to: [] })) },
   { k: 'face', label: 'Visages non analysés', tech: true, find: (l) => l.filter(faceErrOf).map(it => ({ it, from: null, raw: [faceErrOf(it).m], to: [{ k: 'fix', label: 'Réessayer', text: 'Réessayer', hint: 'analyser de nouveau', run: () => faceAgain(it) }] })) },
+  { k: 'turn', label: 'Cadres de visages mal orientés', find: (l) => l.flatMap(it => {
+    const k = framesTurn(it); if (!k) return [];
+    const t = { 3: '180°', 6: '↻ 90°', 8: '↺ 90°' }[k], who = (cur(it, 'faces') || []).filter(f => f.name).map(f => f.name).join(', ');
+    return [{ it, from: who, to: [{ k: 'fix', label: 'Pivoter les cadres', text: `Pivoter ${t}`, hint: 'les cadres arrivent sur les visages', run: () => turnFaces(it, k) }] }];
+  }) },
   techCheck(CK_TECH[0]),
   { k: 'ext', label: 'Mauvaise extension', find: (l) => l.filter(it => it.meta.realExt && it.rename == null).map(it => ({ it, from: null,
     to: [{ k: 'fix', label: 'Corriger', text: `.${extOf(it.name)} → .${it.meta.realExt}`, hint: 'renommer', run: () => { it.rename = '[nom]'; touch(it); } }] })) },
@@ -9134,14 +9158,10 @@ async function scanOne(eng, it, pic) {
   const kept = !!it.bigUrl;
   try {
     const hits = await findFaces(eng, it, true, pic);
-    const named = (cur(it, 'faces') || []).filter(f => f.name);
-    const scan = []; let n = 0;
-    for (const { rect, desc, thumb } of hits) {
-      const nf = named.find(f => iou(f, rect) > 0.3), was = scanFaceOf(it, rect);
-      if (nf) learnFace(nf.name, desc); else n++;
-      scan.push({ ...rect, desc, thumb, ...(was && was.no ? { no: was.no } : {}) });
-    }
-    it.faceScan = scan; it.faceScanned = it.faceFull = true; it.faceStamp = faceStampOf(it);
+    const scan = hits.map(({ rect, desc, thumb }) => { const was = scanFaceOf(it, rect); return { ...rect, desc, thumb, ...(was && was.no ? { no: was.no } : {}) }; });
+    it.faceScan = scan;
+    const named = placedFaces(it); let n = 0;
+    for (const f of scan) { const nf = named.find(x => iou(x, f) > 0.3); if (nf) learnFace(nf.name, f.desc); else n++; } it.faceScanned = it.faceFull = true; it.faceStamp = faceStampOf(it);
     await faceStore(it);
     return n;
   } finally {
@@ -9326,6 +9346,8 @@ let faceNoVer = 0; // refusals (f.no) changed
 const learnedAt = () => Object.values(lib().faces).reduce((a, e) => a + e.t, 0);
 const faceLibSig = () => learnedAt() + ':' + faceNoVer;
 const FACE_NEAR = 0.55, FACE_FAR = 0.8, FACE_REFUSED = 0.3;
+// Proposed: score at most (FACE_ONE: a person known by one face), and this far from the next person
+const FACE_MAX_SCORE = 0.5, FACE_ONE = 0.45, FACE_GAP = 0.05;
 function dist2(a, b, lim) { let s = 0; for (let j = 0; j < a.length && s < lim; j++) { const x = a[j] - b[j]; s += x * x; } return s; }
 // The same for the descriptor at o of a table (both Float32Array, 128 numbers): by 8, much faster
 function distAt(l, o, d, lim) {
@@ -9338,14 +9360,20 @@ function distAt(l, o, d, lim) {
   return s;
 }
 const f32 = (d) => d instanceof Float32Array ? d : Float32Array.from(d);
+// Learned faces of a person used to compare: from 3 of them, one that looks like none of the others is probably somebody else's
+function alike(l) {
+  const keep = l.length < 3 ? l : l.filter(d => l.some(x => x !== d && dist2(x, d, FACE_NEAR ** 2) < FACE_NEAR ** 2)), u = keep.length ? keep : l;
+  return { n: u.length, l: Float32Array.from(u.flat()) };
+}
 // Learned people, a new object each time one changes: a face (memo) is compared again with those only.
 const facePeople = new Map(); let faceGen = 0;
 function learnedPeople() {
   const all = faceLib();
   for (const n of [...facePeople.keys()]) if (!all[n]) facePeople.delete(n);
   for (const [name, l] of Object.entries(all)) {
-    const key = `${lib().faces[name].t}/${l.length}/${l.length ? descKey(l[0]) + descKey(l[l.length - 1]) : ''}`, p = facePeople.get(name);
-    if (!p || p.key !== key) facePeople.set(name, { name, key, gen: ++faceGen, n: l.length, l: Float32Array.from(l.flat()) });
+    const base = `${lib().faces[name].t}/${l.length}/${l.length ? descKey(l[0]) + descKey(l[l.length - 1]) : ''}`, p = facePeople.get(name);
+    if (p && p.base === base) continue;
+    const u = alike(l); facePeople.set(name, { name, base, key: u.n < l.length ? base + '/' + u.n : base, gen: ++faceGen, ...u });
   }
   return [...facePeople.values()];
 }
@@ -9375,7 +9403,7 @@ function faceMatcher() {
     const [best, next] = near.filter(c => !(no && no.includes(c.p.name))
       && !refused.some(f => f.no.includes(c.p.name) && dist2(f.desc, desc, FACE_REFUSED ** 2) < Math.min(c.a, FACE_REFUSED ** 2))).sort((x, y) => x.score - y.score);
     const gap = next ? next.score - (best ? best.score : 0) : 1;
-    return memo.out = !best || gap < 0.03 ? null : { name: best.p.name, sure: best.p.n > 2 && best.score < 0.42 && gap > 0.1 };
+    return memo.out = !best || gap < FACE_GAP || best.score > (best.p.n > 1 ? FACE_MAX_SCORE : FACE_ONE) ? null : { name: best.p.name, d: best.score, sure: best.p.n > 2 && best.score < 0.42 && gap > 0.1 };
   };
 }
 // What the comparisons gave is kept on this device ('photos-meta' / 'faceNear'), so that a start only compares with the
@@ -9428,8 +9456,9 @@ async function nearSave() {
   await idbSet('faceNear', { people: ps.map(p => [p.name, p.key]), b, n: Uint16Array.from(n), v: Float64Array.from(v), gc, gv: Float64Array.from(gv), full: like.full, added: like.added, at: like.at });
   if (like.at) await idbSet('likeAt', like.at);
 }
-function nearSoon() { if (!nearTimer) nearTimer = setTimeout(async () => { await idle(); nearSave(); }, 15000); }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && nearTimer) nearSave(); else if (document.visibilityState === 'visible') { followToday(); undoOld(); } });
+function nearSoon() { if (!nearTimer) nearTimer = setTimeout(async () => { nearTimer = null; if (facesDlg && (faceViewDlg || Date.now() - facesActAt < 15000)) return nearSoon(); await idle(); nearSave(); }, 15000); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && libTimer) { clearTimeout(libTimer); libTimer = null; libStore(); scheduleSync(); }
+  if (document.visibilityState === 'hidden' && nearTimer) nearSave(); else if (document.visibilityState === 'visible') { followToday(); undoOld(); } });
 // Long work (generator yielding where it can stop) done at once, or by slices of ms with the page free between them (given up after until).
 const runAll = (g) => { let r; do r = g.next(); while (!r.done); return r.value; };
 async function runSliced(g, ms = 24, rest = 0, until = 0) {
@@ -9459,6 +9488,20 @@ async function facesWarm() {
   if (NIGHT || document.visibilityState !== 'visible' || faceRun.on || (facesDlg && facesDlg.open)) return;
   try { await facesReady(null, 12); } catch (e) { console.warn('faces ahead', e); }
 }
+// Is this named frame on no face found by the analysis (drawn elsewhere, or for another orientation)?
+const isStray = (it, n) => !!it.faceScan && !it.faceScan.some(f => iou(n, f) > 0.3);
+// Proposals of the faces of one photo. Nobody is twice on a photo: not a person already named on one of its faces, and of two
+// faces that look like the same person, the closest only.
+function photoSuggs(it, rows) {
+  const by = new Map();
+  for (const f of rows) {
+    const g = it.faceScan[f.i].sg; f.sugg = ''; f.sure = false; if (!g || f.off) continue;
+    const was = by.get(g.name); if (!was || g.d < was.g.d) by.set(g.name, { f, g });
+  }
+  if (!by.size) return;
+  for (const n of cur(it, 'faces') || []) if (n.name && by.has(n.name) && !isStray(it, n)) by.delete(n.name);
+  for (const { f, g } of by.values()) { f.sugg = g.name; f.sure = g.sure; }
+}
 // Unnamed faces of the open photos: { id, it, i, rect, desc, ign (key), off ('' | 'ign' | 'not'), sugg, sure, dk (photo date) }.
 function unknownFaces(items = state.items) {
   const ign = ignoredIndex(), sig = faceLibSig();
@@ -9467,12 +9510,13 @@ function unknownFaces(items = state.items) {
   for (const it of items) {
     if (!it.faceScan || !it.faceScan.length || isVideo(it)) continue;
     const named = (cur(it, 'faces') || []).filter(f => f.name);
-    const dk = dateKey(it);
+    const dk = dateKey(it), rows = [];
     it.faceScan.forEach((f, i) => {
       if (named.some(n => iou(n, f) > 0.3)) return;
       if (f.sgv !== sig) { match = match || faceMatcher(); f.sg = match(f.desc, f.no, f); f.sgv = sig; }
-      out.push({ id: `${it.id}:${i}`, it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, desc: f.desc, ...ignoredOf(ign, it, f), sugg: f.sg ? f.sg.name : '', sure: !!f.sg && f.sg.sure, dk });
+      rows.push({ id: `${it.id}:${i}`, it, i, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, desc: f.desc, ...ignoredOf(ign, it, f), sugg: '', sure: false, dk });
     });
+    photoSuggs(it, rows); for (const f of rows) out.push(f);
   }
   if (match && items === state.items) nearSoon();
   return out;
@@ -9569,14 +9613,15 @@ function nameFaces(faces, name, { learn = true } = {}) {
   for (const [it, list] of byItem) {
     const cf = (cur(it, 'faces') || []).map(x => ({ ...x }));
     for (const f of list) {
-      const same = cf.findIndex(x => !x.name && iou(x, f.rect) > 0.3);
-      if (same >= 0) { cf[same].name = name; delete cf[same].suggest; } else cf.push({ name, ...f.rect });
+      const same = cf.findIndex(x => !x.name && iou(x, f.rect) > 0.3), stray = cf.findIndex(x => x.name === name && isStray(it, x));
+      if (stray >= 0) Object.assign(cf[stray], f.rect); // the person's frame was not on a face: it comes here
+      else if (same >= 0) { cf[same].name = name; delete cf[same].suggest; } else cf.push({ name, ...f.rect });
     }
     setFaces(it, cf);
   }
   ignoreFaces(faces, '');
   if (learn) learnFaces(name, faces.map(f => f.desc));
-  afterEdit([...byItem.keys()]);
+  facesEdited([...byItem.keys()]);
   return byItem.size;
 }
 // Puts faces aside: on = 'ign' (ignored person), 'not' (not a face), '' (back to identify).
@@ -9626,11 +9671,16 @@ const faceNeedsFull = (it) => canScan(it) && it.faceScanned && !it.faceFull && (
 function faceRev() {
   let x = 0; const add = (t) => { for (let j = 0; j < t.length; j++) x = (Math.imul(x, 31) + t.charCodeAt(j)) | 0; };
   for (const f of namedFaces()) add(`${f.it.name}|${f.name}|${f.rect.x.toFixed(3)}`);
-  return x + '/' + learnedAt();
+  return '2/' + x + '/' + learnedAt(); // 2: way of learning
 }
 function relearnFaces() {
   const by = new Map(), all = [];
-  for (const f of namedFaces()) { const sf = scanFaceOf(f.it, f.rect); if (sf) { addTo(by, f.name, sf.desc); all.push([f.name, sf.desc]); } }
+  for (const it of state.items) {
+    if (!it.meta || isVideo(it) || !it.faceScan) continue;
+    const turned = framesTurn(it) > 0, l = placedFaces(it); if (!l.length) continue;
+    const at = new Map(); for (const f of l) { const sf = scanFaceOf(it, f); if (sf) at.set(sf, f.name); }
+    for (const sf of it.faceScan) { const n = at.get(sf); if (n) addTo(by, n, sf.desc); if (n || turned) all.push([n || '', sf.desc]); } // turned: may have been learned under a wrong name
+  }
   const lim = SAME_FACE ** 2;
   for (const name of libKeys(lib(), 'faces')) unlearnFace(name, d => {
     const same = all.filter(([, v]) => dist2(v, d, lim) < lim);
@@ -9701,9 +9751,10 @@ async function openPeople(mode, was = null) { // was: facesBack()
   if (!state.items.length) return toast(state.phone ? 'Aucune photo dans l\'index.' : 'Ouvrez d\'abord un dossier.');
   mode = mode || (lsGet('pm.uf.mode', 'todo') === 'named' ? 'named' : 'todo');
   if (facesDlg && facesDlg.open) { if (mode !== fui.mode) setFacesMode(mode); return; }
-  fui.mode = mode; fuiLoad(); fui.v = null; facesMemo = null;
+  fui.mode = mode; fuiLoad(); fui.v = null; facesMemo = null; facesHeld = false;
   if (was) { const { y, ...x } = was; Object.assign(fui, x); }
-  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', backdrop: false, onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } closeFaceViewer(); document.body.classList.remove('ufpick'); updateTabs(); } });
+  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', backdrop: false, onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } facesHeld = false; closeFaceViewer(); facesFlush(); document.body.classList.remove('ufpick'); updateTabs(); } });
+  for (const t of ['pointerdown', 'scroll']) d.addEventListener(t, () => { facesActAt = Date.now(); }, { capture: true, passive: true });
   d.append(facesHead('Lecture…'));
   typingMode(d, '.ufbar input');
   d.show(); // not modal: « Enregistrer » stays usable over it
@@ -9744,7 +9795,7 @@ function renameFaces(faces, name) {
     }
     setFaces(it, cf);
   }
-  afterEdit([...byItem.keys()]);
+  facesEdited([...byItem.keys()]);
   return byItem.size;
 }
 function unnameFaces(faces) {
@@ -9755,7 +9806,7 @@ function unnameFaces(faces) {
     if (it.faceScan) faceStore(it);
     setFaces(it, (cur(it, 'faces') || []).filter((f, i) => !(idx.has(i) && f.name)));
   }
-  afterEdit([...byItem.keys()]);
+  facesEdited([...byItem.keys()]);
   return byItem.size;
 }
 const cropKey = (it, r) => (faceBase(it) || 'id:' + it.id) + '|' + [r.x, r.y, r.w, r.h].map(v => (+v).toFixed(4)).join(',');
@@ -9898,9 +9949,56 @@ function faceGroupsOf(list) {
 }
 // What the window shows: faces of the chosen kind found by the search, their groups, and the order of the viewer.
 let facesMemo = null;
+// An action takes its faces off the model at once (facesDone()); the whole (comparison with what was just learned, likeness, order)
+// is worked out again later, by slices, once the window is left quiet (facesSoon()).
+let facesHeld = false, facesActAt = 0, facesTimer = null, facesListOld = false; const facesDirty = new Set();
+const facesView = () => JSON.stringify([fui.mode, fui.show, fui.group, fui.sort, fui.gsort, fui.by, fui.who, fui.q, fullPath('folder'), state.items.length]);
+// Photos changed from Personnes: the grid, under it, is drawn again when it closes
+function facesEdited(items) {
+  if (!(facesDlg && facesDlg.open)) return afterEdit(items);
+  for (const it of items) { touch(it); facesDirty.add(it); }
+  updateSaveButton();
+}
+function facesFlush() { const l = [...facesDirty].filter(it => state.byId.get(it.id) === it); facesDirty.clear(); if (l.length) afterEdit(l); }
+// to: 'named', 'ign', 'not' (they leave the list), 'no' (proposal refused: they stay, without it)
+function facesDone(faces, to) {
+  facesActAt = Date.now(); turnedOut();
+  if (!facesTake(faces, to) || (!faceViewDlg && facesMemo.m.all.length < 2000)) { facesHeld = false; renderFaces(); return; } // few faces: all worked out at once
+  if (faceViewDlg) renderFaceViewer(facesMemo.m); else { facesListOld = false; renderFaces(); }
+  facesSoon();
+}
+function facesTake(faces, to) {
+  const m = facesMemo && facesMemo.m; if (!m || m.named || facesMemo.view !== facesView()) return false;
+  const ids = new Set(faces.map(f => f.id)), c = m.counts, gone = to !== 'no' || fui.show === 'sugg' || fui.show === 'sure';
+  for (const f of m.all) {
+    if (!ids.has(f.id)) continue;
+    if (f.off) c[f.off]--; else { if (to !== 'no') c.todo--; c[f.sugg ? 'sugg' : 'nosugg']--; if (f.sure) c.sure--; }
+    if (to === 'no') { c.nosugg++; f.sugg = ''; f.sure = false; } else if (FACE_OFF[to]) c[to]++;
+  }
+  if (gone) {
+    const left = (l) => l.filter(f => !ids.has(f.id));
+    if (to !== 'no') m.all = left(m.all);
+    m.list = left(m.list); m.order = left(m.order); m.photos = [...new Set(m.order.map(f => f.it))];
+    m.groups = m.groups.map(g => g.items.some(f => ids.has(f.id)) ? { ...g, items: left(g.items) } : g).filter(g => g.items.length || g.all);
+  }
+  return facesHeld = facesListOld = true;
+}
+function facesSoon() {
+  if (facesTimer) return;
+  const quiet = () => !fui.sel.size && !fui.searchOpen && Date.now() - facesActAt > 2500 && !$('dialog.sheet[open]');
+  facesTimer = setTimeout(async () => {
+    facesTimer = null; const on = () => facesDlg && facesHeld && !faceViewDlg; if (!on()) return; // the viewer asks again when it closes
+    if (!quiet()) return facesSoon();
+    await runSliced(matchAll(), 12); if (fui.group === 'like') await runSliced(likeWarm(), 12);
+    if (!on()) return; if (!quiet()) return facesSoon();
+    facesHeld = false; renderFaces();
+  }, 1500);
+}
 function facesModel() {
+  if (facesHeld && facesMemo && facesMemo.view === facesView()) return facesMemo.m;
+  facesHeld = false;
   const key = () => JSON.stringify([fui.mode, fui.show, fui.group, fui.sort, fui.gsort, fui.by, fui.who, fui.q, fullPath('folder'), dataVer, libRev, facesVer, faceLibSig(), state.items.length]);
-  if (!facesMemo || facesMemo.key !== key()) { const m = facesWork(); facesMemo = { m, key: key() }; } // (the work may correct fui.who)
+  if (!facesMemo || facesMemo.key !== key()) { const m = facesWork(); facesMemo = { m, key: key(), view: facesView() }; } // (the work may correct fui.who)
   return facesMemo.m;
 }
 function facesWork() {
@@ -9991,25 +10089,25 @@ function renderFaces(at = 0) { // at: where to scroll when it opens
     const byN = new Map(); for (const f of sel) if (f.sugg) addTo(byN, f.sugg, f);
     const withS = [...byN.values()].reduce((a, l) => a + l.length, 0);
     const name = h('input', { type: 'text', list: 'dl-people', placeholder: named ? 'Nouveau nom' : 'Nom', class: 'grow' });
-    const done = (msg) => { fui.sel.clear(); if (msg) toast(msg, 'ok'); renderFaces(); };
+    const done = (msg, to, faces) => { fui.sel.clear(); if (msg) toast(msg, 'ok'); if (to) facesDone(faces, to); else renderFaces(); };
     const go = () => {
       const v = name.value.trim(); if (!v) { name.focus(); return; }
       const nn = named ? renameFaces(sel, v) : nameFaces(sel, v);
-      done(`${plural(n, 'visage')} ${named ? `renommé${n > 1 ? 's' : ''} ` : ''}« ${v} » sur ${plural(nn, 'photo')}.`);
+      done(`${plural(n, 'visage')} ${named ? `renommé${n > 1 ? 's' : ''} ` : ''}« ${v} » sur ${plural(nn, 'photo')}.`, named ? null : 'named', sel);
     };
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     const btn = (k, ic, label, onclick, o = {}) => h('button', { class: o.cls || 'ghost', 'data-k': k, title: o.title || null, onclick }, icon(ic), h('span', {}, label));
     const accept = () => {
-      let ph = 0; for (const [nm, fs] of byN) { ph += nameFaces(fs, nm); for (const f of fs) fui.sel.delete(f.id); }
-      toast(`${plural(withS, 'proposition')} acceptée${withS > 1 ? 's' : ''} sur ${plural(ph, 'photo')}.`, 'ok'); renderFaces();
+      let ph = 0; const given = [...byN.values()].flat(); for (const [nm, fs] of byN) { ph += nameFaces(fs, nm); for (const f of fs) fui.sel.delete(f.id); }
+      toast(`${plural(withS, 'proposition')} acceptée${withS > 1 ? 's' : ''} sur ${plural(ph, 'photo')}.`, 'ok'); facesDone(given, 'named');
     };
     bar.replaceChildren(...[
       off === 'not' ? null : h('div', { class: 'row' }, name, h('button', { 'data-k': 'name', onclick: go }, `${named ? 'Renommer' : 'Nommer'} (${n})`)),
       h('div', { class: 'row acts' }, ...[
         withS && !off && !named ? btn('accept', 'check', `Accepter (${withS})`, accept, { cls: 'save', title: [...byN].map(([k, l]) => `${k} (${l.length})`).join(', ') }) : null,
         ...(named ? [btn('unname', 'close', 'Retirer le nom', () => { const nn = unnameFaces(sel); done(`Nom retiré de ${plural(n, 'visage')} sur ${plural(nn, 'photo')}.`); }, { cls: 'ghost danger' })]
-          : [off ? faceBtn.back(() => { ignoreFaces(sel, ''); done(); }) : faceBtn.ign(() => { ignoreFaces(sel, 'ign'); done(); }),
-            off === 'not' ? null : faceBtn.not(() => { ignoreFaces(sel, 'not'); done(); })]),
+          : [off ? faceBtn.back(() => { ignoreFaces(sel, ''); done(); }) : faceBtn.ign(() => { ignoreFaces(sel, 'ign'); done('', 'ign', sel); }),
+            off === 'not' ? null : faceBtn.not(() => { ignoreFaces(sel, 'not'); done('', 'not', sel); })]),
         btn('open', 'eye', 'Ouvrir', () => viewFacePhotos(sel), { cls: 'ghost ico', title: 'Voir les photos de ces visages' })].filter(Boolean))].filter(Boolean));
   };
   // Header button: photos not analysed yet (automatic analysis: Paramètres), or progress and stop
@@ -10147,7 +10245,7 @@ function viewFacePhotos(faces) {
 function openFaceViewer(mode, key) {
   fui.v = { mode, key, pos: 0, face: null, it: null };
   if (!faceViewDlg) {
-    const d = faceViewDlg = openSheet({ cls: 'wide faceview', id: 'faceviewdlg', onClose: () => { if (faceViewDlg === d) faceViewDlg = null; dropViewerBig(); fui.v = null; } });
+    const d = faceViewDlg = openSheet({ cls: 'wide faceview', id: 'faceviewdlg', onClose: () => { if (faceViewDlg === d) faceViewDlg = null; turnedOut(); dropViewerBig(); fui.v = null; if (facesListOld && facesDlg) { facesListOld = false; if (facesMemo && facesMemo.m.all && facesMemo.m.all.length < 2000) facesHeld = false; renderFaces(); facesSoon(); } } });
     typingMode(d, '.ufact input');
     d.addEventListener('keydown', (e) => {
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -10192,16 +10290,35 @@ function zoomPic(wrap, inner, z, told = null) {
   set(z.k, z.x, z.y);
   return set;
 }
-function dropViewerBig() {
-  const it = fui.v && fui.v.it;
-  if (it && it.bigUrl && !state.selected.has(it.id) && it.viewerBig) { it.viewerBig = false; dropBig(it); }
+function dropViewerBig(but = null) {
+  if (fui.v) for (const it of [fui.v.it, fui.v.ahead]) if (it && it !== but && it.bigUrl && !state.selected.has(it.id) && it.viewerBig) { it.viewerBig = false; dropBig(it); }
+}
+// The next photo is got ready while this one is looked at
+function viewerAhead(seq, pos) {
+  const v = fui.v, its = seq.slice(pos + 1, pos + 9).map(x => x.it || x);
+  for (const x of its.slice(0, 4)) { const b = faceBase(x); if (b && !faceThumbs.has(b)) faceThumbs.get(b).catch(() => {}); }
+  const n = its.find(x => x !== v.it); if (!n || n === v.ahead || isVideo(n)) return;
+  if (v.ahead && v.ahead !== v.it) { const a = v.ahead; if (a.viewerBig && a.bigUrl && !state.selected.has(a.id)) { a.viewerBig = false; dropBig(a); } }
+  v.ahead = n; if (n.bigSrc) return;
+  if (!n.bigUrl) n.viewerBig = true;
+  bigPreviewUrl(n).then(u => { if (n.bigUrl) { n.bigSrc = u; new Image().src = u; } }).catch(() => {});
+}
+// Faces that a turn of the frames has just named: shown until the photo is left, then learned and off the list
+const namedAt = (it, r) => ((cur(it, 'faces') || []).find(n => n.name && iou(n, r) > 0.3) || {}).name || '';
+function turnedOut() {
+  const v = fui.v, it = v && v.turned, m = facesMemo && facesMemo.m; if (!it) return false; v.turned = null;
+  const l = !m || m.named ? [] : m.list.filter(f => f.it === it && namedAt(it, f.rect)); if (!l.length) return false;
+  for (const f of l) learnFaces(namedAt(it, f.rect), [f.desc]);
+  return facesTake(l, 'named');
 }
 function closeFaceViewer() { if (faceViewDlg) faceViewDlg.close(); }
 function stepFaceViewer(k) {
   const v = fui.v; if (!v) return;
-  const m = facesModel(), seq = v.mode === 'face' ? m.order : m.photos;
-  if (!seq.length) return closeFaceViewer();
-  const pos = Math.max(0, Math.min(seq.length - 1, v.pos + k));
+  const seqOf = (m) => v.mode === 'face' ? m.order : m.photos, was = seqOf(facesModel()), at = v.pos;
+  if (turnedOut()) facesSoon();
+  const m = facesModel(), seq = seqOf(m); if (!seq.length) return closeFaceViewer();
+  let pos = Math.max(0, Math.min(seq.length - 1, at + k));
+  if (seq !== was) { const left = new Set(seq); let i = at + k; while (was[i] && !left.has(was[i])) i += k; pos = was[i] ? seq.indexOf(was[i]) : k > 0 ? seq.length - 1 : 0; }
   v.pos = pos; v.key = seq[pos].id; v.face = null; v.extra = null;
   renderFaceViewer(m);
 }
@@ -10222,8 +10339,13 @@ function renderFaceViewer(m) {
   if (pos < 0) return closeFaceViewer(); // nothing left to identify
   v.pos = pos; v.key = seq[pos].id;
   const it = v.mode === 'face' ? seq[pos].it : seq[pos];
-  if (v.it !== it) { dropViewerBig(); v.it = it; it.viewerBig = !it.bigUrl; }
+  if (v.it !== it) { dropViewerBig(it); if (v.ahead === it) v.ahead = null; v.it = it; it.viewerBig = it.viewerBig || !it.bigUrl; }
   const faces = m.list.filter(f => f.it === it);
+  if (!m.named && facesHeld) { // the list waits: what has just been learned counts here at once
+    const sig = faceLibSig(); let match = null;
+    for (const f of faces) { const sf = scanOf(f); if (sf.sgv !== sig) { match = match || faceMatcher(); sf.sg = match(sf.desc, sf.no, sf); sf.sgv = sig; } }
+    photoSuggs(it, faces);
+  }
   // Ignored faces of this photo (not those the window already lists); one of them can be the current face (v.extra)
   const aside = asideFaces(it).filter(f => m.named || f.off !== fui.show);
   const extra = (faceUi.off && aside.find(f => f.id === v.extra)) || null;
@@ -10232,7 +10354,7 @@ function renderFaceViewer(m) {
   const curF = extra || (v.mode === 'face' ? seq[pos] : (faces.find(f => f.id === v.face) || faces[0]));
   v.face = curF.id;
   const o = dispOrient(it);
-  const people = peopleOf(it);
+  const people = peopleOf(it), here = m.named ? '' : namedAt(it, curF.rect); // here: just named by a turn of the frames
   // The photo with its faces: named ones (solid), the ones to identify (dashed), the current one
   const img = it.bigSrc || it.thumbUrl || named ? h('img', { src: it.bigSrc || it.thumbUrl || '', alt: '' }) : faceImg(it, curF.i);
   const wrap = h('div', { class: 'ufpic' });
@@ -10270,7 +10392,7 @@ function renderFaceViewer(m) {
     });
   } else {
     for (const f of cur(it, 'faces') || []) if (f.name) box(f, 'named', f.name);
-    for (const f of faces) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), pickFace(f));
+    for (const f of faces) if (f.id === curF.id || !namedAt(it, f.rect)) box(f.rect, f.id === curF.id ? 'cur' : 'todo', f.id === curF.id ? '' : (f.sugg ? f.sugg + ' ?' : '?'), pickFace(f));
   }
   if (faceUi.off) for (const f of aside) box(f.rect, f === extra ? 'cur' : 'off', 'Ignoré', () => { v.extra = f.id; renderFaceViewer(m); });
   // Face mode: the face zoomed (drawn from the large picture once it is loaded)
@@ -10284,16 +10406,18 @@ function renderFaceViewer(m) {
     zoom.replaceChildren(c);
   };
   img.onload = () => { if (it.bigSrc && img.src === it.bigSrc) fit(img.naturalWidth, img.naturalHeight); drawZoom(); };
-  if (!it.bigSrc) bigPreviewUrl(it).then(u => { it.bigSrc = u; if (fui.v === v && v.it === it) img.src = u; }).catch(() => {});
+  if (!it.bigSrc) bigPreviewUrl(it).then(u => { it.bigSrc = u; if (fui.v === v && v.it === it) img.src = u; }).catch(() => {}).then(() => { if (fui.v === v && v.it === it) viewerAhead(seq, pos); });
+  else viewerAhead(seq, pos);
   // What to do with the current face
   const name = h('input', { type: 'text', list: 'dl-ufview', placeholder: 'Nom', class: 'grow' });
-  const warn = h('div', { class: 'ufwarn small' });
+  const warn = h('div', { class: 'ufwarn small' }), note = h('div', { class: 'small muted' });
   const low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
-  const dup = (n) => (!named || low(n) !== low(curF.name)) && people.some(p => low(p) === low(n));
+  const stray = (n) => (cur(it, 'faces') || []).some(f => f.name && low(f.name) === low(n) && isStray(it, f)); // its frame is not on a face: it will come here
+  const dup = (n) => (!named || low(n) !== low(curF.name)) && !stray(n) && people.some(p => low(p) === low(n));
   if (named) name.value = curF.name;
   const showWarn = () => {
     const n = name.value.trim() || curF.sugg;
-    warn.textContent = n && dup(n) ? `${n} est déjà sur cette photo.` : '';
+    warn.textContent = n && dup(n) ? `${n} est déjà sur cette photo.` : ''; note.textContent = n && !named && stray(n) ? `Le cadre de ${n} sera déplacé ici.` : '';
   };
   name.addEventListener('input', showWarn);
   const give = async (n) => {
@@ -10302,7 +10426,7 @@ function renderFaceViewer(m) {
     if (named) { if (n !== curF.name) { renameFaces([curF], n); toast(`« ${curF.name} » → « ${n} » · ${it.name}`, 'ok'); renderFaces(); } return; }
     nameFaces([curF], n);
     toast(`« ${n} » · ${it.name}`, 'ok');
-    renderFaces();
+    facesDone([curF], 'named');
   };
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(name.value); } });
   d.classList.remove('typing');
@@ -10313,7 +10437,7 @@ function renderFaceViewer(m) {
     h('button', { class: 'icon', title: 'Précédent', disabled: pos === 0 || null, onclick: () => stepFaceViewer(-1) }, icon('back')),
     h('button', { class: 'icon fwd', title: 'Suivant', disabled: pos >= total - 1 || null, onclick: () => stepFaceViewer(1) }, icon('back')));
   // Put aside or back: the face put back becomes the current one when it is in the list
-  const put = (on) => () => { if (extra && !on && v.mode === 'face') v.key = curF.id; v.extra = null; ignoreFaces([curF], on); renderFaces(); };
+  const put = (on) => () => { if (extra && !on && v.mode === 'face') v.key = curF.id; v.extra = null; ignoreFaces([curF], on); if (on && !extra) facesDone([curF], on); else renderFaces(); };
   const open = () => h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), h('span', {}, 'Ouvrir'));
   const act = named ? h('div', { class: 'ufact' },
     v.mode === 'photo' && faces.length > 1 ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length} sur cette photo`) : null,
@@ -10331,13 +10455,14 @@ function renderFaceViewer(m) {
       people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip', style: 'padding-right:12px' }, p)))
         : h('span', { class: 'small' }, ' aucune personne identifiée'),
       asideChip(aside, () => renderFaceViewer(m))),
-    act || h('div', { class: 'ufact' },
+    ...(named || !(cur(it, 'faces') || []).some(f => f.name) ? [] : [rotateFacesRow([it], () => { v.turned = it; renderFaceViewer(m); })]),
+    act || (here ? h('div', { class: 'ufact' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, `C'est ${here}`), h('button', { 'data-k': 'next', onclick: () => pos < total - 1 ? stepFaceViewer(1) : closeFaceViewer() }, 'Suivant'))) : null) || h('div', { class: 'ufact' },
       v.mode === 'photo' && faces.length > 1 && !extra ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length}${curF.off ? '' : ' à identifier'} sur cette photo`) : null,
       curF.sugg && !curF.off ? h('div', { class: 'row' },
         h('button', { class: 'ufyes grow', onclick: () => give(curF.sugg) }, icon('check'), h('span', {}, `C'est ${curF.sugg}`)),
-        h('button', { class: 'ghost ufnot', onclick: () => { rejectFaces([curF]); renderFaces(); } }, icon('close'), h('span', {}, `Ce n'est pas ${curF.sugg}`))) : null,
+        h('button', { class: 'ghost ufnot', onclick: () => { rejectFaces([curF]); facesDone([curF], 'no'); } }, icon('close'), h('span', {}, `Ce n'est pas ${curF.sugg}`))) : null,
       curF.off === 'not' ? null : h('div', { class: 'row' }, name, h('button', { onclick: () => give(name.value) }, 'Nommer')),
-      warn,
+      warn, note,
       h('div', { class: 'row acts' }, curF.off ? faceBtn.back(put('')) : faceBtn.ign(put('ign')), curF.off === 'not' ? null : faceBtn.not(put('not')), open())));
   showWarn();
   if (!isMobile() && curF.off !== 'not') setTimeout(() => { if (name.isConnected) { name.focus(); if (named) name.select(); } }, 0);
@@ -12087,7 +12212,7 @@ async function libStore() {
 function libChanged() {
   libRev++;
   clearTimeout(libTimer);
-  libTimer = setTimeout(() => { libStore(); scheduleSync(); }, 300);
+  libTimer = setTimeout(() => { libTimer = null; libStore(); scheduleSync(); }, facesDlg ? 2000 : 300); // Personnes: several names in a row, stored once
   if (libHold) return;
   updateSyncBadge();
   refreshLibrary();
@@ -15929,4 +16054,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

@@ -46,9 +46,10 @@ async def main():
         assert [await pg.evaluate(CNT, n) for n in ('Ann', 'Bob')] == [3, 1]
         await pg.evaluate(NAME, [['B1'], 'Bob'])
         s = await pg.evaluate(S); print('corrected', s)
-        assert s['B0'] == 'Ann!' and s['B2'].startswith('Bob') and s['B3'] == '' and s['C2'] == '', s
+        # B2, C1: the same person is not proposed twice on a photo
+        assert s['B0'] == 'Ann!' and s['B2'] == '' and s['B3'] == '' and s['C2'] == '', s
         # refusal: the almost identical face follows
-        assert s['C0'].startswith('Ann') and s['C1'].startswith('Ann'), s
+        assert s['C0'].startswith('Ann') and s['C1'] == '', s
         await pg.evaluate("() => { const M = __photoMeta; M.rejectFaces(M.unknownFaces().filter(f => f.it.name === 'C.jpg' && f.i === 0)); }")
         s = await pg.evaluate(S); print('refused', s)
         assert s['C0'] == '' and s['C1'] == '' and s['B0'] == 'Ann!', s
