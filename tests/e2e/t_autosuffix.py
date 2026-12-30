@@ -47,7 +47,7 @@ async def main():
             assert await tags('b') == ['Vacances', 'Auteur/YB (auteur)', 'Auteur/YB (auteur)/Pro']; assert await probs() == []
             await run("m.setEdit(by('b'), 'tags', ['Auteur/YB']); m.setEdit(by('b'), 'author', ['Marine']);"); assert await tags('b') == ['Auteur/Marine (auteur)'], await tags('b')
             # Two fields under one start: the city has a suffix, the country of the same name has not
-            await run("L.city = { t: 1, p: 'Lieux', x: ' (ville)' }; L.country = { t: 1, p: 'Lieux' }; m.touch(null); m.setEdit(by('c'), 'place', pl('Luxembourg', 'Luxembourg'));")
+            await run("L.city = { t: 1, p: 'Lieux', x: ' (ville)' }; L.country = { t: 1, p: 'Lieux' }; m.libBump(); m.touch(null); m.setEdit(by('c'), 'place', pl('Luxembourg', 'Luxembourg'));")
             assert sorted(await tags('c')) == ['Lieux/Luxembourg', 'Lieux/Luxembourg (ville)'], await tags('c'); assert await probs() == []
             await run("m.setEdit(by('c'), 'place', pl('', 'Luxembourg'));"); assert await tags('c') == ['Lieux/Luxembourg'], await tags('c')
             await c.close()
@@ -55,7 +55,7 @@ async def main():
         c = await b.new_context(); pg = await c.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); run = lambda js: pg.evaluate("(() => { " + JS + js + " })()")
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta'); await pg.evaluate(LOAD, base64.b64encode(B.getvalue()).decode())
         await pg.wait_for_function("__photoMeta.state.items.length === 3 && __photoMeta.state.items.every(i => i.meta)")
-        r = await run("""L.city = { t: 1, p: 'Ville', x: ' (ville)' }; const it = by('a'); m.setEdit(it, 'place', pl('Paris')); m.putQuarter(it, 'Montmartre'); const one = [m.cur(it, 'tags'), m.quartersOn(it), m.knownQuarters('Paris')];
+        r = await run("""L.city = { t: 1, p: 'Ville', x: ' (ville)' }; m.libBump(); const it = by('a'); m.setEdit(it, 'place', pl('Paris')); m.putQuarter(it, 'Montmartre'); const one = [m.cur(it, 'tags'), m.quartersOn(it), m.knownQuarters('Paris')];
           m.setEdit(it, 'tags', ['Ville/Paris', 'Ville/Paris/Marais']); const two = m.quartersOn(it); m.putQuarter(it, ['Marais', 'Paris IV']); return [one, two, m.cur(it, 'tags'), m.quartersOn(it)];""")
         assert r[0] == [['Ville/Paris (ville)', 'Ville/Paris (ville)/Montmartre'], ['Montmartre'], ['Montmartre']], r
         assert r[1] == ['Marais'] and sorted(r[2]) == ['Ville/Paris (ville)', 'Ville/Paris (ville)/Marais', 'Ville/Paris (ville)/Paris IV'] and r[3] == ['Marais', 'Paris IV'], r

@@ -91,8 +91,8 @@ async def main():
 
             await open_folder(a, 'libA')
             await a.keyboard.press('Control+a')
-            await a.fill(f'{sec("Mots-clés")} input', 'Lieux/France/Paris; Événements/Noël')
-            await a.press(f'{sec("Mots-clés")} input', 'Enter')
+            await a.fill(f'{sec("Mots-clés")} textarea', 'Lieux/France/Paris; Événements/Noël')
+            await a.press(f'{sec("Mots-clés")} textarea', 'Enter')
             await a.fill(f'{sec("Auteur et droits")} textarea >> nth=0', 'Yann Blanché')
             await a.press(f'{sec("Auteur et droits")} textarea >> nth=0', 'Tab')
             # Place template

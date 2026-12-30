@@ -20,7 +20,7 @@ async def main():
             await __photoMeta.loadFolder(d); }""", NAMES)
         await pg.wait_for_function("document.querySelector('#status').textContent.includes('3 photos')", timeout=90000)
         tags = lambda i: pg.evaluate("i => __photoMeta.cur(__photoMeta.state.byId.get(+document.querySelectorAll('#grid .card')[i].dataset.id), 'tags') || []", i)
-        async def add(t): await pg.fill(f'{SEC} input', t); await pg.press(f'{SEC} input', 'Enter')
+        async def add(t): await pg.fill(f'{SEC} textarea', t); await pg.press(f'{SEC} textarea', 'Enter')
         async def menu(path, label):
             await pg.click(f'#libdlg .node[data-path="{path}"] .more'); await pg.click(f'dialog .sheetbtn:has-text("{label}")')
         async def library():

@@ -70,7 +70,7 @@ async def main():
         await pick('ok'); await city('Lyon'); assert await tags('ok') == ['Vacances', 'Ville/Lyon']
         await city(''); assert await tags('ok') == ['Vacances']
         # Year from the date; two fields under the same start
-        r = await pg.evaluate("""() => { const m = __photoMeta, L = m.lib().autotags, it = m.state.items.find(i => i.name === 'empty.jpg'), t = Date.now(); L.year = { t, p: 'Année' }; L.country = { t, p: 'Lieux' }; L.city = { t, p: 'Lieux' };
+        r = await pg.evaluate("""() => { const m = __photoMeta, L = m.lib().autotags, it = m.state.items.find(i => i.name === 'empty.jpg'), t = Date.now(); L.year = { t, p: 'Année' }; L.country = { t, p: 'Lieux' }; L.city = { t, p: 'Lieux' }; m.libBump();
           m.setEdit(it, 'date', '2026:05:03 10:00:00'); m.setEdit(it, 'place', { sublocation: '', city: 'Rome', state: '', country: 'Italie', countryCode: 'IT' }); return m.cur(it, 'tags'); }""")
         assert sorted(r) == ['Année/2026', 'Lieux/Italie', 'Lieux/Rome', 'Ville/Nantes'], r
         assert 'empty.jpg' not in str(await pg.evaluate(PROBS))

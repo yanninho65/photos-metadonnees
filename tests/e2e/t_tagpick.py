@@ -38,8 +38,8 @@ async def main():
 
         # First photo gets « Animaux/Chat »; the library knows « Lieux/France/Paris » and « Lieux/Italie/Rome »
         await pg.click('.card >> nth=0')
-        await pg.fill(f'{sec("Mots-clés")} input', 'Animaux/Chat; Lieux/France/Paris; Lieux/Italie/Rome')
-        await pg.press(f'{sec("Mots-clés")} input', 'Enter')
+        await pg.fill(f'{sec("Mots-clés")} textarea', 'Animaux/Chat; Lieux/France/Paris; Lieux/Italie/Rome')
+        await pg.press(f'{sec("Mots-clés")} textarea', 'Enter')
         await pg.click(f'{sec("Mots-clés")} .chip:has-text("Paris") .x')
         await pg.click(f'{sec("Mots-clés")} .chip:has-text("Rome") .x')
 

@@ -50,22 +50,22 @@ async def main():
         await load()
         await pg.click('.card >> nth=0')
         await pg.wait_for_selector(sec('Mots-clés'))
-        assert await pg.is_visible(f'{sec("Mots-clés")} input')
+        assert await pg.is_visible(f'{sec("Mots-clés")} textarea')
 
         # Collapse one section by touching its title
         await pg.click(f'{sec("Mots-clés")} h3')
-        assert not await pg.is_visible(f'{sec("Mots-clés")} input')
+        assert not await pg.is_visible(f'{sec("Mots-clés")} textarea')
         assert await pg.get_attribute(f'{sec("Mots-clés")} h3', 'aria-expanded') == 'false'
         h = await pg.eval_on_selector(sec('Mots-clés'), 'e => e.getBoundingClientRect().height')
         print('collapsed height:', h); assert h < 70, h
 
         # Stays collapsed when another photo is selected, and after a reload
         await pg.click('.card >> nth=1')
-        assert not await pg.is_visible(f'{sec("Mots-clés")} input')
+        assert not await pg.is_visible(f'{sec("Mots-clés")} textarea')
         await load()
         await pg.click('.card >> nth=0')
         await pg.wait_for_selector(sec('Mots-clés'))
-        assert not await pg.is_visible(f'{sec("Mots-clés")} input'), 'collapsed state not kept after reload'
+        assert not await pg.is_visible(f'{sec("Mots-clés")} textarea'), 'collapsed state not kept after reload'
 
         # A pending change in a collapsed section shows the dot
         assert not await pg.is_visible(f'{sec("Mots-clés")} .sdot')
@@ -74,7 +74,7 @@ async def main():
         assert await pg.is_visible(f'{sec("Mots-clés")} .sdot'), 'pending dot missing'
         # Keyboard toggles too
         await pg.focus(f'{sec("Mots-clés")} h3'); await pg.keyboard.press('Enter')
-        assert await pg.is_visible(f'{sec("Mots-clés")} input')
+        assert await pg.is_visible(f'{sec("Mots-clés")} textarea')
         assert not await pg.is_visible(f'{sec("Mots-clés")} .sdot')
 
         # Fold all: the last section (Renommer) comes close to the top; unfold all

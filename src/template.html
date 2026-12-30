@@ -748,7 +748,7 @@ button.pname { padding: 2px 0; font-weight: 600; text-align: left; white-space: 
 .phead > .cnt { color: var(--muted); font-size: 13px; }
 /* Pages of a list of the library: stay at the top */
 .libbody > .seg, .libcol > .seg { position: sticky; top: 0; z-index: 3; box-shadow: 0 0 0 10px light-dark(var(--bg), #0f0f11); }
-#checkdlg .flabel + .cktools { margin-top: 2px; }
+#checkdlg .flabel + .cktools { margin-top: 2px; } #checkdlg ul.flat > li { content-visibility: auto; contain-intrinsic-size: auto 150px; }
 .cktools, .ckfix, .ckfile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cktools .cnt { color: var(--muted); font-size: 13px; margin-right: 4px; }
 .cktools button.small, .ckfix button.small { padding: 6px 12px; font-size: 13px; min-height: 34px; }
@@ -988,7 +988,7 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 #btn-night { padding-left: 0; padding-right: 0; }
 .xrow { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .xrow .t { flex: 1; min-width: 0; overflow-wrap: anywhere; } .xrow .t small { display: block; color: var(--muted); font-size: 12.5px; }
-.gridend { grid-column: 1 / -1; height: 1px; }
+.gridend { grid-column: 1 / -1; height: 1px; } .gridgap { grid-column: 1 / -1; } .moreend { height: 1px; min-height: 0 !important; padding: 0 !important; border: 0 !important; list-style: none; }
 /* Touch screens and narrow windows (isMobile()) */
 @media (max-width: 800px), (pointer: coarse) {
   :root { --sheet-max: calc(100dvh - 12px); }

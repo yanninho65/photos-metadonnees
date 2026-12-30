@@ -49,8 +49,8 @@ async def main():
 
         # Two keywords and a title on both photos
         for k in ['Lieux/Paris', 'Famille']:
-            await pg.fill(f'{sec("Mots-clés")} input', k)
-            await pg.press(f'{sec("Mots-clés")} input', 'Enter')
+            await pg.fill(f'{sec("Mots-clés")} textarea', k)
+            await pg.press(f'{sec("Mots-clés")} textarea', 'Enter')
         await pg.fill(f'{sec("Titre et légende")} textarea >> nth=0', 'Vacances')
         await pg.press(f'{sec("Titre et légende")} textarea >> nth=0', 'Tab')
 

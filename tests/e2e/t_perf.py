@@ -1,7 +1,10 @@
 # Speed of the phone mode with a large index (40,000 photos by default), CPU slowed down like a phone.
 # Prints the time of each tap (handler + layout + paint) and fails if one is far too slow.
-# Usage: python3 tests/e2e/t_perf.py http://localhost:8765/apk.html [count] [cpu slowdown]
+# --rich: the photos, library, faces and problems of perfdata.py, and the windows opened on them; --prof=label: where the time of a tap goes.
+# Usage: python3 tests/e2e/t_perf.py http://localhost:8765/apk.html [count] [cpu slowdown] [limit ms] [--rich] [--prof=label]
 import asyncio, json, sys, random
+import perfdata
+RICH = '--rich' in sys.argv; PROF = [a[7:] for a in sys.argv if a.startswith('--prof=')]; sys.argv = [a for a in sys.argv if not a.startswith('--')]
 from playwright.async_api import async_playwright
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/apk.html'
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 40000
@@ -32,25 +35,31 @@ async def main():
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
         ctx = await b.new_context(viewport={'width': 412, 'height': 900}, is_mobile=True, has_touch=True,
             user_agent='Mozilla/5.0 (Linux; Android 16; SM-S948B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Mobile Safari/537.36 PhotosMetaApk/1.0.0')
-        await ctx.add_init_script(path='tests/e2e/mock_native.js')
-        await ctx.add_init_script(script=INIT)
+        if not RICH:
+            await ctx.add_init_script(path='tests/e2e/mock_native.js'); await ctx.add_init_script(script=INIT)
         # No thumbnails (the mock has no /fs/thumb): an empty image, so that only the page's work is measured
         await ctx.route('**/fs/thumb*', lambda r: r.fulfill(status=200, content_type='image/gif', body=b'GIF89a\x01\x00\x01\x00\x00\x00\x00;'))
-        pg = await ctx.new_page(); errs = []
+        pg = await (perfdata.phone(ctx, URL, N) if RICH else ctx.new_page()); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
-        await pg.goto(URL); await pg.wait_for_function('window.__photoMeta')
+        if not RICH: await pg.goto(URL)
+        else: await pg.evaluate("() => { window.__long = []; new PerformanceObserver(l => l.getEntries().forEach(e => window.__long.push(Math.round(e.duration)))).observe({ type: 'longtask' }); }")
+        await pg.wait_for_function('window.__photoMeta')
         await pg.wait_for_function(f'__photoMeta.state.phone && __photoMeta.state.items.length === {N} && document.querySelector("#grid .card")', timeout=120000)
         await pg.wait_for_timeout(500)
         cdp = await ctx.new_cdp_session(pg)
         await cdp.send('Emulation.setCPUThrottlingRate', {'rate': CPU})
-        res = {}
+        res = {}; freeze = {}
 
         async def tap(label, js):
             # js: synchronous code that taps (handlers run at once); then two frames (layout + paint)
+            if label in PROF: await perfdata.prof_start(cdp)
+            if RICH: await pg.evaluate('window.__long = []')
             ms = await pg.evaluate("""async (js) => { const t = performance.now(); (0, eval)(js);
                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return performance.now() - t; }""", js)
             res[label] = round(ms)
-            await pg.wait_for_timeout(350)
+            await pg.wait_for_timeout(1200 if RICH else 350)
+            if RICH: freeze[label] = await pg.evaluate('Math.max(0, ...window.__long)')
+            if label in PROF: await perfdata.prof_stop(cdp, label)
 
         await tap('tap photo (edit view)', "document.querySelectorAll('#grid .card')[3].click()")
         await tap('back to photos', "__photoMeta.back() || document.querySelector('#tab-photos, .tab-photos, [data-tab=photos]')?.click()")
@@ -84,7 +93,7 @@ async def main():
         await tap('back after a read', hyd + "__photoMeta.back()")
         await tap('check box after a read', hyd + "document.querySelectorAll('#grid .card .chk')[9].click()")
         await tap('Vérifier', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=check]').click())")
-        await pg.wait_for_selector('#checkdlg[open] .sheethead'); await pg.wait_for_timeout(2500)
+        await pg.wait_for_selector('#checkdlg[open] .ckfix button', timeout=60000); await pg.wait_for_timeout(2500)
         await tap('correct one', "document.querySelector('#checkdlg [data-k=ext] button, #checkdlg .ckfix button').click()")
         await pg.evaluate("document.querySelector('#checkdlg').close()")
         await tap('scroll', "const g = document.querySelector('#grid'); g.scrollTop += 4000; g.dispatchEvent(new Event('scroll'))")
@@ -97,7 +106,36 @@ async def main():
         await pg.evaluate("localStorage.setItem('pm.todoDays', 'all'); __photoMeta.openTodo()"); await pg.wait_for_selector('#todo-days', timeout=120000); await pg.wait_for_timeout(6000)
         await tap('todo: leave a photo out', "document.querySelector('#tododlg .todogrp:not(.corner) .ckthumb').click()")
         await tap('todo: accept a group', "document.querySelector('#tododlg .todogrp:not(.corner) [data-k=ok]').click()")
-        for k, v in res.items(): print(f'{v:6d} ms  {k}')
+        if RICH:
+            M = '__photoMeta'; shut = f"document.querySelectorAll('dialog[open]').forEach(d => d.close()); {M}.state.selected.clear();"
+            await pg.evaluate(shut)
+            async def win(label, js, ready):  # window: until it shows its contents
+                if label in PROF: await perfdata.prof_start(cdp)
+                await pg.evaluate('window.__long = []')
+                ms = await pg.evaluate("""async ([js, ready]) => { const t = performance.now(); (0, eval)(js); while (!(0, eval)(ready)) { if (performance.now() - t > 60000) return -1; await new Promise(r => setTimeout(r, 20)); } await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return Math.round(performance.now() - t); }""", [js, ready])
+                res[label] = ms; await pg.wait_for_timeout(1500);
+                if label in PROF: await perfdata.prof_stop(cdp, label)
+                freeze[label] = await pg.evaluate('Math.max(0, ...window.__long)'); await pg.evaluate(shut)
+            for g in ('month', 'tag', 'city', 'person', 'folder', 'author'): await tap('group by ' + g, f"{M}.setFacet({{ group: '{g}' }})")
+            await pg.evaluate(f"{M}.setFacet({{ group: '' }})")
+            for n in (1, 300, 5000):
+                await pg.evaluate(f"(() => {{ const s = {M}.state; s.selected.clear(); s.items.slice(1000, 1000 + {n}).forEach(i => s.selected.add(i.id)); }})()")
+                await tap(f'edit {n}', f"{M}.setMobileTab(true)"); await pg.wait_for_timeout(1500)
+                on = f"const l = [...{M}.state.selected].map(i => {M}.state.byId.get(i));"
+                await tap(f'title, {n}', f"(() => {{ {on} l.forEach(i => {M}.setEdit(i, 'title', 'Essai')); {M}.afterEdit(l); }})()")
+                await tap(f'keyword, {n}', f"(() => {{ {on} l.forEach(i => {M}.setEdit(i, 'tags', [...({M}.cur(i, 'tags') || []), 'Divers/Sujet 5'])); {M}.afterEdit(l); }})()")
+                await tap(f'city, {n}', f"(() => {{ {on} l.forEach(i => {M}.setEdit(i, 'place', {{ sublocation: '', city: 'Nice', state: '', country: 'France', countryCode: 'FR' }})); {M}.afterEdit(l); }})()")
+                await tap(f'back, {n}', f"{M}.back()")
+            await win('pending changes', f"{M}.openPending()", "document.querySelector('dialog[open] li, dialog[open] .prow, dialog[open] .sheetsec')")
+            await tap('large view', f"{M}.state.selected.clear(); {M}.state.selected.add({M}.state.items[50].id); {M}.setView('big')")
+            await tap('next photo', "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))"); await tap('leave large view', f"{M}.setView('grid')"); await pg.evaluate(shut)
+            for k in ('tags', 'places', 'authors', 'faces'): await win('library ' + k, f"{M}.openLibrary('{k}')", "document.querySelector('#libdlg[open] .libbody')?.children.length")
+            await win('À traiter', f"{M}.openTodo()", "document.querySelector('#tododlg[open] .todogrp')")
+            await win('Appareils', f"{M}.openCams()", "document.querySelector('dialog[open] .sheetsec')")
+            await win('Analyser les mots-clés', f"{M}.openTagAudit()", "document.querySelector('#tagauditdlg[open] .sheetsec')")
+            await win('Noms de dossiers', f"{M}.openFolderAudit()", "document.querySelector('dialog[open] .sheetsec')")
+            await win('Personnes', f"{M}.openPeople('todo')", "document.querySelector('#facesdlg .card')")
+        for k, v in res.items(): print(f'{v:6d} ms  {k}' + (f'   (longest freeze {freeze[k]} ms)' if freeze.get(k, 0) > max(300, v + 50) else ''))
         print('errors', errs)
         assert not errs, errs
         slow = {k: v for k, v in res.items() if v > LIMIT * (7 if k in HEAVY else 1)}

@@ -161,8 +161,21 @@ function setEdit(item, field, value) {
 }
 // Version of the photos' data, bumped by every change (edit, metadata read, photo added or removed; it.v per photo).
 // The lists drawn from all the photos (filtered, sorted, grouped: viewMemo()) are kept until it or the view changes.
-let dataVer = 0;
-function touch(it) { dataVer++; if (it) it.v = (it.v || 0) + 1; }
+// touched: the photos changed, in order, for what looks again only at them; a new list when it may be any photo.
+let dataVer = 0, touched = [], ckVer = 0; // ckVer: results of the file check set or dropped
+function touch(it) { dataVer++; if (it) { it.v = (it.v || 0) + 1; if (touched.length < 100000) return void touched.push(it); } touched = []; }
+// What is drawn from some fields of all the photos (neighbours in time, spellings of the places, cameras, trips…) is kept while
+// these fields do not change: fieldVers('gps', 'date') moves with them, and not with a title typed.
+const FIELD_VERS = ['gps', 'date', 'offset', 'place', 'author', 'tags', 'faces', 'meta'], fieldV = { log: null, at: 0, n: FIELD_VERS.map(() => 0) };
+function fieldVers(...fields) {
+  const snap = (it) => FIELD_VERS.map(f => f === 'meta' ? it.meta : cur(it, f)), all = fieldV.log !== touched;
+  if (all) { fieldV.log = touched; fieldV.at = touched.length; for (const it of state.items) it.sn = snap(it); fieldV.n = fieldV.n.map(n => n + 1); }
+  else if (fieldV.at < touched.length) {
+    for (const it of new Set(touched.slice(fieldV.at))) { const a = it.sn, b = it.sn = snap(it); b.forEach((v, i) => { if (!a || a[i] !== v) fieldV.n[i]++; }); }
+    fieldV.at = touched.length;
+  }
+  return fields.concat('meta').map(f => fieldV.n[FIELD_VERS.indexOf(f)]).join();
+}
 function same(a, b) { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); }
 
 // ---------------------------------------------------------------------------
@@ -771,11 +784,10 @@ function askLacks(pattern, items, more = '') {
 // Proposed new names for every item that has a rename pattern, without collisions
 function plannedNames() {
   const plan = new Map();
-  if (!state.items.some(i => i.rename != null)) return plan;
-  const byDir = new Map();
-  for (const it of state.items) {
-    addTo(byDir, it.dirKey, it);
-  }
+  const dirs = new Set(), byDir = new Map();
+  for (const it of state.items) if (it.rename != null) dirs.add(it.dirKey);
+  if (!dirs.size) return plan;
+  for (const it of state.items) if (dirs.has(it.dirKey)) addTo(byDir, it.dirKey, it);
   for (const items of byDir.values()) {
     const taken = new Set(items.filter(i => i.rename == null).map(i => i.name.toLowerCase()));
     const renamed = items.filter(i => i.rename != null)
@@ -933,6 +945,19 @@ const tagList = (id) => h('datalist', { id }, allKnownTags().map(t => h('option'
 const ignoreBtn = (run) => h('button', { class: 'ghost io', title: 'Ignorer', 'aria-label': 'Ignorer', 'data-k': 'no', onclick: run }, icon('close'));
 const closeRow = (d) => h('div', { class: 'frow' }, h('button', { onclick: () => d.close() }, icon('check'), 'Fermer'));
 // Empty list: icon, one sentence, more
+// Children of a window: those already there are not taken out and put back (their layout and scroll stay)
+function putKids(host, kids) {
+  const want = new Set(kids); for (const x of [...host.childNodes]) if (!want.has(x)) x.remove();
+  kids.forEach((x, i) => { if (host.childNodes[i] !== x) host.insertBefore(x, host.childNodes[i] || null); });
+}
+// Long content of a window (d): rows made as it is scrolled, 60 at a time. downTo(d, y): enough of them to be scrolled at y
+function drawMore(d, host, makes, n = 60) {
+  let at = 0; const end = h(host.tagName === 'UL' ? 'li' : 'div', { class: 'moreend' });
+  const more = () => { const f = document.createDocumentFragment(); for (let i = 0; i < n && at < makes.length; i++) f.append(makes[at++]()); if (end.isConnected || end.parentNode) end.before(f); else host.append(f); if (at >= makes.length) { io_.disconnect(); end.remove(); } return at < makes.length; };
+  const io_ = new IntersectionObserver((en) => { if (!end.isConnected) return io_.disconnect(); if (en.some(e => e.isIntersecting)) { more(); if (end.isConnected) { io_.unobserve(end); io_.observe(end); } } }, { root: d, rootMargin: '1200px 0px' });
+  if (more()) { host.append(end); end.more = more; io_.observe(end); }
+}
+function downTo(d, y) { for (let e; d.scrollHeight < y + d.clientHeight && (e = $('.moreend', d)); ) e.more(); d.scrollTop = y; }
 const emptyBox = (ic, text, ...more) => h('div', { class: 'empty' }, ic, h('div', { class: 'big' }, text), ...more);
 // Search field with its icon; line of a picker: search and fold button
 const searchBox = (input) => h('label', { class: 'searchbox' }, icon('search'), input);
@@ -1494,10 +1519,15 @@ function addKnownTag(t, explicit = true) {
 }
 function addKnownAuthor(a, explicit = true) { state.knownAuthors.add(a); libPut('authors', a, {}, explicit); }
 // Keywords offered by autocomplete: the folder's and the library's (with every parent level).
-function allKnownTags() {
-  const set = new Set(state.knownTags);
-  for (const t of libKeys(lib(), 'tags')) addLevels(set, t);
-  return [...set].sort(byFr);
+let knownMemo = null;
+function allKnownTags() { // a new array at each call
+  const L = lib(), n = state.knownTags.size;
+  if (!(knownMemo && knownMemo.L === L && knownMemo.rev === libRev && knownMemo.n === n)) {
+    const set = new Set(state.knownTags);
+    for (const t of libKeys(L, 'tags')) addLevels(set, t);
+    knownMemo = { L, rev: libRev, n, l: [...set].sort(byFr) };
+  }
+  return knownMemo.l.slice();
 }
 
 // ---------------------------------------------------------------------------
@@ -1850,41 +1880,110 @@ function visibleItems() {
 // comes near (thousands of photos would otherwise take seconds). L.order = the cards' items in display order (an item
 // may have several cards when grouped); card positions (data-pos) index it (Shift ranges). L.rows = every queued element,
 // headers included ({ it, g }: its item, its group), indexed by data-row (fast scroll).
+// Drawn: the rows L.from … L.at only. Far from the top (jump, redraw), those before are an empty block (L.gap) as high as
+// they were, or about; it is filled from below as it comes near. L.stand = header of the group under way, kept above.
 // ---------------------------------------------------------------------------
 const GRID_CHUNK = 240, GRID_FIRST = 60;
 // o: { fast: fast scroll box, bar: () => floating bar (the fast scroll stops above it), label: (item) => bubble text,
 //      on: () => whether the fast scroll may show }
 function makeList(host, o = {}) {
-  return { host, queue: [], at: 0, end: null, more: null, order: [], rows: [], fsDrag: false, fsTimer: 0, ...o };
+  return { host, queue: [], at: 0, from: 0, end: null, gap: null, stand: null, spot: null, more: null, order: [], rows: [], fsDrag: false, fsTimer: 0, ...o };
 }
-function listReset(L) {
+function listReset(L, spot = listSpot(L)) {
+  L.spot = spot; // where it was, for listFinish()
   L.host.textContent = '';
-  L.queue = []; L.at = 0; L.end = null; L.order = []; L.rows = [];
-  if (!L.more) L.more = new IntersectionObserver((en) => { if (en.some(e => e.isIntersecting)) listDrain(L); }, { root: L.host, rootMargin: '1500px 0px' });
+  L.queue = []; L.at = L.from = 0; L.end = L.gap = L.stand = null; L.order = []; L.rows = [];
+  if (!L.more) L.more = new IntersectionObserver((en) => { for (const e of en) if (e.isIntersecting) e.target === L.gap ? listAbove(L) : e.target === L.end && listDrain(L); }, { root: L.host, rootMargin: '1500px 0px' });
   L.more.disconnect();
 }
 const listRow = (L, make, g = null, it = null) => { L.rows.push({ it, g }); L.queue.push(make); };
 function listCard(L, it, make, g = null) { const pos = L.order.length; L.order.push(it); listRow(L, () => make(it, pos), g, it); }
+const listEl = (L, i) => { const el = L.queue[i](); el.dataset.row = i; return el; };
+const listFirst = (L) => { let el = L.gap || L.host.firstElementChild; while (el && (el === L.gap || el === L.stand || el.dataset.row == null)) el = el.nextElementSibling; return el; };
 function listDrain(L, n = GRID_CHUNK) {
   const frag = document.createDocumentFragment();
-  while (n-- > 0 && L.at < L.queue.length) { const el = L.queue[L.at](); el.dataset.row = L.at++; frag.append(el); }
+  while (n-- > 0 && L.at < L.queue.length) frag.append(listEl(L, L.at++));
   L.host.insertBefore(frag, L.end);
   if (L.at >= L.queue.length && L.end) { L.more.unobserve(L.end); L.end.remove(); L.end = null; }
+}
+// Row to begin with so that i is drawn with some rows before it: a header, or the first card of a line
+const listCols = (L) => getComputedStyle(L.host).gridTemplateColumns.split(' ').length;
+function listStart(L, i, before = GRID_FIRST) {
+  let k = Math.max(0, Math.min(i, L.rows.length - 1) - before), head = k; if (!k) return 0;
+  while (head >= 0 && L.rows[head].it) head--;
+  k = head + 1 + Math.floor((k - head - 1) / listCols(L)) * listCols(L); return k <= head + 1 ? Math.max(0, head) : k;
+}
+// Height of the rows before « to », from those drawn
+function listGuess(L, to) {
+  const els = [...L.host.children].filter(x => x.dataset.row != null), card = els.find(x => L.rows[x.dataset.row].it), head = els.find(x => !L.rows[x.dataset.row].it), cols = listCols(L), gap = parseFloat(getComputedStyle(L.host).rowGap) || 0;
+  const H = head ? head.offsetHeight + gap + 4 : 0, C = card ? card.offsetHeight + gap : H; let y = 0, n = 0;
+  for (let i = 0; i <= to; i++) if (i < to && L.rows[i].it) n++; else { y += Math.ceil(n / cols) * C + (i < to ? H : 0); n = 0; }
+  return y;
+}
+// Place of an element in the list, wherever it is scrolled (a header counts where it is, not where it sticks)
+function rowTop(L, el) {
+  const head = el.classList.contains('ghead'); if (head) el.style.position = 'static';
+  const y = el.getBoundingClientRect().top - L.host.getBoundingClientRect().top + L.host.scrollTop;
+  if (head) el.style.position = ''; return y;
+}
+function listGap(L, h1) {
+  if (L.stand) { L.stand.remove(); L.stand = null; }
+  if (!L.from) { if (L.gap) { L.more.unobserve(L.gap); L.gap.remove(); L.gap = null; } return; }
+  if (!L.gap) { const el = listFirst(L); L.host.insertBefore(L.gap = h('div', { class: 'gridgap' }), el || L.end); L.more.observe(L.gap); }
+  L.gap.style.height = Math.max(40, h1) + 'px';
+  if (L.rows[L.from].it && L.rows[L.from].g) { let i = L.from; while (i >= 0 && (L.rows[i].it || L.rows[i].g.up != null)) i--; if (i >= 0) L.gap.after(L.stand = listEl(L, i)); }
+}
+// Drawn again around row i, brought to the top of the screen
+function listJump(L, i) {
+  for (const el of [...L.host.children]) if (el.dataset.row != null) el.remove();
+  if (L.gap) { L.more.unobserve(L.gap); L.gap.remove(); L.gap = null; }
+  L.stand = null; L.at = L.from = listStart(L, i);
+  if (!L.end) { L.host.append(L.end = h('div', { class: 'gridend' })); L.more.observe(L.end); }
+  listDrain(L, GRID_FIRST * 3); listGap(L, L.from ? listGuess(L, L.from) : 0);
+}
+// The empty block comes near: the rows just before those drawn; far inside it (long fling): drawn again there
+function listAbove(L) {
+  const view = L.host.clientHeight;
+  for (let n = 0; n < 4 && L.gap; n++) {
+    const start = rowTop(L, L.gap), bottom = start + L.gap.offsetHeight, y = L.host.scrollTop; if (bottom < y - 1500) return;
+    if (y + view < bottom) {
+      const i = Math.floor(L.from * Math.max(0, y - start) / L.gap.offsetHeight); listJump(L, i);
+      const el = i && $(`[data-row="${i}"]`, L.host); L.host.scrollTop = el ? rowTop(L, el) : y; return;
+    }
+    const first = listFirst(L), was = first ? rowTop(L, first) : 0, to = L.from; L.from = listStart(L, to, GRID_CHUNK);
+    const frag = document.createDocumentFragment(); for (let i = L.from; i < to; i++) frag.append(listEl(L, i));
+    const gap = L.gap.offsetHeight; L.host.insertBefore(frag, first); listGap(L, gap);
+    if (L.gap && first) L.gap.style.height = Math.max(40, gap - (rowTop(L, first) - was)) + 'px'; // what was on screen does not move
+  }
+}
+// Rows drawn and their height above, when the list is scrolled far: a redraw begins there
+function listSpot(L) {
+  const y = L.host.scrollTop; if (y < L.host.clientHeight * 3 || !L.rows.length) return null;
+  const els = [...L.host.children].filter(x => x.dataset.row != null && x !== L.stand), top0 = L.host.getBoundingClientRect().top; let a = 0, b = els.length - 1; if (b < 0) return null;
+  while (a < b) { const m = (a + b + 1) >> 1; if (els[m].getBoundingClientRect().top <= top0) a = m; else b = m - 1; }
+  const top = Number(els[a].dataset.row), from = Math.max(L.from, listStart(L, top)), el = els.find(x => Number(x.dataset.row) === from); if (!from || !el) return null;
+  return { from, h: rowTop(L, el) - rowTop(L, L.gap || els[0]), y };
 }
 // First what fills the screen, then down to where the list was scrolled (keepY), the rest as it comes near.
 function listFinish(L, keepY = 0) {
   L.end = h('div', { class: 'gridend' });
   L.host.append(L.end);
-  listDrain(L, GRID_FIRST);
+  const s = keepY && L.spot && L.spot.y === keepY && L.spot.from < L.queue.length ? L.spot : null; L.spot = null;
+  if (s) {
+    L.at = L.from = listStart(L, s.from, 0); listDrain(L, GRID_FIRST);
+    if (L.from) { const el = listFirst(L), at = rowTop(L, el); listGap(L, s.h); L.gap.style.height = Math.max(40, s.h - (rowTop(L, el) - at - L.gap.offsetHeight)) + 'px'; }
+  } else listDrain(L, GRID_FIRST);
   while (L.end && L.host.scrollHeight < keepY + L.host.clientHeight * 2) listDrain(L, GRID_FIRST);
   if (L.end) L.more.observe(L.end);
 }
-// An element of the list, drawing the list down to it if needed.
-function listFind(L, sel) {
-  let c = $(sel, L.host);
-  while (!c && L.at < L.queue.length) { listDrain(L); c = $(sel, L.host); }
-  return c;
+// Element of row i, drawn if needed
+function listFind(L, i) {
+  if (i < 0 || i >= L.queue.length) return null;
+  if (i < L.from || i > L.at + GRID_CHUNK * 2) listJump(L, i);
+  while (i >= L.at) listDrain(L);
+  return $$(`[data-row="${i}"]`, L.host).find(x => x !== L.stand) || null;
 }
+function listTop(L) { if (L.from) listJump(L, 0); L.host.scrollTop = 0; }
 // Header of a group: fold (click), title, count, select the group. o: { folded, none, icon, allSel, onFold, onSelect, menu }
 function groupHead(g, o) {
   return withMenu(h('div', { class: 'ghead' + (g.up != null ? ' sub' : '') + (o.folded ? ' folded' : '') + (g.none ? ' none' : ''), tabindex: 0, role: 'button', 'aria-expanded': String(!o.folded),
@@ -2009,7 +2108,7 @@ function endPicking() { setPicking(false); state.selected.clear(); syncSelection
 const gridAnchor = { get id() { return state.anchor; }, set id(v) { state.anchor = v; }, get pos() { return state.anchorPos; }, set pos(v) { state.anchorPos = v; } };
 let gridList = null; // makeList(#grid), made in boot()
 // The card of a photo in the grid, drawing the grid down to it if needed.
-const cardOf = (id) => listFind(gridList, `.card[data-id="${id}"]`);
+const cardOf = (id) => listFind(gridList, gridList.rows.findIndex(r => r.it && r.it.id === id));
 
 function renderGrid() {
   const grid = $('#grid');
@@ -2296,7 +2395,14 @@ function hasTag(it, t) {
   return false;
 }
 // A keyword (any level, people included) containing the text, case and accents ignored.
-const fold = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const foldMemo = new Map();
+function fold(t) {
+  t = String(t); if (/^[\x00-\x7f]*$/.test(t)) return t.toLowerCase();
+  let v = t.length < 100 ? foldMemo.get(t) : undefined; if (v !== undefined) return v;
+  v = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (t.length < 100) { if (foldMemo.size > 20000) foldMemo.clear(); foldMemo.set(t, v); }
+  return v;
+}
 function hasWord(it, q) {
   const w = fold(q);
   return (cur(it, 'tags') || []).some(t => fold(t).includes(w)) || peopleOf(it).some(n => fold(n).includes(w));
@@ -2867,7 +2973,7 @@ function fsDragTo(L, e) {
     return;
   }
   const row = Math.round(ratio * (L.rows.length - 1));
-  const c = listFind(L, `[data-row="${row}"]`);
+  const c = listFind(L, row);
   if (ratio >= 1) host.scrollTop = host.scrollHeight;
   else if (c) fsGoTo(L, c);
   $('.fs-label', box).textContent = fsRowLabel(L, L.rows[row]);
@@ -3225,7 +3331,7 @@ function setupToTop() {
   document.body.append(btn);
   let target = null, watch = 0;
   const hide = () => { btn.classList.add('hidden'); clearInterval(watch); watch = 0; };
-  btn.onclick = () => { if (target) target.scrollTo({ top: 0, behavior: 'smooth' }); hide(); };
+  btn.onclick = () => { if (target) { const L = [gridList, facesList].find(x => x && x.host === target); L && L.from ? listTop(L) : target.scrollTo({ top: 0, behavior: 'smooth' }); } hide(); };
   const place = (el) => {
     const host = el.closest('dialog[open]') || document.body, body = document.body.classList;
     // Buttons of the photos shown (files of the phone): first of their line
@@ -3399,8 +3505,8 @@ function showPhotos(items, label, o = {}) {
   if (facesDlg) facesDlg.close();
   if (state.view !== 'grid') setView('grid');
   if (isMobile()) setMobileTab(false);
-  renderGrid(); renderPanel();
   $('#grid').scrollTop = 0;
+  renderGrid(); renderPanel();
 }
 // Back to a window (id), scrolled where it was: { label, run }
 function backTo(d, label, open) { const y = d.scrollTop, id = '#' + d.id; return { label, run: async () => { await open(); const n = $(id); if (n) n.scrollTop = y; } }; }
@@ -4094,6 +4200,15 @@ function updateSectionTools() {
 }
 function multiNote(c) { return c.same ? null : h('span', { class: 'multi' }, 'valeurs différentes'); }
 
+// Photos changed in a window (d) that covers the grid and the panel: these are drawn again when it closes, not at each tap
+const behind = new Set();
+function editBehind(items, d) {
+  if (!(d && d.open)) return afterEdit(items);
+  for (const it of items) { touch(it); behind.add(it); }
+  updateSaveButton();
+}
+function behindFlush() { const l = [...behind].filter(it => state.byId.get(it.id) === it); behind.clear(); if (l.length) afterEdit(l); }
+const behindSoon = () => requestAnimationFrame(() => setTimeout(behindFlush)); // once the window has gone from the screen
 function afterEdit(items) {
   learnPlaces(items.filter(it => it.edits.place));
   for (const it of items) touch(it);
@@ -4684,21 +4799,24 @@ function sectionTags(items) {
 // of the known place, else TAG_NEAR. → [{ t, f: PLACE_F | 'day', n, items }], precise first, most frequent first
 const TAG_PROPS = 6, TAG_WIDE = 3, TAG_NEAR = 0.2; // keywords shown per line (country, region, city: fewer); km
 const TAG_SCALES = { sublocation: 'Lieu précis', city: 'Ville', state: 'Région', country: 'Pays', day: 'Même jour' };
-let tagPropMemo = null;
+let tagPropMemo = null, placeSigs = null;
 function proposedTags(items) {
-  const k = [dataVer, libRev, gpsZoneCache.size, state.items.length, items.map(i => i.id).join()].join('|');
+  const ids = items.map(i => i.id).join(), mem = autoMem(), zones = gpsZoneCache.size, k = [fieldVers('tags', 'place', 'gps', 'date'), libRev, zones, state.items.length, ids].join('|');
   if (tagPropMemo && tagPropMemo.k === k) return tagPropMemo.list;
-  const own = new Set(items.map(i => i.id)), days = new Map(), spots = [], at = Object.fromEntries(PLACE_F.map(f => [f, new Map()])), habits = new Map(), where = new Map(), sigs = new Map();
-  // Names of the place of a photo, those of its position when the fields are empty; one object per place
+  const own = new Set(items.map(i => i.id)), days = new Map(), spots = [], at = Object.fromEntries(PLACE_F.map(f => [f, new Map()])), habits = new Map(), where = new Map();
+  if (!placeSigs || placeSigs.mem !== mem || placeSigs.zones !== zones) placeSigs = { mem, zones, m: new Map() };
+  const sigs = placeSigs.m;
+// Names of the place of a photo, those of its position when the fields are empty; one object per place
   const placeSig = (it) => {
-    const pl = cur(it, 'place') || {}, z = pl.city && pl.state && pl.country ? null : gpsZoneOf(it), key = [pl.sublocation, pl.city, pl.state, pl.country, z ? gpsKey(cur(it, 'gps')) : ''].join('\n');
+    const own = cur(it, 'place'), gps = cur(it, 'gps'); if (it.pls && it.pls[0] === sigs && it.pls[1] === own && it.pls[2] === gps) return it.pls[3];
+    const pl = own || {}, z = pl.city && pl.state && pl.country ? null : gpsZoneOf(it), key = [pl.sublocation, pl.city, pl.state, pl.country, z ? gpsKey(cur(it, 'gps')) : ''].join('\n');
     let s = sigs.get(key);
     if (!s) {
       const n = (z && namesOf(z)) || {}, v = { sublocation: pl.sublocation, country: pl.country || n.country, city: pl.city || n.city, state: pl.state || (!pl.city || !n.city || fold(pl.city) === fold(n.city) ? n.state : '') };
       const land = fold(v.country || ''), id = { country: land, state: v.state ? fold(v.state) + '|' + land : '', city: v.city ? fold(v.city) + '|' + land : '', sublocation: v.sublocation ? fold(v.sublocation) + '|' + fold(v.city || '') : '' };
       sigs.set(key, s = { v, id, of: new Map() });
     }
-    return s;
+    it.pls = [sigs, own, gps, s]; return s;
   };
   // What a keyword names on a photo of that place: a field, or '' (not a place)
   const names = (s, t) => {
@@ -4715,41 +4833,51 @@ function proposedTags(items) {
     for (const f of PLACE_F) if (s.id[f]) addTo(at[f], s.id[f], it);
     if (g && spots.length < 60) spots.push([g, it]);
   }
-  const by = new Map(), none = [];
+  const by = new Map(), none = [], given = new Map(), that = new Map();
+  const isGiven = (t) => { let x = given.get(t); if (x === undefined) given.set(t, x = isGivenTag(t)); return x; };
+  // The day does not carry the name of a place to photos known to be elsewhere
+  const dayOf = (day, f, id) => { let m = that.get(day); if (!m) that.set(day, m = new Map()); const k = f + id; let l = m.get(k); if (!l) m.set(k, l = day.filter(it => !where.get(it).id[f] || where.get(it).id[f] === id)); return l; };
   for (const ref of state.items) {
     if (own.has(ref.id) || !ref.meta || !(cur(ref, 'tags') || []).length) continue;
     const day = days.get((cur(ref, 'date') || '').slice(0, 10)) || none, g = spots.length ? cur(ref, 'gps') : null, s = placeSig(ref);
-    const near = new Set(at.sublocation.get(s.id.sublocation) || none), p = g && habits.size && habitOf(g);
-    if (p) for (const it of habits.get(p) || none) near.add(it);
-    if (g) for (const [q, it] of spots) if (Math.abs(q.lat - g.lat) < 0.01 && kmBetween(q, g) <= TAG_NEAR) near.add(it);
-    if (!day.length && !near.size && !(s.id.country && at.country.has(s.id.country))) continue;
+    const near = at.sublocation.get(s.id.sublocation) || none, p = g && habits.size && habitOf(g), more = p ? [habits.get(p) || none] : [], by_ = [];
+    if (g) for (const [q, it] of spots) if (Math.abs(q.lat - g.lat) < 0.01 && kmBetween(q, g) <= TAG_NEAR) by_.push(it);
+    if (by_.length) more.push(by_);
+    const beside = near.length || more.some(l => l.length);
+    if (!day.length && !beside && !(s.id.country && at.country.has(s.id.country))) continue;
     for (const t of keywordsOf(ref)) {
-      if (isGivenTag(t)) continue; // given by the country, the city
-      const f = names(s, t), wide = f && f !== 'sublocation';
-      const l = wide ? at[f].get(s.id[f]) || none : near;
-      // The day does not carry the name of a place to photos known to be elsewhere
-      const that = f ? day.filter(it => !where.get(it).id[f] || where.get(it).id[f] === s.id[f]) : day;
-      const n = l.length ?? l.size; if (!n && !that.length) continue;
-      let e = by.get(t); if (!e) by.set(t, e = { t, f: '', n: 0, items: new Set() });
+      if (isGiven(t)) continue; // given by the country, the city
+      const f = names(s, t), wide = f && f !== 'sublocation', l = wide ? at[f].get(s.id[f]) || none : near, n = wide ? l.length : beside;
+      const day_ = f && day.length ? dayOf(day, f, s.id[f]) : day; if (!n && !day_.length) continue;
+      let e = by.get(t); if (!e) by.set(t, e = { t, f: '', n: 0, from: new Set() });
       e.n++; if (n && (!e.f || !wide)) e.f = wide ? f : 'sublocation';
-      for (const it of l) e.items.add(it); for (const it of that) e.items.add(it);
+      if (l.length) e.from.add(l); if (!wide) for (const x of more) e.from.add(x); if (day_.length) e.from.add(day_); // lists of photos, put together once
     }
   }
-  const all = [...by.values()].map(e => ({ ...e, f: e.f || 'day', items: [...e.items].filter(it => !(cur(it, 'tags') || []).includes(e.t)) }))
+  const all = [...by.values()].map(e => ({ ...e, f: e.f || 'day', items: [...new Set([...e.from].flat())].filter(it => !(cur(it, 'tags') || []).includes(e.t)) }))
     .filter(e => e.items.length).sort((a, b) => b.n - a.n || NAME_ORDER.compare(a.t, b.t));
   const list = Object.keys(TAG_SCALES).flatMap(f => all.filter(e => e.f === f).slice(0, ['city', 'state', 'country'].includes(f) ? TAG_WIDE : TAG_PROPS));
-  tagPropMemo = { k, list };
+  tagPropMemo = { k, ids, list };
   return list;
 }
 const TAG_WHY = { sublocation: 'au même endroit', city: 'dans la même ville', state: 'dans la même région', country: 'dans le même pays', day: 'le même jour' };
+// A block of the panel that looks at every photo: with many photos, the panel comes first, the block just after
+// (before(): what to show meanwhile)
+const MANY = 3000;
+function drawSoon(box, draw, before) {
+  if (state.items.length < MANY) return draw();
+  if (before) box.replaceChildren(...before());
+  requestAnimationFrame(() => setTimeout(() => { if (box.isConnected) draw(); }));
+}
 function tagProposals(items) {
-  const box = h('div', { class: 'tagprops' }), draw = () => box.replaceChildren(...tagPropRows(items)), known = gpsZoneCache.size; draw();
+  const box = h('div', { class: 'tagprops' }), draw = () => box.replaceChildren(...tagPropRows(items)), known = gpsZoneCache.size;
+  drawSoon(box, draw, tagPropMemo && tagPropMemo.ids === items.filter(it => it.meta).map(i => i.id).join() ? () => tagPropRows(items, tagPropMemo.list) : null);
   // Names of the positions (city, region, country), read once
   const need = items.filter(it => cur(it, 'gps') && !gpsZoneOf(it)); if (need.length) loadGpsZones(need).then(() => { if (box.isConnected && gpsZoneCache.size !== known) draw(); }).catch(e => console.warn('zones', e));
   return box;
 }
-function tagPropRows(items) {
-  const list = proposedTags(items.filter(it => it.meta)); if (!list.length) return [];
+function tagPropRows(items, old) { // old: proposals found before a change of these photos
+  const list = old ? old.map(e => ({ ...e, items: e.items.filter(it => !(cur(it, 'tags') || []).includes(e.t)) })).filter(e => e.items.length) : proposedTags(items.filter(it => it.meta)); if (!list.length) return [];
   return [ h('div', { class: 'small muted' }, 'Proposés'),
     ...Object.entries(TAG_SCALES).map(([f, label]) => { const l = list.filter(e => e.f === f); return !l.length ? null : h('div', { class: 'tagscale', 'data-f': f }, h('span', { class: 'small muted' }, label), h('div', { class: 'fchips' }, ...l.map(e => h('button', { class: 'fchip', 'data-k': e.t, title: `${e.t} — ${plural(e.n, 'photo')} ${TAG_WHY[f]}`,
       onclick: () => addTags(e.items, [e.t]) }, icon('plus'), h('span', {}, leafOf(e.t)), items.length > 1 ? h('span', { class: 'cnt' }, String(e.items.length)) : null)))); })].filter(Boolean);
@@ -5119,7 +5247,7 @@ function timeOf(it) {
 // By the instant when both zones are known, else by the local time. Sorted once, kept until a photo changes.
 let nearMemo = null;
 function nearInTime() {
-  if (nearMemo && nearMemo.v === dataVer) return nearMemo.near;
+  const v = fieldVers('gps', 'date', 'offset'); if (nearMemo && nearMemo.v === v) return nearMemo.near;
   const refs = state.items.filter(it => it.meta && cur(it, 'gps')).map(it => ({ it, t: timeOf(it) })).filter(r => r.t);
   const by = (k, l) => l.map((r, i) => ({ r, i: r.i ?? (r.i = i), at: r.t[k] })).sort((a, b) => a.at - b.at || a.i - b.i).filter((x, i, l) => !i || x.at !== l[i - 1].at);
   const all = by('local', refs), utc = by('utc', refs.filter(r => r.t.utc != null)), bare = by('local', refs.filter(r => r.t.utc == null));
@@ -5129,7 +5257,7 @@ function nearInTime() {
     return best;
   };
   const near = (t) => t.utc == null ? look(all, t.local, null) : look(bare, t.local, look(utc, t.utc, null));
-  nearMemo = { v: dataVer, near }; return near;
+  nearMemo = { v, near }; return near;
 }
 function gpsNeighbors(items, maxMin) {
   const near = nearInTime(), out = [];
@@ -5177,7 +5305,7 @@ function gpsNeighborBlock(items) {
         toast(`Position reprise pour ${plural(props.length, 'photo')}. Vérifiez sur la carte puis enregistrez.`, 'ok');
       } }, icon('apply'), one ? 'Reprendre cette position' : `Appliquer ces positions (${props.length})`)) : null);
   };
-  draw();
+  drawSoon(box, draw);
   return box;
 }
 
@@ -6022,7 +6150,7 @@ function saveStatus(items, i) { if (i && saveRun) saveRun.left.delete(items[i - 
 // w (written()): what was written; a change made meanwhile stays pending, on top of the new values.
 function savedItem(it, w = null) {
   const now = it.edits, name = it.rename, n = it.renameN, old = it.meta;
-  clearEdits(it); it.fchk = null; dropBig(it);
+  clearEdits(it); it.fchk = null; ckVer++; dropBig(it);
   if (!w) return;
   const { fix, ...vals } = w.edits; if (old) it.meta = { ...old, ...vals };
   for (const f of FIELDS) {
@@ -6313,7 +6441,7 @@ async function cutRepair() {
       await window.PhotosMetaApk.writeMedia(media, old); writtenHere(it, it.src.name || it.name, old);
     } else await putInFolder(it, it.name, old);
   } catch (e) { toast(`${it.name} : ${e.message}`, 'error'); return false; }
-  await cutOk(); it.fchk = null; dropBig(it);
+  await cutOk(); it.fchk = null; ckVer++; dropBig(it);
   if (state.phone) await phoneAfterSave([it]);
   await readAllMeta([it], { propose: false }); renderGrid(); renderPanel();
   return true;
@@ -6343,6 +6471,7 @@ async function putInFolder(it, target, data) {
 
 // only: these photos of the night's list, at once
 async function saveAll(only = null) {
+  behindFlush();
   const items = only || state.items.filter(isDirty);
   if (!items.length || state.saving) return;
   state.saving = true; updateSaveButton();
@@ -6443,7 +6572,7 @@ function nqAttach(it, e, keep = null) { // keep: changes made since, not validat
   it.nq = { e, sig: nqSig(edits, e.rename, e.n) }; nq.items.add(it);
   it.edits = { ...edits, ...(keep ? keep.edits : {}) };
   if (keep && keep.rename != null) { it.rename = keep.rename; it.renameN = keep.n; } else { it.rename = e.rename; it.renameN = e.n; }
-  if (e.chk && !it.fchk) it.fchk = e.chk;
+  if (e.chk && !it.fchk) { it.fchk = e.chk; ckVer++; }
   touch(it);
 }
 const nqOff = (it) => { it.nq = null; nq.items.delete(it); nqTell(); };
@@ -6727,25 +6856,25 @@ function renderPending() {
       : waits.length ? '' : 'Aucune modification en attente.'));
   const keys = [];
   // One group: its title folds it
+  const keyOf = (key) => { key = part + pendBy + '|' + key; keys.push(key); return key; };
   const group = (key, title, n, act, rows) => {
-    key = part + pendBy + '|' + key; keys.push(key);
     const closed = pendFold.has(key), t = closed ? 'Déplier' : 'Replier';
     return h('div', { class: 'card2' + (closed ? ' closed' : '') },
       h('div', { class: 'phead' }, h('button', { class: 'icon pfold', title: t, 'aria-label': t, 'aria-expanded': String(!closed), onclick: () => { flipIn(pendFold, key); renderPending(); } }, icon('chevdown')),
         title, closed && n ? h('span', { class: 'cnt' }, String(n)) : null, act),
-      closed ? null : h('ul', { class: 'flat' }, rows()));
+      closed ? null : (() => { const ul = h('ul', { class: 'flat' }); drawMore(d, ul, rows()); return ul; })());
   };
   // List of these changes, as chosen (Par photo / Par type); night: those of the night's list
   let part = '';
   const list = (changes, night = false) => {
     part = night ? 'n|' : '';
-    const body = h('div', { class: 'pendbody' });
+    const body = h('div', { class: 'pendbody' }), makes = []; // a group is made when it comes near
     if (pendBy === 'photo') {
       for (const [it, chs] of changes) {
-        body.append(group(it.id, h('div', { class: 'grow' }, nameBtn(it), night && it.nq.e.err ? h('div', { class: 'small perr' }, 'Échec de l\'enregistrement : ' + it.nq.e.err) : null), chs.length,
+        const key = keyOf(it.id); makes.push(() => group(key, h('div', { class: 'grow' }, nameBtn(it), night && it.nq.e.err ? h('div', { class: 'small perr' }, 'Échec de l\'enregistrement : ' + it.nq.e.err) : null), chs.length,
             [night ? h('button', { class: 'more', title: 'Enregistrer cette photo maintenant', 'aria-label': 'Enregistrer cette photo maintenant', disabled: state.saving || null, onclick: () => saveAll([it]) }, icon('check')) : null,
               h('button', { class: 'ghost small', title: 'Tout annuler pour ce fichier', onclick: () => { dropEdits(it); done([it]); } }, 'Tout annuler')],
-          () => chs.map(ch => h('li', {},
+          () => chs.map(ch => () => h('li', {},
             h('div', { class: 'grow' }, h('div', { class: 'plbl' }, ch.f === 'fix' ? fixLabel(ch.k) : FIELD_LABELS[ch.f]), change(it, ch)),
             undoBtn('Annuler cette modification', () => { undoChange(it, ch); done([it]); })))));
       }
@@ -6760,16 +6889,16 @@ function renderPending() {
       const order = (k) => PENDING_FIELDS.indexOf(k.split('|')[0]);
       for (const [k, { ch, list }] of [...groups].sort((a, b) => order(a[0]) - order(b[0]) || byFr(a[0], b[0]))) {
         const title = ch.tag ? `Mot-clé ${ch.add ? 'ajouté' : 'retiré'} : ${ch.tag}` : ch.f === 'fix' ? `${fixLabel(ch.k)} (correction)` : FIELD_LABELS[ch.f];
-        const n = list.length;
-        body.append(group(k, h('b', { class: 'grow' }, title, h('span', { class: 'cnt' }, ` · ${n} fichier${n > 1 ? 's' : ''}`)), 0,
+        const n = list.length, key = keyOf(k);
+        makes.push(() => group(key, h('b', { class: 'grow' }, title, h('span', { class: 'cnt' }, ` · ${n} fichier${n > 1 ? 's' : ''}`)), 0,
             h('button', { class: 'ghost small', onclick: () => { for (const [it, c] of list) undoChange(it, c); done(list.map(x => x[0])); } },
               n > 1 ? `Annuler pour les ${n}` : 'Annuler'),
-          () => list.map(([it, c]) => h('li', {},
+          () => list.map(([it, c]) => () => h('li', {},
             h('div', { class: 'grow' }, nameBtn(it), c.tag ? null : h('div', {}, change(it, c))),
             undoBtn('Annuler pour ce fichier', () => { undoChange(it, c); done([it]); })))));
       }
     }
-    return body;
+    drawMore(d, body, makes); return body;
   };
   const pendPart = (key, id, title, ...acts) => { // a part of the window: its title folds it → folded?
     const closed = pendFold.has(key), t = closed ? 'Déplier' : 'Replier', flip = () => { flipIn(pendFold, key); renderPending(); };
@@ -6793,7 +6922,7 @@ function renderPending() {
     h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'),
     total ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${items.length})`) : null));
   if (total || waits.length) footTools(d, segBtns([['photo', 'Par photo'], ['field', 'Par type', 'Par type de modification']], pendBy, (v) => { pendBy = v; d.scrollTop = 0; renderPending(); }), foldAllBtn(keys, pendFold, renderPending));
-  d.scrollTop = keep;
+  downTo(d, keep);
 }
 
 // ---------------------------------------------------------------------------
@@ -6919,19 +7048,23 @@ const AUTO_FIELDS = {
   brand: { label: 'Marque', get: it => [brandOf(it)] }, camera: { label: 'Appareil', get: it => [camOf(it)] },
 };
 function autoRules() {
+  const mem = autoMem(); if (mem.autos) return mem.autos;
   const c = lib().autotags, out = [];
   for (const k of Object.keys(AUTO_FIELDS)) if (c[k] && !c[k].del && c[k].p) out.push({ k, p: c[k].p, x: c[k].x || '', F: AUTO_FIELDS[k] });
   // Suffix, and the start is for this field alone: the keyword without its suffix is an old one (autoOld())
-  for (const r of out) r.old = !!r.x && !out.some(o => o !== r && fold(o.p) === fold(r.p));
-  return out;
+  for (const r of out) { r.old = !!r.x && !out.some(o => o !== r && fold(o.p) === fold(r.p)); r.n = r.p.split('/').length; r.named = new Map(); r.owned = new Map(); }
+  return mem.autos = out;
 }
-const autoSig = () => autoRules().map(r => r.k + '=' + r.p + '/' + r.x).concat([...autoMem().links.values()].map(l => linkAll(l).join())).join('|');
+const autoSig = () => { const mem = autoMem(); return mem.autoSig ?? (mem.autoSig = autoRules().map(r => r.k + '=' + r.p + '/' + r.x).concat([...mem.links.values()].map(l => linkAll(l).join())).join('|')); };
 // « / » and « | » separate the levels of a keyword: not kept inside a value
 const autoVals = (it, r) => [...new Set(r.F.get(it).map(v => String(v || '').replace(/\s*[/|]\s*/g, '-').trim()).filter(Boolean))];
 // Name of the keyword of a value (with the suffix, never twice), and the value a name says
 const autoBare = (r, name) => r.x && name.length > r.x.length && fold(name).endsWith(fold(r.x)) ? name.slice(0, -r.x.length) : name;
 const autoName = (r, v) => autoBare(r, v) + r.x;
-const autoHas = (t, r, v) => fold(t).split('/').slice(r.p.split('/').length).includes(fold(autoName(r, v)));
+const foldLevels = new Map(); // keyword → its levels, folded
+function levelsOf(t) { let l = foldLevels.get(t); if (!l) { if (foldLevels.size > 20000) foldLevels.clear(); foldLevels.set(t, l = fold(t).split('/')); } return l; }
+function autoFold(r, v) { let n = r.named.get(v); if (n === undefined) r.named.set(v, n = fold(autoName(r, v))); return n; }
+const autoHas = (t, r, v) => levelsOf(t).indexOf(autoFold(r, v), r.n) >= 0;
 // Keyword written before the suffix was chosen → the same with it, else null
 function autoOld(t, r, v) {
   if (!r.old || !autoUnder(t, r.p) || autoHas(t, r, v)) return null;
@@ -6942,7 +7075,7 @@ const autoSays = (t, r, v) => autoHas(t, r, v) || !!autoOld(t, r, v);
 // Arrondissement of Paris written as a city (« Paris 15 Vaugirard », « Paris XV », « Paris XVe ») → { n, … }, else null. Written in Roman figures (Yann's choice)
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
 const districtOf = (v) => { const m = /^(paris[\s,(-]+)(?:(\d{1,2})(?!\d)|([ivx]+)(?=(?:er|e|è?me|ᵉ)?(?!\p{L})))/iu.exec(String(v).trim()), n = m ? m[2] ? +m[2] : ROMAN.indexOf(m[3].toUpperCase()) : 0; return n > 0 && n <= 20 ? { n, head: m[1], roman: m[3] || '' } : null; };
-const autoIs = (t, r, v) => autoHas(t, r, v) && fold(leafOf(t)) === fold(autoName(r, v));
+const autoIs = (t, r, v) => { const l = levelsOf(t); return l.length > r.n && l[l.length - 1] === autoFold(r, v); };
 // Keyword of a value no photo keyword says: the one the user linked or put deeper in the tree (Ville/New York/Brooklyn; only one, none at start/value), else start/value
 function autoHome(r, v) {
   const name = autoName(r, v), flat = `${r.p}/${name}`, l = [...new Set(autoOwn([...(PLACE_L[r.k] ? linkAll(linkOf(r.k, v)) : []), ...(tagWords().get(nameWords(name).join(' ')) || [])], r, autoRules()).filter(t => autoIs(t, r, v)))];
@@ -6955,7 +7088,9 @@ function autoPath(own, r, v) {
 }
 const autoUnder = (t, p) => fold(t).startsWith(fold(p) + '/');
 // Keywords under the start of a rule, without those of a rule whose start is deeper
-const autoOwn = (tags, r, rules) => tags.filter(t => autoUnder(t, r.p) && !rules.some(x => autoUnder(x.p, r.p) && (autoUnder(t, x.p) || fold(t) === fold(x.p))));
+const autoOwn = (tags, r, rules) => tags.filter(t => {
+  let on = r.owned.get(t); if (on === undefined) r.owned.set(t, on = autoUnder(t, r.p) && !rules.some(x => autoUnder(x.p, r.p) && (autoUnder(t, x.p) || fold(t) === fold(x.p)))); return on;
+});
 // Keywords put back in their first state are no longer an edit, whatever their order
 function putTags(it, next) {
   const orig = (it.meta && it.meta.tags) || [];
@@ -7251,7 +7386,7 @@ const CHECKS = [
       ...alts.map(a => ({ k: a.src, label: `Prendre ${a.src}`, text: showVal2(f, a.v, it), hint: `lue dans ${a.src}`, run: () => setEdit(it, f, a.v) }))] };
   }) })),
   { k: 'date', label: 'Date suspecte', find: findBadDates },
-  { k: 'zone', label: 'Fuseau différent de la position', find: (l) => l.flatMap(it => {
+  { k: 'zone', geo: true, label: 'Fuseau différent de la position', find: (l) => l.flatMap(it => {
     const z = gpsZoneOf(it), p = dtParts(cur(it, 'date')), off = cur(it, 'offset');
     if (!z || !z.zone || !p || !off || (it.meta.alt && it.meta.alt.offset)) return [];
     const a = zoneResult(it, z.zone, false), b = zoneResult(it, z.zone, true);
@@ -7261,12 +7396,12 @@ const CHECKS = [
       { k: 'keep', label: 'Garder l\'heure', text: `${fmtDate(a.date)} ${ckOffset(a.offset)}`, hint: 'même heure', run: put(a) },
       { k: 'conv', label: 'Convertir l\'heure', text: `${fmtDate(b.date)} ${ckOffset(b.offset)}`, hint: 'heure convertie', run: put(b) }] }];
   }) },
-  { k: 'where', label: 'Ville, région ou pays différent de la position', find: findBadPlaces },
+  { k: 'where', geo: true, label: 'Ville, région ou pays différent de la position', find: findBadPlaces },
   { k: 'far', label: 'Position improbable', whole: true, find: findFarPositions },
   { k: 'tags', label: 'Mots-clés en double', whole: true, find: findTagVariants },
   ...Object.entries(AUTO_FIELDS).map(([k, F]) => ({ k: 'auto-' + k, label: `${F.label} : mot-clé différent ou absent`, find: (l) => findAutoTags(k, l) })),
   { k: 'cont', label: 'Continent : mot-clé différent ou absent', find: findContTags },
-  { k: 'dept', label: 'Département : mot-clé différent ou absent', find: findDeptTags },
+  { k: 'dept', geo: true, label: 'Département : mot-clé différent ou absent', find: findDeptTags },
   { k: 'people', label: 'Personne sans mot-clé', find: (l) => l.flatMap(it => {
     const leaves = new Set((cur(it, 'tags') || []).map(leafOf)), miss = [...new Set((cur(it, 'faces') || []).map(f => f.name).filter(n => n && !leaves.has(n)))];
     return miss.length ? [{ it, from: null, to: [{ k: 'fix', label: 'Ajouter', text: '+ ' + miss.join(', '), hint: 'ajouter aux mots-clés', run: () => setEdit(it, 'tags', [...(cur(it, 'tags') || []), ...miss.map(n => `${peopleRoot()}/${n}`)]) }] }] : [];
@@ -7292,12 +7427,21 @@ const CK_WORDS = ('à âge août après arrivée année années amérique assemb
   + 'mariée mariés médaille médiathèque mémoire mémorial mère mères métro montée montréal mosquée musée musées naïf noël nièce opéra orchidée où pâques parlé pêche père pères photographié pièce pièces plongée poème poésie première '
   + 'présentation préfecture préparation président près prés privé qualité québec randonnée réception région régions réunion réunions rentrée répétition république résidence rivière rivières santé scène sécurité séjour séminaire sénat '
   + 'sénégal série société soirée soirées spécial spécialité théâtre thé très trinité université vélo vérité vidéo vietnamien voilà zoé hélène céleste andré rené josé françois françoise frédéric gérard jérôme mélanie noémie rémi stéphane sébastien thérèse valérie léa léo chloé zoë inès aurélie cécile émilie éric étienne élodie élise agnès').split(' ');
-function ckVocabulary(list) {
-  const m = new Map(), add = (s, n) => { for (const w of String(s).normalize('NFC').toLowerCase().match(/\p{L}+/gu) || []) if (/[^\x00-\x7f]/.test(w)) m.set(w, (m.get(w) || 0) + n); };
-  for (const w of CK_WORDS) add(w, 1);
-  for (const it of list) for (const { s } of ckTexts(it)) if (!ckLost(s) && unMojibake(s) === s) add(s, 5);
-  for (const k of ['tags', 'authors']) for (const s of libKeys(lib(), k)) if (!ckLost(s)) add(s, 5);
-  return m;
+let vocabMemo = null;
+const NO_WORDS = [];
+function ckVocabulary() { // words of each photo kept (it.vw) until it changes
+  const mem = autoMem();
+  if (vocabMemo && vocabMemo.v === dataVer && vocabMemo.mem === mem && vocabMemo.items === state.items) return vocabMemo.m;
+  const m = new Map(), words = (s) => (String(s).normalize('NFC').toLowerCase().match(/\p{L}+/gu) || []).filter(w => /[^\x00-\x7f]/.test(w)), put = (l, n) => { for (const w of l) m.set(w, (m.get(w) || 0) + n); };
+  put(CK_WORDS, 1);
+  for (const it of state.items) {
+    if (!it.meta) continue;
+    const v = it.v || 0;
+    if (!it.vw || it.vw[0] !== v || it.vw[1] !== it.meta) { const l = ckTexts(it).flatMap(({ s }) => /[^\x00-\x7f]/.test(s) && !ckLost(s) && unMojibake(s) === s ? words(s) : NO_WORDS); it.vw = [v, it.meta, l.length ? l : NO_WORDS]; }
+    put(it.vw[2], 5);
+  }
+  for (const k of ['tags', 'authors']) for (const s of libKeys(lib(), k)) if (/[^\x00-\x7f]/.test(s) && !ckLost(s)) put(words(s), 5);
+  vocabMemo = { v: dataVer, mem, items: state.items, m }; return m;
 }
 // The text with its lost letters found again in known words, or null when a word stays unknown
 function guessAccents(s, vocab) {
@@ -7316,8 +7460,8 @@ function guessAccents(s, vocab) {
 function findBrokenTexts(list) {
   return list.map(it => ({ it, texts: ckTexts(it).filter(({ s }) => unMojibake(s) !== s || ckLost(s)) })).filter(x => x.texts.length);
 }
-function mendAccents(found, list) {
-  let vocab = null; const words = () => vocab || (vocab = ckVocabulary(list));
+function mendAccents(found) {
+  const words = ckVocabulary;
   return found.map(({ it, texts }) => {
     const l = texts.map(t => { const d = unMojibake(t.s), lost = ckLost(d); return { ...t, lost, to: lost ? guessAccents(d, words()) : d }; }), ok = l.filter(t => t.to), sure = ok.every(t => !t.lost);
     return { it, from: l.map(t => t.s).join(' · ').slice(0, 300), texts: l.map(t => ({ f: t.f, s: t.s, v: t.to || t.s })),
@@ -7386,7 +7530,7 @@ function findTagVariants(list) {
   for (const [k, m] of uses) best.set(k, [...m].sort((a, b) => b[1] - a[1] || !!(known[b[0]] && !known[b[0]].del) - !!(known[a[0]] && !known[a[0]].del) || byFr(a[0], b[0]))[0][0]);
   const out = [], to = new Map([...counts.keys()].map(t => [t, best.get(key(t))])), bad = new Set([...to].filter(([t, b]) => t !== b).map(x => x[0]));
   for (const it of list) {
-    const tags = cur(it, 'tags') || []; if (!tags.some(t => bad.has(t)) && new Set(tags).size === tags.length) continue;
+    const tags = cur(it, 'tags') || []; if (!tags.some(t => bad.has(t)) && !tags.some((t, i) => tags.indexOf(t) !== i)) continue;
     const next = [...new Set(tags.map(t => to.get(t)))], gone = tags.filter(t => !next.includes(t)), put = [...new Set(gone.map(t => to.get(t)))];
     out.push({ it, from: gone.join(', '), to: [{ k: 'fix', label: 'Corriger', text: put.join(', '), run: () => setEdit(it, 'tags', next) }] });
   }
@@ -7395,40 +7539,85 @@ function findTagVariants(list) {
 
 // Problems put aside (« Ignorer »): ignPut('c', …), value { k: marks of the signatures }; back if the problem changes.
 const ckKey = (it) => faceBase(it) || '#' + it.id;
-const ckSig = (e) => [e.from, ...e.to.map(t => t.text)].join('|').slice(0, 120);
+const ckSig = (e) => e.sig ?? (e.sig = [e.from, ...e.to.map(t => t.text)].join('|').slice(0, 120));
 const ckIgnored = (k, e) => ignHas('c', e.it, k, ckSig(e));
 // What each photo shows on its own is kept, and looked for again only in the photos changed since (a correction among
-// tens of thousands of photos). → { find(check) }
+// tens of thousands of photos). geo: checks that use the position's city, asked again when more of these are known.
 // part: some photos alone (the selection), judged among all the open ones; kept apart.
-const ckSeen = new Map();
-function problemsOf(list, part = false) {
-  let m = ckSeen.get(part); const among = part ? state.items.filter(it => it.meta) : list;
-  if (!m || m.zones !== gpsZoneCache.size + placeSeen.size || m.auto !== autoSig() || m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i))
-    ckSeen.set(part, m = { zones: gpsZoneCache.size + placeSeen.size, auto: autoSig(), pos: new Map(list.map((it, i) => [it, i])), at: [], found: new Map(), whole: new Map() });
-  const stale = list.filter((it, i) => { const a = m.at[i], v = it.v || 0; if (a && a[0] === v && a[1] === it.fchk) return false; m.at[i] = [v, it.fchk]; return true; });
-  if (stale.length || m.rev !== libRev || m.lib !== lib() || (part && m.data !== dataVer)) { m.whole.clear(); m.rev = libRev; m.lib = lib(); m.data = dataVer; }
-  for (const c of CHECKS) {
-    if (c.whole) continue;
-    let f = m.found.get(c); if (!f) m.found.set(c, f = new Map());
-    if (f.size) for (const it of stale) f.delete(it);
-    if (stale.length) for (const e of c.find(c.k === 'mts' ? stale : stale.filter(it => !isMts(it)))) addTo(f, e.it, e); // only its conversion is of use for a .mts
+const ckSeen = new Map(), CK_LOT = 400;
+// Generator: brings the answers up to date by lots of photos (yields the share done), then returns find(check) → entries, the same
+// array as long as nothing changed in it.
+// quick (a tap): the new cities are left for the work by lots.
+function* problemsWork(items, part = false, quick = false) {
+  let m = ckSeen.get(part); const zones = gpsZoneCache.size + placeSeen.size;
+  if (!m || m.auto !== autoSig()) ckSeen.set(part, m = { zones, auto: autoSig(), items: null, list: [], pos: new Map(), at: new Map(), found: new Map(), lists: new Map(), whole: new Map(), ends: new Map() });
+  const same_ = (it) => { const a = m.at.get(it); return !!a && a[0] === (it.v || 0) && a[1] === it.fchk && a[2] === it.faceScan && a[3] === faceErrOf(it); };
+  // Nothing but some photos changed since the last time: only these are looked at
+  const seen = [facesVer, ckVer].join(), few = m.items === items && m.log === touched && m.seen === seen, was = m.logN || 0, all = !few;
+  if (all) {
+    const list = items.every(it => it.meta) ? items : items.filter(it => it.meta);
+    if (m.pos.size !== list.length || list.some((it, i) => m.pos.get(it) !== i)) {
+      m.pos = new Map(list.map((it, i) => [it, i])); m.lists.clear(); m.whole.clear();
+      for (const it of [...m.at.keys()]) if (!m.pos.has(it)) { m.at.delete(it); for (const f of m.found.values()) f.delete(it); }
+    }
+    m.list = list; m.log = null;
   }
+  const list = m.list, log = touched, logN = touched.length, alone = CHECKS.filter(c => !c.whole);
+  const run = (c, l, f) => { for (const e of c.find(c.k === 'mts' ? l : l.filter(it => !isMts(it)))) addTo(f, e.it, e); }; // only its conversion is of use for a .mts
+  const moved = !quick && m.zones !== zones, fresh = alone.filter(c => !m.found.has(c) || (moved && c.geo));
+  const stale = (few ? [...new Set(touched.slice(was))].filter(it => m.pos.has(it)) : list).filter(it => !same_(it)), rest = fresh.length && stale.length < list.length ? list.filter(same_) : [];
+  const total = stale.length + rest.length; let n = 0;
+  if (rest.length) { // new checks, or new cities: on the photos already seen
+    const got = new Map(fresh.map(c => [c, new Map()])), at = rest.map(it => it.v || 0);
+    for (let i = 0; i < rest.length; i += CK_LOT) { const l = rest.slice(i, i + CK_LOT); l.forEach((it, k) => { at[i + k] = it.v || 0; }); for (const c of fresh) run(c, l, got.get(c)); n += l.length; yield n / total; }
+    const again = rest.filter((it, i) => at[i] !== (it.v || 0)); // changed meanwhile
+    for (const [c, f] of got) { for (const it of again) f.delete(it); if (again.length) run(c, again, f); m.found.set(c, f); m.lists.delete(c); }
+    if (moved) m.zones = zones;
+  } else for (const c of fresh) if (!m.found.has(c)) m.found.set(c, new Map());
+  const mem = autoMem(); let tags = m.mem !== mem, far = false;
+  for (let i = 0; i < stale.length; i += CK_LOT) {
+    const l = stale.slice(i, i + CK_LOT);
+    for (const c of alone) {
+      const f = m.found.get(c); let gone = false;
+      if (f.size) for (const it of l) if (f.delete(it)) gone = true;
+      const k = f.size; run(c, l, f); if (gone || f.size !== k) m.lists.delete(c);
+    }
+    for (const it of l) {
+      const a = m.at.get(it), b = [it.v || 0, it.fchk, it.faceScan, faceErrOf(it), cur(it, 'tags'), cur(it, 'gps'), cur(it, 'date'), cur(it, 'offset'), it.meta.camera, cur(it, 'place')]; m.at.set(it, b);
+      if (!a || a[4] !== b[4]) tags = true; if (!a || b.some((x, j) => j > 4 && x !== a[j])) far = true;
+    }
+    n += l.length; yield n / total;
+  }
+  for (const c of m.whole.keys()) if ((c.k === 'tags' ? tags : c.k === 'far' ? far : true) || (part && !few)) m.whole.delete(c);
+  if (part && m.data !== dataVer) m.whole.clear(); // judged among photos that are not in the list
+  Object.assign(m, { mem, data: dataVer, items, seen, log, logN });
+  // An answer worked out again but the same: the array already given
+  const keep = (c, l) => { const old = m.ends.get(c), sig = JSON.stringify(l.map(e => [e.it.id, e.it.v || 0, ckSig(e)])); if (old && old.sig === sig) return old.l; m.ends.set(c, { sig, l }); return l; };
+  for (const c of CHECKS) if (c.whole && !m.whole.has(c)) { m.whole.set(c, keep(c, part ? c.find(state.items.filter(it => it.meta)).filter(e => m.pos.has(e.it)) : c.find(list))); yield 1; }
   return (c) => {
-    if (c.whole) { if (!m.whole.has(c)) m.whole.set(c, part ? c.find(among).filter(e => m.pos.has(e.it)) : c.find(list)); return m.whole.get(c); }
-    const l = [...m.found.get(c)].sort((a, b) => m.pos.get(a[0]) - m.pos.get(b[0])).flatMap(x => x[1]);
-    return c.end && l.length ? c.end(l, among) : l;
+    if (c.whole) return m.whole.get(c);
+    let l = m.lists.get(c); if (!l) m.lists.set(c, l = [...m.found.get(c)].sort((a, b) => m.pos.get(a[0]) - m.pos.get(b[0])).flatMap(x => x[1]));
+    return c.end && l.length ? keep(c, c.end(l)) : l;
   };
+}
+// Those not ignored, the same array as long as it holds the same entries
+const ckLeft = new WeakMap(); // entries → { sig, left }
+function notIgnored(c, all) {
+  const sig = ignSig('c'), m = ckLeft.get(all); if (m && m.sig === sig) return m.left;
+  const names = ignNames('c'); let left = names.size ? all.filter(e => !names.has(ignName(e.it)) || !ckIgnored(c.k, e)) : all;
+  if (left.length === all.length) left = all; else if (m && m.left.length === left.length && left.every((e, i) => e === m.left[i])) left = m.left;
+  ckLeft.set(all, { sig, left }); return left;
 }
 // said (part): keywords already told as a problem, for moreChecks()
 function findProblems(items, part = false) {
-  const list = items.filter(it => it.meta), find = problemsOf(list, part), said = new Set();
+  const find = runAll(problemsWork(items, part, !!checkDlg)), said = new Set(), shown = lsGet('pm.checkMinor', '0') === '1';
   let off = 0, minor = 0;
-  const groups = CHECKS.map(c => { const all = find(c); if (part) saidOf(all, said); const left = all.filter(e => !ckIgnored(c.k, e)); off += all.length - left.length; if (c.minor) { minor += left.length; if (lsGet('pm.checkMinor', '0') !== '1') return { ...c, list: [] }; } return { ...c, list: left }; }).filter(g => g.list.length);
+  const groups = CHECKS.map(c => { const all = find(c); if (part) saidOf(all, said); const left = notIgnored(c, all); off += all.length - left.length; if (c.minor) minor += left.length; return { ...c, list: c.minor && !shown ? [] : left }; }).filter(g => g.list.length);
   return { groups, off, minor, said };
 }
 
 let checkDlg = null;
-const ck = { more: new Map(), run: null, zones: false, one: null, its: null, busy: false, memo: null, face: null, dups: [] }; // one: photo checked alone; its: photos selected, checked together; face: id of the chosen one; dups: [{ a, o, s }] (o looks like a)
+const ck = { more: new Map(), run: null, zones: false, one: null, its: null, busy: false, memo: null, face: null, dups: [], scope: null, mark: 0, secs: new Map(), used: new WeakSet() }; // secs: sections drawn, kept while their entries are the same; used: entries acted on; one: photo checked alone; its: photos selected, checked together; face: id of the chosen one; dups: [{ a, o, s }] (o looks like a)
 const checkScope = () => { const l = sortedScope(); return l.length ? l : state.items; };
 async function openCheck(at, one = null, its = null) { // at: start of the kind to show first; one: everything about this photo alone; its: the same for these photos
   if (checkDlg) return;
@@ -7436,37 +7625,58 @@ async function openCheck(at, one = null, its = null) { // at: start of the kind 
   if (state.loading) return toast('Lecture des photos en cours…');
   await ignTake(); if (one) await photoReady(one);
   if (checkDlg) return;
-  ck.more.clear(); Object.assign(ck, { one, its, busy: !!its, memo: null, face: null, dups: [] });
-  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', calm: !!(one || its), onClose: () => { checkDlg = null; ck.its = ck.memo = null; if (ck.run && !hasJobs()) ck.run.stop = true; checkBtnSoon(); } });
+  ck.more.clear(); ck.secs.clear(); Object.assign(ck, { one, its, busy: !one, zones: false, memo: null, scope: null, face: null, dups: [] });
+  checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', calm: !!(one || its), onClose: () => { checkDlg = null; ck.its = ck.memo = ck.scope = null; ck.secs.clear(); behindSoon(); if (ck.run && !hasJobs()) ck.run.stop = true; checkBtnSoon(); } });
   if (one) { renderCheck(); checkDlg.showModal(); return dupsOf([one]); }
+  // The window comes at once; what is found is worked out by slices, then drawn
+  const d = checkDlg, on = () => checkDlg === d; renderCheck(); d.showModal(); await sleep(30);
   if (its) {
-    const d = checkDlg; renderCheck(); d.showModal(); await sleep(30);
-    await photosReady(its); if (checkDlg !== d) return;
+    await photosReady(its); if (!on()) return;
+    if (!await checkSliced(partWork(its), d)) return;
     ck.busy = false; renderCheck(); return dupsOf(its);
   }
-  ck.zones = true; await checkLoad(); await faceErrsReady(); await origLoad(state.items, true); renderCheck(); checkDlg.showModal();
-  if (at) $(`[data-k^="${at}"]`, checkDlg)?.scrollIntoView();
-  try { const l = checkScope().filter(it => it.meta && cur(it, 'gps')); await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
-  ck.zones = false; renderCheck();
+  await checkLoad(); await faceErrsReady(); await origLoad(state.items, true); if (!on()) return;
+  if (!await checkSliced(problemsWork(checkedScope()), d)) return;
+  ck.busy = false; ck.zones = true; renderCheck();
+  if (at) $(`[data-k^="${at}"]`, d)?.scrollIntoView();
+  try { const l = checkedScope().filter(it => it.meta && cur(it, 'gps')); await loadGpsZones(l); await loadPlaces(l); } catch (e) { console.warn('zones', e); }
+  if (!on()) return;
+  const y = d.scrollTop; if (!await checkSliced(problemsWork(checkedScope()), d)) return;
+  ck.zones = false; renderCheck(); d.scrollTop = y;
 }
+// Work done by slices while the window stays open, its progress told → false: closed meanwhile
+async function checkSliced(g, d) {
+  for (let r, t = performance.now(), told = t; ;) {
+    r = g.next(); if (r.done) return true;
+    const now = performance.now(); if (now - t < 20) continue;
+    if (ck.busy && now - told > 250 && typeof r.value === 'number') { told = now; const s = $('.empty', d); if (s) s.lastChild.textContent = `Vérification… ${Math.floor(r.value * 100)} %`; }
+    await breathe(); t = performance.now(); if (checkDlg !== d) return false;
+  }
+}
+// Photos of the window: those of the place when it was opened, in the order they had (a correction moves nothing)
+const checkedScope = () => ck.scope && ck.scope.items === state.items ? ck.scope.l : (ck.scope = { items: state.items, l: checkScope() }).l;
 function renderCheck() {
   const d = checkDlg; if (!d) return;
   const one = ck.one; if (one && !state.byId.has(one.id)) return d.close();
   const title = 'Vérifier', its = ck.its && ck.its.filter(it => state.byId.has(it.id)), part = !!(one || its);
   if (its && !its.length) return d.close();
-  if (ck.busy) { d.replaceChildren(sheetHead(title, plural(its.length, 'fichier')), emptyBox(icon('search', 'hero'), 'Vérification…'), closeRow(d)); return; }
-  const y = d.scrollTop, scope = one ? [one] : its || checkScope(), { groups, off, minor } = one ? runAll(photoChecks(one)) : its ? partChecks(its) : findProblems(scope), faces = part ? facesToName(scope) : [];
-  const n = new Set([...groups.flatMap(g => g.list.map(e => e.it.id)), ...faces.map(f => f.it.id), ...ck.dups.map(x => x.a.id)]).size;
+  if (ck.busy) { d.replaceChildren(sheetHead(title, its ? plural(its.length, 'fichier') : null), emptyBox(icon('search', 'hero'), 'Vérification…'), closeRow(d)); return; }
+  const y = d.scrollTop, scope = one ? [one] : its || checkedScope(), { groups, off, minor } = one ? runAll(photoChecks(one)) : its ? partChecks(its) : findProblems(scope), faces = part ? facesToName(scope) : [];
+  const mark = ++ck.mark; let n = 0; const count = (it) => { if (it.ckn !== mark) { it.ckn = mark; n++; } };
+  for (const g of groups) for (const e of g.list) count(e.it); for (const f of faces) count(f.it); for (const x of ck.dups) count(x.a);
   // Back from the photos: the same window, the same selection
   const back = () => backTo(d, title, () => { if (its) { state.selected.clear(); for (const it of its) state.selected.add(it.id); syncSelection(); } return openCheck(null, null, its); });
   const show = (it) => { const b = back(); d.close(); showOne(it, b); };
-  const done = (its) => { afterEdit([...new Set(its)]); renderCheck(); };
-  const ignore = (g, l) => { if (g.off) libBatch(() => l.forEach(g.off)); else ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
+  const done = (l) => {
+    editBehind(l = [...new Set(l)], d); if (l.length < 1000 || one) return renderCheck();
+    d.inert = true; checkSliced(its ? partWork(its) : problemsWork(checkedScope()), d).then(ok => { d.inert = false; if (ok) renderCheck(); });
+  };
+  const ignore = (g, l) => { l.forEach(e => ck.used.add(e)); if (g.off) libBatch(() => l.forEach(g.off)); else ignAdd('c', l.map(e => [e.it, g.k, ckSig(e)])); renderCheck(); };
   const row = (g, e) => {
     const im = one ? null : h('button', { class: 'ckthumb', 'data-id': e.it.id, title: 'Afficher cette photo', onclick: () => show(e.it) });
     if (im) ckThumb(im, e.it);
     return h('li', {}, im, h('div', { class: 'grow' }, one ? null : h('div', { class: 'ckname' }, itemLabel(e.it)), e.diff ? e.diff() : e.from ? h('div', { class: 'pchg muted' }, e.from) : null,
-      e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { t.run(); done([e.it]); } },
+      e.to.length ? h('div', { class: 'ckfix' }, ...e.to.map(t => h('button', { class: 'ghost small', 'data-k': t.k, onclick: () => { ck.used.add(e); t.run(); done([e.it]); } },
         h('span', {}, t.show || t.text), t.hint ? h('small', {}, t.hint) : null))) : null,
       ...(e.texts || []).map(t => { const inp = h('input', { type: 'text', value: t.v, 'aria-label': FIELD_LABELS[t.f] }), ok = () => { if (inp.value.trim() === t.s) return; swapText(e.it, t.f, t.s, inp.value.trim()); done([e.it]); };
         inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
@@ -7488,13 +7698,20 @@ function renderCheck() {
       one ? null : b('show', 'eye', 'Voir la photo', () => show(e.it))].filter(Boolean);
   };
   const info = (k) => CK_INFO[k] ? h('div', { class: 'ckinfo' }, ...['Erreur', 'Impact', 'Correction'].map((t, i) => h('p', {}, h('b', {}, t + ' : '), CK_INFO[k][i]))) : null;
+  // A folded kind has its title only; a kind whose entries have not changed keeps what is drawn
+  const key = part ? 'pm.checkOneFold' : 'pm.checkFold', folded = new Set(lsJson(key, []));
   const section = (g) => {
-    const max = ck.more.get(g.k) || 30, kinds = new Map();
+    const max = ck.more.get(g.k) || 30, closed = folded.has(g.label), old = ck.secs.get(g.k), title = () => h('div', { class: 'flabel' }, g.label);
+    if (old && old.list === g.list && old.max === max && old.closed === closed) { old.el.firstElementChild.replaceWith(title()); return old.el; }
+    const el = closed ? h('div', { class: 'sheetsec fsec', 'data-k': g.k }, title()) : open(g, max, title()); ck.secs.set(g.k, { list: g.list, max, closed, el }); return el;
+  };
+  const open = (g, max, label) => {
+    const kinds = new Map();
     for (const e of g.list) for (const t of e.to) kinds.set(t.k, t.label);
-    return h('div', { class: 'sheetsec fsec', 'data-k': g.k }, h('div', { class: 'flabel' }, g.label), info(g.k),
+    return h('div', { class: 'sheetsec fsec', 'data-k': g.k }, label, info(g.k),
       one || g.list.length < 2 ? null : h('div', { class: 'cktools' }, h('span', { class: 'cnt' }, plural(new Set(g.list.map(e => e.it)).size, 'fichier')),
         ...([...kinds].map(([k, label]) => { const l = g.list.filter(e => e.to.some(t => t.k === k));
-          return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { libBatch(() => { for (const e of l) e.to.find(t => t.k === k).run(); }); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
+          return h('button', { class: 'ghost small', 'data-all': k, onclick: () => { libBatch(() => { for (const e of l) { ck.used.add(e); e.to.find(t => t.k === k).run(); } }); done(l.map(e => e.it)); } }, `${label} (${l.length})`); })),
         g.inc ? h('button', { class: 'ghost small', 'data-k': 'addall', onclick: () => openRowEdit(g.list.map(e => e.it), g.inc) }, `Ajouter (${g.list.length})`) : null,
         h('button', { class: 'text small', onclick: () => ignore(g, g.list) }, 'Tout ignorer'),
         h('button', { class: 'text small', onclick: () => { const b = back(); d.close(); showPhotos([...new Set(g.list.map(e => e.it))], g.label, { back: b }); } }, 'Voir')),
@@ -7503,7 +7720,7 @@ function renderCheck() {
   };
   const todo = checkPending(scope).length, dirty = dirtyCount(), run = ck.run;
   const left = pointsOf(groups) + faces.length + ck.dups.length, pic = one && $('.preview .pimg', d);
-  d.replaceChildren(...[sheetHead(title, one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : n ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
+  putKids(d, [sheetHead(title, one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : n ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
     one ? checkPic(one, faces, pic) : null,
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
       run ? h('button', { class: 'ghost', onclick: () => stopRun('checks') }, 'Arrêter')
@@ -7514,7 +7731,7 @@ function renderCheck() {
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
     off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); if (part) { ignBack('t', scope); ignBack('m', scope); incRefresh(); } renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
     saveRow(d, dirty)].filter(Boolean));
-  foldableSections(d, part ? 'pm.checkOneFold' : 'pm.checkFold', renderCheck);
+  foldableSections(d, key, renderCheck);
   d.scrollTop = y;
 }
 // --- One photo alone (round button « Vérifier »): its problems, what « À traiter » would complete, its author, its
@@ -7539,7 +7756,7 @@ function* photoChecks(it) {
   if (!it.meta) return { groups, off, minor };
   const said = new Set();
   for (const c of CHECKS) {
-    let l = c.find(c.whole ? CK_WITH[c.k](it) : [it]).filter(e => e.it === it); if (c.end && l.length) l = c.end(l, state.items);
+    let l = c.find(c.whole ? CK_WITH[c.k](it) : [it]).filter(e => e.it === it); if (c.end && l.length) l = c.end(l);
     const list = l.filter(e => !ckIgnored(c.k, e)); off += l.length - list.length;
     saidOf(l, said);
     if (c.minor) minor += list.length;
@@ -7550,10 +7767,23 @@ function* photoChecks(it) {
   return { groups: [...groups, ...more.groups], off: off + more.off, minor };
 }
 // The same for the photos selected, together
+const partSig = () => [dataVer, libRev, gpsZoneCache.size + placeSeen.size].join('|');
+function* partWork(its) {
+  yield* problemsWork(its, true);
+  const p = findProblems(its, true), s = partSig(), r = yield* moreChecks(its.filter(it => it.meta), p.said); ck.memo = { s, r };
+}
+// After a tap: what each photo says by itself is found at once; the proposals, which look at all the photos, are those
+// known without the ones just used, until they are worked out again.
 function partChecks(its) {
-  const p = findProblems(its, true), s = [dataVer, libRev, gpsZoneCache.size + placeSeen.size].join('|');
-  if (!ck.memo || ck.memo.s !== s) ck.memo = { s, r: runAll(moreChecks(its.filter(it => it.meta), p.said)) };
-  return { groups: [...p.groups, ...ck.memo.r.groups], off: p.off + ck.memo.r.off, minor: p.minor };
+  if (!ck.memo || (ck.memo.s !== partSig() && state.items.length < MANY)) runAll(partWork(its));
+  else if (ck.memo.s !== partSig()) partSoon();
+  const p = findProblems(its, true), more = ck.memo.r, left = more.groups.map(g => g.list.some(e => ck.used.has(e)) ? { ...g, list: g.list.filter(e => !ck.used.has(e)) } : g).filter(g => g.list.length);
+  return { groups: [...p.groups, ...left], off: p.off + more.off, minor: p.minor };
+}
+let partTimer = 0;
+function partSoon() {
+  clearTimeout(partTimer); const d = checkDlg;
+  partTimer = setTimeout(async () => { if (checkDlg !== d || !ck.its) return; const s = partSig(); if (await checkSliced(partWork(ck.its), d) && s === partSig() && !d.contains(document.activeElement?.closest('input'))) renderCheck(); }, 400);
 }
 // Author against camera, then what « À traiter » would complete, for some photos
 function* moreChecks(its, said) {
@@ -7864,7 +8094,7 @@ async function checkLoad() {
     const v = checkSt.get(faceBase(it)); if (v && v.s === checkStamp(it) && !headUnknown(v.r)) takeCheck(it, v.r);
   }
 }
-function takeCheck(it, r) { it.fchk = r = splitVersion(withoutUsual(r)); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
+function takeCheck(it, r) { ckVer++; it.fchk = r = splitVersion(withoutUsual(r)); if (r.lat && !it.meta.lat) it.meta.lat = r.lat; }
 const CHECK_BYTES = 64 * 1048576; // of files in a batch (read whole in a browser); the next batch is read meanwhile
 const checkPending = (l) => l.filter(it => it.meta && !it.fchk && !isMts(it));
 // ExifTool workers for the check of many files: the page's own and others beside it (less on a phone: memory, heat), ended after
@@ -8270,7 +8500,7 @@ function renderDupAsk(d) {
   body.scrollTop = y;
 }
 function renderDupList(d) {
-  const old = dup.list, y = old ? old.host.scrollTop : 0, G = dup.groups, copies = G.flatMap(g => g.items.slice(1)), chosen = G.flatMap(g => g.items).filter(it => dup.sel.has(it.id));
+  const old = dup.list, y = old ? old.host.scrollTop : 0, spot = old && listSpot(old), G = dup.groups, copies = G.flatMap(g => g.items.slice(1)), chosen = G.flatMap(g => g.items).filter(it => dup.sel.has(it.id));
   const host = h('div', { class: 'plist' }), L = dup.list = makeList(host), redraw = () => renderDups();
   const flip = (l) => { const on = l.every(it => dup.sel.has(it.id)); for (const it of l) on ? dup.sel.delete(it.id) : dup.sel.add(it.id); redraw(); };
   const first = new Set(G.map(g => g.items[0])), score = new Map(G.flatMap(g => [...g.of]));
@@ -8292,7 +8522,7 @@ function renderDupList(d) {
       undoable ? h('button', { class: 'ghost', title: 'Annuler la dernière suppression', 'data-k': 'undo', onclick: async () => { if (await undoLast()) dupSearch(); } }, icon('undo')) : null,
       h('span', { class: 'grow' }), copies.length ? h('button', { class: 'ghost', 'data-k': 'all', title: 'Cocher toutes les photos sauf la meilleure de chaque groupe', onclick: () => { if (allOn) dup.sel.clear(); else for (const it of copies) dup.sel.add(it.id); redraw(); } }, allOn ? 'Décocher' : 'Cocher les copies') : null,
       copies.length ? h('button', { class: 'danger', 'data-k': 'del', disabled: !chosen.length || null, onclick: () => dupDelete(chosen) }, icon('trash'), `Supprimer${chosen.length ? ` (${chosen.length})` : ''}`) : null)].filter(Boolean));
-  onPinch(host); listReset(L);
+  onPinch(host); listReset(L, spot);
   if (!G.length) host.append(emptyBox(icon('photos', 'hero'), 'Aucun doublon à ce niveau de ressemblance'));
   listGroups(L, G, { folded: dup.folded, fkey: (g) => g.key, isSel: (it) => first.has(it) || dup.sel.has(it.id), selTitle: 'Cocher les copies de ce groupe', onSelect: (g) => flip(g.items.slice(1)), redraw, card });
   if (dup.failed) listRow(L, () => h('p', { class: 'intro duprow' }, `${plural(dup.failed, 'fichier')} sans aperçu, non comparé${dup.failed > 1 ? 's' : ''}.`));
@@ -8841,7 +9071,7 @@ function showGrid() {
   const there = state.view === 'grid' && !facesDlg && !(libDialog && libDialog.open);
   if (facesDlg) facesDlg.close();
   closeLibrary();
-  if (state.view !== 'grid') setView('grid'); else if (there) $('#grid').scrollTop = 0;
+  if (state.view !== 'grid') setView('grid'); else if (there) listTop(gridList);
 }
 // "Vue" sheet of a list: o: { extra (sections first), big (offer « Grande photo »), close }. Layout and size are
 // shared by every list (pm.layout, pm.thumbs).
@@ -9753,7 +9983,7 @@ async function openPeople(mode, was = null) { // was: facesBack()
   if (facesDlg && facesDlg.open) { if (mode !== fui.mode) setFacesMode(mode); return; }
   fui.mode = mode; fuiLoad(); fui.v = null; facesMemo = null; facesHeld = false;
   if (was) { const { y, ...x } = was; Object.assign(fui, x); }
-  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', backdrop: false, onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } facesHeld = false; closeFaceViewer(); facesFlush(); document.body.classList.remove('ufpick'); updateTabs(); } });
+  const d = facesDlg = openSheet({ cls: 'wide faces', id: 'facesdlg', backdrop: false, onClose: () => { if (facesDlg === d) { facesDlg = null; facesList = null; } facesHeld = false; closeFaceViewer(); behindFlush(); document.body.classList.remove('ufpick'); updateTabs(); } });
   for (const t of ['pointerdown', 'scroll']) d.addEventListener(t, () => { facesActAt = Date.now(); }, { capture: true, passive: true });
   d.append(facesHead('Lecture…'));
   typingMode(d, '.ufbar input');
@@ -9766,7 +9996,7 @@ async function openPeople(mode, was = null) { // was: facesBack()
 }
 function setFacesMode(mode) {
   fui.mode = mode; lsSet('pm.uf.mode', mode); fuiLoad(); closeFaceViewer();
-  if (facesDlg) { renderFaces(); if (facesList) facesList.host.scrollTop = 0; }
+  if (facesDlg) { if (facesList) facesList.host.scrollTop = 0; renderFaces(); }
 }
 
 // --- Identified faces: the named regions of the open photos, with a zoom on each head (crops kept on this device,
@@ -9951,15 +10181,10 @@ function faceGroupsOf(list) {
 let facesMemo = null;
 // An action takes its faces off the model at once (facesDone()); the whole (comparison with what was just learned, likeness, order)
 // is worked out again later, by slices, once the window is left quiet (facesSoon()).
-let facesHeld = false, facesActAt = 0, facesTimer = null, facesListOld = false; const facesDirty = new Set();
+let facesHeld = false, facesActAt = 0, facesTimer = null, facesListOld = false;
 const facesView = () => JSON.stringify([fui.mode, fui.show, fui.group, fui.sort, fui.gsort, fui.by, fui.who, fui.q, fullPath('folder'), state.items.length]);
 // Photos changed from Personnes: the grid, under it, is drawn again when it closes
-function facesEdited(items) {
-  if (!(facesDlg && facesDlg.open)) return afterEdit(items);
-  facesHeld = false; for (const it of items) { touch(it); facesDirty.add(it); }
-  updateSaveButton();
-}
-function facesFlush() { const l = [...facesDirty].filter(it => state.byId.get(it.id) === it); facesDirty.clear(); if (l.length) afterEdit(l); }
+function facesEdited(items) { facesHeld = false; editBehind(items, facesDlg); }
 // to: 'named', 'ign', 'not' (they leave the list), 'no' (proposal refused: they stay, without it)
 function facesDone(faces, to) {
   facesActAt = Date.now(); turnedOut();
@@ -10059,8 +10284,8 @@ function renderFaces(at = 0) { // at: where to scroll when it opens
   const named = !!m.named, photos = fui.by === 'photo';
   const byId = new Map(list.map(f => [f.id, f]));
   for (const id of [...fui.sel]) if (!byId.has(id)) fui.sel.delete(id);
-  const keepY = facesList ? facesList.host.scrollTop || at : at;
-  const setPref = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.folded.clear(); renderFaces(); facesList.host.scrollTop = 0; };
+  const keepY = facesList ? facesList.host.scrollTop || at : at, spot = facesList && listSpot(facesList);
+  const setPref = (k, v) => { fui[k] = v; if (k !== 'who') lsSet(fuiPfx() + k, v); fui.folded.clear(); facesList.host.scrollTop = 0; renderFaces(); };
   // Items of the list: faces, or photos standing for their faces; selected when all their faces are
   const groups = m.groups.map(g => photos ? { ...g, faces: g.items, items: photoCards(g.items) } : { ...g, faces: g.items });
   const facesOf = (x) => x.faces || [x];
@@ -10198,7 +10423,7 @@ function renderFaces(at = 0) { // at: where to scroll when it opens
   fbarRO.disconnect(); fbarRO.observe($('#fbar')); fbarRO.observe(fb);
   const L = facesList = makeList(host, { fast, bar: () => dock, label: (x) => sortIsName(fui.sort) ? (x.it.name || '').charAt(0).toUpperCase() : sortField(fui.sort) === 'size' ? fmtSize(x.it.size) : monthOfKey(x.dk) });
   setupFastScroll(L);
-  listReset(L);
+  listReset(L, spot);
   if (!list.length) host.append(emptyBox(icon('face', 'hero'), fui.q ? 'Aucun visage ne correspond à la recherche.' : named ? 'Aucun visage identifié.' : { ign: 'Aucun visage ignoré.', not: 'Rien n\'a été marqué « Pas un visage ».' }[fui.show] || 'Aucun visage à identifier.'));
   else if (groups.length === 1 && groups[0].all) for (const x of groups[0].items) listCard(L, x, card);
   else listGroups(L, groups, { folded: fui.folded, fkey: (g) => fui.group + '\u0001' + g.key, isSel, card, redraw: renderFaces,
@@ -11089,7 +11314,7 @@ function phoneUpsert(r) {
   dropBig(it);
   const was = faceStampOf(it);
   const waits = it.nq && !isDirty(it);
-  Object.assign(it, p); if (faceStampOf(it) !== was) it.fchk = null;
+  Object.assign(it, p); if (faceStampOf(it) !== was) { it.fchk = null; ckVer++; }
   if (waits) nqAttach(it, it.nq.e); else touch(it);
   return it;
 }
@@ -11134,7 +11359,7 @@ function phoneGo(change) {
   lsSet('pm.phone.view', phone.view); lsSet('pm.phone.album', JSON.stringify(phone.album)); lsSet('pm.phone.path', phone.path);
   state.selected.clear();
   const grid = $('#grid');
-  renderGrid(); grid.scrollTop = 0; renderPanel();
+  grid.scrollTop = 0; renderGrid(); renderPanel();
   if (!state.saving && !faceRun.on && !job.runs.size) setStatus(phoneCount());
 }
 // Counts of the open place in the header
@@ -13197,9 +13422,16 @@ function tagsMore(it, tags) {
 // kind c: Vérifier, m: Incomplet, t: À traiter ({ problem or proposal: 'mark mark' }); d: Doublons (key « a|b », 1).
 const IGN_LOTS = 32, IGN_SAYS = { c: 'Vérifier : ignorés', t: 'À traiter : ignorés', m: 'Incomplet : ignorés', d: 'Doublons : ignorés' };
 function tinyMark(s) { let n = 2166136261; for (let i = 0; i < s.length; i++) n = Math.imul(n ^ s.charCodeAt(i), 16777619); return (n >>> 0).toString(36); }
-const ignName = (it) => it.name.normalize('NFC').toLowerCase();
+const ignName = (it) => { if (it.ignOf !== it.name) { it.ignOf = it.name; it.ignAs = it.name.normalize('NFC').toLowerCase(); } return it.ignAs; };
 const ignLot = (kind, key) => `ign|${kind}|${parseInt(tinyMark(key), 36) % IGN_LOTS}`;
 const ignLots = (kind) => Array.from({ length: IGN_LOTS }, (_, i) => lib().autotags[`ign|${kind}|${i}`]).filter(e => e && !e.del && e.m);
+let ignSigs = {};
+function ignSig(kind) { // changes with the photos ignored
+  if (ignSigs.L !== lib() || ignSigs.rev !== libRev) ignSigs = { L: lib(), rev: libRev };
+  return ignSigs[kind] ?? (ignSigs[kind] = Array.from({ length: IGN_LOTS }, (_, i) => { const e = lib().autotags[`ign|${kind}|${i}`]; return e ? e.t : 0; }).join());
+}
+let ignSeen = {}; // names of the photos with something ignored
+const ignNames = (kind) => { const sig = ignSig(kind), m = ignSeen[kind]; return m && m.sig === sig && m.L === lib() ? m.names : (ignSeen[kind] = { sig, L: lib(), names: new Set(ignLots(kind).flatMap(e => Object.entries(e.m).filter(x => x[1][1]).map(x => x[0]))) }).names; };
 const ignAny = (kind) => ignLots(kind).some(e => Object.values(e.m).some(x => x[1]));
 function ignGet(kind, key) { const e = lib().autotags[ignLot(kind, key)]; return e && !e.del && e.m && Object.hasOwn(e.m, key) ? e.m[key][1] || null : null; }
 function ignHas(kind, it, k, sig) { const v = ignGet(kind, ignName(it)); return !!v && !!v[k] && v[k].split(' ').includes(tinyMark(sig)); }
@@ -14056,11 +14288,11 @@ function linkFind(f, v) {
 // → { starts: [{ f, p, n, of }], list: [{ f, v, how, tags, items }] }: starts = a field whose values are nearly all under one keyword
 let linkMemo = null;
 function linkScan() {
-  const mem = autoMem(), n = state.knownTags.size; if (linkMemo && linkMemo.v === dataVer && linkMemo.mem === mem && linkMemo.n === n) return linkMemo;
+  const mem = autoMem(), n = state.knownTags.size, v = fieldVers('place', 'tags', 'date'); if (linkMemo && linkMemo.v === v && linkMemo.mem === mem && linkMemo.n === n) return linkMemo;
   const rules = autoRules(), ruled = new Set(rules.map(r => r.k)), by = new Map(), total = new Map(), starts = [], list = [];
   for (const f of PLACE_F) for (const x of mem.seen[f]) { const k = `${f}|${fold(x.v)}`; if (!by.has(k)) by.set(k, { f, v: x.v, items: [], days: new Set(), tags: new Map() }); }
   const events = new Set(mem.events.map(e => e.tag).filter(Boolean)), debuts = ['trip', 'event'].map(eventStart);
-  const plain = (t) => !events.has(t) && !debuts.some(p => under(t, p)) && !rules.some(r => autoUnder(t, r.p));
+  const isPlain = new Map(), plain = (t) => { let x = isPlain.get(t); if (x === undefined) isPlain.set(t, x = !events.has(t) && !debuts.some(p => under(t, p)) && !rules.some(r => autoUnder(t, r.p))); return x; };
   for (const it of state.items) {
     const pl = cur(it, 'place'); if (!pl) continue;
     const tags = keywordsOf(it).filter(plain); for (const t of tags) tally(total, t);
@@ -14088,7 +14320,7 @@ function linkScan() {
     if (r) list.push({ key: k, f: e.f, v: e.v, items: e.items, ...r, tags: r.tags.slice().sort((a, b) => (e.tags.get(b) || 0) - (e.tags.get(a) || 0) || byFr(a, b)) });
   }
   list.sort((a, b) => b.items.length - a.items.length || byFr(a.v, b.v));
-  return linkMemo = { v: dataVer, mem, n: state.knownTags.size, starts, list };
+  return linkMemo = { v, mem, n: state.knownTags.size, starts, list };
 }
 const LINK_HOW = { same: 'Même nom', near: 'Nom proche', often: 'Souvent ensemble sur les photos' };
 // Photos that lack the keyword of their place
@@ -14472,8 +14704,8 @@ let camMemo = null;
 // → { cams: [{ c, n, items, who: [[author, n]], none, from, to, own: [authors] or null, guess }], by: Map(c → cam),
 //     odd: [{ k: 'cam' | 'day', c, a, to: author proposed or '', items, days, others: cameras of the same days }] }
 function camScan() {
-  const mem = autoMem();
-  if (camMemo && camMemo.v === dataVer && camMemo.mem === mem && camMemo.items === state.items) return camMemo;
+  const mem = autoMem(), v = fieldVers('date', 'author');
+  if (camMemo && camMemo.v === v && camMemo.mem === mem && camMemo.items === state.items) return camMemo;
   const by = new Map(), days = new Map(), odd = new Map();
   for (const it of state.items) {
     const c = it.meta && camOf(it); if (!c) continue;
@@ -14489,7 +14721,7 @@ function camScan() {
     const sum = e.who.reduce((n, x) => n + x[1], 0); e.sum = sum;
     e.guess = sum >= CAM_MIN && e.who[0][1] >= sum * 0.9 ? e.who[0][0] : '';
   }
-  const memo = camMemo = { v: dataVer, mem, items: state.items, by, cams: [...by.values()].sort((a, b) => b.n - a.n), odd: [] };
+  const memo = camMemo = { v, mem, items: state.items, by, cams: [...by.values()].sort((a, b) => b.n - a.n), odd: [] };
   const seen = new Set(), put = (k, c, a, it, others) => {
     const id = [k, c, a].join('\u0001'); let g = odd.get(id); if (!g) odd.set(id, g = { k, c, a, items: [], days: new Set(), others: new Set(), votes: new Map() });
     g.items.push(it); g.days.add(camDay(it)); for (const o of others) g.others.add(o); const e = camOwner(memo, it); if (e && e !== a) tally(g.votes, e);
@@ -14618,7 +14850,8 @@ function openCams(was = null) { // was: { out, more, y } when coming back from t
 // and country names most used on the photos near that city (country in French when there is none).
 let spellMemo = null;
 function placeSpelling() {
-  if (spellMemo && spellMemo.v === dataVer && spellMemo.n === gpsZoneCache.size) return spellMemo;
+  const v = fieldVers('place', 'gps', 'tags'), mem = autoMem();
+  if (spellMemo && spellMemo.v === v && spellMemo.mem === mem && spellMemo.n === gpsZoneCache.size) return spellMemo;
   const city = new Map(), land = new Map(), part = new Map(), put = (m, k, v) => { let c = m.get(k); if (!c) m.set(k, c = new Map()); tally(c, v); };
   for (const it of state.items) {
     const pl = cur(it, 'place'), z = pl && gpsZoneOf(it); if (!z || !z.cc) continue;
@@ -14627,7 +14860,7 @@ function placeSpelling() {
     if (z.part) for (const q of quartersOn(it)) if (!!districtOf(z.part) === !!districtOf(q)) put(part, [z.part, z.city, z.cc].join('|'), q);
   }
   const top = (m) => new Map([...m].map(([k, c]) => [k, byCount(c)[0][0]]));
-  return spellMemo = { v: dataVer, n: gpsZoneCache.size, city: top(city), land: top(land), part: top(part) };
+  return spellMemo = { v, mem, n: gpsZoneCache.size, city: top(city), land: top(land), part: top(part) };
 }
 // French names of well-known cities and regions (the offline database has the English or local ones)
 const FR_NAMES = new Map('FR Brittany=Bretagne|FR Corsica=Corse|FR New Aquitaine=Nouvelle-Aquitaine|FR Normandy=Normandie|PT Lisbon=Lisbonne|GB London=Londres|GB Edinburgh=Édimbourg|GB Dover=Douvres|GB Canterbury=Cantorbéry|GB England=Angleterre|GB Scotland=Écosse|GB Wales=Pays de Galles|GB Northern Ireland=Irlande du Nord|ES Barcelona=Barcelone|ES Seville=Séville|ES Sevilla=Séville|ES Córdoba=Cordoue|ES Granada=Grenade|ES Zaragoza=Saragosse|ES Valencia=Valence|ES Andalusia=Andalousie|ES Catalonia=Catalogne|ES Balearic Islands=Îles Baléares|ES Canary Islands=Îles Canaries|IT Venice=Venise|IT Genoa=Gênes|IT Bologna=Bologne|IT Verona=Vérone|IT Padova=Padoue|IT Siena=Sienne|IT Pisa=Pise|IT Palermo=Palerme|IT Tuscany=Toscane|IT Sicily=Sicile|IT Sardinia=Sardaigne|IT Lombardy=Lombardie|IT Lazio=Latium|DE Hamburg=Hambourg|DE Köln=Cologne|DE Frankfurt am Main=Francfort-sur-le-Main|DE Nürnberg=Nuremberg|DE Dresden=Dresde|DE Aachen=Aix-la-Chapelle|DE Freiburg=Fribourg-en-Brisgau|DE Bavaria=Bavière|AT Vienna=Vienne|AT Salzburg=Salzbourg|CH Geneva=Genève|CH Basel=Bâle|CH Bern=Berne|CH Zürich=Zurich|CH Luzern=Lucerne|BE Brussels=Bruxelles|BE Antwerpen=Anvers|BE Gent=Gand|BE Brugge=Bruges|NL The Hague=La Haye|DK Copenhagen=Copenhague|GR Athens=Athènes|GR Thessaloníki=Thessalonique|PL Warsaw=Varsovie|PL Kraków=Cracovie|RO Bucharest=Bucarest|RU Moscow=Moscou|RU Saint Petersburg=Saint-Pétersbourg|MT Valletta=La Valette|EG Cairo=Le Caire|EG Alexandria=Alexandrie|DZ Algiers=Alger|MA Marrakesh=Marrakech|MA Tangier=Tanger|LB Beirut=Beyrouth|IL Jerusalem=Jérusalem|CN Beijing=Pékin|KR Seoul=Séoul|SG Singapore=Singapour|VN Hanoi=Hanoï|VN Ho Chi Minh City=Hô Chi Minh-Ville|CU Havana=La Havane|MX Mexico City=Mexico|CA Montreal=Montréal|CA Quebec=Québec|US New Orleans=La Nouvelle-Orléans|US Philadelphia=Philadelphie|US California=Californie|US Florida=Floride|US Virginia=Virginie|US West Virginia=Virginie-Occidentale|US Pennsylvania=Pennsylvanie|US Louisiana=Louisiane|US Georgia=Géorgie|US North Carolina=Caroline du Nord|US South Carolina=Caroline du Sud|US New Mexico=Nouveau-Mexique|US Hawaii=Hawaï'.split('|').map(x => x.split('=')));
@@ -14642,7 +14875,9 @@ const nameLangs = () => { const e = lib().autotags.langues; return e && !e.del ?
 const nameLang = (cc) => { const l = nameLangs(); return l.by[(cc || '').toUpperCase()] || l.d; };
 // An arrondissement of the offline database, as the user writes them (« Paris XVe » known: « Paris IXe »), else « Paris IX »
 function districtName(x) {
-  const { n } = districtOf(x), own = [...knownQuarters('Paris'), ...autoMem().seen.city.map(e => e.v), ...[...autoMem().geo.values()].map(e => e.city || '')].filter(v => { const d = districtOf(v); return d && d.roman; });
+  const { n } = districtOf(x), mem = autoMem(), size = state.knownTags.size;
+  if (!mem.roman || mem.roman.size !== size) mem.roman = { size, l: [...knownQuarters('Paris'), ...mem.seen.city.map(e => e.v), ...[...mem.geo.values()].map(e => e.city || '')].filter(v => { const d = districtOf(v); return d && d.roman; }) };
+  const own = mem.roman.l;
   const same = own.find(v => districtOf(v).n === n); if (same) return same;
   const v = own.find(o => !/\p{L}{4}/u.test(o.slice(5))), d = v && districtOf(v); if (!d) return `Paris ${ROMAN[n]}`;
   const end = v.slice(d.head.length + d.roman.length).replace(/^(er|e|è?me)/i, n === 1 ? 'er' : 'e'); return d.head + ROMAN[n] + end;
@@ -14793,8 +15028,8 @@ const takenHere = (it) => !!it.meta && !RECEIVED.test((it.rel || '') + '/' + it.
 const TRIP_KM = 60, TRIP_GAP = 3 * 864e5, TRIP_MIN = 10, EVT_GAP = 3 * 36e5, EVT_MIN = 20;
 let eventMemo = null;
 function eventScan() {
-  const mem = autoMem();
-  if (eventMemo && eventMemo.v === dataVer && eventMemo.mem === mem) return eventMemo;
+  const mem = autoMem(), v = fieldVers('gps', 'date', 'tags');
+  if (eventMemo && eventMemo.v === v && eventMemo.mem === mem) return eventMemo;
   const list = state.items.filter(takenHere).map(it => ({ it, t: dtMs(cur(it, 'date')), g: cur(it, 'gps') })).filter(x => x.t != null).sort((a, b) => a.t - b.t);
   const month = (t) => { const d = new Date(t); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
   const cells = new Map(); // half a degree → { days per month, mean position }
@@ -14838,7 +15073,7 @@ function eventScan() {
     for (const [t, n] of c) if (n >= e.items.length * 0.6 && total.get(t) <= n / 0.7 && !fixed.has(t) && !isGivenTag(t) && !auto.some(r => autoUnder(t, r.p)) && !filled.some(p => autoUnder(t, p))) { e.own = t; break; }
   }
   found.sort((a, b) => b.a - a.a);
-  return eventMemo = { v: dataVer, mem, list: found, todo: found.filter(e => !e.known && !e.own) };
+  return eventMemo = { v, mem, list: found, todo: found.filter(e => !e.known && !e.own) };
 }
 const dayRange = (a, b) => new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).formatRange(new Date(a), new Date(b));
 // Most photographed cities of some photos, and the country
@@ -14998,7 +15233,7 @@ function todoDo(g) { const l = g.items.filter(it => !todoOut(g, it)); if (g.all)
 function todoAll() {
   const done = new Set();
   libBatch(() => { for (let pass = 0; pass < 3; pass++) { let n = 0; for (const k of todoKinds()) { if (AT_ONCE.includes(k)) continue; const its = []; for (const g of todoFind(k, todoScope())) its.push(...todoDo(g)); n += its.length; for (const it of its) done.add(it); } if (!n) break; } });
-  afterEdit([...done]);
+  editBehind([...done], todo.dlg);
   const at = (k) => !todoKinds().includes(k) ? [] : todoFind(k, todoScope()).flatMap(g => g.items.filter(it => !todoOut(g, it))), v = at('xvideo'), l = at('move');
   (async () => { if (v.length) await extractMotion(v); if (l.length) await moveByRules(l); else if (v.length && todo.redraw) todo.redraw(); })();
   return done.size;
@@ -15006,7 +15241,7 @@ function todoAll() {
 // Places with photos on many days that have no name yet: { lat, lon, days, items, name }
 let cornerMemo = null;
 function frequentPlaces() {
-  const mem = autoMem(); if (cornerMemo && cornerMemo.v === dataVer && cornerMemo.mem === mem) return cornerMemo.list;
+  const mem = autoMem(), v = fieldVers('gps', 'date', 'place'); if (cornerMemo && cornerMemo.v === v && cornerMemo.mem === mem) return cornerMemo.list;
   const S = 500, cells = new Map(), out = [];
   for (const it of state.items) { const g = cur(it, 'gps'); if (!g || !takenHere(it) || habitOf(g)) continue; const k = Math.round(g.lat * S) + ',' + Math.round(g.lon * S); let c = cells.get(k); if (!c) cells.set(k, c = { items: [], days: new Set() }); c.items.push(it); c.days.add(dateKey(it).slice(0, 10)); }
   const used = new Set();
@@ -15022,7 +15257,7 @@ function frequentPlaces() {
     out.push({ lat: round6(lat), lon: round6(lon), days: days.size, items, name: top && top[1] >= items.length * 0.3 ? top[0] : '' });
     if (out.length >= 12) break;
   }
-  cornerMemo = { v: dataVer, mem, list: out }; return out;
+  cornerMemo = { v, mem, list: out }; return out;
 }
 const RADII = [50, 100, 150, 300, 500, 1000], radiusText = (m) => m >= 1000 ? `${m / 1000} km` : `${m} m`;
 const radiusSelect = (v) => h('select', { 'aria-label': 'Rayon', title: 'Rayon' }, [...new Set([...RADII, Number(v) || 150])].sort((a, b) => a - b).map(m => h('option', { value: m, selected: m === (Number(v) || 150) || null }, radiusText(m))));
@@ -15060,24 +15295,43 @@ async function openTodo(y0 = 0) {
   if (todo.dlg) return;
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
-  const d = todo.dlg = openSheet({ calm: true, cls: 'wide', id: 'tododlg', onClose: () => { todo.dlg = null; todo.redraw = null; } });
+  const d = todo.dlg = openSheet({ calm: true, cls: 'wide', id: 'tododlg', onClose: () => { todo.dlg = null; todo.redraw = null; behindSoon(); } });
   todo.redraw = () => whenIdleIn(d, draw);
   d.append(sheetHead('À traiter'), emptyBox(icon('apply', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
-  let last = null;
+  let last = null, turn = 0;
   await ignTake(); await sleep(30);
   const zones = async () => { try { await loadGpsZones(todoScope()); } catch (e) { console.warn('zones', e); } };
-  await zones(); draw(); if (y0) d.scrollTop = y0;
+  await zones(); await draw(); if (y0) d.scrollTop = y0;
   facesReady().then(() => { todo.faces = true; whenIdleIn(d, draw); }).catch(e => console.warn('faces', e));
-  function draw(kept) { // kept: only a photo left out or put back
+  // What each kind proposes, one after the other
+  function* find() {
+    const scope = todoScope(), links = linkScan(), groups = []; yield;
+    const cams = camScan().odd.length; yield; const ev = eventScan().todo.length; yield;
+    const corners = todoKinds().includes('habit') ? frequentPlaces() : []; yield;
+    for (const k of todoKinds()) { groups.push(...todoFind(k, scope)); yield; }
+    return { scope, lk: links.list.length + links.starts.length, cams, ev, corners, groups };
+  }
+  // kept: only a photo left out or put back. Many photos: what is known is drawn at once (without the group just used), then found again
+  function draw(kept, used) {
     if (!d.isConnected) return;
-    if (kept !== true || !last) { const scope = todoScope(), links = linkScan(); last = { scope, lk: links.list.length + links.starts.length, cams: camScan().odd.length, groups: todoKinds().flatMap(k => todoFind(k, scope)) }; }
-    const y = d.scrollTop, { scope, groups, lk, cams } = last, on = todoKinds(), dirty = dirtyCount();
-    const n = new Set(groups.flatMap(g => g.items.filter(it => !todoOut(g, it)).map(it => it.id))).size;
-    const ev = eventScan().todo.length, corners = on.includes('habit') ? frequentPlaces() : [];
+    if (kept === true && last) return paint();
+    if (state.items.length < MANY) { last = runAll(find()); return paint(); }
+    const me = ++turn; if (last) { if (used) last.groups = last.groups.filter(g => g !== used); paint(); }
+    return (async () => {
+      const g = find();
+      for (let r = g.next(); ; r = g.next()) { if (r.done) { last = r.value; break; } await breathe(); if (me !== turn || !d.isConnected) return; }
+      const first = !$('.todogrp', d); if (first) paint(); else whenIdleIn(d, () => { if (me === turn) paint(); });
+    })();
+  }
+  function paint() {
+    if (!d.isConnected) return;
+    const y = d.scrollTop, { scope, groups, lk, cams, ev, corners } = last, on = todoKinds(), dirty = dirtyCount();
+    const some = new Set([...todo.out].map(k => k.slice(0, k.lastIndexOf('|')))), todoOut = (g, it) => some.has(`${g.k}|${g.key}`) && todo.out.has(`${g.k}|${g.key}|${it.id}`);
+    const seen = new Set(); for (const g of groups) for (const it of g.items) if (!todoOut(g, it)) seen.add(it); const n = seen.size;
     const card = (g) => { const m = g.items.filter(it => !todoOut(g, it)).length; return h('div', { class: 'todogrp', 'data-k': g.k, 'data-key': g.key }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, g.label), useChip(g.items.length, () => { const back = todoBack(); d.close(); todoSee(g, back); })),
       photoStrip(g.items, (it) => todoOut(g, it), (it) => { flipIn(todo.out, `${g.k}|${g.key}|${it.id}`); draw(true); }),
-      h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ok', disabled: !m || null, onclick: () => { let l = []; libBatch(() => { l = todoDo(g); }); if (!g.all) afterEdit(l); draw(); } }, icon('check'), `Accepter (${m})`),
-        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { ignAdd('t', g.items.map(it => [it, g.k, g.key])); draw(); } }, 'Ignorer'),
+      h('div', { class: 'row one' }, h('button', { class: 'ghost', 'data-k': 'ok', disabled: !m || null, onclick: () => { let l = []; libBatch(() => { l = todoDo(g); }); if (!g.all) editBehind(l, d); draw(false, g); } }, icon('check'), `Accepter (${m})`),
+        h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { ignAdd('t', g.items.map(it => [it, g.k, g.key])); draw(false, g); } }, 'Ignorer'),
         g.k === 'place' ? h('button', { class: 'ghost', 'data-k': 'geofix', title: 'Corriger ces noms, pour toutes les prochaines fois', onclick: () => {
           const zs = [...new Map(g.items.map(gpsZoneOf).map(z => [geoFixId(z), z])).values()]; askGeoFix(zs, namesOf(zs[0]), draw, !placeBase(zs[0]).city); } }, icon('edit'), 'Corriger') : null)); };
     const sec = (k) => { const l = groups.filter(g => g.k === k), max = todo.more.get(k) || 10; return !l.length ? null : sheetSec(TODO[k].label, ...l.slice(0, max).map(card), l.length > max ? h('button', { class: 'text', onclick: () => { todo.more.set(k, max + 30); draw(); } }, `Afficher la suite (${l.length - max})`) : null); };
@@ -16103,4 +16357,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { refreshFacet, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
