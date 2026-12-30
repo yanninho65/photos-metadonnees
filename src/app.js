@@ -5128,20 +5128,21 @@ function sectionPlace(items) {
   const fields = Object.fromEntries(Object.keys(EMPTY_PLACE).map(k => [k, mk(k, it => (cur(it, 'place') || {})[k])]));
   fields.city.addEventListener('focus', () => { etGeo({ type: 'geoSearch', query: 'paris' }).catch(() => {}); }, { once: true }); // the offline cities are read while it is typed
   // Département (France): not a field of the file, given by the city or by its keyword
-  const dep = fillField(wrapInput('', { 'data-k': 'dept', list: 'dl-ldept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; delete dep.dataset.auto; });
+  const dep = fillField(wrapInput('', { 'data-k': 'dept' }), 'Département', fileValues(items, deptOn)); dep.addEventListener('input', () => { dep.dataset.d = '1'; delete dep.dataset.auto; });
   // Quartier: the keyword under the one of the city (quarterOn()); offered: those of the city, then the districts around the position
   const qrt = fillField(wrapInput('', { 'data-k': 'quarter' }), 'Quartier', fileValues(items, quarterOn)); qrt.addEventListener('input', () => { qrt.dataset.d = '1'; delete qrt.dataset.auto; });
   qrt.dataset.suggest = 'dl-none'; qrt.title = 'Plusieurs quartiers : « ; »'; // several values: the part after the last « ; » is completed
-  // After a change made from the menu of a proposal the section is drawn again: what was typed is put back (a name changed: the new one)
-  const form = placeForm = { lat, lon, alt, ...fields, dept: dep, quarter: qrt }, told = (was = {}, now = {}) => {
-    if (placeForm === form) return;
-    for (const [k, el] of Object.entries(form)) if (el.dataset.d && placeForm[k]) { placeForm[k].value = was[k] && fold(el.value.trim()) === fold(was[k]) ? now[k] || '' : el.value; Object.assign(placeForm[k].dataset, { d: '1', ...(el.dataset.auto ? { auto: '1' } : {}) }); }
+  // After a change made from the menu of a proposal the section is drawn again: what was typed is put back (f: level changed; its old name in its field: the new names there too)
+  const form = placeForm = { lat, lon, alt, ...fields, dept: dep, quarter: qrt }, told = (f = '', was = {}, now = {}) => {
+    if (placeForm === form) return offerQrt(); const on = f && fold(form[f].value.trim()) === fold(was[f]);
+    for (const [k, el] of Object.entries(form)) if (el.dataset.d && placeForm[k]) { placeForm[k].value = on && was[k] && fold(el.value.trim()) === fold(was[k]) ? now[k] || '' : el.value; Object.assign(placeForm[k].dataset, { d: '1', ...(el.dataset.auto ? { auto: '1' } : {}) }); }
   };
   // Photos of a proposal, and back to those being edited
   const see = editUi.dlg ? null : (l, label) => { const { pick } = state, ids = [...state.selected]; showPhotos(l, label, { back: { label: 'Modifier', run: () => { state.pick = pick; state.selected.clear(); for (const id of ids) state.selected.add(id); renderGrid(); renderPanel(); if (isMobile()) setMobileTab(true); told(); } } }); };
   const putQrt = (v) => { qrt.value = v; qrt.dataset.d = '1'; }, qrtHad = multi ? fileValues(items, quarterOn) : []; let around = [];
+  const townNow = () => fields.city.value.trim() || placeOf(items[0], 'city');
   const offerQrt = () => {
-    const l = [...new Set([...around, ...knownQuarters(fields.city.value.trim() || placeOf(items[0], 'city'))])].filter(v => !qrtHad.some(x => x.v === v)).map(v => ({ v, text: v, menu: () => { const c = fold(fields.city.value.trim() || placeOf(items[0], 'city')), x = quarterList().find(x => fold(x.v) === fold(v) && fold(x.o.city) === c); x ? quarterMenu(x, see) : toast('Quartier sur aucune photo.'); } }));
+    const l = [...new Set([...around, ...knownQuarters(townNow())])].filter(v => !qrtHad.some(x => x.v === v)).filter(v => !notOffered('quarter', v, townNow())).map(v => ({ v, text: v, menu: () => quarterMenu(quarterAt(v, townNow(), placeOf(items[0], 'country')), see, told) }));
     attachSuggest(qrt, [...qrtHad, ...l]); qrt.more = () => l;
   };
   offerQrt(); fields.city.addEventListener('change', offerQrt);
@@ -5150,6 +5151,8 @@ function sectionPlace(items) {
     try { const l = await etGeo({ type: 'geoParts', lat: g.lat, lon: g.lon }), z = gpsZoneOf(items[0]); around = l.map(x => z && x === z.part ? quarterName(z) : geoName((z && z.cc) || 'FR', x)); } catch (e) { console.warn('districts', e); }
     offerQrt(); if (document.activeElement === qrt && !qrt.dataset.d) qrt.dispatchEvent(new Event('focus'));
   }, { once: true });
+  if (!dep.setSuggest) attachSuggest(dep);
+  let depts = null; dep.more = () => depts && depts.rev === libRev ? depts.l : (depts = { rev: libRev, l: deptNames().filter(v => !notOffered('dept', v)).map(v => { const up = deptAbove(v) || {}; return { v, text: [v, up.state, up.country].filter((x, i, l) => x && l.indexOf(x) === i).join(' › '), menu: () => deptMenu(v, see, told) }; }) }).l;
   const gpsDirty = () => { lat.dataset.d = '1'; };
   // Different positions: latitude, longitude and altitude are taken together
   const firstAt = new Map(); // position → first photo that has it
@@ -5213,12 +5216,12 @@ function sectionPlace(items) {
     if (!changed && !dept && quarter == null) return toast('Rien à appliquer : modifiez d\'abord les coordonnées ou les noms de lieu.');
     // Before anything is drawn or learnt: a city is never kept with the region of the one before
     const typed = new Set(dirtyKeys); if (['city', 'state'].some(k => typed.has(k))) await fillAbove(items, typed, before);
-    if (dept) await giveDept(items, dept);
+    if (dept) { offerAgain('dept', dept); await giveDept(items, dept); }
     splitDistricts(items);
     if (quarter != null) {
       if (quarter && !cityRule()) toast('Pour garder le quartier, choisissez le début du mot-clé « Ville » dans Paramètres ▸ Mots-clés automatiques.', 'error');
       else if (quarter && !items.some(it => placeOf(it, 'city'))) toast('Indiquez d\'abord la ville.', 'error');
-      else { for (const it of items) if (putQuarter(it, quarter)) changed = true; }
+      else { offerAgain('quarter', quarter, placeOf(items.find(it => placeOf(it, 'city')) || items[0], 'city')); for (const it of items) if (putQuarter(it, quarter)) changed = true; }
     }
     if (dirtyKeys.length || dept) { fresh = newPlaces(items); learnPlaces(items, true); }
     if (typed.has('sublocation') || quarter != null) learnQuarters(items);
@@ -5336,7 +5339,7 @@ function sectionPlace(items) {
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
     h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)),
-    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)]), tagListOf('dl-ldept', deptNames())), contLine,
+    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)])), contLine,
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: 'Appliquer la localisation' }, 'Appliquer'),
       h('button', { class: 'ghost', title: 'Remplir les noms de lieu d\'après la position', onclick: reverse }, 'Noms du GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, icon('plus'), 'Modèle'),
@@ -16096,13 +16099,27 @@ function quarterList() {
   return [...out.values()].sort((a, b) => byFr(a.v, b.v));
 }
 const blockNamesOf = (it) => Object.fromEntries(BLOCK_F.map(f => [f, placeOf(it, f)]));
-function quarterMenu(x, see = showPhotos) {
-  const what = `« ${x.v} »`;
-  actionSheet(x.v, `Quartier · ${placeText(x.o)}`, [
-    see && { icon: 'eye', label: 'Voir les photos', note: String(x.items.length), disabled: !x.items.length, run: () => see(x.items, `Quartier ${what}`) },
-    { icon: 'rename', label: 'Renommer', run: async () => { const a = await askText(`Renommer ${what}`, { sub: x.o.city, value: x.v, label: 'Renommer' }), v = a && contSeg(a.v.trim()); if (v && v !== x.v) { moveTags([[x.path, parentOf(x.path) + '/' + v]], () => `Renommer ${what} en « ${v} »`); renderLibrary(); } } },
-    { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le quartier ${what} ?`)) { await rewriteTags(t => under(t, x.path) ? null : t, `Retirer ${what}`, { path: x.path, to: null, kids: null }); renderLibrary(); } } }]);
+function quarterMenu(x, see = showPhotos, told = () => {}) {
+  const later = see === showPhotos; // from the library: the change can be kept for the photos opened later
+  levelMenu({ f: 'quarter', v: x.v, sub: placeText(x.o), l: x.items, see, edit: () => editPlace('quarter', { ...x, later }, x.items, told),
+    drop: (items) => { stopOffer('quarter', x.v, x.o.city); if (items.length || !x.items.length) void rewriteTags(t => under(t, x.path) ? null : t, '', later ? { path: x.path, to: null, kids: null } : null, true); told('quarter', { quarter: x.v }); } });
 }
+// A quarter by its name and its city: of quarterList(), else not used yet
+function quarterAt(v, city, country) {
+  const l = quarterList().filter(x => fold(x.v) === fold(v) && fold(x.o.city) === fold(city)), hit = l.find(x => fold(x.o.country) === fold(country)) || l[0]; if (hit) return hit;
+  const c = autoMem().seen.city.find(x => fold(x.v) === fold(city)), r = cityRule(), at = contSeg(city);
+  return { v, path: `${r ? autoHome(r, at) : at}/${contSeg(v)}`, o: c ? cityNames(c) : { city, state: '', country }, items: [] };
+}
+function deptMenu(v, see = showPhotos, told = () => {}) {
+  const l = state.items.filter(it => it.meta && fold(deptOn(it)) === fold(v)), up = deptAbove(v) || {};
+  levelMenu({ f: 'dept', v, sub: [up.state, up.country].filter(x => x && fold(x) !== fold(v)).join(', '), l, see, edit: () => editPlace('dept', { v, o: { state: up.state || '', country: up.country || '', countryCode: up.countryCode || '' } }, l, told),
+    drop: (items) => { stopOffer('dept', v); if (!items.length) return; afterEdit(renameDept(v, '', l)); told('dept', { dept: v }); } });
+}
+// Quartiers and départements not offered any more in « Localisation » (their names come from the keywords, the position, the list of France): autotags['vu|quarter|name|city'], ['vu|dept|name'], deleted; typed again = offered again
+const offerKey = (f, v, city) => ['vu', f, fold(contSeg(v)), ...(f === 'quarter' ? [fold(city)] : [])].join('|');
+const notOffered = (f, v, city = '') => { const e = lib().autotags[offerKey(f, v, city)]; return !!e && !!e.del; };
+const stopOffer = (f, v, city = '') => libBatch(() => { const k = offerKey(f, v, city); libPut('autotags', k, { s: LEVEL_L[f], p: v }); libDel('autotags', k); });
+const offerAgain = (f, text, city = '') => { for (const v of text.split(';').map(x => x.trim()).filter(Boolean)) if (notOffered(f, v, city)) libPut('autotags', offerKey(f, v, city), { s: LEVEL_L[f], p: v }); };
 function placeQuarters(body) {
   const all = quarterList(), q = fold(libUi.filter.trim()), hit = all.filter(x => fold([x.v, x.o.city, x.o.state, x.o.country].join(' ')).includes(q)), max = libUi.placeN || 60;
   body.append(h('h3', { class: 'libsub' }, 'Lieux connus'), placeSeg(), districtsBtn(),
@@ -16199,14 +16216,15 @@ const tplMenu = (name) => actionSheet(name, 'Modèle de lieu', [
   { icon: 'trash', label: 'Supprimer', danger: true, run: async () => { if (await askDelete(`Supprimer le lieu « ${name} » ?`)) libDel('places', name); } }]);
 // New names for a block: its photos (to be saved), the known cities, the corrections and the templates that lead to it.
 // A region keeps its cities, a country its regions.
-function editBlock(path, told = () => {}) { // told(names before, names now)
+function editBlock(path, told = () => {}) { // told(level, names before, names now)
   const was = blockNames(path), depth = path.split('/').length, keys = BLOCK_F.slice(0, depth).reverse(), items = blockUse().get(path) || [];
-  const d = openSheet({ id: 'blockdlg' }), { F, body } = placeInputs(keys, was), gps = items.filter(it => cur(it, 'gps'));
+  const town = depth === 3 && was.city ? { ...EMPTY_PLACE, ...was, countryCode: items.length ? placeOf(items[0], 'countryCode') : '' } : null, dept = town && inFrance(town) ? deptOf(town) : null;
+  const I = placeInputs(dept === null ? keys : ['city', 'dept', 'state', 'country'], { ...was, dept }), { F, body } = I, gps = items.filter(it => cur(it, 'gps'));
   const always = h('input', { type: 'checkbox', 'data-k': 'always' });
   if (gps.length) body.append(h('label', { class: 'switch' }, h('span', { class: 't' }, 'Écrire aussi ainsi les prochains noms du GPS'), always));
-  const go = async () => {
-    const v = Object.fromEntries(keys.map(k => [k, F[k].value.trim()])), ch = keys.filter(k => v[k] !== was[k]), on = always.checked;
-    if (!ch.length && !on) return d.close();
+  const go = async (d) => {
+    const v = Object.fromEntries(keys.map(k => [k, F[k].value.trim()])), ch = keys.filter(k => v[k] !== was[k]), on = always.checked, dep = dept !== null && F.dept.value.trim() !== dept ? F.dept.value.trim() : null;
+    if (!ch.length && !on && dep === null) return d.close();
     const zs = new Map(); d.close();
     if (on) { try { await loadGpsZones(gps); } catch (e) { return toast(e.message, 'error'); } for (const it of gps) { const z = gpsZoneOf(it); if (z && z.cc) zs.set(geoFixId(z), z); } }
     const own = keys[0], cc = (o) => !ch.includes('country') ? o.countryCode || '' : v.country ? landCode(v.country) || o.countryCode || '' : '';
@@ -16234,21 +16252,20 @@ function editBlock(path, told = () => {}) { // told(names before, names now)
       }
     });
     for (const it of items) renameIn(it, to({ ...EMPTY_PLACE, ...cur(it, 'place') }));
-    if (items.length) { learnPlaces(items, true); afterEdit(items); told(was, v); }
+    if (items.length) learnPlaces(items, true);
+    if (dep !== null && v.city) { const o = to(town), k = deptKey(o); if (dep) offerAgain('dept', dep); putDepts([{ k, o, items }], dep); }
+    if (items.length) { afterEdit(items); told(keys[0], { ...was, dept: dept || '' }, { ...v, dept: dep === null ? dept || '' : dep }); }
     const next = blockPath({ ...was, ...v }, depth); // open as before under its new names
     touch(null); for (const p of [...libUi.openBloc].map(blockOf)) if (p && under(p, path)) libUi.openBloc.add(blockFull(next + p.slice(path.length))); addLevels(libUi.openBloc, blockFull(next), false); renderLibrary();
     toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu modifié', 'ok');
     if (items.length) askPlaceLinks(items, fresh);
   };
-  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'text') { e.preventDefault(); go(); } });
-  d.append(sheetHead(`Modifier « ${blockLabel(path)} »`, items.length ? `${plural(items.length, 'photo')} à enregistrer ensuite` : 'Aucune photo'), body,
-    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Modifier')));
-  d.showModal(); refocus(F[keys[0]], false);
+  nameSheet('blockdlg', blockLabel(path), items.length, I, go);
 }
 // Fields of a place to type, the names known proposed → { F: { field: input }, body }
 function placeInputs(ks, values = {}) {
-  const F = Object.fromEntries(ks.map(k => [k, h('input', { type: 'text', list: 'dl-np-' + k, value: values[k] || '' })])), known = (k) => [...new Set(autoMem().seen[k].map(x => x.v))].sort(byFr);
-  return { F, body: h('div', { class: 'askbody' }, ks.map(k => h('label', { class: 'fl' }, PLACE_L[k], F[k], h('datalist', { id: 'dl-np-' + k }, known(k).slice(0, 2000).map(v => h('option', { value: v })))))) };
+  const F = Object.fromEntries(ks.map(k => [k, h('input', { type: 'text', list: 'dl-np-' + k, value: values[k] || '' })])), known = (k) => k === 'dept' ? deptNames() : k === 'quarter' ? knownQuarters(values.city) : [...new Set(autoMem().seen[k].map(x => x.v))].sort(byFr);
+  return { F, body: h('div', { class: 'askbody' }, ks.map(k => h('label', { class: 'fl' }, LEVEL_L[k], F[k], h('datalist', { id: 'dl-np-' + k }, known(k).slice(0, 2000).map(v => h('option', { value: v })))))) };
 }
 // New known place, with what it is in
 function addKnownPlace(f) {
@@ -16268,8 +16285,20 @@ function photosOfPlace(f, x) {
   const use = libUse('place|' + f, it => { const v = placeOf(it, f); return v ? [fold(v) + '|' + (f === 'country' ? '' : fold(placeOf(it, 'country')))] : []; });
   return (use.get(fold(x.v) + '|' + (f === 'country' ? '' : fold(x.w[2] || ''))) || []).filter(it => f !== 'sublocation' || fold(placeOf(it, 'city')) === fold(x.w[0] || ''));
 }
-// Menu of a place proposed in « Localisation » (long press): its photos, every part of its name, delete. Photos changed = pending edits.
-// see(items, label) or null; told(names before, names now): after a change
+// Menu of a name of place, the same from the lieu to the country: its photos, every part from it up renamed, delete. Photos changed = pending edits.
+// o: { f: level, v, sub, l: its photos, see(items, label) or null, edit(), drop(photos to change) }
+const LEVELS = ['sublocation', 'quarter', 'city', 'dept', 'state', 'country'], LEVEL_L = { ...PLACE_L, quarter: 'Quartier', dept: 'Département' };
+function levelMenu({ f, v, sub, l, see, edit, drop }) {
+  actionSheet(v, [LEVEL_L[f], l.length ? plural(l.length, 'photo') : 'Aucune photo', sub].filter(Boolean).join(' · '), [
+    see && { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => see(l, `${LEVEL_L[f]} « ${v} »`) },
+    { icon: 'rename', label: 'Renommer', run: edit },
+    { icon: 'trash', label: 'Supprimer', danger: true, run: async () => {
+      const go = (items) => { drop(items); renderLibrary(); toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu supprimé', 'ok'); };
+      if (!l.length) { if (await askDelete(`Supprimer « ${v} » ?`, 'Aucune photo à changer.')) go([]); return; }
+      actionSheet(`Supprimer « ${v} » ?`, null, [{ icon: 'trash', label: 'Supprimer aussi des photos', note: String(l.length), danger: true, run: () => go(l) }, { icon: 'close', label: 'Seulement des propositions', run: () => go([]) }]);
+    } }]);
+}
+// Of a place proposed (x: entry of autoMem().seen[f]). told(level, names before, names now): after a change
 function placeMenu(f, x, see, told) {
   let l = photosOfPlace(f, x), path = '';
   if (f !== 'sublocation') { // the block it stands for; proposed with a region missing or another: the one of most photos
@@ -16277,42 +16306,86 @@ function placeMenu(f, x, see, told) {
     if (l.length && !use.has(path)) path = byCount(l.reduce((m, it) => (tally(m, blockPath(blockNamesOf(it), n)), m), new Map()))[0][0];
     l = use.get(path) || [];
   }
-  actionSheet(x.v, [l.length ? plural(l.length, 'photo') : 'Aucune photo', x.w.slice(0, 3).filter(w => w && fold(w) !== fold(x.v)).join(', ')].filter(Boolean).join(' · '), [
-    see && { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => see(l, `${PLACE_L[f]} « ${x.v} »`) },
-    { icon: 'rename', label: 'Renommer', note: f === 'country' ? null : f === 'state' ? 'région, pays' : f === 'city' ? 'ville, région, pays' : 'lieu, ville, région, pays', run: () => path ? editBlock(path, told) : editPlace(x, l, told) },
-    { icon: 'trash', label: 'Supprimer', danger: true, run: () => dropPlace(f, x, l, told) }]);
+  levelMenu({ f, v: x.v, sub: x.w.slice(0, 3).filter(w => w && fold(w) !== fold(x.v)).join(', '), l, see,
+    edit: () => path ? editBlock(path, told) : editPlace(f, { v: x.v, key: x.key, o: cityNames({ v: x.w[0] || '', w: x.w }) }, l, told),
+    drop: (items) => {
+      libBatch(() => { libDel('autotags', x.key); if (f === 'sublocation') libDel('autotags', quarterKey(x.v, x.w[0], x.w[2])); });
+      if (items.length) { setPlaceIn(items, f, ''); afterEdit(items); told(f, { [f]: x.v }); }
+    } });
 }
-async function dropPlace(f, x, l, told) {
-  const go = (items) => {
-    libBatch(() => { libDel('autotags', x.key); if (f === 'sublocation') libDel('autotags', quarterKey(x.v, x.w[0], x.w[2])); });
-    if (items.length) { setPlaceIn(items, f, ''); afterEdit(items); told({ [f]: x.v }); }
-    toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu supprimé', 'ok');
-  };
-  if (!l.length) { if (await askDelete(`Supprimer « ${x.v} » ?`, 'Aucune photo à changer.')) go([]); return; }
-  actionSheet(`Supprimer « ${x.v} » ?`, null, [{ icon: 'trash', label: 'Supprimer aussi des photos', note: String(l.length), danger: true, run: () => go(l) }, { icon: 'close', label: 'Seulement des propositions', run: () => go([]) }]);
+// Window to rename a place: a field per level. go(d) closes it
+function nameSheet(id, name, n, { F, body }, go) {
+  const d = openSheet({ id });
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'text') { e.preventDefault(); go(d); } });
+  d.append(sheetHead(`Renommer « ${name} »`, n ? `${plural(n, 'photo')} à enregistrer ensuite` : 'Aucune photo'), body,
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: () => go(d) }, icon('check'), 'Renommer')));
+  d.showModal(); refocus(Object.values(F)[0], false);
 }
-// New names for a precise place and what it is in, for its photos only (to be saved)
-function editPlace(x, items, told) {
-  const was = { ...cityNames({ v: x.w[0] || '', w: x.w }), sublocation: x.v }, d = openSheet({ id: 'placedlg' }), { F, body } = placeInputs(PLACE_F, was);
-  const go = () => {
-    const v = Object.fromEntries(PLACE_F.map(k => [k, F[k].value.trim()])), ch = PLACE_F.filter(k => v[k] !== was[k]); d.close(); if (!ch.length) return;
-    const to = (o) => { const n = { ...EMPTY_PLACE, ...o }; for (const k of ch) n[k] = v[k]; if (ch.includes('country')) n.countryCode = v.country ? landCode(v.country) || n.countryCode : ''; return n; };
-    const seen = autoMem().seen, fresh = new Set(ch.filter(k => v[k] && !seen[k].some(y => fold(y.v) === fold(v[k]))).map(k => linkKey(k, v[k]))), link = linkOf('sublocation', x.v), q = lib().autotags[quarterKey(x.v, was.city, was.country)], now = to(was);
-    libBatch(() => {
-      if (v.sublocation && ch.includes('sublocation') && link && link.tag && !linkOf('sublocation', v.sublocation)) putLink('sublocation', v.sublocation, linkAll(link)); // its keyword stays
+// These cities ([{ k: deptKey(), o, items }]) are in the département v ('' = none): the keyword of their photos follows → photos changed
+function putDepts(cities, v) {
+  const name = deptNames().find(x => fold(x) === fold(v)) || contSeg(v), was = new Map(cities.flatMap(c => c.items.map(it => [it, (cur(it, 'tags') || []).filter(isDeptTag)]))), out = [];
+  libBatch(() => { for (const c of cities) putDept(c, name); });
+  for (const [it, old] of was) {
+    const now = deptTags(it), had = cur(it, 'tags') || [], tags = [...had.filter(t => !old.includes(t) || now.includes(t))]; for (const t of now) if (!tagThere(tags, t)) { tags.push(t); addKnownTag(t); }
+    if (!same(tags, had)) { putTags(it, tags); out.push(it); }
+  }
+  return out;
+}
+// A département named otherwise for all its cities ('' = none); photos: those that have it, some without a city (keyword alone) → photos changed
+function renameDept(from, to, photos, cities = deptCities().filter(c => fold(deptOf(c.o)) === fold(from))) {
+  const g = deptCfg(), on = new Set(cities.flatMap(c => c.items)), old = g.on ? `${g.a}/${contSeg(from)}` : '', out = [];
+  // Cities told by the position of their photos
+  const more = new Set(photos.filter(it => !on.has(it) && placeOf(it, 'city')).map(it => deptKey(cur(it, 'place')))); cities = [...cities, ...deptCities().filter(c => more.has(c.k) && !cities.some(x => x.k === c.k))];
+  out.push(...putDepts(cities, to));
+  if (g.on) for (const it of photos) if (!placeOf(it, 'city')) { const t = to ? `${g.a}/${contSeg(to)}` : '', had = cur(it, 'tags') || []; putTags(it, [...new Set(had.map(x => x === old ? t : x))].filter(Boolean)); if (t) addKnownTag(t); out.push(it); }
+  if (old && fold(from) !== fold(to)) tagUnused(old);
+  return out;
+}
+// A keyword made for a name that no photo has any more
+function tagUnused(path) { if (!state.items.some(it => (cur(it, 'tags') || []).some(t => under(t, path)))) { state.knownTags.delete(path); libDel('tags', path); } }
+// The département of a city holds for all its photos: asked when there are others than these
+async function askCityDept(o, v, items) {
+  const k = deptKey(o), c = deptCities().find(x => x.k === k) || { k, o, items: [] }, more = c.items.filter(it => !items.includes(it)).length;
+  if (more && !await askSheet(v ? `Mettre « ${o.city} » dans ${v} ?` : `« ${o.city} » sans département ?`, `Le changement vaut pour toutes ses photos (${c.items.length}).`, { label: 'Changer' })) return [];
+  if (v) offerAgain('dept', v); return putDepts([c], v);
+}
+// New names for a precise place, a quartier or a département and what it is in, for its photos only (to be saved). x: { v, o: names it is in, key? (place), path? (quartier) }
+function editPlace(f, x, items, told) {
+  const one = (get) => { const l = new Set(items.map(get)); return l.size === 1 ? [...l][0] : ''; }, was = { sublocation: '', quarter: f === 'sublocation' ? one(quarterOn) : '', dept: '', ...EMPTY_PLACE, ...x.o, [f]: x.v }; if (f !== 'dept') was.dept = was.city ? deptOf(was) : '';
+  const ks = LEVELS.slice(LEVELS.indexOf(f)).filter(k => k === f || (k === 'quarter' ? cityRule() : k === 'dept' ? inFrance(was) : true)), I = placeInputs(ks, was), F = I.F;
+  if (F.quarter && f === 'sublocation' && !was.quarter && items.some(quarterOn)) F.quarter.placeholder = plural(new Set(items.map(quarterOn)).size, 'valeur');
+  nameSheet('placedlg', x.v, items.length, I, async (d) => {
+    const v = Object.fromEntries(ks.map(k => [k, F[k].value.trim()])), ch = ks.filter(k => v[k] !== was[k]), pl = ch.filter(k => PLACE_F.includes(k)), has = (k) => ch.includes(k); d.close(); if (!ch.length) return;
+    const to = (o) => { const n = { ...EMPTY_PLACE, ...o }; for (const k of pl) n[k] = v[k]; if (has('country')) n.countryCode = v.country ? landCode(v.country) || n.countryCode : ''; return n; };
+    const names = (o) => Object.fromEntries(Object.keys(EMPTY_PLACE).map(k => [k, o[k] || ''])), now = to(names(was)), seen = autoMem().seen, fresh = new Set(pl.filter(k => v[k] && !seen[k].some(y => fold(y.v) === fold(v[k]))).map(k => linkKey(k, v[k]))), changed = new Set(items);
+    if (f === 'sublocation') libBatch(() => {
+      const link = linkOf(f, x.v), k0 = quarterKey(x.v, was.city, was.country), q = lib().autotags[k0];
+      if (v.sublocation && has(f) && link && link.tag && !linkOf(f, v.sublocation)) putLink(f, v.sublocation, linkAll(link)); // its keyword stays
       libDel('autotags', x.key); if (v.sublocation) learnPlaceNames([now], true);
-      if (q && !q.del) { libDel('autotags', quarterKey(x.v, was.city, was.country)); if (v.sublocation && v.city) libPut('autotags', quarterKey(v.sublocation, v.city, v.country), { v: q.v, s: q.s, p: `${v.sublocation}, ${v.city} → ${q.v}` }); }
+      if (q && !q.del) { libDel('autotags', k0); if (v.sublocation && v.city) libPut('autotags', quarterKey(v.sublocation, v.city, v.country), { v: q.v, s: q.s, p: `${v.sublocation}, ${v.city} → ${q.v}` }); }
       for (const name of libKeys(lib(), 'places')) { const { t, ...e } = lib().places[name]; if (['sublocation', 'city', 'country'].every(k => fold(e[k] || '') === fold(was[k]))) libPut('places', name, { ...e, ...to(e) }); }
     });
-    for (const it of items) renameIn(it, to(cur(it, 'place')));
-    if (items.length) { afterEdit(items); told(was, now); }
-    toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu modifié', 'ok');
+    let path = x.path; const q = contSeg(v.quarter || '');
+    if (f === 'quarter' && has('quarter')) { path = q ? `${parentOf(x.path)}/${q}` : ''; void rewriteTags(t => under(t, x.path) ? (path ? path + t.slice(x.path.length) : null) : t, '', x.later ? { path: x.path, to: path || null, kids: path || null } : null, true); if (path) addKnownTag(path); }
+    const cities = f === 'dept' ? deptCities().filter(c => fold(deptOf(c.o)) === fold(x.v)) : [];
+    if (cities.length && pl.length) libBatch(() => { // the known cities of a département follow
+      const keys = new Set(cities.map(c => c.k));
+      followDepts(o => keys.has(deptKey({ ...EMPTY_PLACE, ...o })) ? to(o) : o);
+      for (const y of [...autoMem().seen.city]) if (keys.has(deptKey(cityNames(y)))) { const n = to(cityNames(y)); libDel('autotags', y.key); libPut('autotags', seenKey('city', n), { s: 'Ville connue', p: n.city, w: ['', n.state, n.country, n.countryCode] }); }
+    });
+    if (pl.length) { for (const it of items) renameIn(it, to(cur(it, 'place'))); learnPlaceNames([now], true); }
+    if (f === 'sublocation' && has('quarter')) { if (v.quarter) offerAgain('quarter', v.quarter, now.city); for (const it of items) putQuarter(it, v.quarter); }
+    if (f === 'quarter' && q) {
+      offerAgain('quarter', q, now.city);
+      if (has('city') && now.city) { const r = cityRule(); addKnownTag(`${autoHome(r, contSeg(now.city))}/${q}`); tagUnused(path); }
+    }
+    if (f === 'sublocation' && items.length) learnQuarters(items);
+    if (f === 'dept' && (has('dept') || pl.length)) { if (v.dept) offerAgain('dept', v.dept); for (const it of renameDept(x.v, v.dept, items, cities.map(c => { const o = to(c.o); return { k: deptKey(o), o, items: c.items }; }))) changed.add(it); }
+    else if (has('dept') && now.city) for (const it of await askCityDept(now, v.dept, items)) changed.add(it);
+    const l = [...changed]; if (l.length) { afterEdit(l); told(f, was, { ...was, ...v }); }
+    renderLibrary(); toast(l.length ? `${plural(l.length, 'photo')} à enregistrer` : 'Lieu modifié', 'ok');
     if (items.length) askPlaceLinks(items, fresh);
-  };
-  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.type === 'text') { e.preventDefault(); go(); } });
-  d.append(sheetHead(`Renommer « ${x.v} »`, items.length ? `${plural(items.length, 'photo')} à enregistrer ensuite` : 'Aucune photo'), body,
-    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: go }, icon('check'), 'Renommer')));
-  d.showModal(); refocus(F.sublocation, false);
+  });
 }
 // Every place name met (history), by field: rename (photos too), take off the list
 function knownPlaces(body) {
