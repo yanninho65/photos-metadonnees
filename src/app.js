@@ -838,7 +838,8 @@ function h(tag, attrs = {}, ...kids) {
 // the keyboard with every value: only once something is typed, a few matches (start of the value, then of a word,
 // then anywhere; accents and case ignored) as chips under the field's row. Completes the text after the last « ; ».
 // vals (several photos with different values, fileValues()): offered as soon as the empty field is touched, with their
-// number of photos; one of them for all, or another text.
+// number of photos; one of them for all, or another text. inp.first(): values offered once the empty field is touched (not
+// when it only gets the focus).
 const SUGG_MAX = 8;
 // Touch screen: something chosen by a tap must not bring the keyboard back. refocus(): the field again, for a computer, or on a
 // touch screen only while it is still being typed in (`typing`: it had the focus).
@@ -848,7 +849,7 @@ const refocus = (el, typing = document.activeElement === el) => { if (el && (typ
 function attachSuggest(inp, vals = null) {
   if (inp.setSuggest) { inp.setSuggest(vals); return; }
   inp.setSuggest = (v) => { vals = v; };
-  let box = null, hits = [], at = -1, all = false;
+  let box = null, hits = [], at = -1, all = false, asked = false;
   const part = () => { if (!inp.dataset.suggest) return { head: '', q: inp.value.trim() }; const v = inp.value, i = v.lastIndexOf(';'); return { head: i < 0 ? '' : v.slice(0, i + 1) + ' ', q: v.slice(i + 1).trim() }; };
   const hide = () => { if (box) box.remove(); box = null; hits = []; at = -1; all = false; };
   const pick = (x) => {
@@ -884,6 +885,11 @@ function attachSuggest(inp, vals = null) {
       hits = all ? [...vals] : vals.slice(0, SUGG_MAX); hits.more = vals.length - hits.length;
       at = -1; draw(); return;
     }
+    if (!whole && asked && inp.first) {
+      hits = inp.first().slice(0, SUGG_MAX).map(v => ({ v, text: v }));
+      if (!hits.length) return hide();
+      at = -1; draw(); return;
+    }
     if ((!dl && !vals && !inp.more) || !q) return hide();
     const found = [], seen = new Set();
     const add = (v, x) => {
@@ -900,10 +906,10 @@ function attachSuggest(inp, vals = null) {
     at = -1; draw();
   };
   inp.setAttribute('autocomplete', 'off');
-  inp.addEventListener('input', (e) => { if (e.isTrusted) update(); });
+  inp.addEventListener('input', (e) => { if (e.isTrusted) { asked = true; update(); } });
   inp.addEventListener('focus', update);
-  inp.addEventListener('click', () => { if (vals && !box) update(); });
-  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) hide(); }, 150));
+  inp.addEventListener('click', () => { asked = true; if ((vals || inp.first) && !box) update(); });
+  inp.addEventListener('blur', () => { asked = false; }); inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) hide(); }, 150));
   inp.addEventListener('keydown', (e) => {
     if (!box) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length + 1) % (hits.length + 1); if (at === hits.length) at = -1; draw(); }
@@ -932,8 +938,10 @@ function setupLift() {
   };
   // Where the content must be scrolled to; the room it needs is set on the way
   const goal = () => {
-    const v = seen(), b = host.getBoundingClientRect(), at = el.closest('label.fl, .searchbox') || el; let top = 8;
+    const v = seen(), b = host.getBoundingClientRect(), face = el.closest('.ckface'); let top = 8;
     for (const k of host.children) { const c = getComputedStyle(k); if (c.position === 'sticky' && c.top !== 'auto') top += k.offsetHeight; }
+    // A face to name: with its picture, unless the field would then be too low
+    const at = face && el.getBoundingClientRect().bottom - face.getBoundingClientRect().top < (Math.min(b.bottom, v.top + v.h) - Math.max(b.top, v.top) - top) * 0.7 ? face : el.closest('label.fl, .searchbox') || el;
     const y = Math.max(0, host.scrollTop + at.getBoundingClientRect().top - Math.max(b.top, v.top) - top), need = y + host.clientHeight - (host.scrollHeight - room);
     // A window keeps its last row at the bottom: only what the keyboard covers
     const n = host.closest('dialog') ? Math.min(need, b.bottom - v.top - v.h) : need; if (Math.abs(Math.max(0, n) - room) > 1) setRoom(n);
@@ -5874,6 +5882,29 @@ function peopleProps(it, rect) {
   if (day) for (const o of state.items) if (o !== it && o.meta && (cur(o, 'date') || '').startsWith(day)) for (const p of peopleOf(o)) tally(n, p);
   return [...new Set([rect.suggest, ...seen, ...byCount(n).map(x => x[0])])].filter(p => p && !here.has(p)).slice(0, PEOPLE_PROPS);
 }
+// Names offered in a field « Nom » touched and still empty: the person recognized, who the face looks like most (too far to be proposed),
+// the people of the same days, of the same folders, then the most frequent ones. faces: () → [{ it, rect, desc? }] this name is for
+const NEAR_PROPS = 3;
+function firstNames(inp, faces) {
+  inp.first = () => {
+    const l = faces(), its = new Set(l.map(f => f.it)), near = new Map(), no = new Set(), day = new Map(), dir = new Map();
+    const dayOf = (it) => (cur(it, 'date') || '').slice(0, 10), days = new Set([...its].map(dayOf).filter(Boolean)), dirs = new Set([...its].map(it => it.dirKey));
+    for (const f of l) {
+      const sf = (f.it.faceScan || []).find(x => iou(x, f.rect) > 0.3); if (!sf) continue;
+      for (const n of sf.no || []) no.add(n);
+      for (const c of sf.near || []) near.set(c.p.name, Math.min(c.score, near.get(c.p.name) ?? 9));
+    }
+    for (const it of state.items) {
+      if (!it.meta || its.has(it)) continue; const d = days.has(dayOf(it)), k = dirs.has(it.dirKey);
+      if (d || k) for (const n of peopleOf(it)) { if (d) tally(day, n); if (k) tally(dir, n); }
+    }
+    const sugg = [...new Set(l.map(f => f.sugg).filter(Boolean))], close = [...near].sort((a, b) => a[1] - b[1]).slice(0, NEAR_PROPS), use = [...personUse()].map(([n, x]) => [n, x.length]);
+    const here = [...its].map(it => new Set(peopleOf(it)));
+    return [...new Set([...sugg, ...[...close, ...byCount(day), ...byCount(dir), ...byCount(use)].map(x => x[0])])]
+      .filter(n => n && !no.has(n) && !here.every(s => s.has(n)));
+  };
+  return inp;
+}
 // → name typed or proposed, or null
 async function askPerson(it, title, rect, name = '') {
   const a = await askText(title, { value: name, hint: 'Nom', options: knownPeople(), quick: peopleProps(it, rect.rect || rect), label: 'Valider' }); if (!a) return null;
@@ -5984,6 +6015,7 @@ function asideBox(it) {
     box.replaceChildren(...(all.length ? [h('div', { class: 'chips' }, asideChip(all, draw))] : []),
       ...(faceUi.off ? all : []).map(f => {
         const inp = h('input', { type: 'text', list: 'dl-people', placeholder: 'Nom', class: 'grow' });
+        firstNames(inp, () => [f]);
         inp.addEventListener('change', () => { if (inp.value.trim()) nameFaces([f], inp.value); });
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
         return h('div', { class: 'row offrow', 'data-f': f.id }, faceImg(it, f.i), inp,
@@ -6003,6 +6035,7 @@ function sectionPeople(it) {
   const rows = h('div', { class: 'facerows' });
   faces.forEach((f, i) => {
     const inp = wrapInput(f.name, { list: 'dl-people', placeholder: f.suggest ? `${f.suggest} ?` : 'Nom', class: 'grow' });
+    firstNames(inp, () => [{ it, rect: f, sugg: f.suggest }]);
     inp.addEventListener('focus', () => selectFace(it, i));
     inp.addEventListener('change', () => setFaceName(it, i, inp.value));
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
@@ -8056,6 +8089,7 @@ function faceSec(faces, done, show) {
   return h('div', { class: 'sheetsec fsec', 'data-k': 'faces' }, h('div', { class: 'flabel' }, 'Visages à identifier'), h('datalist', { id: 'dl-ckfaces' }, knownPeople().map(n => h('option', { value: n }))),
     ...faces.slice(0, max).flatMap(f => {
       const g = head.get(f), inp = h('input', { type: 'text', list: 'dl-ckfaces', placeholder: 'Nom', 'aria-label': 'Nom', class: 'grow' }), put = (on) => () => { ignoreFaces([f], on); renderCheck(); };
+      firstNames(inp, () => [f]);
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); give(f, inp.value); } });
       return [g ? h('div', { class: 'ckgrp' }, g.label, h('span', { class: 'n' }, String(g.items.length))) : null, h('div', { class: 'ckface' + (!show && f.id === ck.face ? ' sel' : ''), 'data-f': f.id },
         h('button', { class: 'ckthumb', title: show ? 'Afficher cette photo' : 'Montrer ce visage sur la photo', onclick: () => show ? show(f.it) : pickCheckFace(f.id) }, faceImg(f.it, f.i)),
@@ -10496,6 +10530,7 @@ function renderFaces(at = 0) { // at: where to scroll when it opens
     const byN = new Map(); for (const f of sel) if (f.sugg) addTo(byN, f.sugg, f);
     const withS = [...byN.values()].reduce((a, l) => a + l.length, 0);
     const name = h('input', { type: 'text', list: 'dl-people', placeholder: named ? 'Nouveau nom' : 'Nom', class: 'grow' });
+    firstNames(name, () => sel);
     const done = (msg, to, faces) => { fui.sel.clear(); if (msg) toast(msg, 'ok'); if (to) facesDone(faces, to); else renderFaces(); };
     const go = () => {
       const v = name.value.trim(); if (!v) { name.focus(); return; }
@@ -10837,6 +10872,7 @@ function renderFaceViewer(m) {
   else viewerAhead(seq, pos);
   // What to do with the current face
   const name = h('input', { type: 'text', list: 'dl-ufview', placeholder: 'Nom', class: 'grow' });
+  firstNames(name, () => [curF]);
   const warn = h('div', { class: 'ufwarn small' }), note = h('div', { class: 'small muted' });
   const low = (n) => String(n || '').trim().toLocaleLowerCase('fr');
   const stray = (n) => (cur(it, 'faces') || []).some(f => f.name && low(f.name) === low(n) && isStray(it, f)); // its frame is not on a face: it will come here
@@ -13044,11 +13080,12 @@ function libUse(kind, of, end) {
 }
 const photosWithTag = (path) => state.items.filter(it => (cur(it, 'tags') || []).some(t => under(t, path)));
 const photosWithAuthor = (a) => libUse('author', it => cur(it, 'author') || []).get(a) || [];
-const photosWithPerson = (n) => libUse('person', it => {
+const personUse = () => libUse('person', it => {
   const root = personTag(''), out = []; for (const f of cur(it, 'faces') || []) if (f.name) out.push(f.name);
   for (const t of cur(it, 'tags') || []) if (t.startsWith(root)) out.push(t.slice(root.length));
   return out;
-}).get(n) || [];
+});
+const photosWithPerson = (n) => personUse().get(n) || [];
 
 // --- Library editor: every list can be renamed, edited, reorganized and deleted from.
 // Changes made here can also be applied, as pending edits, to the photos of the open folder.
