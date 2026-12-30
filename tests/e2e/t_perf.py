@@ -80,7 +80,13 @@ async def main():
         await tap('unfold it', "document.querySelector('#grid .ghead').click()")
         await tap('search open', "document.querySelector('#btn-search').click()")
         await tap('type a letter', "const f = document.querySelector('#filter'); f.value = 'p'; f.dispatchEvent(new Event('input'))")
+        await pg.wait_for_timeout(600)
+        await tap('a second letter', "const f = document.querySelector('#filter'); f.value = 'pa'; f.dispatchEvent(new Event('input'))")
         await tap('clear search', "const f = document.querySelector('#filter'); f.value = ''; f.dispatchEvent(new Event('input'))")
+        if RICH:  # texts not ready (names of the library changed): the page must not freeze while they are made
+            await pg.evaluate("(() => { const m = __photoMeta; m.libPut('autotags', 'abr|camera|sm-s948b', { v: 'S26', s: 'x', p: 'x' }); })()")
+            await tap('a letter, texts not ready', "const f = document.querySelector('#filter'); f.value = 'n'; f.dispatchEvent(new Event('input'))"); await pg.wait_for_timeout(2500)
+            await pg.evaluate("const f = document.querySelector('#filter'); f.value = ''; f.dispatchEvent(new Event('input'))")
         await tap('close search', "document.querySelector('#btn-search-close').click()")
         await tap('Albums', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=albums]').click())")
         await tap('open album', "document.querySelector('.album').click()")

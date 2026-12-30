@@ -713,9 +713,11 @@ function renderPattern(pattern, item, counter = item.renameN, date = cur(item, '
 }
 
 // Order used for the counter: shooting date, then file name
-function renameOrder(items) {
+function renameOrder(items, first = Infinity) { // first: only the first ones
   const key = new Map(items.map(it => [it, cur(it, 'date') || '9999']));
-  return [...items].sort((a, b) => PLAIN_ORDER.compare(key.get(a), key.get(b)) || NAME_ORDER.compare(a.name, b.name));
+  const cmp = (a, b) => { const x = key.get(a), y = key.get(b); return (SORT_DATE_RE.test(x) && SORT_DATE_RE.test(y) ? byText(x, y) : PLAIN_ORDER.compare(x, y)) || NAME_ORDER.compare(a.name, b.name); };
+  if (first >= items.length) return [...items].sort(cmp);
+  const out = []; for (const it of items) { let i = out.length; while (i && cmp(it, out[i - 1]) < 0) i--; if (i < first) { out.splice(i, 0, it); out.length = Math.min(out.length, first); } } return out;
 }
 
 // Elements of a pattern that these photos do not have: [{ k, items, cam: camera without short name }]
@@ -1748,10 +1750,18 @@ function dayWords(day) {
 let searchIn = new Set(); // read in boot()
 // Folded search text of a photo, kept until the photo, the library (names of cameras, continents…) or the searched fields change.
 function searchFolded(it, scope) {
-  const k = (it.v || 0) + '|' + scope + (it.rename == null ? '' : '|' + newNameOf(it));
-  if (!it.sf || it.sf[0] !== k) it.sf = [k, searchText(it)];
-  return it.sf[1];
+  const a = it.sf, v = it.v || 0, name = it.rename == null ? '' : newNameOf(it);
+  if (a && a[0] === v && a[1] === scope && a[2] === name && a[4] === it.meta) return a[3];
+  const t = searchText(it); it.sf = [v, scope, name, t, it.meta]; return t;
 }
+const searchKnown = (it, scope) => !!it.sf && it.sf[0] === (it.v || 0) && it.sf[1] === scope && it.sf[4] === it.meta;
+// What the texts take from the library: short names of the cameras, continents, départements, start of the city's keywords
+function searchLib() {
+  const mem = autoMem(); if (mem.searchSig == null) mem.searchSig = autoSig() + JSON.stringify(Object.entries(lib().autotags).filter(([k, e]) => !e.del && /^(abr\||continent|departement)/.test(k)).map(([k, e]) => [k, { ...e, t: 0 }]));
+  return mem.searchSig;
+}
+let searchKey = { sig: '', id: 0 }; // short name of the searched fields and of searchLib()
+function searchScope() { const sig = [...searchIn].join() + '|' + peopleRoot() + '|' + searchLib(); if (sig !== searchKey.sig) searchKey = { sig, id: searchKey.id + 1 }; return searchKey.id; }
 // Values shared by many photos (camera, place, day, keywords): folded once
 const foldedMemo = new Map();
 function foldedOnce(v) {
@@ -1793,15 +1803,31 @@ function filteredItems() {
   const m = viewMemo();
   return m.list || (m.list = computeFiltered());
 }
-const searchTest = (f) => { const scope = [...searchIn].join() + '|' + peopleRoot() + '|' + libRev; return (it) => searchFolded(it, scope).includes(f); };
-// Search box open: the texts are got ready by small slices, so that the first letter answers at once
-let warmRun = 0;
+const searchTest = (f) => { const scope = searchScope(); return (it) => searchFolded(it, scope).includes(f); };
+// The texts are got ready by small slices while the page is quiet, so that the first letter answers at once
+let warmRun = 0, warmTimer = 0, warmed = '';
+const warmSig = () => dataVer + '|' + searchScope();
 async function searchWarm() {
-  const run = ++warmRun, l = state.items, test = searchTest('');
+  const run = ++warmRun, l = state.items, sig = warmSig(), scope = searchScope(); if (warmed === sig || NIGHT) return;
   for (let i = 0; i < l.length;) {
-    await idle(); if (run !== warmRun || !searchOpen || l !== state.items) return;
-    for (const t = performance.now(); i < l.length && performance.now() - t < 12;) test(l[i++]);
+    await idle(); if (run !== warmRun || l !== state.items || state.saving || state.loading) return;
+    for (const t = performance.now(); i < l.length && performance.now() - t < 10;) searchFolded(l[i++], scope).includes('\u0000'); // looked in once: laid out in memory
   }
+  if (sig === warmSig()) warmed = sig;
+}
+function searchWarmSoon() { if (state.items.length < MANY || NIGHT) return; clearTimeout(warmTimer); warmTimer = setTimeout(() => { if (warmed !== warmSig()) searchWarm(); }, 2500); }
+// A letter typed: at once when the texts are ready, else they are made first, by slices, the field staying free
+let typedRun = 0;
+async function searchTyped(v) {
+  const run = ++typedRun; state.filter = v; const l = state.items;
+  if (v.trim() && l.length >= MANY && warmed !== warmSig()) {
+    const scope = searchScope(); let left = 0; for (const it of l) if (!searchKnown(it, scope)) left++;
+    if (left > 1500) {
+      warmRun++;
+      for (let i = 0; i < l.length;) { for (const t = performance.now(); i < l.length && performance.now() - t < 20;) searchFolded(l[i++], scope).includes('\u0000'); await breathe(); if (run !== typedRun || l !== state.items) return; }
+    }
+  }
+  renderGrid();
 }
 // Shown by the search box, and no longer found since it was edited
 function searchStale(items) {
@@ -1809,11 +1835,15 @@ function searchStale(items) {
   const lost = items.filter(it => !searchTest(f)(it)); if (!lost.length) return false;
   const shown = new Set(gridList.order); return lost.some(it => shown.has(it));
 }
+let lastSearch = null;
 function computeFiltered() {
   const f = fold(state.filter.trim());
   let list = sortedScope();
   if (review()) return list; // a proposal: all its photos
-  if (f) list = list.filter(searchTest(f));
+  if (f) { // one more letter: looked for among what the previous ones found
+    const m = lastSearch, sig = warmSig(), from = m && m.base === list && m.sig === sig && f.includes(m.f) ? m.list : list, all = list;
+    list = from.filter(searchTest(f)); lastSearch = { base: all, sig, f, list };
+  }
   if (facetCuts()) list = list.filter(it => {
     if (facetMatch(it)) { facet.keep.add(it.id); return true; }
     return facet.keep.has(it.id); // changed since (not by an edit): stays shown until "Actualiser"
@@ -2113,7 +2143,7 @@ const cardOf = (id) => listFind(gridList, gridList.rows.findIndex(r => r.it && r
 function renderGrid() {
   const grid = $('#grid');
   const keepY = grid.scrollTop;
-  io.disconnect();
+  io.disconnect(); searchWarmSoon();
   listReset(gridList);
   renderPickbar();
   if (albumList()) { drawAlbums(grid, keepY); updateFloatbar(); renderFacetbar(); return; }
@@ -2864,6 +2894,7 @@ function renderSearchIn(show) {
 }
 function setSearchOpen(open) {
   searchOpen = open;
+  if (!open) typedRun++;
   if (!open && state.filter) { state.filter = ''; $('#filter').value = ''; renderGrid(); }
   updateFloatbar();
   if (open) { $('#filter').focus(); searchWarm(); }
@@ -3726,6 +3757,19 @@ function whenListClosed(run) {
   }, 100);
 }
 let stepped = false; // previous / next photo asked (stepTo())
+// Thousands of photos: the panel comes at once with the titles of its sections (or the sections as they were), each made in its turn
+let panelRun = 0;
+async function panelBySections(run, panel, items, olds, y) {
+  const left = userOrder('panel').map(t => { const el = olds.get(t) || section(t, h('div', { class: 'small muted' }, '…')); panel.append(el); return [t, el]; });
+  while (left.length) {
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r))); if (run !== panelRun || !panel.isConnected) return;
+    const i = left.findIndex(([, el]) => !(el.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))); // being typed in: later
+    if (i < 0) { await sleep(500); continue; }
+    const [[t, el]] = left.splice(i, 1), s = buildSection(t, items); s ? el.replaceWith(s) : el.remove();
+    if (y && panel.scrollTop !== y) panel.scrollTop = y;
+  }
+  updateSectionTools();
+}
 function renderPanel() {
   if (listOpen()) { whenListClosed(renderPanel); return; }
   // The edit window of the simple view is open: refresh it; the panel is rebuilt when it closes.
@@ -3736,6 +3780,7 @@ function renderPanel() {
   const items = sel();
   dropMap();
   const keepScroll = panel.scrollTop, sameSel = panel.dataset.sel === items.map(i => i.id).join(',');
+  const run = ++panelRun, olds = sameSel && items.length >= MANY ? new Map($$(':scope > section', panel).map(x => [x.dataset.title, x])) : new Map();
   // From one photo to the next, or same photo drawn again: the picture and the line under it never take less room, so
   // that nothing moves below
   const wasPic = $('.preview .pimg', panel), wasInfo = $('.preview .pactions', panel), hold = items.length === 1 && (sameSel || stepped) && panel.dataset.w === String(panel.clientWidth);
@@ -3783,7 +3828,8 @@ function renderPanel() {
   if (notLoaded) panel.append(h('div', { class: 'warn' }, 'Lecture des métadonnées en cours…'));
 
   if (items.some(isMts)) panel.append(sectionMts(items.filter(isMts)));
-  for (const t of userOrder('panel')) { const s = buildSection(t, items); if (s) panel.append(s); }
+  if (items.length < MANY) for (const t of userOrder('panel')) { const s = buildSection(t, items); if (s) panel.append(s); }
+  else panelBySections(run, panel, items, olds, sameSel || stepped ? keepScroll : 0);
   updateSectionTools();
   panel.dataset.sel = items.map(i => i.id).join(',');
 
@@ -4576,7 +4622,7 @@ function offSeason(z, off, dt) { const m = offsetToMin(off), s = seasonOf(z, m, 
 // "3 photos en UTC+2 (heure d'été), 2 en UTC+1 (heure d'hiver)"
 function offCounts(z, results) {
   const m = new Map();
-  for (const r of results) tally(m, offSeason(z, r.offset, r.date));
+  const known = new Map(); for (const r of results) { const k = r.offset + yearOf(r.date); let v = known.get(k); if (v === undefined) known.set(k, v = offSeason(z, r.offset, r.date)); tally(m, v); }
   const parts = [...m].map(([k, n], i) => i === 0 ? `${plural(n, 'photo')} en ${k}` : `${n} en ${k}`);
   return parts.join(', ');
 }
@@ -4650,8 +4696,7 @@ function sectionZone(items) {
     sugg.classList.remove('hidden');
     let todo = 0;
     const lines = [...groups.values()].map(({ g, items: its }) => {
-      const rs = its.map(it => zoneResult(it, g.zone, false)).filter(Boolean);
-      const done = its.filter((it, i) => { const r = zoneResult(it, g.zone, false); return r && cur(it, 'offset') === r.offset; }).length;
+      let done = 0; const rs = its.map(it => { const r = zoneResult(it, g.zone, false); if (r && cur(it, 'offset') === r.offset) done++; return r; }).filter(Boolean);
       todo += rs.length - done;
       const place = [g.city, g.country].filter(Boolean).join(', ');
       return h('div', { class: 'tzline' },
@@ -5387,20 +5432,67 @@ function addTiles(m) { L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{
 const gpsPoints = (items) => items.map(it => cur(it, 'gps')).filter(Boolean).map(g => [g.lat, g.lon]);
 function fitPoints(m, pts, zoom = MAP_ZOOM) {
   if (pts.length === 1) m.setView(pts[0], zoom, { animate: false });
-  else if (pts.length > 1) m.fitBounds(pts, { padding: [28, 28], maxZoom: MAP_ZOOM, animate: false });
+  else if (pts.length > 1) m.fitBounds(pts.length > PINS_SVG ? pts.reduce((b, p) => [[Math.min(b[0][0], p[0]), Math.min(b[0][1], p[1])], [Math.max(b[1][0], p[0]), Math.max(b[1][1], p[1])]], [pts[0], pts[0]]) : pts, { padding: [28, 28], maxZoom: MAP_ZOOM, animate: false });
 }
 // Both maps: button under the zoom, back to the photo(s) of getItems(). → refresh(): shown only if one has a position.
 // Points of the photos (both maps): .draw(photos, style(photo)). One SVG element each, or a canvas when they are many
 // (tens of thousands of elements freeze the page). tip(photo): text over a point.
 const PINS_SVG = 500;
 function pinLayer(m, tip, o) {
-  const g = L.featureGroup().bindTooltip(x => tip(x.options.it), o).addTo(m); let canvas = null;
+  const g = L.featureGroup().bindTooltip(x => tip(x.options.it), o).addTo(m); let many = null;
   g.draw = (items, style) => {
-    g.clearLayers();
-    if (items.length > PINS_SVG && !canvas) canvas = L.canvas({ padding: 0.3, tolerance: isMobile() ? 8 : 0 });
-    for (const it of items) { const p = cur(it, 'gps'); g.addLayer(L.circleMarker([p.lat, p.lon], { ...style(it), it, ...(items.length > PINS_SVG ? { renderer: canvas } : {}) })); }
+    g.clearLayers(); const big = items.length > PINS_SVG;
+    if (big && !many) many = manyPins(m, g, tip, o);
+    if (many) many.show(big ? items : [], style);
+    if (!big) for (const it of items) { const p = cur(it, 'gps'); g.addLayer(L.circleMarker([p.lat, p.lon], { ...style(it), it })); }
   };
   return g;
+}
+// Thousands of points: one canvas moved and zoomed by Leaflet, each look drawn once then stamped, points of the same pixel
+// stamped three times at most; g gets their clicks, as with its own points.
+function manyPins(m, g, tip, o) {
+  let pts = [], tt = null, over = null, raf = 0;
+  const Pins = L.Renderer.extend({
+    _initContainer() { this._container = document.createElement('canvas'); },
+    _destroyContainer() { this._container.remove(); this._container = null; },
+    _update() {
+      if (this._map._animatingZoom && this._bounds) return;
+      L.Renderer.prototype._update.call(this);
+      const b = this._bounds, size = b.getSize(), c = this._container, dpr = Math.min(2, window.devicePixelRatio || 1); L.DomUtil.setPosition(c, b.min);
+      c.width = Math.round(size.x * dpr); c.height = Math.round(size.y * dpr); c.style.width = size.x + 'px'; c.style.height = size.y + 'px';
+      if (!pts.length) return;
+      const x = c.getContext('2d'), org = this._map.getPixelOrigin(), scale = this._map.options.crs.scale(this._map.getZoom()), stamps = new Map(), seen = new Map();
+      for (const p of pts) {
+        const X = p.x = p.mx * scale - org.x, Y = p.y = p.my * scale - org.y, st = p.st, r = st.radius + st.weight, px = X - b.min.x, py = Y - b.min.y;
+        if (px < -r || py < -r || px > size.x + r || py > size.y + r) continue;
+        const cell = (Math.round(px) * 8192 + Math.round(py)) * 32 + st.radius, n = seen.get(cell) || 0; if (n > 2) continue; seen.set(cell, n + 1);
+        const k = st.radius + st.color; let s = stamps.get(k);
+        if (!s) {
+          s = document.createElement('canvas'); s.width = s.height = Math.ceil((2 * r + 2) * dpr); const q = s.getContext('2d'); q.scale(dpr, dpr); q.translate(r + 1, r + 1); q.beginPath(); q.arc(0, 0, st.radius, 0, 2 * Math.PI);
+          q.globalAlpha = st.fillOpacity; q.fillStyle = st.color; q.fill(); q.globalAlpha = 1; q.lineWidth = st.weight; q.strokeStyle = st.color; q.stroke(); s.half = r + 1; stamps.set(k, s);
+        }
+        x.drawImage(s, Math.round((px - s.half) * dpr), Math.round((py - s.half) * dpr));
+      }
+    },
+  });
+  const layer = new Pins({ padding: 0.3 }).addTo(m);
+  const at = (e) => { // the last one drawn there
+    const q = m.latLngToLayerPoint(e.latlng), more = isMobile() ? 8 : 0;
+    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i], d = p.st.radius + p.st.weight / 2 + more; if (Math.abs(p.x - q.x) <= d && Math.abs(p.y - q.y) <= d && Math.hypot(p.x - q.x, p.y - q.y) <= d) return p; }
+    return null;
+  };
+  const hover = (p) => {
+    if (p === over) return; over = p; if (tt) { tt.remove(); tt = null; } m.getContainer().style.cursor = p ? 'pointer' : '';
+    if (p) { const g_ = cur(p.it, 'gps'); if (g_) tt = L.tooltip({ ...o, offset: [0, o && o.direction === 'top' ? -p.st.radius : 0] }).setLatLng([g_.lat, g_.lon]).setContent(tip(p.it)).addTo(m); }
+  };
+  m.on('click', (e) => { const p = pts.length && at(e); if (p) g.fire('click', { layer: { options: { it: p.it } }, originalEvent: e.originalEvent, latlng: e.latlng }); });
+  m.on('mousemove', (e) => { if (!pts.length || raf || touchMq.matches) return; raf = requestAnimationFrame(() => { raf = 0; if (layer._container) hover(at(e)); }); });
+  m.on('mouseout', () => { cancelAnimationFrame(raf); raf = 0; hover(null); });
+  return { show(items, style) {
+    if (pts.length) hover(null);
+    pts = items.map(it => { const p = cur(it, 'gps'), f = Math.sin(Math.max(-85.0511287798, Math.min(85.0511287798, p.lat)) * Math.PI / 180); return { it, st: style(it), mx: p.lon / 360 + .5, my: .5 - Math.log((1 + f) / (1 - f)) / (4 * Math.PI), x: -1e9, y: -1e9 }; });
+    if (layer._container) layer._update();
+  } };
 }
 function centerBtn(m, getItems, done) {
   const a = h('a', { href: '#', role: 'button', class: 'mapcenter' }, icon('target'));
@@ -5503,7 +5595,7 @@ function sectionRename(items) {
     lastPattern = input.value; lastStart = Math.max(0, parseInt(start.value, 10) || 0);
     startRow.classList.toggle('hidden', !/\[n\]/.test(input.value)); abbrRow.classList.toggle('hidden', !ABBR_RE.test(input.value));
     const un = camerasToName(input.value, items); abbrNote.textContent = un.length ? `${plural(un.length, 'appareil')} sans abréviation` : '';
-    const order = renameOrder(items).slice(0, 3);
+    const order = renameOrder(items, 3);
     const lines = order.map((it, i) => {
       const r = renderPattern(input.value, it, lastStart + i);
       return r ? `${it.name} → ${r}.${extOf(it.name)}` : `${it.name} → (date à renseigner)`;
@@ -12299,7 +12391,7 @@ async function boot() {
   for (const el of [$('#viewer'), $('#actions'), $('#reviewbar')]) vro.observe(el);
   for (const q of [mobileMq, wideMq]) q.addEventListener('change', onScreenChange);
   state.sort = SORTS.includes(lsGet('pm.sort', 'name')) ? lsGet('pm.sort', 'name') : 'name';
-  $('#filter').oninput = (e) => { state.filter = e.target.value; renderGrid(); };
+  $('#filter').oninput = (e) => { searchTyped(e.target.value); };
   $('#filter').onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSearchOpen(false); } };
   searchFolds($('#filter'), $('#grid'), foldSearch);
   $('#btn-search').onclick = () => setSearchOpen(true);
