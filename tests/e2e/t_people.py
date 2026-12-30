@@ -164,7 +164,7 @@ async def main():
         left = await pg.evaluate(f"() => {{ const by = {by}; const c = by('C.jpg'); return [(c.edits.faces ?? c.meta.faces ?? []).length, c.edits.tags ?? c.meta.tags]; }}")
         print('C after removal:', left)
         assert left[0] == 0 and not any(t.startswith('Personnes/') for t in (left[1] or [])), left
-        await pg.keyboard.press('Escape')
+        await pg.wait_for_timeout(200)  # the last face of the person chosen: the viewer closes by itself
         assert not await pg.locator('#faceviewdlg[open]').count()
         assert 'null' not in await pg.inner_text('#facesdlg')
         # Tab remembered; the panel button opens « À identifier »

@@ -1962,17 +1962,17 @@ function onLongPress(host, run, sel = '.card') {
   host.addEventListener('contextmenu', (e) => { if (done || t) e.preventDefault(); });
   host.addEventListener('click', (e) => { if (done) { done = false; e.stopPropagation(); e.preventDefault(); } }, true);
 }
-// Drag a picture sideways (finger or mouse): step(1) to the left, step(-1) to the right. The picture (.fwrap) follows;
+// Drag a picture sideways (finger or mouse): step(1) to the left, step(-1) to the right. The picture (what) follows;
 // has(d) = there is a photo on that side.
-function onSwipe(host, step, has) {
+function onSwipe(host, step, has, what = '.fwrap') {
   let id = null, x = 0, y = 0, moved = false;
-  const pic = () => $('.fwrap', host);
+  const pic = () => $(what, host);
   const stop = () => { id = null; const p = pic(); if (p) p.style.transform = ''; };
   host.addEventListener('dragstart', (e) => e.preventDefault());
   host.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary) return stop(); // pinch
     moved = false;
-    if (e.button !== 0 || faceUi.draw || host.classList.contains('zoomed') || e.target.closest('button, input')) return; // zoomed: zoomPic() moves it
+    if (e.button !== 0 || faceUi.draw || host.classList.contains('zoomed') || $('.zoomed', host) || e.target.closest('button, input')) return; // zoomed: zoomPic() moves it
     const v = e.target.closest('video'); // its own controls
     if (v && (e.pointerType === 'mouse' || e.clientY > v.getBoundingClientRect().bottom - 70)) return;
     id = e.pointerId; x = e.clientX; y = e.clientY;
@@ -9956,7 +9956,7 @@ const facesView = () => JSON.stringify([fui.mode, fui.show, fui.group, fui.sort,
 // Photos changed from Personnes: the grid, under it, is drawn again when it closes
 function facesEdited(items) {
   if (!(facesDlg && facesDlg.open)) return afterEdit(items);
-  for (const it of items) { touch(it); facesDirty.add(it); }
+  facesHeld = false; for (const it of items) { touch(it); facesDirty.add(it); }
   updateSaveButton();
 }
 function facesFlush() { const l = [...facesDirty].filter(it => state.byId.get(it.id) === it); facesDirty.clear(); if (l.length) afterEdit(l); }
@@ -9966,6 +9966,20 @@ function facesDone(faces, to) {
   if (!facesTake(faces, to) || (!faceViewDlg && facesMemo.m.all.length < 2000)) { facesHeld = false; renderFaces(); return; } // few faces: all worked out at once
   if (faceViewDlg) renderFaceViewer(facesMemo.m); else { facesListOld = false; renderFaces(); }
   facesSoon();
+}
+// Identifiées, in the viewer: name changed, or taken off (to = '': the regions after it move up)
+function facesNamed(f, to) {
+  const m = facesMemo && facesMemo.m; facesActAt = Date.now();
+  if (!faceViewDlg || !m || !m.named || facesMemo.view !== facesView()) { renderFaces(); return; }
+  const n = m.people.get(f.name) - 1; if (n > 0) m.people.set(f.name, n); else m.people.delete(f.name);
+  if (to) { tally(m.people, to); f.name = to; }
+  else {
+    const left = (l) => l.filter(x => x !== f);
+    m.all = left(m.all); m.list = left(m.list); m.order = left(m.order); m.photos = [...new Set(m.order.map(x => x.it))];
+    m.groups = m.groups.map(g => g.items.includes(f) ? { ...g, items: left(g.items) } : g).filter(g => g.items.length || g.all);
+    for (const x of m.all) if (x.it === f.it && x.i > f.i) x.id = `${x.it.id}:n${--x.i}`;
+  }
+  facesHeld = facesListOld = true; renderFaceViewer(m);
 }
 function facesTake(faces, to) {
   const m = facesMemo && facesMemo.m; if (!m || m.named || facesMemo.view !== facesView()) return false;
@@ -10286,6 +10300,7 @@ function zoomPic(wrap, inner, z, told = null) {
     pts.set(e.pointerId, q);
   });
   for (const t of ['pointerup', 'pointercancel']) wrap.addEventListener(t, (e) => pts.delete(e.pointerId));
+  for (const t of ['lostpointercapture', 'pointerleave']) wrap.addEventListener(t, (e) => { if (!wrap.hasPointerCapture(e.pointerId)) pts.delete(e.pointerId); }); // taken by onSwipe() of what is around
   wrap.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
   set(z.k, z.x, z.y);
   return set;
@@ -10423,7 +10438,7 @@ function renderFaceViewer(m) {
   const give = async (n) => {
     n = String(n || '').trim(); if (!n) { name.focus(); return; }
     if (dup(n) && !await askSheet(`${n} est déjà sur cette photo`, null, { label: 'Nommer quand même' })) return;
-    if (named) { if (n !== curF.name) { renameFaces([curF], n); toast(`« ${curF.name} » → « ${n} » · ${it.name}`, 'ok'); renderFaces(); } return; }
+    if (named) { if (n !== curF.name) { renameFaces([curF], n); toast(`« ${curF.name} » → « ${n} » · ${it.name}`, 'ok'); facesNamed(curF, n); } return; }
     nameFaces([curF], n);
     toast(`« ${n} » · ${it.name}`, 'ok');
     facesDone([curF], 'named');
@@ -10439,23 +10454,30 @@ function renderFaceViewer(m) {
   // Put aside or back: the face put back becomes the current one when it is in the list
   const put = (on) => () => { if (extra && !on && v.mode === 'face') v.key = curF.id; v.extra = null; ignoreFaces([curF], on); if (on && !extra) facesDone([curF], on); else renderFaces(); };
   const open = () => h('button', { class: 'ghost', onclick: () => viewFacePhotos([curF]) }, icon('eye'), h('span', {}, 'Ouvrir'));
+  // Frames turned: the photo stays, the list follows later
+  const turned = () => {
+    if (m.named) { const l = cur(it, 'faces') || []; for (const f of m.all) if (f.it === it && l[f.i]) { const { x, y, w, h } = l[f.i]; f.rect = { x, y, w, h }; } } else v.turned = it;
+    facesHeld = facesListOld = true; renderFaceViewer(m);
+  };
+  const view = h('div', { class: 'ufview' }, h('div', { class: 'ufslide' }, zoom, wrap));
+  onSwipe(view, stepFaceViewer, (d) => pos + d >= 0 && pos + d < total, '.ufslide');
   const act = named ? h('div', { class: 'ufact' },
     v.mode === 'photo' && faces.length > 1 ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length} sur cette photo`) : null,
     h('div', { class: 'row' }, name, h('button', { onclick: () => give(name.value) }, 'Renommer')),
     warn,
     h('div', { class: 'row wrap' },
-      h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => { unnameFaces([curF]); toast(`Nom « ${curF.name} » retiré · ${it.name}`, 'ok'); renderFaces(); } }, icon('close'), 'Retirer le nom'),
+      h('button', { class: 'ghost danger', 'data-k': 'unname', onclick: () => { unnameFaces([curF]); toast(`Nom « ${curF.name} » retiré · ${it.name}`, 'ok'); facesNamed(curF, ''); } }, icon('close'), 'Retirer le nom'),
       open())) : null;
   d.replaceChildren(
     h('datalist', { id: 'dl-ufview' }, knownPeople().map(n => h('option', { value: n }))),
     nav,
-    h('div', { class: 'ufview' + (zoom ? ' withzoom' : '') }, zoom, wrap),
+    view,
     h('div', { class: 'ufinfo small muted' }, [it.rel ? it.rel + '/' + it.name : it.name, (dateKey(it) || '').slice(0, 16).replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3/$2/$1')].filter(Boolean).join(' · ')),
     h('div', { class: 'ufpeople' }, h('span', { class: 'small muted' }, 'Sur cette photo :'),
       people.length ? h('div', { class: 'chips' }, people.map(p => h('span', { class: 'chip', style: 'padding-right:12px' }, p)))
         : h('span', { class: 'small' }, ' aucune personne identifiée'),
       asideChip(aside, () => renderFaceViewer(m))),
-    ...(named || !(cur(it, 'faces') || []).some(f => f.name) ? [] : [rotateFacesRow([it], () => { v.turned = it; renderFaceViewer(m); })]),
+    ...((cur(it, 'faces') || []).some(f => f.name) ? [rotateFacesRow([it], turned)] : []),
     act || (here ? h('div', { class: 'ufact' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, `C'est ${here}`), h('button', { 'data-k': 'next', onclick: () => pos < total - 1 ? stepFaceViewer(1) : closeFaceViewer() }, 'Suivant'))) : null) || h('div', { class: 'ufact' },
       v.mode === 'photo' && faces.length > 1 && !extra ? h('div', { class: 'small muted' }, `Visage ${faces.indexOf(curF) + 1} sur ${faces.length}${curF.off ? '' : ' à identifier'} sur cette photo`) : null,
       curF.sugg && !curF.off ? h('div', { class: 'row' },

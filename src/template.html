@@ -847,7 +847,8 @@ input[type=date]:focus { border-color: var(--accent); }
 .ufnav { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; position: sticky; top: -10px; background: var(--raised); z-index: 2; }
 .ufnav .c { text-align: center; font-weight: 600; }
 .ufnav .fwd svg { transform: scaleX(-1); }
-.ufview { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.ufview { overflow: hidden; touch-action: pan-y; }
+.ufslide { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; }
 .ufzoom { width: min(220px, 44vw); aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: var(--thumb); flex: none; }
 .ufzoom img, .ufzoom canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ufpic { position: relative; width: min(100%, 420px); aspect-ratio: 4 / 3; line-height: 0; flex: none; }

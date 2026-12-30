@@ -1,7 +1,9 @@
 """Frames of named people written for another orientation: found (framesTurn), told in Vérifier, turned in the face viewer (blue button), the faces
 leave the list once the photo is left; nobody proposed twice on a photo; the frame of a person that was on no face moves; a learned face that
 looks like none of the others is not used; an action in the viewer answers at once and the list follows."""
-import asyncio
+import asyncio, sys
+sys.path.insert(0, 'tests/e2e')
+from t_swipe import touch
 from playwright.async_api import async_playwright
 URL = 'http://localhost:8765/Photos-metadonnees.html'
 SETUP = """async () => {
@@ -56,16 +58,38 @@ async def main():
         await pg.locator('#facesdlg .card[data-id^="%d:0"]' % await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'A.jpg').id")).click(); await pg.wait_for_selector('#faceviewdlg .facerot')
         assert await pg.eval_on_selector_all('#faceviewdlg .facerot button.good', "l => l.map(b => b.textContent)") == ['180°']
         await pg.wait_for_timeout(400); await pg.screenshot(path='tests/output/faceturn_before.png')
+        # Dragged with a finger: next / previous; not when too short, nor zoomed (the photo moves); a tap on a frame still chooses it
+        n = lambda: pg.inner_text('#faceviewdlg .ufnav .grow'); at = await n(); k = int(at.split()[1]); go = lambda i: at.replace(f'Visage {k} ', f'Visage {i} ')
+        await touch(pg, '#faceviewdlg .ufpic', -140); assert await n() == go(k + 1), await n()
+        await touch(pg, '#faceviewdlg .ufpic', 140); assert await n() == at, await n()
+        await touch(pg, '#faceviewdlg .ufzoom', -90); assert await n() == go(k + 1), await n()
+        await touch(pg, '#faceviewdlg .ufzoom', 90); assert await n() == at, await n()
+        await touch(pg, '#faceviewdlg .ufpic', -25); assert await n() == at, await n()
+        await pg.click('#faceviewdlg .zbtn'); await touch(pg, '#faceviewdlg .ufpic', -140); assert await n() == at and await pg.locator('#faceviewdlg .ufpic.zoomed').count() == 1, await n()
+        await pg.click('#faceviewdlg .zbtn'); await pg.wait_for_timeout(700); await pg.locator('#faceviewdlg .face.unnamed').tap(); await pg.wait_for_timeout(700); assert await n() != at
+        await pg.locator('#faceviewdlg .face.unnamed').tap(); assert await n() == at
         await pg.click('#faceviewdlg .facerot button.good')
         assert "C'est Ann" in await pg.inner_text('#faceviewdlg .ufact') and not await pg.query_selector('#faceviewdlg .ufyes')
         await pg.screenshot(path='tests/output/faceturn_after.png')
-        n = lambda: pg.inner_text('#faceviewdlg .ufnav .grow')
         assert (await n()).endswith('/ 5'); await pg.click('#faceviewdlg [data-k=next]'); assert (await n()).endswith('/ 3'), await n()
         assert await pg.evaluate(turn) == [0, 0, 0]
         # « C'est X » and « Pas un visage », then the list
         first = await pg.inner_text('#faceviewdlg .ufinfo'); await pg.click('#faceviewdlg [data-k=ignore]'); assert (await n()).endswith('/ 2')
         await pg.evaluate("__photoMeta.back()"); await pg.wait_for_timeout(300); assert await pg.locator('#facesdlg .card').count() == 2
         await pg.wait_for_timeout(5500); assert await pg.locator('#facesdlg .card').count() == 2 and '2 visages' in await pg.inner_text('#facesdlg .appbar .stat')
+        await pg.evaluate("__photoMeta.back()"); await pg.wait_for_timeout(300)
+        # Identifiées: the frames turned there too, the photo stays; name changed, taken off (the regions after it keep their own names)
+        await pg.evaluate("__photoMeta.openPeople('named')"); await pg.wait_for_selector('#facesdlg .card.named')
+        a = await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'A.jpg').id"); await pg.locator(f'#facesdlg .card[data-id="{a}:n0"]').click()
+        at = await n(); sel = "(() => { const s = document.querySelector('#faceviewdlg .face.sel').style; return [s.left, s.top].map(x => Math.round(parseFloat(x))); })()"; was = await pg.evaluate(sel)
+        await pg.click('#faceviewdlg .facerot [data-rot="3"]'); assert await n() == at and await pg.evaluate(sel) == [90 - was[0], 88 - was[1]], (was, await pg.evaluate(sel))
+        assert await pg.eval_on_selector_all('#faceviewdlg .facerot button.good', "l => l.map(b => b.textContent)") == ['180°']
+        await pg.screenshot(path='tests/output/faceturn_named.png'); await pg.click('#faceviewdlg .facerot [data-rot="3"]'); assert await pg.evaluate(sel) == was
+        names = lambda: pg.evaluate("__photoMeta.cur(__photoMeta.state.items.find(i => i.name === 'A.jpg'), 'faces').map(f => f.name)")
+        await pg.fill('#faceviewdlg .ufact input', 'Zoé'); await pg.click('#faceviewdlg button:has-text("Renommer")'); await pg.wait_for_timeout(200); assert await names() == ['Zoé', 'Bob'], await names()
+        await pg.click('#faceviewdlg [data-k=unname]'); await pg.wait_for_timeout(200); assert await names() == ['Bob'] and (await n()) == at.replace('/ 3', '/ 2'), (await names(), await n(), at)
+        await pg.evaluate("__photoMeta.back()"); await pg.wait_for_timeout(300); assert await pg.locator('#facesdlg .card.named').count() == 2
+        ids = await pg.evaluate("[...document.querySelectorAll('#facesdlg .card')].map(c => c.dataset.id)"); assert f'{a}:n0' in ids and f'{a}:n1' not in ids, ids
         await pg.evaluate("__photoMeta.back()"); await pg.wait_for_timeout(300)
         # Named elsewhere than on a face: the frame comes to the face
         r = await pg.evaluate("""() => { const M = __photoMeta, c = M.state.items.find(i => i.name === 'C.jpg'); M.setEdit(c, 'faces', [{ name: 'Bob', x: 0.8, y: 0.8, w: 0.1, h: 0.12 }]);
