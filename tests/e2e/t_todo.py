@@ -60,7 +60,7 @@ async def main():
         assert ['lien|sublocation|eglise', 'église → Édifices/Église'] in await pg.evaluate(L)
         await pg.evaluate(f"(() => {{ const m = {M}; for (const n of ['H1.jpg', 'H20.jpg']) {{ const it = m.state.items.find(i => i.name === n); it.edits = {{}}; m.afterEdit([it]); }} m.setMobileTab(false); }})()")
         # À traiter
-        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=todo]'); await pg.wait_for_selector(D + ' #btn-todoall', timeout=90000); await pg.wait_for_timeout(800); await shot('box')
+        await pg.click('#btn-view'); await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k=todo]'); await pg.wait_for_selector(D + ' #btn-todoall', timeout=90000); await pg.wait_for_timeout(800); await shot('box')
         G = "Object.fromEntries([...document.querySelectorAll('#tododlg .todogrp[data-k]')].map(g => [g.dataset.k + ':' + g.dataset.key, g.querySelector('.use').textContent]))"
         g = await pg.evaluate(G); print(g)
         assert g.get('date:day') == '1 photo' and any(k.startswith('near:') and v == '1 photo' for k, v in g.items()) and g.get('zone:Europe/Lisbon') == '15 photos'

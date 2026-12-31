@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press on the icon; read by MainActivity.handleIntent() -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/ic_go_search" android:shortcutShortLabel="@string/go_search">
+        <intent android:action="com.yann.photosmeta.SEARCH" android:targetPackage="com.yann.photosmeta" android:targetClass="com.yann.photosmeta.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="today" android:enabled="true" android:icon="@drawable/ic_go_today" android:shortcutShortLabel="@string/go_today">
+        <intent android:action="com.yann.photosmeta.TODAY" android:targetPackage="com.yann.photosmeta" android:targetClass="com.yann.photosmeta.MainActivity" />
+    </shortcut>
+</shortcuts>

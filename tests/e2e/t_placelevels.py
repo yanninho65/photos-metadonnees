@@ -31,10 +31,10 @@ async def main():
             await pg.screenshot(path=f'tests/output/placelevel_{fields[0]}.png'); await d.locator('[data-k=ok]').tap(); await pg.wait_for_timeout(500)
         async def shut():
             for _ in range(12): await pg.evaluate("[...document.querySelectorAll('dialog.sheet[open]')].forEach(d => d.close())"); await pg.wait_for_timeout(120)
-        ALL = ['Voir les photos', 'Renommer', 'Supprimer', 'Annuler']; UP = ['Quartier', 'Ville', 'Département', 'Région', 'Pays']
+        ALL = ['Voir les photos', 'Renommer', 'Supprimer', 'Annuler']; TAG = [*ALL[:2], 'Mots-clés de ce lieu', *ALL[2:]]; UP = ['Quartier', 'Ville', 'Département', 'Région', 'Pays']
         # The same menu at every level
         for f, t, name, n in (('sub', 'qua', 'Quai', 1), ('city', 'bord', 'Bordeaux', 3), ('dept', 'giro', 'Gironde', 4), ('state', 'nouv', NA, 4), ('country', 'fran', 'France', 4)):
-            await type_(f, t); m, s = await hold(name); print(f, m, s); assert m == ALL and f'{n} photo' in s, (f, m, s); await shut(); await type_(f, '')
+            await type_(f, t); m, s = await hold(name); print(f, m, s); assert m == (TAG if 'Mots-clés de ce lieu' in m else ALL) and ('Mots-clés de ce lieu' in m) == (f not in ('dept', 'quarter')) and f'{n} photo' in s, (f, m, s); await shut(); await type_(f, '')
         # Quartier: renamed, the city typed stays; its sub-parts as the others
         await type_('city', 'Bordeaux'); await pg.evaluate("document.activeElement.blur()"); await pg.wait_for_timeout(600); await type_('quarter', 'char'); m, s = await hold('Chartrons'); print(s); assert m == ALL and '2 photos' in s
         await rename(UP, Quartier='Les Chartrons'); await shut(); assert B + '/Les Chartrons' in await tags(1) and B + '/Les Chartrons' in await tags(2) and B + '/Chartrons' not in await tags(1), await tags(1); assert await val('city') == 'Bordeaux' and await val('quarter') == 'char'

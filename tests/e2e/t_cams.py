@@ -32,7 +32,7 @@ async def main():
         cur = lambda n, f: pg.evaluate("([n, f]) => __photoMeta.cur(__photoMeta.state.items.find(i => i.name === n), f)", [n, f])
         o = await pg.evaluate(ODD); print(o)
         assert o == [['cam', 'iPhone 15', 'Yann', 'Marine', 'BAD1.jpg,BAD2.jpg'], ['day', 'EOS R6', 'Yann', '', 'P0.jpg,P1.jpg,P2.jpg,P3.jpg']], o
-        await pg.click('#btn-view'); await pg.click('#place-chips [data-k="cams"]'); D = '#camsdlg'; await pg.wait_for_selector(D + '[open]'); await pg.wait_for_timeout(300)
+        await pg.click('#btn-view'); await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k="cams"]'); D = '#camsdlg'; await pg.wait_for_selector(D + '[open]'); await pg.wait_for_timeout(300)
         assert await pg.evaluate(f"(() => {{ const d = document.querySelector('{D}'); return d.scrollWidth <= d.clientWidth + 1; }})()")
         await pg.screenshot(path='tests/output/cams.png')
         bad = f'{D} .todogrp[data-k="cam"]'; day = f'{D} .todogrp[data-k="day"]'; one = lambda c: f'{D} .todogrp[data-k="one"][data-c="{c}"]'

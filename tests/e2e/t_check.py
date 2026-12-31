@@ -76,7 +76,7 @@ async def main():
         await auto_ask(pg)
         await pg.goto(URL); await pg.wait_for_function('window.__photoMeta'); await pg.evaluate(LOAD, FILES)
         async def open_():
-            await pg.click('#btn-view'); await pg.click('#place-chips button[data-k="check"]'); await pg.wait_for_selector('#checkdlg[open]')
+            await pg.click('#btn-view'); await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k="check"]'); await pg.wait_for_selector('#checkdlg[open]')
             await pg.wait_for_function("!document.querySelector('#checkdlg .sheethead').textContent.includes('Vérification')")
             await pg.wait_for_timeout(300)
         await open_()

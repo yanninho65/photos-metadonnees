@@ -36,7 +36,7 @@ GROUPS = "() => __photoMeta.dup.groups.map(g => g.items.map(i => i.name))"
 M = '__photoMeta'
 
 async def open_(pg):
-    await pg.click('#btn-view'); await pg.click('#place-chips button[data-k="dups"]'); await pg.wait_for_selector('#dupdlg[open] #btn-dupgo')
+    await pg.click('#btn-view'); await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k="dups"]'); await pg.wait_for_selector('#dupdlg[open] #btn-dupgo')
 async def go(pg):
     await pg.click('#btn-dupgo'); await pg.wait_for_function(f'!{M}.dup.run && {M}.dup.pairs', timeout=60000)
 async def level(pg, k): await pg.click(f'#dupdlg #duplevel button[data-level="{k}"]')

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Photos méta</string>
+    <string name="go_search">Rechercher</string>
+    <string name="go_today">Ce jour-là</string>
 </resources>

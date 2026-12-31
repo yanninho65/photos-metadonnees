@@ -24,7 +24,7 @@ async def main():
         await pg.goto(URL); await pg.wait_for_function(f'window.__photoMeta && __photoMeta.state.items.length === {len(rows) - 2}')
         A = "(() => { const a = __photoMeta.folderAudit(), f = (l) => l.map(g => [g.k, [...g.l].sort()]); return { same: f(a.same), near: f(a.near), dated: f(a.dated) }; })()"
         await pg.click('#fbar [data-k="view"], #btn-view') if await pg.locator('#btn-view').count() else await pg.click('#fbar button:has-text("Vue")')
-        await pg.click('#place-chips [data-k="dirs"]'); D = '#dirauditdlg'; await pg.wait_for_selector(D + '[open]'); await pg.wait_for_timeout(300)
+        await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k="dirs"]'); D = '#dirauditdlg'; await pg.wait_for_selector(D + '[open]'); await pg.wait_for_timeout(300)
         a = await pg.evaluate(A); print(json.dumps(a, ensure_ascii=False, indent=1))
         same = {k: l for k, l in a['same']}; near = [l for k, l in a['near']]
         assert set(same) == {'ete', 'plage', 'matin', 'seul noel'}, same.keys() # last folders only: not Mer (holds Plage), Tours, Noël 2019 (holds Soir)

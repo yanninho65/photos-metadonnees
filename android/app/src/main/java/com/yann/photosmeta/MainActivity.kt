@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private var writeLeft: List<List<Uri>> = emptyList() // asked one after the other, Android takes a limited number at a time
     private var allFilesId = 0
     private val shared = mutableListOf<Uri>()
+    @Volatile private var go = "" // shortcut of the icon, until the page takes it
 
     private val index by lazy { PhotoIndex.get(this) }
     private val files by lazy { MediaFiles(this) }
@@ -244,6 +245,13 @@ class MainActivity : Activity() {
 
     private fun handleIntent(i: Intent?) {
         if (i == null) return
+        // Shortcut of the icon (res/xml/shortcuts.xml): given once, not again when the activity is made again or comes from the recent apps
+        val to = when (i.action) { "com.yann.photosmeta.SEARCH" -> "search"; "com.yann.photosmeta.TODAY" -> "today"; else -> "" }
+        if (to.isNotEmpty()) {
+            i.action = Intent.ACTION_MAIN
+            if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) { go = to; event(JSONObject().put("event", "go")) }
+            return
+        }
         val uris = mutableListOf<Uri>()
         @Suppress("DEPRECATION")
         when (i.action) {
@@ -328,6 +336,9 @@ class MainActivity : Activity() {
                     catch (e: Exception) { Log.w(TAG, "shared", e); null }
                 })
             }
+            "go" -> { val x = go; go = ""; x }
+            // The page has put the cursor in a field without a touch: the keyboard does not come by itself
+            "keys" -> { main.post { web.requestFocus(); getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }; true }
             "renameMedia" -> writer.rename(uri!!, j.getString("name"))
             // Files of the phone: share menu, another app, move, folder name
             "share" -> { val l = uriList(j); main.post { share(l) }; true }

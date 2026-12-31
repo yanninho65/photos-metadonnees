@@ -165,6 +165,7 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 .frow > .findline { flex: 1 1 100%; min-width: 0; order: -1; display: flex; }
 .frow > .findline.hidden { display: none; }
 .frow > .findbtn { flex: none; width: 40px; min-height: 40px; padding: 0; order: -1; }
+.frow:has(> .pages) > .findbtn { order: 0; }
 .frow > .findbtn.on { background: var(--accent); color: #fff; }
 .frow:not(:has(> .gfold)) > .findbtn { margin-right: auto; }
 .frow > .gfold { margin-right: auto; flex: none; width: 40px; padding: 0; }
@@ -175,6 +176,9 @@ body.review #grid .card.look { outline: 3px solid var(--accent); outline-offset:
 .fsec.foldable > .flabel .ic { color: var(--muted); transition: transform .15s; }
 .fsec.closed > .flabel .ic { transform: rotate(-90deg); }
 .fsec.closed > :not(.flabel) { display: none !important; }
+.nohit { display: none !important; }
+#phone-set > .fsub:first-child { margin-top: 0; }
+#pickbar .t { overflow-wrap: anywhere; }
 #totop { position: fixed; z-index: 60; width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 50%; background: var(--raised); color: var(--ink);
   box-shadow: 0 4px 16px rgba(0,0,0,.25), 0 0 0 1px var(--line); }
 #totop.hidden, body.fsdrag #totop { display: none; }
@@ -1190,34 +1194,37 @@ dialog.sheet.dupbig > .frow:last-child { margin: 0; padding: 8px 10px calc(8px +
 <div id="reviewbar" class="fbar hidden"></div>
 <dialog id="moredlg" class="sheet">
   <div class="sheethead">Paramètres</div>
-  <div class="sheetacts">
-    <button id="btn-lib" class="sheetbtn" data-act="lib"><i data-ic="library"></i>Bibliothèque</button>
-    <button class="sheetbtn" data-act="autorules"><i data-ic="clock"></i>Automatisations</button>
-    <button class="sheetbtn" data-act="autotags"><i data-ic="tag"></i>Mots-clés automatiques</button>
-    <button class="sheetbtn" data-act="incomplete"><i data-ic="filter"></i>Photo incomplète</button>
-    <button class="sheetbtn" data-act="langs"><i data-ic="place"></i>Langue des noms de lieux</button>
-    <button class="sheetbtn" data-act="dupfields"><i data-ic="copy"></i>Doublons : champs comparés</button>
+  <div class="sheetsec fsec">
+    <div class="flabel">Mots-clés et règles</div>
+    <div class="sheetacts">
+      <button id="btn-lib" class="sheetbtn" data-act="lib"><i data-ic="library"></i>Bibliothèque</button>
+      <button class="sheetbtn" data-act="autotags"><i data-ic="tag"></i>Mots-clés automatiques<span class="note">et mots-clés des lieux</span></button>
+      <button class="sheetbtn" data-act="autorules"><i data-ic="clock"></i>Automatisations</button>
+      <button class="sheetbtn" data-act="incomplete"><i data-ic="filter"></i>Photo incomplète</button>
+      <button class="sheetbtn" data-act="langs"><i data-ic="place"></i>Langue des noms de lieux</button>
+      <button class="sheetbtn" data-act="dupfields"><i data-ic="copy"></i>Doublons : champs comparés</button>
+    </div>
   </div>
   <div class="sheetsec fsec">
-    <div class="flabel">Thème</div>
-    <div class="seg" id="theme-seg"><button data-theme="auto">Automatique</button><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div>
+    <div class="flabel">Affichage</div>
+    <div class="setrow"><div class="fsub">Thème</div><div class="seg" id="theme-seg"><button data-theme="auto">Automatique</button><button data-theme="light">Clair</button><button data-theme="dark">Sombre</button></div></div>
+    <div class="setrow"><div class="fsub">Ordre des rubriques</div><div class="seg"><button data-act="order-panel">Modifier</button><button data-act="order-simple">Simple</button></div></div>
   </div>
-  <div class="sheetsec fsec hidden" id="phone-set"></div>
+  <div class="sheetsec fsec hidden" id="phone-set"><div class="flabel">Téléphone</div></div>
   <div class="sheetsec fsec">
-    <div class="flabel">Ordre des rubriques</div>
-    <div class="seg"><button data-act="order-panel">Modifier</button><button data-act="order-simple">Simple</button></div>
-  </div>
-  <div class="sheetsec">
+    <div class="flabel">Enregistrement et analyse</div>
+    <button id="btn-undo" class="sheetbtn hidden" data-act="undo"><i data-ic="undo"></i>Annuler le dernier enregistrement<span class="note"></span></button>
     <label class="switch" id="row-backup"><span class="t">Copie des originaux<small>Garder une copie des fichiers d'origine</small></span><input type="checkbox" id="opt-backup"></label>
     <label class="switch hidden" id="row-nighteve"><span class="t">Nuit avec la veille<small>Photos d'avant 6 h, à la suite de la soirée : dossiers par date et vérification des dates de dossiers</small></span><input type="checkbox" id="opt-nighteve"></label>
     <label class="switch" id="row-faceauto"><span class="t">Analyse automatique des visages<small>des nouvelles photos d'un dossier ouvert</small></span><input type="checkbox" id="opt-faceauto"></label>
   </div>
-  <div class="sheetacts">
-    <button id="btn-undo" class="sheetbtn hidden" data-act="undo"><i data-ic="undo"></i>Annuler le dernier enregistrement<span class="note"></span></button>
-    <button class="sheetbtn" data-act="csv"><i data-ic="install"></i>Exporter en CSV<span class="note">photos affichées ou sélection</span></button>
-    <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
+  <div class="sheetsec fsec">
+    <div class="flabel">Autres</div>
+    <div class="sheetacts">
+      <button class="sheetbtn" data-act="csv"><i data-ic="install"></i>Exporter en CSV<span class="note">photos affichées ou sélection</span></button>
+      <button class="sheetbtn d-only" data-act="keys"><i data-ic="keyboard"></i>Raccourcis clavier</button>
+    </div>
   </div>
-  <button class="sheetbtn cancel" data-act="close">Fermer</button>
 </dialog>
 <div id="toasts" popover="manual"></div>
 <script id="worker-et" type="text/plain">/*WORKER_ET*/</script>

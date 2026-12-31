@@ -6,7 +6,7 @@
 //   writes    writeBegin, binary chunks (ArrayBuffer, or base64 'chunk' messages), writeEnd
 //   reads     GET /fs/read?u=<content uri>  (served by the app: the original file, GPS included)
 //   native    GET /fs/faces, /fs/picture, /fs/check, /fs/crop (MediaFiles.kt): done by the phone itself, see apk.nativeFaces…
-//   events    JSON {event: 'shared' | 'perm' | 'idx' | 'notif' (notifications blocked), ...} sent by the app
+//   events    JSON {event: 'shared' | 'perm' | 'idx' | 'notif' (notifications blocked) | 'go' (shortcut of the icon), ...} sent by the app
 //   index     idx* requests (phone index, PhotoIndex.kt); thumbnails GET /fs/thumb?u=<content uri>&v=<date>
 (() => {
   const N = window.PhotosMetaNative;
@@ -114,6 +114,7 @@
   apk.writeAccess = (uris) => call('writeAccess', { uris });   // one system confirmation; true if allowed
   apk.writeMedia = (uri, blob) => writeBlob(uri, blob);
   apk.renameMedia = (uri, name) => call('renameMedia', { uri, name });
+  apk.go = () => call('go').catch(() => '');                    // shortcut of the icon the app was opened with: 'search' | 'today' | '' (given once)
   apk.share = (uris) => call('share', { uris });               // Android share menu
   apk.openWith = (uri) => call('openWith', { uri });
   apk.trash = (uris) => call('trash', { uris });               // phone's trash; one system confirmation, true if accepted
@@ -201,6 +202,7 @@
 
   function onEvent(m) {
     if (m.event === 'shared') openShared();
+    if (m.event === 'go' && apk.onGo) apk.onGo();
     if (m.event === 'perm') apk.original = !!m.original;
     if (m.event === 'idx' && apk.onIndex) apk.onIndex(m);
     if (m.event === 'notif' && apk.onNotif) apk.onNotif();

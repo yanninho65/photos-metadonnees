@@ -120,7 +120,7 @@ async def phone(b):
     await pg.click('#btn-view'); await pg.click('#place-chips [data-k=albums]'); await pg.click('#btn-view'); await pg.click('#layout-seg [data-layout=mosaic]'); await pg.click('#cols-seg [data-cols="2"]'); await pg.screenshot(path='tests/output/alb_view.png'); await pg.click('#viewdlg .frow button')
     assert await cols() == 2; await pg.screenshot(path='tests/output/alb_mosaic.png'); await pinch(300, 100); assert await cols() > 2; await pg.screenshot(path='tests/output/alb_mosaic4.png')
     # trash
-    await pg.click('#btn-view'); await pg.click('#place-chips [data-k=trash]'); await pg.wait_for_selector('#trashdlg .card'); await pg.click('#trashdlg .card'); await pg.wait_for_timeout(300)
+    await pg.click('#btn-view'); await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k=trash]'); await pg.wait_for_selector('#trashdlg .card'); await pg.click('#trashdlg .card'); await pg.wait_for_timeout(300)
     await pg.screenshot(path='tests/output/sel_trash.png'); await pg.click('#trashdlg button:has-text("Restaurer")')
     await pg.wait_for_selector('.toast:has-text("restauré")'); await pg.evaluate("PhotosMetaApk.onIndex({ running: false })"); await pg.wait_for_function(f"{P}.state.items.some(i => i.name === 'old.jpg')")
     assert not errs, errs

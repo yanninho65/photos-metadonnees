@@ -134,6 +134,7 @@ const state = {
   pick: null,    // { label, ids }: only these photos are shown (library ▸ Voir les photos)
   view: 'grid', // 'grid' (thumbnails) or 'big' (one large photo in place of the thumbnails)
   rulesSkipped: new Set(), // saved keyword changes the user chose not to apply in this folder ("Pas maintenant")
+  trips: false,  // the albums of the trips are shown (tripList())
   shared: false, // true when the photos came from the phone's Share menu (copies, no folder handles)
   phone: false,  // Android app: the photos of the whole phone, from the app's index (see Phone index)
   dest: null,    // shared mode: folder where the edited copies are written (FileSystemDirectoryHandle)
@@ -163,7 +164,49 @@ function setEdit(item, field, value) {
 // The lists drawn from all the photos (filtered, sorted, grouped: viewMemo()) are kept until it or the view changes.
 // touched: the photos changed, in order, for what looks again only at them; a new list when it may be any photo.
 let dataVer = 0, touched = [], ckVer = 0; // ckVer: results of the file check set or dropped
-function touch(it) { dataVer++; if (it) { it.v = (it.v || 0) + 1; if (touched.length < 100000) return void touched.push(it); } touched = []; }
+function touch(it) { dataVer++; if (it) { stepSee(it); it.v = (it.v || 0) + 1; if (touched.length < 100000) return void touched.push(it); } touched = []; }
+// --- Undo of the changes not saved yet: one step per action (everything touch() sees in one go). it.eu = its changes after the last one;
+// steps.now = the step under way, in the list once the page is free. stepsQuiet(items, run): changes that are no action of the user
+// (saved, read again, put back): not a step, and the older ones no longer concern these photos (it.es).
+const STEPS_MAX = 30, NO_EDIT = { e: {}, r: null, n: null }, steps = { list: [], now: null, quiet: 0, n: 0 };
+const editsOf = (it) => ({ e: { ...it.edits }, r: it.rename ?? null, n: it.renameN ?? null });
+const editsAre = (a, b) => { if (a.r !== b.r || a.n !== b.n) return false; const k = Object.keys(a.e); return k.length === Object.keys(b.e).length && k.every(f => f in b.e && a.e[f] === b.e[f]); };
+function stepSee(it) {
+  const was = it.eu || NO_EDIT; if (was === NO_EDIT && !hasEdits(it)) return;
+  const now = editsOf(it); if (editsAre(was, now)) return;
+  it.eu = now; if (steps.quiet) return;
+  if (!steps.now) { steps.now = { id: ++steps.n, m: new Map(), also: [] }; steps.list.push(steps.now); if (steps.list.length > STEPS_MAX) steps.list.shift(); setTimeout(() => { steps.now = null; }); }
+  const e = steps.now.m.get(it); if (e) e.now = now; else steps.now.m.set(it, { was, now, es: it.es || 0 });
+}
+function stepsQuiet(items, run) {
+  steps.quiet++; try { return run(); } finally { for (const it of items) { it.eu = editsOf(it); it.es = (it.es || 0) + 1; } steps.quiet--; }
+}
+const stepLeft = (s) => [...s.m].filter(([it, e]) => (it.es || 0) === e.es && state.byId.get(it.id) === it && !editsAre(e.was, e.now));
+// Last action that can be undone (since: of those after this number); goes with it: stepAlso(run)
+function lastStep(since = 0) { for (let i = steps.list.length - 1; i >= 0; i--) { const s = steps.list[i]; if (s.id <= since) return null; if (!s.done && stepLeft(s).length) return s; } return null; }
+const stepAlso = (run) => { if (steps.now) steps.now.also.push(run); };
+// Each field goes back to what it was, unless it was changed again since. d: window open over the photos
+function undoStep(s, d = null) {
+  const l = stepLeft(s); s.done = true; if (s.told) s.told.remove(); steps.list = steps.list.filter(x => x !== s); if (!l.length) return toast('Plus rien à annuler.');
+  steps.quiet++;
+  try {
+    for (const [it, { was, now }] of l) {
+      for (const f of new Set([...Object.keys(was.e), ...Object.keys(now.e)])) {
+        if (was.e[f] === now.e[f] && f in was.e === f in now.e) continue;
+        if (!(f in now.e === f in it.edits && same(now.e[f], it.edits[f]))) continue;
+        if (f in was.e) it.edits[f] = was.e[f]; else delete it.edits[f];
+      }
+      if ((it.rename ?? null) === now.r && (it.renameN ?? null) === now.n) { it.rename = was.r; it.renameN = was.n; }
+      touch(it);
+    }
+    s.also.forEach(run => run());
+  } finally { steps.quiet--; }
+  const items = l.map(x => x[0]); d ? editBehind(items, d) : afterEdit(items);
+  toast(`Annulé sur ${plural(items.length, 'photo')}`, 'ok');
+}
+// Ctrl+Z: the last change, else the last save
+const undoAny = () => { const s = lastStep(); s ? undoStep(s) : undoLast(); };
+
 // What is drawn from some fields of all the photos (neighbours in time, spellings of the places, cameras, trips…) is kept while
 // these fields do not change: fieldVers('gps', 'date') moves with them, and not with a title typed.
 const FIELD_VERS = ['gps', 'date', 'offset', 'place', 'author', 'tags', 'faces', 'meta'], fieldV = { log: null, at: 0, n: FIELD_VERS.map(() => 0) };
@@ -981,7 +1024,7 @@ function setupLift() {
 // left for the window does not get the focus back either when it closes
 function openSheet({ cls = '', id = null, onClose = null, backdrop = true, calm = false } = {}) {
   calm = calm || touchMq.matches;
-  const d = h('dialog', { class: 'sheet' + (cls ? ' ' + cls : ''), id, tabindex: calm ? '-1' : null });
+  const d = h('dialog', { class: 'sheet' + (cls ? ' ' + cls : ''), id, tabindex: calm ? '-1' : null }); d.stepAt = steps.n;
   // calm: opened without its first field taking the focus (the phone's keyboard would come up); the window itself has it
   if (calm) d.showModal = () => { leaveField(); d.inert = true; HTMLDialogElement.prototype.showModal.call(d); d.inert = false; d.focus({ preventScroll: true }); };
   d.addEventListener('close', () => { if (onClose) onClose(d); d.remove(); });
@@ -1120,9 +1163,12 @@ function levels(path, own = true) {
   return out;
 }
 const addLevels = (set, path, own) => { for (const p of levels(path, own)) set.add(p); };
-// act: { label, run } = a button in the message (shown longer)
+// act: { label, run } = a button in the message (shown longer); told right after a change of the photos: « Annuler » by itself
+// (over an open window the button would be inert: saveRow() has it there)
 function toast(msg, kind = '', act = null) {
+  const s = steps.now; if (!act && s && kind !== 'error' && !steps.quiet && !document.querySelector('dialog:modal') && stepLeft(s).length) act = { label: 'Annuler', run: () => undoStep(s) };
   const t = h('div', { class: 'toast ' + kind }, h('span', {}, msg), act ? h('button', { class: 'tact', onclick: () => { t.remove(); act.run(); } }, act.label) : null);
+  if (act && s) s.told = t;
   const box = $('#toasts'); box.append(t);
   if (box.showPopover) { try { box.hidePopover(); } catch { /* not shown */ } box.showPopover(); } // over the open window
   const ms = kind === 'error' ? 9000 : act ? 8000 : 4000;
@@ -1162,7 +1208,7 @@ function resetItems(root, shared) {
   if (root || shared) startEngines(); // phone: once the index is shown (boot), or at the first need
   state.shared = shared; document.body.classList.toggle('shared', shared);
   state.phone = false; document.body.classList.remove('phone');
-  state.root = root; state.pick = null; state.rulesSkipped.clear(); clearKeep(); facet.folded.clear();
+  state.root = root; state.pick = null; state.trips = false; state.rulesSkipped.clear(); clearKeep(); facet.folded.clear();
   state.items = []; state.byId.clear(); state.selected.clear(); state.knownTags.clear(); state.knownAuthors.clear();
   touch();
 }
@@ -1846,7 +1892,7 @@ const SEARCH_ALL = Object.keys(SEARCH_IN).filter(k => !['tags', 'people', 'quart
 // thousands of photos would otherwise filter, sort and group them several times). Key: the view; dropped when dataVer moves.
 const viewMemos = new Map(); let viewMemosVer = -1;
 // Which photos of the phone are shown (view, album, folder, checked folders, sub-folders); 0 for a folder
-const scopeSig = () => state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], state.recursive] : 0;
+const scopeSig = () => tripList() ? 'trips' : state.phone ? [phone.view, phone.album, phone.path, [...phone.checked], state.recursive] : 0;
 function viewMemo() {
   if (viewMemosVer !== dataVer) { viewMemos.clear(); viewMemosVer = dataVer; }
   const sig = JSON.stringify([state.phone, state.filter, state.filter && libRev, [...searchIn], state.sort, facet.group, facet.sub, fullPath(facet.group), fullPath(facet.sub), groupRootsSig(), [...facet.missing], facet.any, facet.has, facet.rules, incSig(),
@@ -1921,7 +1967,7 @@ function sortedScope() {
   const k = state.sort + '|' + JSON.stringify(scopeSig());
   let m = sortedMemos.get(k);
   if (m && m.ver === dataVer && m.items === state.items && m.pick === state.pick) return m.list;
-  const list = state.pick ? state.items.filter(it => state.pick.ids.has(it.id)) : state.phone ? phoneScope() : state.items;
+  const list = state.pick ? state.items.filter(it => state.pick.ids.has(it.id)) : state.trips ? [] : state.phone ? phoneScope() : state.items;
   // After a change, the old order is kept when the same photos have the same sort keys (most edits)
   const by = sortField(state.sort);
   const keys = list.map(it => (by === 'date' ? dateKey(it) : by === 'size' ? it.size || 0 : '') + '\u0000' + it.rel + '/' + newNameOf(it));
@@ -2318,7 +2364,7 @@ const incSig = () => facet.inc || groupedBy('missing') ? facet.inc + '|' + incDe
 // Everything: grouped by what is missing; one category: grouped as usual (pm.group never holds « missing »)
 function setInc(k) {
   if (k && k !== '*' && !incDefs().list.some(d => d.k === k)) k = '*';
-  state.pick = null; $('#grid').scrollTop = 0;
+  state.pick = null; state.trips = false; $('#grid').scrollTop = 0;
   setFacet({ inc: k, group: k === '*' ? 'missing' : facet.group === 'missing' ? lsGet('pm.group', '') : facet.group });
 }
 function incRefresh() { if (facet.inc && facet.inc !== '*' && !incDefs().list.some(d => d.k === facet.inc)) setInc('*'); else if (facet.inc) refreshFacet(); }
@@ -2833,7 +2879,7 @@ function renderFacetbar() {
   $('#foldslot').replaceChildren(...[albums ? albumFoldAll() : facet.group && state.items.length ? foldAllButton() : null].filter(Boolean));
   if (!on) return;
   const n = filteredItems().length;
-  bar.append(...facetBarKids({ text: [q && quoted(q), filt && facetSummary(albums ? { ...facet, group: '', sub: '' } : facet), albums ? plural(albumData().list.length, 'album') : plural(n, 'photo')].filter(Boolean).join(' · '),
+  bar.append(...facetBarKids({ text: [q && quoted(q), filt && facetSummary(albums ? { ...facet, group: '', sub: '' } : facet), albums ? plural(albumData().list.length, albWord()) : plural(n, 'photo')].filter(Boolean).join(' · '),
     onOpen: filt ? openFilters : () => setSearchOpen(true),
     extra: filt && stale ? h('button', { class: 'ghost refresh', title: 'Des photos ont été modifiées depuis : remettre à jour la liste et les groupes', onclick: refreshFacet },
       icon('sync'), h('span', {}, `Actualiser (${stale})`)) : null,
@@ -2877,7 +2923,7 @@ function updateFloatbar() {
   const albums = albumList();
   bar.classList.toggle('bare', !state.items.length); document.body.classList.toggle('noitems', !state.items.length || albums);
   bar.classList.toggle('albums', albums); bar.classList.toggle('inc', !!facet.inc && !state.pick && !albums);
-  $('#appbar h1').textContent = albums ? 'Albums' : facet.inc && !state.pick ? 'Incomplet' : 'Photos';
+  $('#appbar h1').textContent = albums ? tripList() ? 'Voyages' : 'Albums' : facet.inc && !state.pick ? 'Incomplet' : 'Photos';
   const open = state.items.length > 0 && searchOpen;
   $('#fsearch').classList.toggle('hidden', !open);
   renderSearchIn(open && !albums);
@@ -2888,7 +2934,7 @@ function updateFloatbar() {
   const g = $('#btn-group');
   const gl = albums ? ALB_GROUPS[alb.group] : facet.group && GROUPS[facet.group] ? GROUPS[facet.group].label : '';
   g.classList.toggle('on', !!gl);
-  g.title = albums ? 'Regrouper et trier les albums' : facet.group ? facetSummary({ group: facet.group, sub: facet.sub, tags: facet.tagRoots }) : 'Regrouper et trier les photos';
+  g.title = albums ? `Regrouper et trier les ${albWord()}s` : facet.group ? facetSummary({ group: facet.group, sub: facet.sub, tags: facet.tagRoots }) : 'Regrouper et trier les photos';
   $('span:not(.ic)', g).replaceChildren(...(gl ? [gl] : fbLabel('Regrouper', 'Grouper')));
   drawAll($('#btn-all'), state.selected.size > 0, 'Sélectionner toutes les photos affichées (Ctrl+A)', 'Annuler la sélection');
 }
@@ -3406,15 +3452,18 @@ function sheetFind(d, label, start, draw) {
   return {
     get q() { return q; },
     get on() { return !!q.trim(); },
+    clear() { open = false; q = input.value = ''; },
     hit: (...l) => { const k = fold(q.trim()); return !k || l.some(p => p && fold(p).includes(k)); },
-    show(head, secs, row, key) {
+    // o: { pages (segBtns), none: no « Aucun résultat » when nothing is searched }
+    show(head, secs, row, key, o = {}) {
       // The field is never taken out of the window: it keeps the keyboard
       if (foot.parentNode !== d) d.replaceChildren(foot); else while (foot.previousSibling) foot.previousSibling.remove();
       for (const x of [...foot.children]) if (x !== line) x.remove();
       line.classList.toggle('hidden', !open); d.classList.toggle('finding', open);
-      foot.before(head, ...(secs.length ? secs : [emptyBox(icon('search', 'hero'), 'Aucun résultat')]));
+      foot.before(head, ...(secs.length || (o.none && !q.trim()) ? secs : [emptyBox(icon('search', 'hero'), 'Aucun résultat')]));
       const t = open ? 'Fermer la recherche' : label;
       foot.append(h('button', { class: 'ghost io findbtn' + (open ? ' on' : ''), 'data-k': 'find', title: t, 'aria-label': t, 'aria-expanded': String(open), onclick: () => set(!open) }, icon('search')), ...row.childNodes);
+      if (o.pages) footTools(d, o.pages);
       if (!q.trim()) foldableSections(d, key, draw);
     },
   };
@@ -3590,12 +3639,13 @@ function hasFilterSection(chip) {
 // apart from the selection, so that a photo can be opened and left without losing them: { off(it) → left out,
 // flip(it, on), apply() | null }. The library and Personnes, open under it, are found again without o.back.
 // One photo alone: showOne().
+// look: only to be looked at, nothing is selected
 function showPhotos(items, label, o = {}) {
   if (!items.length) return toast('Aucune photo du dossier ouvert.');
   const back = o.back || (facesDlg ? facesBack() : libDialog && libDialog.open ? libBack() : null);
   state.pick = { label, ids: new Set(items.map(i => i.id)), back, kept: null, one: false, review: o.review ? makeReview(items, o.review) : null };
   setPicking(false);
-  state.selected.clear(); if (!o.review) for (const it of items) state.selected.add(it.id);
+  state.selected.clear(); if (!o.review && !o.look) for (const it of items) state.selected.add(it.id);
   state.anchor = items[0].id; state.anchorPos = null;
   if (libDialog && libDialog.open) libDialog.close();
   if (facesDlg) facesDlg.close();
@@ -3636,9 +3686,10 @@ function renderPickbar() {
   bar.classList.toggle('hidden', !state.pick);
   drawReview();
   const p = state.pick; if (!p) return;
-  bar.append(p.back ? h('button', { class: 'icon', 'data-k': 'back', title: `Revenir à « ${p.back.label} »`, onclick: () => leavePick(true) }, icon('back')) : icon('eye'),
+  bar.append(...[p.back ? h('button', { class: 'icon', 'data-k': 'back', title: `Revenir à « ${p.back.label} »`, onclick: () => leavePick(true) }, icon('back')) : icon('eye'),
     h('span', { class: 't' }, p.review ? p.label : `${p.label} · ${plural(p.ids.size, 'photo')}`),
-    h('button', { class: 'icon', 'data-k': 'all', title: 'Afficher toutes les photos', onclick: () => leavePick(false) }, icon('close')));
+    !p.review && !p.one && state.items.some(it => p.ids.has(it.id) && it.meta && cur(it, 'gps')) ? h('button', { class: 'icon', 'data-k': 'map', title: 'Carte de ces photos', onclick: () => setView('map') }, icon('map')) : null,
+    h('button', { class: 'icon', 'data-k': 'all', title: 'Afficher toutes les photos', onclick: () => { state.trips = false; leavePick(false); } }, icon('close'))].filter(Boolean));
 }
 // Bar of a proposal (#reviewbar), in place of the others, over the list and over the photo opened
 function drawReview() {
@@ -4907,6 +4958,9 @@ function sectionTags(items) {
 // (the value of that field on the photo that carries it, or the keyword linked to it) goes to the photos of that country,
 // region, city; everything else (restaurant, home, « Chat »…) to those of the same precise place: same name, the radius
 // of the known place, else TAG_NEAR. → [{ t, f: PLACE_F | 'day', n, items }], precise first, most frequent first
+// Keywords added last by the user, on the first line (pm.tagsLast)
+const TAGS_LAST = 12, tagsLast = () => lsJson('pm.tagsLast', []);
+function tagsUsed(tags) { lastTags = [...tags]; lsSet('pm.tagsLast', JSON.stringify([...new Set([...tags, ...tagsLast()])].slice(0, TAGS_LAST))); }
 const TAG_PROPS = 6, TAG_WIDE = 3, TAG_NEAR = 0.2; // keywords shown per line (country, region, city: fewer); km
 const TAG_SCALES = { sublocation: 'Lieu précis', city: 'Ville', state: 'Région', country: 'Pays', day: 'Même jour' };
 let tagPropMemo = null, placeSigs = null;
@@ -4987,8 +5041,11 @@ function tagProposals(items) {
   return box;
 }
 function tagPropRows(items, old) { // old: proposals found before a change of these photos
-  const list = old ? old.map(e => ({ ...e, items: e.items.filter(it => !(cur(it, 'tags') || []).includes(e.t)) })).filter(e => e.items.length) : proposedTags(items.filter(it => it.meta)); if (!list.length) return [];
+  const list = old ? old.map(e => ({ ...e, items: e.items.filter(it => !(cur(it, 'tags') || []).includes(e.t)) })).filter(e => e.items.length) : proposedTags(items.filter(it => it.meta));
+  const lacks = (t) => items.filter(it => it.meta && !(cur(it, 'tags') || []).includes(t)), last = tagsLast().filter(t => lacks(t).length).slice(0, TAG_PROPS);
+  if (!list.length && !last.length) return [];
   return [ h('div', { class: 'small muted' }, 'Proposés'),
+    last.length ? h('div', { class: 'tagscale', 'data-f': 'last' }, h('span', { class: 'small muted' }, 'Derniers'), h('div', { class: 'fchips' }, ...last.map(t => h('button', { class: 'fchip', 'data-k': t, title: t, onclick: () => addTags(lacks(t), [t]) }, icon('plus'), h('span', {}, leafOf(t)))))) : null,
     ...Object.entries(TAG_SCALES).map(([f, label]) => { const l = list.filter(e => e.f === f); return !l.length ? null : h('div', { class: 'tagscale', 'data-f': f }, h('span', { class: 'small muted' }, label), h('div', { class: 'fchips' }, ...l.map(e => h('button', { class: 'fchip', 'data-k': e.t, title: `${e.t} — ${plural(e.n, 'photo')} ${TAG_WHY[f]}`,
       onclick: () => addTags(e.items, [e.t]) }, icon('plus'), h('span', {}, leafOf(e.t)), items.length > 1 ? h('span', { class: 'cnt' }, String(e.items.length)) : null)))); })].filter(Boolean);
 }
@@ -5000,7 +5057,7 @@ function addTags(items, tags) {
     setEdit(it, 'tags', list);
   }
   tags.forEach(t => addKnownTag(t));
-  lastTags = [...tags];
+  tagsUsed(tags);
   afterEdit(items);
 }
 function removeTag(items, t) {
@@ -5054,7 +5111,7 @@ function openTagPicker(items = sel(), text = '') {
       for (const t of adds) if (!list.includes(t)) list.push(t);
       setEdit(it, 'tags', list);
     }
-    adds.forEach(t => addKnownTag(t)); if (adds.length) lastTags = adds;
+    adds.forEach(t => addKnownTag(t)); if (adds.length) tagsUsed(adds);
     afterEdit(items);
     toast([adds.length ? `${mots(adds.length)} ajouté${adds.length > 1 ? 's' : ''}` : '', dels.size ? `${mots(dels.size)} retiré${dels.size > 1 ? 's' : ''}` : '']
       .filter(Boolean).join(', ') + ` (${plural(N, 'photo')})`);
@@ -5347,7 +5404,7 @@ function sectionPlace(items) {
     h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
       : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
     h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)),
-    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)])), contLine,
+    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)])), contLine, placeLinkRows(items),
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: 'Appliquer la localisation' }, 'Appliquer'),
       h('button', { class: 'ghost', title: 'Remplir les noms de lieu d\'après la position', onclick: reverse }, 'Noms du GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, icon('plus'), 'Modèle'),
@@ -5408,7 +5465,7 @@ function gpsNeighborBlock(items) {
       const where = [pl.sublocation, pl.city, pl.country].filter(Boolean).join(', ') || `${cur(p.ref, 'gps').lat}, ${cur(p.ref, 'gps').lon}`;
       return h('div', { class: 'small' }, one ? '' : h('b', {}, p.it.name + ' : '), `${where} — ${p.ref.name}, prise ${fmtGap(p.gap)} ${p.before ? 'avant' : 'après'}`);
     };
-    box.replaceChildren(
+    box.replaceChildren(...[
       h('div', { class: 'tzhead' }, 'Position d\'après les photos voisines'),
       h('div', { class: 'row wrap' }, h('span', { class: 'small' }, 'Photo prise'), sel),
       props.length ? h('div', { class: 'tzline' },
@@ -5424,7 +5481,7 @@ function gpsNeighborBlock(items) {
         }
         afterEdit(items);
         toast(`Position reprise pour ${plural(props.length, 'photo')}. Vérifiez sur la carte puis enregistrez.`, 'ok');
-      } }, icon('apply'), one ? 'Reprendre cette position' : `Appliquer ces positions (${props.length})`)) : null);
+      } }, icon('apply'), one ? 'Reprendre cette position' : `Appliquer ces positions (${props.length})`)) : null].filter(Boolean));
   };
   drawSoon(box, draw);
   return box;
@@ -6341,7 +6398,8 @@ const savedWord = (items) => items.some(isVideo) ? 'fichier(s) enregistré(s)' :
 function saveStatus(items, i) { if (i && saveRun) saveRun.left.delete(items[i - 1]); jobTell('saves', i, items.length); pendTick(); setStatus(`Enregistrement ${i + 1} / ${items.length} : ${items[i].name}${sizeNote(items[i])}`); }
 // No pending edit left; the preview URL points at the old file contents: drop it.
 // w (written()): what was written; a change made meanwhile stays pending, on top of the new values.
-function savedItem(it, w = null) {
+const savedItem = (it, w = null) => stepsQuiet([it], () => savedEdits(it, w));
+function savedEdits(it, w) {
   const now = it.edits, name = it.rename, n = it.renameN, old = it.meta;
   clearEdits(it); it.fchk = null; ckVer++; dropBig(it);
   if (!w) return;
@@ -6598,7 +6656,7 @@ async function cutNight(until) {
     const all = run.filter(e => cut.left.has(e.k) && by.has(e.k) && !(late(e) && tried.n >= 3)).sort((a, b) => late(a) - late(b));
     if (!all.length) return;
     const list = all.map(e => by.get(e.k)), entry = new Map(all.map(e => [by.get(e.k), e]));
-    const take = (it) => { const e = entry.get(it); it.edits = JSON.parse(JSON.stringify(e.edits)); it.rename = e.rename; it.renameN = e.n; touch(it); };
+    const take = (it) => stepsQuiet([it], () => { const e = entry.get(it); it.edits = JSON.parse(JSON.stringify(e.edits)); it.rename = e.rename; it.renameN = e.n; touch(it); });
     const waits = new Map((await nqAll()).map(e => [e.k, e]));
     for (const it of list) { const q = waits.get(nqId(it)); if (q) { it.nq = { e: q }; nq.items.add(it); } cut.kept.set(it, { k: entry.get(it).k, v: it.v }); } // written: no longer for the charge either
     state.saving = true; saveStart(list.length, 1); let i = 0;
@@ -6727,8 +6785,9 @@ function clearEdits(it) { it.edits = {}; it.rename = null; it.renameN = null; to
 function dropEdits(it) { if (it.nq && isDirty(it)) nqAttach(it, it.nq.e); else clearEdits(it); }
 async function revertAll() {
   if (!await askLose('Les abandonner', laterItems().length)) return;
-  for (const it of laterItems()) dropEdits(it); // those being saved go on
+  const l = laterItems(); for (const it of l) dropEdits(it); // those being saved go on
   renderGrid(); renderPanel(); updateSaveButton();
+  toast(`Modifications abandonnées sur ${plural(l.length, 'photo')}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -6760,7 +6819,8 @@ function nqEdits(e, it) {
   }
   return edits;
 }
-function nqAttach(it, e, keep = null) { // keep: changes made since, not validated yet
+const nqAttach = (it, e, keep = null) => stepsQuiet([it], () => nqEditsPut(it, e, keep));
+function nqEditsPut(it, e, keep) { // keep: changes made since, not validated yet
   const edits = nqEdits(e, it);
   it.nq = { e, sig: nqSig(edits, e.rename, e.n) }; nq.items.add(it);
   it.edits = { ...edits, ...(keep ? keep.edits : {}) };
@@ -7395,7 +7455,7 @@ async function openAutoTags() {
   const edit = async (f, e) => { if (await askLink(f, e)) { draw(); count(); } };
   const linkRow = ([k, e]) => { const f = k.slice(0, k.indexOf('|')); return h('div', { class: 'xrow', 'data-key': k }, h('span', { class: 't' }, linkValue(e), h('small', {}, `${PLACE_L[f] || ''} → ${linkAll(e).join(' ; ') || 'ne pas proposer'}`)),
     h('button', { class: 'more', title: 'Modifier', 'aria-label': `Modifier : ${e.p}`, 'data-k': 'editlink', onclick: () => edit(f, e) }, icon('edit')),
-    h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${e.p}`, 'data-k': 'droplink', onclick: () => { libDel('autotags', 'lien|' + k); draw(); count(); } }, icon('close'))); };
+    h('button', { class: 'more', title: 'Retirer', 'aria-label': `Retirer : ${e.p}`, 'data-k': 'droplink', onclick: () => { dropLink(f, e).then(count); draw(); count(); } }, icon('close'))); };
   const find = sheetFind(d, 'Chercher un lieu ou un mot-clé', '', () => draw());
   function draw() {
     const y = d.scrollTop, c = lib().autotags, fields = Object.entries(AUTO_FIELDS).filter(([k, F]) => find.hit(F.label, ...(c[k] && !c[k].del ? [c[k].p, c[k].x || ''] : [])));
@@ -7413,12 +7473,21 @@ async function openAutoTags() {
   count(); d.showModal();
 }
 
-// A place and its keywords, added or changed (e: the link as it is) → true once kept; the photos of that place follow if agreed
-function askLink(f, e) {
+// Link taken away; the photos of that place lose its keywords if agreed
+function dropLink(f, e) { const v = linkValue(e), tags = linkAll(e); libDel('autotags', linkKey(f, v)); return linkPhotos(f, v, tags, []); }
+// Keywords given by the places of these photos (Localisation): each one changed in place; a precise place without any can be given some
+function placeLinkRows(items) {
+  const l = PLACE_F.flatMap(f => fileValues(items, it => placeOf(it, f)).map(x => x.v).filter(Boolean).map(v => ({ f, v, e: linkOf(f, v) }))), some = l.filter(x => x.e || x.f === 'sublocation').slice(0, 8);
+  if (!some.length) return null;
+  return h('div', { class: 'xlist', id: 'placelinks' }, ...some.map(({ f, v, e }) => h('div', { class: 'xrow', 'data-key': `${f}|${v}` }, h('span', { class: 't' }, v, h('small', {}, `${PLACE_L[f]} → ${linkAll(e).join(' ; ') || (e ? 'ne pas proposer' : 'aucun mot-clé')}`)),
+    h('button', { class: 'more', title: 'Modifier les mots-clés de ce lieu', 'aria-label': `Modifier les mots-clés de ${v}`, 'data-k': 'editlink', onclick: async () => { if (await askLink(f, e, v)) renderPanel(); } }, icon('edit')))));
+}
+// A place and its keywords, added or changed (e: the link as it is, v: its name when there is none yet) → true once kept; the photos of that place follow if agreed
+function askLink(f, e, v0 = '') {
   return new Promise(res => {
     let ok = false; const d = openSheet({ calm: true, id: 'linkdlg', onClose: () => res(ok) }), tags = e ? linkAll(e) : [];
     const field = h('select', { 'aria-label': 'Champ' }, PLACE_F.map(k => h('option', { value: k, selected: k === f || null }, PLACE_L[k])));
-    const val = wrapInput(e ? linkValue(e) : '', { class: 'grow', placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' }), inp = wrapInput('', { class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-link' });
+    const val = wrapInput(e ? linkValue(e) : v0, { class: 'grow', placeholder: 'Nom du lieu', 'aria-label': 'Nom du lieu' }), inp = wrapInput('', { class: 'grow', placeholder: 'Mot-clé', 'aria-label': 'Mot-clé', list: 'dl-link' });
     attachSuggest(val); val.more = () => [...new Set(autoMem().seen[field.value].map(x => x.v))].map(x => ({ v: x, text: x }));
     const chips = h('div', { class: 'chips' }), draw = () => chips.replaceChildren(...tags.map(t => h('span', { class: 'chip', title: t }, t.includes('/') ? h('span', { class: 'par' }, parentOf(t) + '/') : null, leafOf(t),
       h('button', { class: 'x', title: 'Retirer', 'aria-label': `Retirer ${t}`, onclick: () => { tags.splice(tags.indexOf(t), 1); draw(); } }, '×'))));
@@ -7431,10 +7500,11 @@ function askLink(f, e) {
       libBatch(() => { if (e && linkKey(f, linkValue(e)) !== linkKey(k, v)) libDel('autotags', linkKey(f, linkValue(e))); tags.forEach(t => addKnownTag(t)); putLink(k, v, tags); });
       d.close(); linkPhotos(k, v, was.filter(t => !tags.includes(t)), tags);
     };
-    draw(); d.append(sheetHead(e ? linkValue(e) : 'Associer un lieu', 'Plusieurs mots-clés : « ; »'), tagList('dl-link'), h('div', { class: 'sheetsec' }, h('div', { class: 'row one linkrow' }, field, val), chips,
+    draw(); d.append(sheetHead(e ? linkValue(e) : v0 || 'Associer un lieu', 'Plusieurs mots-clés : « ; »'), tagList('dl-link'), h('div', { class: 'sheetsec' }, h('div', { class: 'row one linkrow' }, field, val), chips,
       h('div', { class: 'row one' }, inp, h('button', { class: 'io', title: 'Ajouter', 'aria-label': 'Ajouter', 'data-k': 'add', onclick: typed }, icon('plus')),
         h('button', { class: 'ghost io', title: 'Choisir dans la liste', 'aria-label': 'Choisir dans la liste', 'data-k': 'tree', onclick: async () => { const t = await askTag('Choisir un mot-clé'); if (t) put([t]); } }, icon('list')))),
-    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: save }, icon('check'), 'Enregistrer')));
+    h('div', { class: 'frow' }, e ? h('button', { class: 'ghost danger io', style: 'margin-right: auto', title: 'Supprimer cette association', 'aria-label': 'Supprimer cette association', 'data-k': 'drop', onclick: () => { ok = true; d.close(); dropLink(f, e); } }, icon('trash')) : null,
+      h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), h('button', { 'data-k': 'ok', onclick: save }, icon('check'), 'Enregistrer')));
     d.showModal();
   });
 }
@@ -7819,8 +7889,10 @@ async function openCheck(at, one = null, its = null) { // at: start of the kind 
   await ignTake(); if (one) await photoReady(one);
   if (checkDlg) return;
   ck.more.clear(); ck.secs.clear(); Object.assign(ck, { one, its, busy: !one, zones: false, memo: null, scope: null, face: null, dups: [] });
+  ck.find = null;
   checkDlg = openSheet({ cls: 'wide', id: 'checkdlg', calm: !!(one || its), onClose: () => { checkDlg = null; ck.its = ck.memo = ck.scope = null; ck.secs.clear(); behindSoon(); if (ck.run && !hasJobs()) ck.run.stop = true; checkBtnSoon(); } });
-  if (one) { renderCheck(); checkDlg.showModal(); return dupsOf([one]); }
+  checkDlg.again = renderCheck; if (one) { renderCheck(); checkDlg.showModal(); return dupsOf([one]); }
+  ck.find = sheetFind(checkDlg, 'Chercher une erreur ou un fichier', '', renderCheck);
   // The window comes at once; what is found is worked out by slices, then drawn
   const d = checkDlg, on = () => checkDlg === d; renderCheck(); d.showModal(); await sleep(30);
   if (its) {
@@ -7855,7 +7927,7 @@ function renderCheck() {
   if (its && !its.length) return d.close();
   if (ck.busy) { d.replaceChildren(sheetHead(title, its ? plural(its.length, 'fichier') : null), emptyBox(icon('search', 'hero'), 'Vérification…'), closeRow(d)); return; }
   const y = d.scrollTop, scope = one ? [one] : its || checkedScope(), { groups, off, minor } = one ? runAll(photoChecks(one)) : its ? partChecks(its) : findProblems(scope), faces = part ? facesToName(scope) : [];
-  const mark = ++ck.mark; let n = 0; const count = (it) => { if (it.ckn !== mark) { it.ckn = mark; n++; } };
+  const find = ck.find, seek = !!(find && find.on), mark = ++ck.mark; let n = 0; const count = (it) => { if (it.ckn !== mark) { it.ckn = mark; n++; } };
   for (const g of groups) for (const e of g.list) count(e.it); for (const f of faces) count(f.it); for (const x of ck.dups) count(x.a);
   // Back from the photos: the same window, the same selection
   const back = () => backTo(d, title, () => { if (its) { state.selected.clear(); for (const it of its) state.selected.add(it.id); syncSelection(); } return openCheck(null, null, its); });
@@ -7894,7 +7966,7 @@ function renderCheck() {
   // A folded kind has its title only; a kind whose entries have not changed keeps what is drawn
   const key = part ? 'pm.checkOneFold' : 'pm.checkFold', folded = new Set(lsJson(key, []));
   const section = (g) => {
-    const max = ck.more.get(g.k) || 30, closed = folded.has(g.label), old = ck.secs.get(g.k), title = () => h('div', { class: 'flabel' }, g.label);
+    const max = ck.more.get(g.k) || 30, closed = !seek && folded.has(g.label), old = ck.secs.get(g.k), title = () => h('div', { class: 'flabel' }, g.label);
     if (old && old.list === g.list && old.max === max && old.closed === closed) { old.el.firstElementChild.replaceWith(title()); return old.el; }
     const el = closed ? h('div', { class: 'sheetsec fsec', 'data-k': g.k }, title()) : open(g, max, title()); ck.secs.set(g.k, { list: g.list, max, closed, el }); return el;
   };
@@ -7913,8 +7985,11 @@ function renderCheck() {
   };
   const todo = checkPending(scope).length, dirty = dirtyCount(), run = ck.run;
   const left = pointsOf(groups) + faces.length + ck.dups.length, pic = one && $('.preview .pimg', d);
-  putKids(d, [sheetHead(title, one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : n ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`),
-    one ? checkPic(one, faces, pic) : null,
+  const head = sheetHead(title, one ? `${one.name} · ${left ? `${plural(left, 'point')} à revoir` : 'rien à revoir'}` : n ? `${plural(n, 'fichier')} à revoir sur ${scope.length}` : ck.zones ? 'Vérification…' : `Aucun problème sur ${plural(scope.length, 'fichier')}`);
+  // While searching: the entries whose kind, file or text says it
+  const said = (e) => [e.it.name, e.from, ...e.to.map(t => t.text), ...(e.raw || [])].map(x => typeof x === 'string' ? x : '');
+  const shown = !seek ? groups : groups.map(g => find.hit(g.label) ? g : { ...g, list: g.list.filter(e => find.hit(...said(e))) }).filter(g => g.list.length);
+  const secs = (seek ? shown.map(section) : [    one ? checkPic(one, faces, pic) : null,
     run || todo ? h('div', { class: 'sheetsec ckfile' }, run ? h('span', { class: 'small', id: 'ckrun' }, run.text) : null,
       run ? h('button', { class: 'ghost', onclick: () => stopRun('checks') }, 'Arrêter')
         : todo ? h('button', { class: 'ghost', id: 'btn-ckfiles', onclick: () => checkFiles(scope) }, icon('search'), one ? 'Contrôler le fichier en entier' : `Contrôler les fichiers en entier (${todo})`) : null) : null,
@@ -7923,8 +7998,9 @@ function renderCheck() {
     minor ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', id: 'btn-ckminor', onclick: () => { lsSet('pm.checkMinor', lsGet('pm.checkMinor', '0') === '1' ? '0' : '1'); renderCheck(); } },
       lsGet('pm.checkMinor', '0') === '1' ? 'Masquer les avertissements sans effet visible' : `Afficher les avertissements sans effet visible (${minor})`)) : null,
     off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', onclick: () => { ignBack('c', scope); if (part) { ignBack('t', scope); ignBack('m', scope); incRefresh(); } renderCheck(); } }, `Réafficher les ignorés (${off})`)) : null,
-    saveRow(d, dirty)].filter(Boolean));
-  foldableSections(d, key, renderCheck);
+  ]).filter(Boolean);
+  if (find) find.show(head, secs, saveRow(d, dirty), key, { none: true });
+  else { putKids(d, [head, ...secs, saveRow(d, dirty)]); foldableSections(d, key, renderCheck); }
   d.scrollTop = y;
 }
 // --- One photo alone (round button « Vérifier »): its problems, what « À traiter » would complete, its author, its
@@ -8837,6 +8913,7 @@ function appBack() {
   if (state.picking) { endPicking(); return true; }
   if (foldSearch()) return true;
   if (state.filter) { setSearchOpen(false); return true; }
+  if (leaveTrips(true)) return true;
   if (facet.inc) { setInc(facet.inc === '*' ? '' : '*'); return true; }
   return phoneBack();
 }
@@ -9223,14 +9300,38 @@ function applyThumbs() {
 // First sections of every Vue sheet: the place (Galerie, on the phone Albums / Dossiers, Personnes, Carte), with or
 // without the sub-folders; in Personnes, which faces. One tap goes there from anywhere.
 function placeSecs(d) {
-  const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : facet.inc ? 'inc' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
+  const ph = apkIndex(), cur = facesDlg ? 'people' : state.view === 'map' ? 'map' : tripList() ? 'trips' : facet.inc ? 'inc' : !ph ? 'gallery' : !state.phone ? '' : phone.view === 'checked' ? 'folders' : phone.view;
   const go = (k) => { d.close(); goPlace(k); };
-  const sub = !facesDlg && !state.shared && (!state.phone || ['albums', 'folders'].includes(phone.view));
-  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['map', 'Carte'], ['inc', 'Incomplet'], ['todo', 'À traiter'], ['events', 'Voyages'], ['cams', 'Auteurs et appareils'], ['check', 'Vérifier'], ...(state.shared ? [] : [['dups', 'Doublons']]), ...(nq.items.size ? [['night', `Cette nuit (${nq.items.size})`]] : []), ...(ph && window.PhotosMetaApk.mergeDir ? [['dirs', 'Noms de dossiers']] : []), ...(ph && window.PhotosMetaApk.trashed ? [['trash', 'Corbeille']] : [])]
+  const sub = !facesDlg && !state.shared && !tripList() && (!state.phone || ['albums', 'folders'].includes(phone.view));
+  return [sheetSec('Photos', h('div', { class: 'fchips', id: 'place-chips' }, ...[...(ph ? Object.entries(PHONE_VIEWS) : [['gallery', 'Galerie']]), ['people', 'Personnes'], ['trips', 'Voyages'], ['mems', 'Souvenirs'], ['map', 'Carte']]
       .map(([k, l]) => fchip(cur === k, l, () => go(k), { k }))),
+    h('button', { class: 'sheetbtn', id: 'btn-tools', onclick: () => { d.close(); openTools(); } }, icon('list'), 'Outils', h('span', { class: 'note' }, 'À traiter, Vérifier, Doublons…')),
     sub ? h('label', { id: 'subdirs', class: 'switch' }, h('span', { class: 't' }, 'Sous-dossiers'),
       h('input', { type: 'checkbox', id: 'opt-recursive', checked: state.recursive || null, onchange: onRecursiveChange })) : null),
   facesDlg ? sheetSec('Personnes', segBtns([['todo', 'À identifier'], ['named', 'Identifiées']], fui.mode, (k) => { d.close(); openPeople(k); }, { attr: 'mode', id: 'people-seg' })) : null];
+}
+// Outils (Vue): the windows that look for something to do on the photos, with how many there are, worked out one after the other
+// while the window is open (what is found is kept for theirs)
+function openTools() {
+  const apk = window.PhotosMetaApk, ph = apkIndex(), d = openSheet({ calm: true, id: 'toolsdlg' }), notes = {};
+  const row = (k, ic, label) => h('button', { class: 'sheetbtn', 'data-k': k, onclick: () => { d.close(); goPlace(k); } }, icon(ic), label, notes[k] = h('span', { class: 'note' }));
+  d.append(sheetHead('Outils'), h('div', { class: 'sheetacts' }, ...[['todo', 'apply', 'À traiter'], ['check', 'search', 'Vérifier'], ['inc', 'filter', 'Photos incomplètes'], ['events', 'calendar', 'Voyages à nommer'], ['cams', 'camera', 'Auteurs et appareils'],
+    ...(state.shared ? [] : [['dups', 'copy', 'Doublons']]), ...(ph && apk.mergeDir ? [['dirs', 'folder', 'Noms de dossiers']] : []), ...(nq.items.size ? [['night', 'charge', 'Prochaine charge']] : []), ...(ph && apk.trashed ? [['trash', 'trash', 'Corbeille']] : [])].map(x => row(...x))), closeRow(d));
+  if (nq.items.size) notes.night.textContent = plural(nq.items.size, 'photo');
+  d.showModal(); toolCounts(d, notes).catch(e => console.warn('tools', e));
+}
+async function toolCounts(d, notes) {
+  if (!state.items.length || state.loading || state.saving) return;
+  const on = () => d.isConnected, tell = (k, n, word = 'photo') => { notes[k].textContent = n ? plural(n, word) : '—'; }, l = checkScope();
+  await ignTake(); await sleep(60); if (!on()) return;
+  let n = 0; for (let i = 0; i < l.length; i++) { if (incLacks(l[i]).length) n++; if (i % 2000 === 1999) { await breathe(); if (!on()) return; } } tell('inc', n);
+  await idle(); if (!on()) return; tell('cams', camScan().odd.length);
+  await idle(); if (!on()) return; tell('events', eventScan().todo.length, 'période');
+  await geoLoad(); const its = new Set(), scope = todoScope();
+  for (const k of todoKinds()) { if (k === 'face' && !todo.faces) continue; await idle(); if (!on()) return; for (const g of todoFind(k, scope)) for (const it of g.items) its.add(it); } tell('todo', its.size);
+  await checkLoad(); await faceErrsReady(); await origLoad(state.items, true);
+  for (let g = problemsWork(l), r, t = performance.now(); ;) { if (!on() || checkDlg) return; r = g.next(); if (r.done) break; if (performance.now() - t > 20) { await breathe(); t = performance.now(); } }
+  if (on()) tell('check', new Set(findProblems(l).groups.flatMap(g => g.list.map(e => e.it))).size);
 }
 function goPlace(k) {
   if (k === 'check') { openCheck(); return; }
@@ -9241,9 +9342,12 @@ function goPlace(k) {
   if (k === 'dups') { openDups(); return; }
   if (k === 'dirs') { openFolderAudit(); return; }
   if (k === 'cams') { openCams(); return; }
+  if (k === 'mems') { openMemories(); return; }
   if (k === 'people') { closeLibrary(); openPeople(); return; }
   if (facesDlg) facesDlg.close();
   closeLibrary();
+  if (k === 'trips') { openTrips(); return; }
+  leaveTrips(!state.phone);
   if (k === 'map') { if (state.items.length) setView('map'); return; }
   if (state.view !== 'grid') setView('grid');
   if (k === 'inc') { if (state.phone && (phone.view !== 'gallery' || phone.album != null)) phoneGo({ view: 'gallery', album: null }); setInc('*'); if (!incDefs().list.length) openIncomplete(); return; }
@@ -11407,7 +11511,7 @@ const SHORTCUTS = [
   ['← →', 'Photo précédente / suivante (ou faire glisser la photo)'], ['Entrée', 'Grande photo'], ['Échap', 'Revenir aux vignettes, ou tout désélectionner'],
   ['K', 'Aller au champ des mots-clés'], ['L', 'Choisir des mots-clés dans la liste'], ['R', 'Ajouter de nouveau le dernier mot-clé ajouté'], ['M', 'Carte du dossier'], ['I', 'Détail de la photo (EXIF, IPTC, XMP…)'], ['V', 'Simple : toutes les données modifiables de la photo'],
   ['Ctrl+Maj+C', 'Copier les métadonnées de la photo'], ['Ctrl+Maj+V', 'Coller les métadonnées sur la sélection'],
-  ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['Ctrl+Z', 'Annuler le dernier enregistrement'], ['?', 'Cette liste']];
+  ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+S', 'Enregistrer'], ['Ctrl+Z', 'Annuler la dernière modification, sinon le dernier enregistrement'], ['?', 'Cette liste']];
 function openShortcuts() {
   const d = openSheet({ id: 'keysdlg' });
   d.append(sheetHead('Raccourcis clavier', 'Quand le curseur n\'est pas dans un champ de saisie'),
@@ -11454,7 +11558,7 @@ function onShortcut(e) {
   const k = e.key;
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && k.toLowerCase() === 'c') { const s = sel(); if (s.length === 1) copyMeta(s[0]); else toast('Sélectionnez une seule photo à copier.'); return true; }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && k.toLowerCase() === 'v') { pasteMeta(sel()); return true; }
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k.toLowerCase() === 'z') { undoLast(); return true; }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k.toLowerCase() === 'z') { undoAny(); return true; }
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
   if (/^[0-5]$/.test(k)) { if (!state.selected.size) return false; setRating(sel(), Number(k)); return true; }
   if (k === '?') { openShortcuts(); return true; }
@@ -11551,7 +11655,7 @@ function phoneSetView(v) {
 }
 function phoneGo(change) {
   if (facet.inc) { facet.inc = ''; if (facet.group === 'missing') facet.group = lsGet('pm.group', ''); if (!facet.group || facet.sub === facet.group) facet.sub = ''; } // another place
-  Object.assign(phone, change); state.pick = null;
+  Object.assign(phone, change); state.pick = null; state.trips = false;
   lsSet('pm.phone.view', phone.view); lsSet('pm.phone.album', JSON.stringify(phone.album)); lsSet('pm.phone.path', phone.path);
   state.selected.clear();
   const grid = $('#grid');
@@ -11559,7 +11663,7 @@ function phoneGo(change) {
   if (!state.saving && !faceRun.on && !job.runs.size) setStatus(phoneCount());
 }
 // Counts of the open place in the header
-const placeCount = () => state.phone ? phoneCount() : countText(), showCount = () => setStatus(placeCount());
+const placeCount = () => tripList() ? (({ list, photos }) => `${plural(list.length, 'voyage')} · ${plural(photos, 'photo')}`)(albumData()) : state.phone ? phoneCount() : countText(), showCount = () => setStatus(placeCount());
 const phoneCount = () => (albumList() && state.items.length ? `${plural(folderDates().size, 'album')} · ` : '') + countText() + (!phone.status ? '' : !phone.status.perm ? ' · accès refusé' : phone.status.running && phone.status.total ? ` · lecture ${phone.status.done} / ${phone.status.total}` : '');
 
 // Rows changed since phone.seq (all of them the first time), by pages.
@@ -11661,7 +11765,30 @@ function periodText(a, b) {
 const albumDay = (d) => { const p = dtParts(d); return p ? `${p[2]} ${MONTH_SHORT[p[1] - 1]} ${p[0]}` : ''; };
 // Albums: one per folder holding photos that pass the filters, with the latest of them as cover; grouped by day, month or
 // year of that photo, sorted, drawn by the list engine of the photos. Settings: pm.alb.group / sort / caps.
-const albumList = () => !!(state.phone && !state.pick && phone.view === 'albums' && phone.album == null);
+const tripList = () => !!(state.trips && !state.pick);
+const albumList = () => tripList() || !!(state.phone && !state.pick && phone.view === 'albums' && phone.album == null);
+const albWord = () => tripList() ? 'voyage' : 'album';
+// Voyages (Vue): one album per trip or event that has its keyword: named in « Voyages à nommer », found with a keyword of its own, or
+// put by hand under the start of these keywords. → Map keyword → its albums' keywords ([] = none), kept while nothing moves
+let tripMemo = null;
+function tripTags() {
+  const v = fieldVers('gps', 'date', 'tags'), mem = autoMem(); if (tripMemo && tripMemo.v === v && tripMemo.mem === mem) return tripMemo;
+  const told = new Set([...mem.events.filter(e => e.tag && !e.no).map(e => e.tag), ...eventScan().list.map(e => e.own).filter(Boolean)]), all = new Set(told), starts = ['trip', 'event'].map(eventStart), of = new Map();
+  const up = new Set(); for (const t of told) for (const x of levels(t)) if (x !== t) up.add(x);
+  for (const it of state.items) for (const t of cur(it, 'tags') || []) if (!of.has(t)) {
+    of.set(t, null); for (const p of starts) if (under(t, p) && t !== p) { const x = t.split('/').slice(0, p.split('/').length + 1).join('/'); if (!up.has(x)) all.add(x); }
+  }
+  for (const t of of.keys()) of.set(t, levels(t).filter(x => all.has(x)));
+  return tripMemo = { v, mem, of };
+}
+function openTrips() {
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
+  if (facet.inc) setInc('');
+  if (state.view !== 'grid') setView('grid');
+  state.trips = true; state.pick = null; state.selected.clear(); if (searchOpen || state.filter) { state.filter = ''; $('#filter').value = ''; searchOpen = false; }
+  $('#grid').scrollTop = 0; renderGrid(); renderPanel(); showCount();
+}
+function leaveTrips(draw) { if (!state.trips) return false; state.trips = false; if (draw) { $('#grid').scrollTop = 0; renderGrid(); renderPanel(); showCount(); } return true; }
 const ALB_GROUPS = { day: 'Jour', month: 'Mois', year: 'Année' };
 const ALB_CAPS = { n: 'Nombre', dates: 'Dates', size: 'Taille', folder: 'Dossier' };
 const alb = { group: ALB_GROUPS[lsGet('pm.alb.group', '')] ? lsGet('pm.alb.group', '') : '', sort: SORTS.includes(lsGet('pm.alb.sort', '')) ? lsGet('pm.alb.sort', '') : 'recent',
@@ -11690,20 +11817,25 @@ const albumMenu = (rel) => folderMenu(rel, isExcluded(rel), [{ label: 'Modifier 
 const albKey = (g) => alb.group + '\u0001' + g.key;
 // → { list, groups (null: not grouped), photos (number), all (number of albums before search and filters) }
 function albumData() {
-  const k = JSON.stringify([dataVer, state.filter, [...facet.missing], facet.any, facet.has, facet.rules, alb.group, alb.sort, peopleRoot()]);
+  const trips = tripList(), k = JSON.stringify([dataVer, trips && libRev, state.filter, [...facet.missing], facet.any, facet.has, facet.rules, alb.group, alb.sort, peopleRoot()]);
   if (alb.memo && alb.memo.k === k && alb.memo.items === state.items) return alb.memo.v;
   const by = new Map(), q = fold(state.filter.trim()), words = q.split(/\s+/).filter(Boolean), filt = facetFiltering();
-  for (const it of state.items) {
-    if (filt && !facetMatch(it)) continue;
-    let a = by.get(it.rel);
-    if (!a) by.set(it.rel, a = { album: true, id: 'al:' + it.rel, rel: it.rel, name: folderLabel(it.rel), n: 0, size: 0, cover: it, last: '', first: '', days: new Set() });
+  const of = trips && tripTags().of, put = (it, rel) => {
+    let a = by.get(rel);
+    if (!a) by.set(rel, a = { album: true, id: (trips ? 'vo:' : 'al:') + rel, rel, name: trips ? leafOf(rel) : folderLabel(rel), n: 0, size: 0, cover: it, last: '', first: '', days: new Set(), items: [] });
+    if (trips) { if (a.items[a.items.length - 1] === it) return; a.items.push(it); } // two keywords of the same trip
     a.n++; a.size += it.size || 0;
-    const d = dateKey(it); if (!d) continue;
-    if (d > a.last) { a.last = d; a.cover = it; }
+    const d = dateKey(it); if (!d) return;
+    if (d > a.last) { a.last = d; if (!trips) a.cover = it; }
+    if (trips && (Number(cur(it, 'rating')) || 0) > (Number(cur(a.cover, 'rating')) || 0)) a.cover = it; // the best rated
     if (!a.first || d < a.first) a.first = d;
     if (q) a.days.add(d.slice(0, 10));
+  };
+  for (const it of state.items) {
+    if (filt && !facetMatch(it)) continue;
+    if (!trips) put(it, it.rel); else for (const t of cur(it, 'tags') || []) for (const x of of.get(t) || []) put(it, x);
   }
-  for (const a of by.values()) {
+  if (!trips) for (const a of by.values()) {
     const day = alb.dates[a.rel]; if (!day) continue;
     a.day = day.replace(/-/g, ':'); a.first = a.last = a.day + ' 00:00:00'; a.days.add(a.day);
   }
@@ -11730,28 +11862,33 @@ function albumData() {
 function drawAlbums(grid, keepY) {
   const { list, groups } = albumData();
   if (!state.items.length) { grid.append(phoneEmpty()); return; }
-  if (!list.length) { grid.append(emptyBox(icon('search', 'hero'), 'Aucun album ne correspond.')); return; }
+  const trips = tripList();
+  if (!list.length) { grid.append(trips && !state.filter && !facetFiltering() ? emptyBox(icon('calendar', 'hero'), 'Aucun voyage nommé', h('button', { onclick: () => openEvents() }, 'Voyages à nommer')) : emptyBox(icon('search', 'hero'), `Aucun ${albWord()} ne correspond.`)); return; }
   // Opening an album leaves the album search (it would filter the photos); the filters stay
-  const open = (a) => { if (state.filter || searchOpen) { state.filter = ''; $('#filter').value = ''; searchOpen = false; } phoneGo({ album: a.rel }); };
+  const open = (a) => { if (trips) return openTrip(a); if (state.filter || searchOpen) { state.filter = ''; $('#filter').value = ''; searchOpen = false; } phoneGo({ album: a.rel }); };
   const info = { n: a => plural(a.n, 'élément'), dates: a => a.day ? albumDay(a.last) : periodText(a.first, a.last), size: a => fmtSize(a.size), folder: a => a.rel };
   const card = (a) => withMenu(h('div', { class: 'card album', tabindex: 0, role: 'button', title: a.rel || folderLabel(''), onclick: () => open(a),
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); open(a); } } },
-    h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
+    trips ? (() => { const t = h('div', { class: 'thumb' }); ckThumb(t, a.cover); return t; })() : h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
     h('div', { class: 'cap' }, h('div', { class: 'an' }, a.name),
-      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t))))), a.rel ? () => albumMenu(a.rel) : null);
+      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t))))), trips ? groupMenu('tag', { key: a.rel, label: a.name, items: a.items }) : a.rel ? () => albumMenu(a.rel) : null);
   if (groups) listGroups(gridList, groups, { folded: alb.folded, fkey: albKey, icon: 'calendar', isSel: () => false, card, redraw: renderGrid });
   else for (const a of list) listCard(gridList, a, card);
   listFinish(gridList, keepY);
+}
+function openTrip(a) {
+  const y = $('#grid').scrollTop, back = { label: 'Voyages', run: () => { showCount(); $('#grid').scrollTop = y; } }, days = a.first ? dayRange(dtMs(a.first), dtMs(a.last)) : '';
+  showPhotos(a.items, [a.name, days].filter(Boolean).join(' · '), { back, look: true }); showCount();
 }
 const albumFoldAll = () => { const { groups } = albumData(); return groups ? foldAllBtn(groups.map(albKey), alb.folded, () => { $('#grid').scrollTop = 0; renderGrid(); }) : null; };
 function openAlbumGroups() {
   const d = groupDialog = openSheet({ id: 'groupdlg', onClose: () => { if (groupDialog === d) groupDialog = null; } });
   const put = (k, v) => { alb[k] = v; lsSet('pm.alb.' + k, v); alb.folded.clear(); renderGrid(); draw(); };
-  const draw = () => d.replaceChildren(...groupSheetBody({ count: `${plural(albumData().list.length, 'album')} · date choisie, sinon photo la plus récente`, groups: Object.entries(ALB_GROUPS), group: alb.group,
+  const draw = () => d.replaceChildren(...groupSheetBody({ count: `${plural(albumData().list.length, albWord())} · ${tripList() ? 'photo la plus récente' : 'date choisie, sinon photo la plus récente'}`, groups: Object.entries(ALB_GROUPS), group: alb.group,
     onGroup: (k) => put('group', k), sort: alb.sort, onSort: (v) => put('sort', v), close: () => d.close() }));
   draw(); d.showModal();
 }
-const albumCapSec = (redraw) => capChips('Infos sous les albums', 'albcaps-chips', Object.entries(ALB_CAPS), alb.caps, (l) => {
+const albumCapSec = (redraw) => capChips(`Infos sous les ${albWord()}s`, 'albcaps-chips', Object.entries(ALB_CAPS).map(([k, l]) => [k, k === 'folder' && tripList() ? 'Mot-clé' : l]), alb.caps, (l) => {
   alb.caps = l; lsSet('pm.alb.caps', JSON.stringify(l)); renderGrid(); redraw(); });
 
 // Dossiers: path of the folder, its sub-folders (check box: see and search them together; menu: exclude from
@@ -11931,6 +12068,7 @@ async function drawPhoneSettings() {
         h('button', { class: 'ghost', onclick: async () => {
           if (!await askSheet('Relire toutes les photos du téléphone ?', null, { icon: 'undo', label: 'Tout relire' })) return;
           idx('idxReset').catch(e => toast(e.message, 'error')); close(); } }, icon('undo'), 'Tout relire')));
+    drawSettings();
   };
   draw();
   phone.status = await idx('idxStatus').catch(() => phone.status) || phone.status;
@@ -12548,17 +12686,32 @@ async function boot() {
     apk.ready.then(() => document.body.classList.toggle('indexed', apkIndex()));
     apk.onIndex = onIndexEvent; apk.onNotif = () => toast('Notifications bloquées par Android.', '', { label: 'Autoriser', run: askNotif });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { takeStored(); nqLoad(); } });
-    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); }).catch(() => {}).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); await xvLoad(); autoPlan(); districtOffer(); todoTell(); facesWarm(); await sleep(5000); fileBackup(); } });
+    apk.ready.then(async () => { if (apkIndex() && !state.items.length && !state.shared) await phoneOpen(); if (apkIndex() && apk.go) { apk.onGo = async () => goShortcut(await apk.go()); await apk.onGo(); } }).catch(e => console.warn('open', e)).then(async () => { await sleep(1500); await idle(); engines(); if (state.phone) { await sleep(3000); await ignTake(); await xvLoad(); autoPlan(); districtOffer(); todoTell(); memTell(); facesWarm(); await sleep(5000); fileBackup(); } });
   }
   // Start the engines early so the first folder opens faster (phone: after the photos of the index).
   const engines = () => startEngines().catch(e => toast('Le moteur ExifTool n\'a pas pu démarrer : ' + e.message, 'error'));
   if (!apk || !apk.ready) setTimeout(engines, 300);
 }
 
+// Sections of Paramètres (template), drawn again as they are folded or searched
+let setFind = null, setSecs = null;
+function drawSettings() {
+  const d = $('#moredlg');
+  if (!setFind) { setSecs = $$(':scope > .fsec', d).map(el => ({ el, t: el.firstElementChild.textContent })); setFind = { ...{ head: $('.sheethead', d) }, f: sheetFind(d, 'Chercher un réglage', '', drawSettings) }; }
+  const f = setFind.f; let any = false; // every section stays in the page: they are looked for by id
+  for (const { el, t } of setSecs) {
+    const lab = el.firstElementChild; $$('.ic', lab).forEach(x => x.remove()); el.classList.remove('foldable', 'closed', 'nohit'); if (el.classList.contains('hidden')) continue;
+    const whole = f.hit(t); let some = false;
+    for (const x of [...el.children].slice(1)) for (const r of x.matches('.sheetacts') ? x.children : [x]) { if (getComputedStyle(r).display === 'none' && !r.classList.contains('nohit')) continue; const on = whole || f.hit(r.textContent); r.classList.toggle('nohit', !on); if (on) some = true; }
+    el.classList.toggle('nohit', !(whole || some)); any = any || whole || some;
+  }
+  f.show(setFind.head, [...setSecs.map(x => x.el), ...(any ? [] : [emptyBox(icon('search', 'hero'), 'Aucun résultat')])], h('div', {}, h('button', { class: 'ghost', 'data-act': 'close' }, 'Fermer')), 'pm.setFold');
+}
 function openSettings() {
   $('#opt-faceauto').checked = faceAutoOn(); $('#opt-nighteve').checked = nightEve();
   $('#btn-undo').classList.toggle('hidden', !undo.last); if (undo.last) $('#btn-undo .note').textContent = undoText();
   drawPhoneSettings();
+  if (setFind) setFind.f.clear(); drawSettings();
   leaveField(); $('#moredlg').showModal(); $('#moredlg').scrollTop = 0;
 }
 
@@ -13550,6 +13703,7 @@ function joinLearned(from, to) {
 //   appar|camera { c, who: [authors] } whose camera it is, told by the user (camScan())
 //   okapp|camera|author { c, a, d: [days] } photos of this author with this camera that are right (a = '': without author, left so)
 //   parent|path   { p } keyword added with any of its sub-keywords (upTags())
+//   souvenirs     { on, own, tell, all } periods of Souvenirs (memCfg())
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
 //   epingle|path  { p } keyword shown first in Bibliothèque ▸ Mots-clés (setPin())
@@ -14546,7 +14700,8 @@ function openLinks() {
       ...starts.filter(x => !only || x.f === only).map(x => sheetSec(`${PLACE_L[x.f]} : tous sous « ${x.p} »`, h('p', { class: 'small muted' }, `${x.n} sur ${x.of} y sont déjà. Les autres y seront ajoutés.`),
         h('div', { class: 'row one' }, h('button', { 'data-k': 'start', onclick: () => { putStart(x.f, x.p); draw(); } }, icon('check'), 'Associer tous'),
           h('button', { class: 'ghost', 'data-k': 'nostart', onclick: () => { libPut('autotags', `lien|${x.f}|*`, { no: 1, s: `${PLACE_L[x.f]} → mot-clé`, p: 'un par un' }); draw(); } }, 'Un par un')))),
-      ...Object.keys(LINK_HOW).map(sec), saveRow(d, dirty)].filter(Boolean));
+      ...Object.keys(LINK_HOW).map(sec),
+      h('div', { class: 'sheetacts' }, h('button', { class: 'sheetbtn', 'data-k': 'made', onclick: () => { d.close(); openAutoTags(); } }, icon('edit'), 'Corriger les associations faites', h('span', { class: 'note' }, String([...autoMem().links.keys()].length)))), saveRow(d, dirty)].filter(Boolean));
     footTools(d, segBtns([['', 'Tous'], ...PLACE_F.map(f => [f, PLACE_L[f], plural(n(f), 'proposition')])], only, (v) => { only = v; d.scrollTop = 0; draw(); }, { id: 'links-seg' }));
     foldableSections(d, 'pm.linkFold', draw); d.scrollTop = y;
   };
@@ -15022,6 +15177,7 @@ function openCams(was = null) { // was: { out, more, y } when coming back from t
       e.none ? fchip(false, 'Sans auteur', () => see(e.items.filter(it => !authorsOf(it).length), `Sans auteur · ${e.c}`), { n: e.none }) : null),
     h('div', { class: 'row one' }, !e.own && e.who.length ? h('button', { class: 'ghost', 'data-k': 'valid', onclick: () => { camOwn(e.c, [e.who[0][0]]); draw(); } }, icon('check'), `Appareil de « ${e.who[0][0]} »`) : null,
       h('button', { class: 'ghost' + (!e.own && e.who.length ? ' io' : ''), 'data-k': 'edit', title: 'Choisir à qui il est', 'aria-label': 'Choisir à qui il est', onclick: () => edit(e) }, icon('edit'), !e.own && e.who.length ? null : e.own ? 'Modifier' : 'À qui est-il ?')));
+  d.again = () => draw();
   const draw = () => {
     if (!d.isConnected) return;
     clearTimeout(wait);
@@ -15296,12 +15452,14 @@ async function openEvents(was = null) { // was: { out, typed, more, all, y } whe
   if (state.loading) return toast('Lecture des photos en cours…');
   const d = openSheet({ calm: true, cls: 'wide', id: 'eventsdlg' }), { out, typed } = was || { out: new Set(), typed: new Map() }; let more = was ? was.more : 15, all = !!(was && was.all), title = lsGet('pm.eventTitle', '0') === '1';
   const see = (e) => { const kept = { out, typed, more, all, y: d.scrollTop }; d.close(); showPhotos(e.items, dayRange(e.a, e.b), { back: { label: 'Voyages', run: () => openEvents(kept) }, review: { off: (it) => out.has(it.id), flip: (it, on) => { on ? out.delete(it.id) : out.add(it.id); }, apply: null } }); };
-  const store = (e, o) => { const day = (t) => msToDt(t); libPut('autotags', e.known ? e.known.id : `evt|${day(e.a)}`, { a: day(e.a), b: day(e.b), k: e.k, ...o, s: e.k === 'trip' ? 'Voyage' : 'Événement', p: `${dayRange(e.a, e.b)} : ${o.tag || 'mis de côté'}` }); };
+  const eventId = (e) => e.known ? e.known.id : `evt|${msToDt(e.a)}`;
+  const store = (e, o) => { const day = (t) => msToDt(t); libPut('autotags', eventId(e), { a: day(e.a), b: day(e.b), k: e.k, ...o, s: e.k === 'trip' ? 'Voyage' : 'Événement', p: `${dayRange(e.a, e.b)} : ${o.tag || 'mis de côté'}` }); };
   const name = (e, tag) => {
     const items = e.items.filter(it => !out.has(it.id)), p = parentOf(tag); if (!items.length) return;
     if (p) libPut('autotags', 'debut|' + e.k, { s: e.k === 'trip' ? 'Voyages : début du mot-clé' : 'Événements : début du mot-clé', p });
-    store(e, { tag });
+    const id = eventId(e), was = lib().autotags[id]; store(e, { tag });
     for (const it of items) { tagsMore(it, [tag]); if (title && !cur(it, 'title')) setEdit(it, 'title', leafOf(tag)); }
+    stepAlso(() => { if (was && !was.del) { const { t, ...o } = was; libPut('autotags', id, o); } else libDel('autotags', id); });
     afterEdit(items); draw();
     toast(`« ${leafOf(tag)} » ajouté à ${plural(items.length, 'photo')}.`, 'ok');
   };
@@ -15319,26 +15477,103 @@ async function openEvents(was = null) { // was: { out, typed, more, all, y } whe
   };
   const draw = () => {
     if (!d.isConnected) return;
-    const y = d.scrollTop, s = eventScan(), l = all ? s.list : s.todo, dirty = dirtyCount();
+    const y = d.scrollTop, s = eventScan(), l = find.on ? s.list.filter(e => { const w = whereOf(e.items); return hit(...w.cities, w.country, dayRange(e.a, e.b), e.known ? e.known.tag : e.own); }) : all ? s.list : s.todo, dirty = dirtyCount();
     let left = more;
     const sec = (k, label) => { const x = l.filter(e => e.k === k), show = x.slice(0, Math.max(0, left)); left -= show.length; return show.length ? sheetSec(label, ...show.map(card)) : null; };
-    d.replaceChildren(...[sheetHead('Voyages et événements', !all && l.length ? `${l.length} à nommer` : null),
+    find.show(sheetHead('Voyages et événements', !all && !find.on && l.length ? `${l.length} à nommer` : null), [
       tagList('dl-events'),
-      l.length ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Remplir aussi le titre, s\'il est vide'), h('input', { type: 'checkbox', id: 'evt-title', checked: title || null, onchange: (e) => { title = e.target.checked; lsSet('pm.eventTitle', title ? '1' : '0'); } }))) : emptyBox(icon('calendar', 'hero'), 'Aucun voyage à nommer'),
+      find.on ? null : l.length ? h('div', { class: 'sheetsec' }, h('label', { class: 'switch' }, h('span', { class: 't' }, 'Remplir aussi le titre, s\'il est vide'), h('input', { type: 'checkbox', id: 'evt-title', checked: title || null, onchange: (e) => { title = e.target.checked; lsSet('pm.eventTitle', title ? '1' : '0'); } }))) : emptyBox(icon('calendar', 'hero'), 'Aucun voyage à nommer'),
       sec('trip', 'Voyages'), sec('event', 'Événements'),
       l.length > more ? h('button', { class: 'text', onclick: () => { more += 30; draw(); } }, `Afficher la suite (${l.length - more})`) : null,
-      s.list.length > s.todo.length ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'all', onclick: () => { all = !all; draw(); } }, all ? 'Masquer ceux déjà nommés ou ignorés' : `Afficher aussi ceux déjà nommés ou ignorés (${s.list.length - s.todo.length})`)) : null,
-      saveRow(d, dirty)].filter(Boolean));
-    foldableSections(d, 'pm.eventFold', draw); d.scrollTop = y;
+      !find.on && s.list.length > s.todo.length ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'all', onclick: () => { all = !all; draw(); } }, all ? 'Masquer ceux déjà nommés ou ignorés' : `Afficher aussi ceux déjà nommés ou ignorés (${s.list.length - s.todo.length})`)) : null,
+    ].filter(Boolean).filter(x => !find.on || l.length), saveRow(d, dirty), 'pm.eventFold', { none: true });
+    d.scrollTop = y;
   };
+  const find = sheetFind(d, 'Chercher un lieu, une date ou un mot-clé', '', () => draw()), { hit } = find; d.again = draw;
   d.append(sheetHead('Voyages et événements'), emptyBox(icon('calendar', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
   await sleep(30);
   try { await loadGpsZones(eventScan().list.flatMap(e => e.items)); } catch (e) { console.warn('zones', e); }
   draw(); if (was) d.scrollTop = was.y;
 }
 // Last row of a window whose changes wait to be saved
-const saveRow = (d, dirty, ...more) => h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'), ...more,
+// d.again() draws the window: « Annuler » undoes, one after the other, what was changed since it was opened
+const saveRow = (d, dirty, ...more) => h('div', { class: 'frow' }, d.again && lastStep(d.stepAt) ? h('button', { class: 'ghost io', 'data-k': 'undostep', title: 'Annuler la dernière modification', 'aria-label': 'Annuler la dernière modification', onclick: () => { const s = lastStep(d.stepAt); if (s) undoStep(s, d); d.again(); } }, icon('undo')) : null,
+  h('button', { class: 'ghost', onclick: () => d.close() }, 'Fermer'), ...more,
   dirty ? h('button', { class: 'save', disabled: state.saving || null, onclick: () => { d.close(); saveAll(); } }, `Enregistrer (${dirty})`) : null);
+
+// --- Souvenirs (Vue): photos of earlier periods counted from today. Library autotags.souvenirs = { on: [kinds], own: [{ n, u }] periods
+// added by the user (« il y a n … »), tell: message once a day, all: received and captured pictures too }
+const dayKey = (d) => msToDt(d.getTime()).slice(0, 10), dayPlus = (d, n) => new Date(d.getTime() + n * 864e5);
+const monthAgo = (d, n) => { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - n, 1)), last = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate(); x.setUTCDate(Math.min(d.getUTCDate(), last)); return x; };
+const monday = (d) => dayPlus(d, -((d.getUTCDay() + 6) % 7)), monthOf = (d) => [new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))];
+const around = (d, n = 3) => [dayPlus(d, -n), dayPlus(d, n)]; // a period some months ago: the days around
+// Kind → { label, span(today) → [first, last] } or { label, years(today) → « MM:DD » of the days, in the other years }
+const MEMS = {
+  today: { label: 'Ce jour-là', years: (d) => [dayKey(d).slice(5)] },
+  weeks: { label: 'Cette semaine, les autres années', years: (d) => Array.from({ length: 7 }, (_, i) => dayKey(dayPlus(monday(d), i)).slice(5)) },
+  months: { label: 'Ce mois-ci, les autres années', years: (d) => { const [a, b] = monthOf(d); return Array.from({ length: b.getUTCDate() }, (_, i) => dayKey(dayPlus(a, i)).slice(5)); } },
+  week: { label: 'Semaine en cours', span: (d) => [monday(d), d] }, lastweek: { label: 'Semaine dernière', span: (d) => [dayPlus(monday(d), -7), dayPlus(monday(d), -1)] },
+  month: { label: 'Mois en cours', span: (d) => [monthOf(d)[0], d] }, lastmonth: { label: 'Mois dernier', span: (d) => monthOf(monthAgo(d, 1)) },
+  m1: { label: 'Il y a un mois', span: (d) => around(monthAgo(d, 1)) }, m6: { label: 'Il y a six mois', span: (d) => around(monthAgo(d, 6)) }, y1: { label: 'Il y a un an', span: (d) => around(monthAgo(d, 12)) },
+};
+const MEM_ON = ['today', 'week', 'lastmonth', 'm1', 'y1'], MEM_U = { j: ['jour', 'jours'], s: ['semaine', 'semaines'], m: ['mois', 'mois'], a: ['an', 'ans'] };
+const memOwn = ({ n, u }) => ({ label: `Il y a ${n} ${MEM_U[u][n > 1 ? 1 : 0]}`, span: (d) => u === 'j' ? around(dayPlus(d, -n), 0) : around(u === 's' ? dayPlus(d, -7 * n) : monthAgo(d, u === 'a' ? 12 * n : n)) });
+const memCfg = () => { const e = lib().autotags.souvenirs, on = e && !e.del ? e : {}; return { on: on.on || MEM_ON, own: on.own || [], tell: !!on.tell, all: !!on.all }; };
+function putMems(o) { const c = { ...memCfg(), ...o }; libPut('autotags', 'souvenirs', { on: c.on, own: c.own, tell: c.tell ? 1 : 0, all: c.all ? 1 : 0, s: 'Souvenirs', p: [...c.on.filter(k => MEMS[k]).map(k => MEMS[k].label), ...c.own.map(x => memOwn(x).label)].join(' ; ') }); }
+// → [{ k, label, sub: the days, items (oldest first) }], the empty ones too
+function memories(only = null) {
+  const c = memCfg(), now = localDt(Date.now()).slice(0, 10).split(':').map(Number), d = new Date(Date.UTC(now[0], now[1] - 1, now[2])), year = String(now[0]);
+  const l = only ? [[only, MEMS[only]]] : [...Object.keys(MEMS).filter(k => c.on.includes(k)).map(k => [k, MEMS[k]]), ...c.own.map(x => [`own:${x.n}${x.u}`, memOwn(x)])];
+  const kinds = l.map(([k, m]) => { const days = m.years && new Set(m.years(d)), s = m.span && m.span(d); return { k, label: m.label, days, a: s && dayKey(s[0]), b: s && dayKey(s[1]), sub: s ? dayRange(s[0].getTime(), s[1].getTime()) : '', items: [] }; });
+  for (const it of state.items) {
+    const t = it.meta && cur(it, 'date'); if (!t || !(c.all || takenHere(it))) continue;
+    const day = t.slice(0, 10);
+    for (const x of kinds) if (x.days ? x.days.has(day.slice(5)) && day.slice(0, 4) < year : day >= x.a && day <= x.b) x.items.push(it);
+  }
+  for (const x of kinds) {
+    x.items.sort((a, b) => byText(cur(a, 'date'), cur(b, 'date')));
+    if (x.days) { const y = [...new Set(x.items.map(it => cur(it, 'date').slice(0, 4)))]; x.sub = (x.k === 'today' ? dayText({ ...dayNow(), year: 0 }).replace(/^Le /, '') + ' · ' : '') + y.join(', '); }
+  }
+  return kinds;
+}
+// at: one photo to show large
+function showMemory(x, back, at = null) {
+  showPhotos(x.items, [x.label, x.sub].filter(Boolean).join(' · '), { back, look: true });
+  if (at) { state.selected.add(at.id); state.anchor = at.id; syncSelection(); setView('big'); }
+}
+function openMemories() {
+  if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
+  const d = openSheet({ calm: true, cls: 'wide', id: 'memsdlg' });
+  const see = (x, at) => { const back = backTo(d, 'Souvenirs', openMemories); d.close(); showMemory(x, back, at); };
+  const n = h('input', { type: 'number', min: 1, max: 99, value: 3, class: 'n', inputmode: 'numeric', 'aria-label': 'Nombre' }), u = h('select', { 'aria-label': 'Unité' }, Object.entries(MEM_U).map(([k, l]) => h('option', { value: k, selected: k === 'm' || null }, l[1])));
+  const add = () => { const v = Math.round(Number(n.value)); if (!(v >= 1 && v <= 99)) return toast('De 1 à 99.', 'error'); const c = memCfg(); if (!c.own.some(x => x.n === v && x.u === u.value)) putMems({ own: [...c.own, { n: v, u: u.value }] }); draw(); };
+  const sw = (id, label, on, put) => h('label', { class: 'switch' }, h('span', { class: 't' }, label), h('input', { type: 'checkbox', id, checked: on || null, onchange: (e) => { put(e.target.checked); draw(); } }));
+  const draw = () => {
+    const y = d.scrollTop, c = memCfg(), l = memories().filter(x => x.items.length);
+    d.replaceChildren(sheetHead('Souvenirs'), ...(l.length ? l.map(x => { const s = sheetSec(x.label, h('div', { class: 'tagdupname' }, h('span', { class: 'grow small muted' }, x.sub), useChip(x.items.length, () => see(x))), photoStrip(x.items, null, (it) => see(x, it))); s.dataset.k = x.k; return s; }) : [emptyBox(icon('calendar', 'hero'), 'Aucune photo pour ces périodes')]),
+      cls(sheetSec('Souvenirs proposés', h('div', { class: 'fchips', id: 'mem-kinds' }, ...Object.entries(MEMS).map(([k, m]) => fchip(c.on.includes(k), m.label, () => { putMems({ on: flipped(c.on, k) }); draw(); }, { k })),
+        ...c.own.map((x, i) => fchip(true, memOwn(x).label, () => { putMems({ own: c.own.filter((_, j) => j !== i) }); draw(); }, { k: `own:${x.n}${x.u}`, title: 'Retirer' }))),
+        h('div', { class: 'row one' }, h('span', {}, 'Il y a'), n, u, h('button', { class: 'ghost io', title: 'Ajouter cette période', 'aria-label': 'Ajouter cette période', 'data-k': 'add', onclick: add }, icon('plus'))),
+        sw('mem-all', 'Avec les photos reçues et les captures', c.all, (v) => putMems({ all: v })), state.phone ? sw('mem-tell', 'Message à l\'ouverture, une fois par jour', c.tell, (v) => putMems({ tell: v })) : null), 'memset'),
+      closeRow(d));
+    foldableSections(d, 'pm.memFold', draw); d.scrollTop = y;
+  };
+  draw(); d.showModal();
+}
+// Once a day, when the app opens
+function memTell() {
+  const day = localDt(Date.now()).slice(0, 10); if (NIGHT || !state.phone || !memCfg().tell || lsGet('pm.memTold', '') === day || document.visibilityState !== 'visible' || $('dialog[open]')) return;
+  const x = memories().find(m => m.items.length); lsSet('pm.memTold', day); if (x) toast(`${x.label} : ${plural(x.items.length, 'photo')}`, '', { label: 'Voir', run: () => openMemories() });
+}
+// Shortcuts of the app's icon (long press): 'search' or 'today'
+async function goShortcut(k) {
+  if (!k) return;
+  if (!state.phone) { if (state.shared) await leaveShared(); else await phoneOpen(); } if (!state.phone) return;
+  for (const x of $$('dialog[open]').reverse()) x.close();
+  if (state.pick) leavePick(false); setMobileTab(false); goPlace('gallery');
+  if (k === 'search') { setSearchOpen(true); idx('keys').catch(() => {}); return; }
+  const x = memories('today')[0]; if (x.items.length) showMemory(x, { label: 'Souvenirs', run: openMemories }); else { openMemories(); toast('Aucune photo prise ce jour-là.'); }
+}
 
 // --- « À traiter »: everything the page can fill by itself, in groups (one value, its photos); nothing changes before a tap.
 // TODO[kind] = { label, find(items) → [{ key, label, items, run(it) }] }, in the order they build on each other.
@@ -15493,7 +15728,8 @@ async function openTodo(y0 = 0) {
   if (!state.items.length) return toast('Ouvrez d\'abord un dossier de photos.');
   if (state.loading) return toast('Lecture des photos en cours…');
   const d = todo.dlg = openSheet({ calm: true, cls: 'wide', id: 'tododlg', onClose: () => { todo.dlg = null; todo.redraw = null; behindSoon(); } });
-  todo.redraw = () => whenIdleIn(d, draw);
+  todo.redraw = d.again = () => whenIdleIn(d, draw);
+  const find = sheetFind(d, 'Chercher', '', () => draw(true)), { hit } = find;
   d.append(sheetHead('À traiter'), emptyBox(icon('apply', 'hero'), 'Recherche…'), closeRow(d)); d.showModal();
   let last = null, turn = 0;
   await ignTake(); await sleep(30);
@@ -15501,7 +15737,7 @@ async function openTodo(y0 = 0) {
   await zones(); await draw(); if (y0) d.scrollTop = y0;
   facesReady().then(() => { todo.faces = true; whenIdleIn(d, draw); }).catch(e => console.warn('faces', e));
   // What each kind proposes, one after the other
-  function* find() {
+  function* seek() {
     const scope = todoScope(), links = linkScan(), groups = []; yield;
     const cams = camScan().odd.length; yield; const ev = eventScan().todo.length; yield;
     const corners = todoKinds().includes('habit') ? frequentPlaces() : []; yield;
@@ -15512,10 +15748,10 @@ async function openTodo(y0 = 0) {
   function draw(kept, used) {
     if (!d.isConnected) return;
     if (kept === true && last) return paint();
-    if (state.items.length < MANY) { last = runAll(find()); return paint(); }
+    if (state.items.length < MANY) { last = runAll(seek()); return paint(); }
     const me = ++turn; if (last) { if (used) last.groups = last.groups.filter(g => g !== used); paint(); }
     return (async () => {
-      const g = find();
+      const g = seek();
       for (let r = g.next(); ; r = g.next()) { if (r.done) { last = r.value; break; } await breathe(); if (me !== turn || !d.isConnected) return; }
       const first = !$('.todogrp', d); if (first) paint(); else whenIdleIn(d, () => { if (me === turn) paint(); });
     })();
@@ -15531,9 +15767,9 @@ async function openTodo(y0 = 0) {
         h('button', { class: 'ghost', 'data-k': 'no', onclick: () => { ignAdd('t', g.items.map(it => [it, g.k, g.key])); draw(false, g); } }, 'Ignorer'),
         g.k === 'place' ? h('button', { class: 'ghost', 'data-k': 'geofix', title: 'Corriger ces noms, pour toutes les prochaines fois', onclick: () => {
           const zs = [...new Map(g.items.map(gpsZoneOf).map(z => [geoFixId(z), z])).values()]; askGeoFix(zs, namesOf(zs[0]), draw, !placeBase(zs[0]).city); } }, icon('edit'), 'Corriger') : null)); };
-    const sec = (k) => { const l = groups.filter(g => g.k === k), max = todo.more.get(k) || 10; return !l.length ? null : sheetSec(TODO[k].label, ...l.slice(0, max).map(card), l.length > max ? h('button', { class: 'text', onclick: () => { todo.more.set(k, max + 30); draw(); } }, `Afficher la suite (${l.length - max})`) : null); };
+    const sec = (k) => { const l = groups.filter(g => g.k === k && (!find.on || hit(TODO[k].label, g.label))), max = todo.more.get(k) || 10; return !l.length ? null : sheetSec(TODO[k].label, ...l.slice(0, max).map(card), l.length > max ? h('button', { class: 'text', onclick: () => { todo.more.set(k, max + 30); draw(); } }, `Afficher la suite (${l.length - max})`) : null); };
     const off = ignAny('t') ? scope.filter(it => ignGet('t', ignName(it))).length : 0;
-    d.replaceChildren(...[sheetHead('À traiter', n ? `${plural(n, 'photo')} sur ${scope.length}` : `Rien à compléter sur ${plural(scope.length, 'photo')}`),
+    find.show(sheetHead('À traiter', n ? `${plural(n, 'photo')} sur ${scope.length}` : `Rien à compléter sur ${plural(scope.length, 'photo')}`), (find.on ? on.map(sec) : [
       corners.length ? tagList('dl-corner') : null,
       n ? h('div', { class: 'row' }, h('button', { class: 'grow', id: 'btn-todoall', onclick: () => { const m = todoAll(); draw(); if (m) toast(`${plural(m, 'photo')} complétée${m > 1 ? 's' : ''}. Reste à enregistrer.`, 'ok'); } }, icon('check'), `Tout accepter (${plural(n, 'photo')})`)) : null,
       h('div', { class: 'sheetacts' }, ev ? h('button', { class: 'sheetbtn', 'data-k': 'events', onclick: () => { d.close(); openEvents(); } }, icon('calendar'), 'Voyages et événements à nommer', h('span', { class: 'note' }, String(ev))) : null,
@@ -15544,9 +15780,8 @@ async function openTodo(y0 = 0) {
       ...on.map(sec),
       capChips('Proposer', 'todo-kinds', Object.entries(TODO).map(([k, x]) => [k, x.label]), on, (l) => { libPut('autotags', 'boite', { off: Object.keys(TODO).filter(k => !l.includes(k)), s: 'À traiter', p: 'propositions désactivées' }); draw(); }),
       off ? h('div', { class: 'sheetsec ckfile' }, h('button', { class: 'text small', 'data-k': 'back', onclick: () => { ignBack('t', scope); draw(); } }, `Réafficher les ignorées (${off})`)) : null,
-      saveRow(d, dirty)].filter(Boolean));
-    footTools(d, segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); d.scrollTop = 0; draw(); }, { id: 'todo-days' }));
-    foldableSections(d, 'pm.todoFold', draw); d.scrollTop = y;
+    ]).filter(Boolean), saveRow(d, dirty), 'pm.todoFold', { none: true, pages: segBtns(TODO_DAYS, todoDays(), async (v) => { lsSet('pm.todoDays', v); await zones(); d.scrollTop = 0; draw(); }, { id: 'todo-days' }) });
+    d.scrollTop = y;
   }
 }
 // A redraw not asked by the user waits until nothing is being typed in the window
@@ -15724,6 +15959,7 @@ async function openTagAudit(q = '') {
     tagList('dl-apart'),
     h('div', { class: 'row one apartadd' }, a, b, h('button', { class: 'io', title: 'Ajouter', 'data-k': 'add', onclick: add }, icon('plus'))));
   };
+  d.again = () => draw();
   const draw = () => {
     if (!d.isConnected) return;
     clearTimeout(wait);
@@ -16329,6 +16565,7 @@ function levelMenu({ f, v, sub, l, see, edit, drop }) {
   actionSheet(v, [LEVEL_L[f], l.length ? plural(l.length, 'photo') : 'Aucune photo', sub].filter(Boolean).join(' · '), [
     see && { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => see(l, `${LEVEL_L[f]} « ${v} »`) },
     { icon: 'rename', label: 'Renommer', run: edit },
+    PLACE_L[f] && { icon: 'tag', label: 'Mots-clés de ce lieu', note: linkAll(linkOf(f, v)).map(leafOf).join(' ; '), run: async () => { if (await askLink(f, linkOf(f, v), v)) { renderLibrary(); renderPanel(); } } },
     { icon: 'trash', label: 'Supprimer', danger: true, run: async () => {
       const go = (items) => { drop(items); renderLibrary(); toast(items.length ? `${plural(items.length, 'photo')} à enregistrer` : 'Lieu supprimé', 'ok'); };
       if (!l.length) { if (await askDelete(`Supprimer « ${v} » ?`, 'Aucune photo à changer.')) go([]); return; }
@@ -16674,4 +16911,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { refreshFacet, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

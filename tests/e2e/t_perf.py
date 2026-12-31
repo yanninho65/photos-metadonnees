@@ -98,7 +98,7 @@ async def main():
         await tap('tap photo after a read', hyd + "document.querySelectorAll('#grid .card')[8].click()")
         await tap('back after a read', hyd + "__photoMeta.back()")
         await tap('check box after a read', hyd + "document.querySelectorAll('#grid .card .chk')[9].click()")
-        await tap('Vérifier', "(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=check]').click())")
+        await tap('Vérifier', "(document.querySelector('#btn-view').click(), document.querySelector('#btn-tools').click(), document.querySelector('#toolsdlg [data-k=check]').click())")
         await pg.wait_for_selector('#checkdlg[open] .ckfix button', timeout=60000); await pg.wait_for_timeout(2500)
         await tap('correct one', "document.querySelector('#checkdlg [data-k=ext] button, #checkdlg .ckfix button').click()")
         await pg.evaluate("document.querySelector('#checkdlg').close()")
@@ -140,6 +140,9 @@ async def main():
             await win('Appareils', f"{M}.openCams()", "document.querySelector('dialog[open] .sheetsec')")
             await win('Analyser les mots-clés', f"{M}.openTagAudit()", "document.querySelector('#tagauditdlg[open] .sheetsec')")
             await win('Noms de dossiers', f"{M}.openFolderAudit()", "document.querySelector('dialog[open] .sheetsec')")
+            for k, d in (('mems', "document.querySelector('#memsdlg .fsec')"), ('trips', "document.querySelector('#grid .album, #grid .empty')")):
+                await win(k, f"(document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k={k}]').click())", d)
+            await pg.evaluate("document.querySelector('#btn-view').click(), document.querySelector('#place-chips [data-k=gallery]').click()"); await pg.wait_for_timeout(1500)
             await win('Personnes', f"{M}.openPeople('todo')", "document.querySelector('#facesdlg .card')")
         for k, v in res.items(): print(f'{v:6d} ms  {k}' + (f'   (longest freeze {freeze[k]} ms)' if freeze.get(k, 0) > max(300, v + 50) else ''))
         print('errors', errs)

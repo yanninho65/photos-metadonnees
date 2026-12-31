@@ -40,7 +40,7 @@ async def main():
         await pg.wait_for_function("__photoMeta.lib().renames['Fête (copie)'] && __photoMeta.lib().renames['Fête (copie)'].p === '[AAAA] fête'"); await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
         await pg.keyboard.press('Escape'); await pg.wait_for_timeout(2500); assert all('DCIM' in w for w in await where()) # nothing without asking
         # proposed: the name is a pending edit, the move is done at once
-        await pg.evaluate("document.querySelector('#btn-view').click()"); await pg.click('#place-chips [data-k=todo]')
+        await pg.evaluate("document.querySelector('#btn-view').click()"); await pg.click('#btn-tools'); await pg.click('#toolsdlg [data-k=todo]')
         await pg.wait_for_selector('#tododlg .todogrp[data-k=move]'); await pg.evaluate("document.querySelector('#tododlg .todogrp[data-k=move]').scrollIntoView()"); await pg.screenshot(path='tests/output/filerules_todo.png')
         await pg.click('#btn-todoall'); await pg.wait_for_function(f"{P}.state.items.filter(i => i.rel.startsWith('Photo à ranger/2026/12-2')).length === 3")
         w = await where(); print(w); assert w[0] == 'DCIM/Camera/P0.jpg' and w[-1] == 'Photo à ranger/2026/12-25/P3.jpg'
