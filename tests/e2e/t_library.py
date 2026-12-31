@@ -198,7 +198,7 @@ async def main():
             node = lambda name: f'#libdlg .tree .node:has(> .lbl:text-matches("^{name}( [0-9]+)?$"))'
             await lib_go(a, 'Mots-clés')
             for t in ['Animaux/Tigre', 'Lion']:
-                await a.click('#libdlg .dock [data-k=add]'); await a.fill('#addtagdlg input[type=search]', t); await a.screenshot(path='tests/output/addtag.png'); await a.click('#addtagdlg [data-k=ok]')
+                await a.click('#libdlg .dock [data-k=add]'); await a.fill('#addtagdlg input[type=search]', t); await a.screenshot(path='tests/output/addtag.png'); await a.click('#addtagdlg [data-k=ok]'); await a.click('dialog[open] .sheetbtn:has-text("Mot-clé")')
             # Group: put Lion under Animaux with the move button
             await a.evaluate("__photoMeta.libPut('autotags', 'lien|state|savane', { tag: 'Lion', s: 'Région → mot-clé', p: 'Savane → Lion' })") # a place that gives this keyword follows it
             await sheet_do(a, node('Lion'), 'Déplacer')

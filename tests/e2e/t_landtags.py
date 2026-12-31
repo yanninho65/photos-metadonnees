@@ -99,7 +99,37 @@ async def main():
             await run("m.moveBloc('Endroits', 'Endroits/Villes/X');"); assert await run("return m.blocNames();") == ['Endroits', 'Endroits/Régions', 'Endroits/Villes'] # never in itself
             await pg.click(bloc('Endroits') + ' .more'); await pg.wait_for_timeout(300); await pg.click('dialog[open] button:has-text("Supprimer le bloc")'); await pg.wait_for_timeout(300)
             assert await run("return m.blocNames();") == ['Régions', 'Villes']; assert sorted(await run("return L['bloc|Régions'].l;")) == ['Région ghanéenne', 'Région italienne']
-            await run("m.dropBloc('Villes');")
+            # « Déplacer »: an empty sub-block is offered; the keyword itself does not change; back to the root = out of the block
+            await run("m.dropBloc('Villes'); m.libPut('autotags', 'bloc|Lieux/Vide', { l: [] }); m.openLibraryTags();"); await pg.wait_for_timeout(300)
+            async def move(where):
+                await pg.click('#libdlg .node[data-path="Ville italienne"] .more'); await pg.wait_for_timeout(300); await pg.click('dialog[open] button:has-text("Déplacer / ranger")'); await pg.wait_for_selector('#movetagdlg[open]'); await pg.wait_for_timeout(300)
+                if where == 'Vide' and await pg.locator('#movetagdlg .lbl.bloc:has-text("Vide")').count() == 0: await pg.click('#movetagdlg .node:has(.lbl.bloc:has-text("Lieux")) .tw')
+                await pg.click(f'#movetagdlg .lbl:has-text("{where}")'); await shot('move'); await pg.click('#movetagdlg [data-k=ok]'); await pg.wait_for_timeout(300)
+            await move('Vide'); assert await run("return L['bloc|Lieux/Vide'].l;") == ['Ville italienne']; assert 'Ville italienne/Rome' in await tags('b')
+            assert await pg.locator('#libdlg li:has(> .node[data-bloc="Lieux/Vide"]) .node[data-path="Ville italienne"]').count() == 1
+            await move('À la racine'); assert await run("return L['bloc|Lieux/Vide'].l;") == []; assert 'Ville italienne/Rome' in await tags('b')
+            # « Ajouter »: keyword or block, asked on validating; at the root, in a block
+            async def add(name, kind, at=''):
+                await pg.evaluate("[...document.querySelectorAll('#libdlg button')].find(b => /Ajouter/.test(b.textContent)).click()"); await pg.wait_for_selector('#addtagdlg[open]'); await pg.wait_for_timeout(300)
+                if at: await pg.click(f'#addtagdlg .lbl.bloc:has-text("{at}")')
+                await pg.fill('#addtagdlg input[type=search]', name); await pg.click('#addtagdlg [data-k=ok]'); await pg.wait_for_timeout(300); await shot('kind')
+                await pg.click(f'dialog[open] .sheetbtn:has-text("{kind}")'); await pg.wait_for_timeout(300); assert await pg.locator('#addtagdlg[open]').count() == 0
+            await add('Sorties', 'Bloc'); await add('Musées', 'Bloc', 'Sorties'); await add('Louvre', 'Mot-clé', 'Sorties')
+            assert await run("return [m.blocNames().filter(x => x.startsWith('Sorties')), L['bloc|Sorties'].l, m.state.knownTags.has('Louvre') || !!m.lib().tags.Louvre, !!m.lib().tags.Sorties];") == [['Sorties', 'Sorties/Musées'], ['Louvre'], True, False]
+            await add('Opéra', 'Mot-clé'); assert await run("return !!m.lib().tags['Opéra'];")
+            await run("for (const b of ['Sorties', 'Musées', 'Lieux', 'Vide']) m.dropBloc(b); m.libDel('tags', 'Louvre'); m.libDel('tags', 'Opéra'); m.state.knownTags.delete('Louvre'); m.state.knownTags.delete('Opéra'); m.putBloc('Villes', ['Ville italienne', 'Ville ghanéenne']);")
+            # Pinned: a keyword stays in its block as well; a block goes to the top, with its name when renamed
+            shown = lambda sel: pg.locator('#libdlg ' + sel).count()
+            await run("m.pinTags(['Ville italienne', 'Ville ghanéenne'], true); m.openLibraryTags();"); await pg.wait_for_timeout(300)
+            assert await shown('#pinnedtags .node[data-path="Ville italienne"]') == 1 and await shown('.card2:not(#pinnedtags) .node[data-bloc="Villes"]') == 1
+            if await shown('.card2:not(#pinnedtags) .node[data-path="Ville italienne"]') == 0: await pg.click('#libdlg .card2:not(#pinnedtags) .node[data-bloc="Villes"] .lbl')
+            assert await shown('.card2:not(#pinnedtags) .node[data-path="Ville italienne"]') == 1
+            await run("m.pinTags(['Ville italienne', 'Ville ghanéenne'], false); m.openLibraryTags();"); await pg.wait_for_timeout(300)
+            await pg.click(bloc('Villes') + ' .more'); await pg.wait_for_timeout(300); await pg.click('dialog[open] button:has-text("Épingler en haut")'); await pg.wait_for_timeout(300)
+            assert await shown('#pinnedtags .node[data-bloc="Villes"]') == 1 and await shown('.node[data-bloc="Villes"]') == 1
+            await pg.click('#libdlg #pinnedtags .node[data-bloc="Villes"] .lbl'); await pg.wait_for_timeout(200); assert await shown('#pinnedtags .node[data-path="Ville italienne"]') == 1; await shot('pinned')
+            await run("m.moveBloc('Villes', 'Mes lieux/Cités'); m.openLibraryTags();"); await pg.wait_for_timeout(300); assert await shown('#pinnedtags .node[data-bloc="Mes lieux/Cités"]') == 1
+            await run("m.dropBloc('Mes lieux'); m.dropBloc('Cités');"); assert await run("return m.autoMem().pins.size;") == 0
             # Start renamed: the block and the association follow
             await pg.click('#libdlg .node[data-bloc="Régions"] .more'); await pg.wait_for_timeout(400); await shot('blocmenu'); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
             # A country associated later joins the block of the regions
