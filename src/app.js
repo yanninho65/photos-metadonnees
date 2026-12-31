@@ -9392,7 +9392,7 @@ function openViewSheet() {
   // Whole paths or last names: with the grouping when it is by folder or keyword, else after the captions (folder shown there)
   const paths = () => ({ extra: [...new Set([facet.group, facet.sub].map(pathKind))].filter(k => FULL_PATHS[k]).map(k => pathSwitch(k, renderGrid)) });
   const capPath = () => !groupedBy('folder') && captions().includes('folder') ? [pathSwitch('folder', renderGrid)] : [];
-  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, albumList() ? { tail: [albumCapSec(draw)] } : { big: true, ...paths(), caps: [...captionSecs(draw), ...capPath()] })); applyThumbs(); d.scrollTop = y; };
+  const draw = () => { const y = d.scrollTop; d.replaceChildren(...viewSheetBody(d, albumList() ? { tail: [albumCapSec(draw), tripOffSec(draw)] } : { big: true, ...paths(), caps: [...captionSecs(draw), ...capPath()] })); applyThumbs(); d.scrollTop = y; };
   draw();
   d.showModal();
 }
@@ -11773,10 +11773,10 @@ const albWord = () => tripList() ? 'voyage' : 'album';
 let tripMemo = null;
 function tripTags() {
   const v = fieldVers('gps', 'date', 'tags'), mem = autoMem(); if (tripMemo && tripMemo.v === v && tripMemo.mem === mem) return tripMemo;
-  const told = new Set([...mem.events.filter(e => e.tag && !e.no).map(e => e.tag), ...eventScan().list.map(e => e.own).filter(Boolean)]), all = new Set(told), starts = ['trip', 'event'].map(eventStart), of = new Map();
+  const no = mem.noTrip, told = new Set([...mem.events.filter(e => e.tag && !e.no).map(e => e.tag), ...eventScan().list.map(e => e.own).filter(Boolean)].filter(t => !no.has(t))), all = new Set(told), starts = ['trip', 'event'].map(eventStart), of = new Map();
   const up = new Set(); for (const t of told) for (const x of levels(t)) if (x !== t) up.add(x);
   for (const it of state.items) for (const t of cur(it, 'tags') || []) if (!of.has(t)) {
-    of.set(t, null); for (const p of starts) if (under(t, p) && t !== p) { const x = t.split('/').slice(0, p.split('/').length + 1).join('/'); if (!up.has(x)) all.add(x); }
+    of.set(t, null); for (const p of starts) if (under(t, p) && t !== p) { const x = levels(t).filter(x => x !== p && under(x, p)).sort((a, b) => a.length - b.length).find(x => no.get(x) !== 'split'); if (x && !up.has(x) && !no.has(x)) all.add(x); }
   }
   for (const t of of.keys()) of.set(t, levels(t).filter(x => all.has(x)));
   return tripMemo = { v, mem, of };
@@ -11871,11 +11871,18 @@ function drawAlbums(grid, keepY) {
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); open(a); } } },
     trips ? (() => { const t = h('div', { class: 'thumb' }); ckThumb(t, a.cover); return t; })() : h('div', { class: 'thumb' }, h('img', { src: a.cover.thumbUrl, alt: '', loading: 'lazy' })),
     h('div', { class: 'cap' }, h('div', { class: 'an' }, a.name),
-      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t))))), trips ? groupMenu('tag', { key: a.rel, label: a.name, items: a.items }) : a.rel ? () => albumMenu(a.rel) : null);
+      h('div', { class: 'ac' }, ...Object.keys(ALB_CAPS).filter(k => alb.caps.includes(k)).map(k => info[k](a)).filter(Boolean).map(t => h('span', {}, t))))), trips ? groupMenu('tag', { key: a.rel, label: a.name, items: a.items }, tripActions(a)) : a.rel ? () => albumMenu(a.rel) : null);
   if (groups) listGroups(gridList, groups, { folded: alb.folded, fkey: albKey, icon: 'calendar', isSel: () => false, card, redraw: renderGrid });
   else for (const a of list) listCard(gridList, a, card);
   listFinish(gridList, keepY);
 }
+// Menu of a trip: taken out of Voyages, the keyword stays on the photos; back by the message or Vue ▸ Pas des voyages
+function tripActions(a) {
+  const put = (m, text) => { notTrip(a.rel, m); renderGrid(); showCount(); toast(text, 'ok', { label: 'Annuler', run: () => { notTrip(a.rel); renderGrid(); showCount(); } }); };
+  return [a.items.some(it => (cur(it, 'tags') || []).some(t => t !== a.rel && under(t, a.rel))) ? { icon: 'ungroup', label: 'Un voyage par sous-mot-clé', run: () => put('split', `« ${a.name} » : un voyage par sous-mot-clé`) } : null,
+    { icon: 'close', label: 'Ce n\'est pas un voyage', note: 'mot-clé gardé', run: () => put('off', `« ${a.name} » retiré des voyages`) }];
+}
+const tripOffSec = (redraw) => { const l = [...autoMem().noTrip]; return !tripList() || !l.length ? null : sheetSec('Pas des voyages', h('div', { class: 'fchips', id: 'trips-off' }, ...l.map(([p, m]) => fchip(true, leafOf(p) + (m === 'split' ? ' (par sous-mot-clé)' : ''), () => { notTrip(p); renderGrid(); showCount(); redraw(); }, { k: p, title: `${p} : remettre dans les voyages` })))); };
 function openTrip(a) {
   const y = $('#grid').scrollTop, back = { label: 'Voyages', run: () => { showCount(); $('#grid').scrollTop = y; } }, days = a.first ? dayRange(dtMs(a.first), dtMs(a.last)) : '';
   showPhotos(a.items, [a.name, days].filter(Boolean).join(' · '), { back, look: true }); showCount();
@@ -13300,6 +13307,7 @@ async function rewriteTags(change, what, rule, sure) {
         const l = [...new Set((e.tags || []).map(f).filter(Boolean))]; if (!same(l, e.tags || [])) putIncomplete(e.on || [], l);
       } else if (e.tag && f(e.tag) !== e.tag) { const n = f(e.tag); n ? put('autotags', k, { tag: n, p: e.p.replace(e.tag, n) }) : libDel('autotags', k); }
       if (k.startsWith('parent|') && f(e.p) !== e.p) { libDel('autotags', k); if (f(e.p)) setUpTag(f(e.p), true); }
+      if (k.startsWith('pasvoyage|') && f(e.p) !== e.p) { const m = e.m; notTrip(e.p); if (f(e.p)) notTrip(f(e.p), m); }
       if (k.startsWith('epingle|') && f(e.p) !== e.p) { setPin(e.p, false); if (f(e.p)) setPin(f(e.p), true); }
       if ((k === 'continents' || k === 'departements') && e.a) { const a = f(e.a) || ''; if (a !== e.a) libPut('autotags', k, { ...e, a }); }
       if (k.startsWith('debut|') && f(e.p) && f(e.p) !== e.p) put('autotags', k, { p: f(e.p) });
@@ -13439,6 +13447,7 @@ const upTagsOf = (t) => upTags().size ? levels(t, false).filter(p => upTags().ha
 const upCls = (t) => upTags().has(t) ? ' uptag' : '';
 const setUpTag = (path, on) => on ? libPut('autotags', 'parent|' + path, { p: path, s: 'Ajouté avec ses sous-mots-clés' }) : libDel('autotags', 'parent|' + path);
 // Keywords shown first in the library
+const notTrip = (path, m) => m ? libPut('autotags', 'pasvoyage|' + path, { p: path, m, s: m === 'off' ? 'Pas un voyage' : 'Un voyage par sous-mot-clé' }) : libDel('autotags', 'pasvoyage|' + path);
 const setPin = (path, on) => on ? libPut('autotags', 'epingle|' + path, { p: path, s: 'Mot-clé épinglé' }) : libDel('autotags', 'epingle|' + path);
 const pinTags = (paths, on) => libBatch(() => { for (const p of paths) { if (on) addKnownTag(p); setPin(p, on); } });
 // tags, each new one (not in had) after the keywords that come with it
@@ -13706,6 +13715,7 @@ function joinLearned(from, to) {
 //   souvenirs     { on, own, tell, all } periods of Souvenirs (memCfg())
 //   coin|id       { lat, lon, no: 1 } frequent place not to be named
 //   boite         { off: [kinds] } kinds of proposals not wanted
+//   pasvoyage|path  { p, m: 'off' | 'split' } keyword that is no trip in Voyages, or whose sub-keywords each are one (notTrip())
 //   epingle|path  { p } keyword shown first in Bibliothèque ▸ Mots-clés (setPin())
 //   geo|cc|city|region  names written instead of those of a position (askGeoFix())
 //   continents    { a, names } start of the keywords a/continent and a/continent/part, names of continents changed (contCfg())
@@ -13728,13 +13738,14 @@ let autoMemo = null;
 function autoMem() {
   const L = lib();
   if (autoMemo && autoMemo.L === L && autoMemo.rev === libRev) return autoMemo;
-  const m = { L, rev: libRev, links: new Map(), up: new Set(), pins: new Set(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [], cams: new Map(), camOk: new Map(), geo: new Map(), cont: new Map(), contCfg: null, contOf: new Map(), dept: new Map(), deptCfg: null, deptOf: new Map() };
+  const m = { L, rev: libRev, links: new Map(), up: new Set(), pins: new Set(), noTrip: new Map(), seen: Object.fromEntries(PLACE_F.map(f => [f, []])), rules: [], events: [], corners: [], habits: [], off: [], cams: new Map(), camOk: new Map(), geo: new Map(), cont: new Map(), contCfg: null, contOf: new Map(), dept: new Map(), deptCfg: null, deptOf: new Map() };
   for (const [k, e] of Object.entries(L.autotags)) {
     if (e.del) continue;
     const i = k.indexOf('|'), kind = i < 0 ? k : k.slice(0, i), rest = k.slice(i + 1);
     if (kind === 'lien') m.links.set(rest, e);
     else if (kind === 'parent') m.up.add(e.p);
     else if (kind === 'epingle') m.pins.add(e.p);
+    else if (kind === 'pasvoyage') m.noTrip.set(e.p, e.m);
     else if (kind === 'vu') { const f = rest.slice(0, rest.indexOf('|')); if (m.seen[f]) m.seen[f].push({ key: k, v: e.p, w: e.w || [] }); }
     else if (kind === 'regle') m.rules.push({ id: k, any: !!e.any, if: e.if || [], do: e.do || [], from: e.from || '', auto: !!e.auto, at: e.at || '', t: e.t });
     else if (kind === 'evt') m.events.push({ id: k, a: dtMs(e.a), b: dtMs(e.b), tag: e.tag || '', no: !!e.no });
@@ -16766,7 +16777,7 @@ function refold(kind, key) {
   const pre = kind + '\u0001';
   for (const k of [...facet.folded]) if (k.startsWith(pre)) { const n = pre + key(k.slice(pre.length)); if (n !== k) { facet.folded.delete(k); facet.folded.add(n); } }
 }
-function groupMenu(kind, g) {
+function groupMenu(kind, g, more = []) { // more: actions first
   if (g.none) return null;
   if (kind === 'folder') return g.key ? () => folderMenu(g.key, isExcluded(g.key)) : null;
   const c = ['continent', 'subcontinent'].includes(kind) && contOf(cur(g.items[0], 'place')); // names of the library, not of the photos
@@ -16800,7 +16811,7 @@ function groupMenu(kind, g) {
       { icon: 'trash', label: E.exact ? 'Partout, bibliothèque comprise' : 'De toutes les photos', note: String(all.length), danger: true, run: () => run(true, null, all) }]);
   };
   return () => actionSheet(name, [E.sub && E.sub(g).split('/').join(' › ') || label, plural(n, 'photo')].join(' · '), [
-    { icon: 'rename', label: 'Renommer', run: rename }, E.sub ? { icon: 'move', label: 'Déplacer sous un autre mot-clé', run: move } : null,
+    ...more, { icon: 'rename', label: 'Renommer', run: rename }, E.sub ? { icon: 'move', label: 'Déplacer sous un autre mot-clé', run: move } : null,
     { icon: 'close', label: 'Retirer des photos', danger: true, run: remove }]);
 }
 

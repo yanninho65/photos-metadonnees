@@ -39,6 +39,12 @@ async def main():
         await back(); assert await pg.locator('#grid .album').count() == 2
         await pg.click('#btn-search'); await pg.keyboard.type('porto'); assert await pg.locator('#grid .album').count() == 1; await back(); await back()
         assert await pg.locator('#grid .album').count() == 2; await back(); assert await pg.locator('#grid .album').count() == 0 and await pg.inner_text('#appbar h1') == 'Photos'
+        # Not a trip, one trip per sub-keyword, back
+        await pg.click('#btn-view'); await pg.click('#place-chips [data-k=trips]'); names = lambda: pg.locator('#grid .album .an').all_inner_texts()
+        async def menu(n, label): await pg.locator('#grid .album', has_text=n).dispatch_event('contextmenu'); await pg.wait_for_selector('dialog.sheet[open]'); await shot('tripmenu'); await pg.click(f'dialog.sheet[open] .sheetbtn:has-text("{label}")'); await pg.wait_for_timeout(200)
+        await menu('Porto', "Ce n'est pas un voyage"); assert await names() == ['Lisbonne 2026']; await pg.click('.toast .tact:has-text("Annuler")'); assert await names() == ['Lisbonne 2026', 'Porto']
+        await menu('Porto', 'Un voyage par sous-mot-clé'); assert await names() == ['Lisbonne 2026', 'Ribeira'], await names(); await menu('Lisbonne 2026', "Ce n'est pas un voyage"); assert await names() == ['Ribeira'] and await cur('L0.jpg', 'tags') == ['Voyages/Lisbonne 2026']
+        await pg.click('#btn-view'); await pg.locator('#trips-off').scroll_into_view_if_needed(); await shot('tripsoff'); await pg.click('#trips-off .fchip >> nth=0'); await pg.click('#trips-off .fchip >> nth=0'); await back(); assert await names() == ['Lisbonne 2026', 'Porto']; await back()
         # Souvenirs
         await pg.click('#btn-view'); await pg.click('#place-chips [data-k=mems]'); D = '#memsdlg '; await pg.wait_for_selector(D + '.strip'); await shot('mems')
         K = "Object.fromEntries([...document.querySelectorAll('#memsdlg .fsec[data-k]')].map(s => [s.dataset.k, s.querySelector('.use').textContent]))"
@@ -57,7 +63,7 @@ async def main():
         # Undo of a change: rating by the message, one after the other in a window
         sel = lambda *n: pg.evaluate("n => { const m = __photoMeta; m.state.selected.clear(); for (const i of m.state.items) if (n.includes(i.name)) m.state.selected.add(i.id); m.renderPanel(); }", list(n))
         await sel('A1.jpg', 'A2.jpg'); await pg.evaluate("document.activeElement.blur()"); await pg.keyboard.press('4'); assert await cur('A1.jpg', 'rating') == 4
-        await pg.click('.toast .tact:has-text("Annuler")'); assert await cur('A1.jpg', 'rating') in (None, 0) and await pg.evaluate(f"{M}.state.items.filter(i => Object.keys(i.edits).length).length") == 0
+        await pg.click('.toast:has-text("Note") .tact'); assert await cur('A1.jpg', 'rating') in (None, 0) and await pg.evaluate(f"{M}.state.items.filter(i => Object.keys(i.edits).length).length") == 0
         await pg.keyboard.press('3'); await pg.wait_for_timeout(50); await pg.keyboard.press('5'); await pg.wait_for_timeout(50); await pg.keyboard.press('Control+z'); assert await cur('A2.jpg', 'rating') == 3; await pg.keyboard.press('Control+z'); assert not await cur('A2.jpg', 'rating')
         # Keywords of a place, seen and changed from Localisation; photos follow
         await pg.evaluate(f"(() => {{ const m = {M}; m.lib().autotags['lien|sublocation|alfama'] = {{ t: 1, tag: 'Faux/Alfama', v: 'Alfama', s: 'x', p: 'x' }}; m.libBump(); for (const i of m.state.items) if (i.name[0] === 'L') m.setEdit(i, 'tags', ['Voyages/Lisbonne 2026', 'Faux/Alfama']); }})()")
