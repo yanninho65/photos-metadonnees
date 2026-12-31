@@ -3192,29 +3192,47 @@ function pathTree(paths) {
   return root;
 }
 // Blocks of keywords (library autotags['bloc|name'] = { l: [keywords] }): these keywords shown together under a name, in every keyword
-// tree. The name is no keyword: its node has the path BLOC + name and bloc = its name, and is never written, chosen or moved.
+// tree. The name can have levels (« Lieux/Régions » = a block in a block). It is no keyword: its node has the path BLOC + name and
+// bloc = its name, and is never written, chosen or moved as one.
 const BLOC = '\u0002', isBloc = (p) => p.startsWith(BLOC);
 const blocOf = (t) => autoMem().blocs.find(b => b.l.includes(t)) || null;
+const blocList = (n) => (autoMem().blocs.find(b => b.n === n) || { l: [] }).l;
+const blocNames = () => { const s = new Set(); for (const b of autoMem().blocs) addLevels(s, b.n); return [...s].sort(byFr); };
+const blocTags = (n) => autoMem().blocs.filter(b => under(b.n, n)).flatMap(b => b.l); // with those of its sub-blocks
+const cleanBloc = (v) => { const n = cleanPath(v.replace(/[|\u0002]/g, '-')); return blocNames().find(x => fold(x) === fold(n)) || n; };
 function putBloc(name, l) { // a keyword is in one block only, none for a keyword already under another one of it
   l = [...new Set(l)].filter(t => t && !isBloc(t)); l = l.filter(t => !l.some(x => x !== t && under(t, x)));
   libBatch(() => { for (const b of [...autoMem().blocs]) if (b.n !== name && b.l.some(t => l.includes(t))) saveBloc(b.n, b.l.filter(t => !l.includes(t))); saveBloc(name, l); });
 }
-const saveBloc = (n, l) => l.length ? libPut('autotags', 'bloc|' + n, { l, s: 'Bloc de mots-clés (affichage)', p: `${n} : ${l.join(' ; ')}` }) : libDel('autotags', 'bloc|' + n);
-function tagTree(paths) {
-  const root = pathTree(paths);
+const saveBloc = (n, l) => libPut('autotags', 'bloc|' + n, { l, s: 'Bloc de mots-clés (affichage)', p: `${n} : ${l.join(' ; ')}` }); // empty: kept until taken off
+// Renamed or put elsewhere, with its sub-blocks; joined to one that has this name
+function moveBloc(from, to) {
+  if (!to || to === from) return; if (under(to, from)) return toast('Impossible de ranger un bloc dans lui-même.', 'error');
+  libBatch(() => { for (const b of autoMem().blocs.filter(b => under(b.n, from))) { const n = to + b.n.slice(from.length); libDel('autotags', 'bloc|' + b.n); saveBloc(n, [...new Set([...blocList(n), ...b.l])]); } });
+}
+// Taken off: what it holds goes to the block around it, else to the first level
+function dropBloc(name) {
+  const up = parentOf(name), all = autoMem().blocs.filter(b => under(b.n, name));
+  libBatch(() => { for (const b of all) {
+    libDel('autotags', 'bloc|' + b.n); const n = b.n === name ? up : [up, b.n.slice(name.length + 1)].filter(Boolean).join('/'); if (n) saveBloc(n, [...new Set([...blocList(n), ...b.l])]);
+  } });
+}
+function tagTree(paths, empty) { // empty: blocks without any of these keywords too
+  const root = pathTree(paths), nodes = new Map(); if (!autoMem().blocs.length) return root;
   const mapOf = (p) => { let m = root; for (const x of p ? p.split('/') : []) { const n = m.get(x); if (!n) return null; m = n.kids; } return m; };
-  const all = autoMem().blocs.map(b => ({ b, l: b.l.map(p => { const m = mapOf(parentOf(p)), n = m && m.get(leafOf(p)); return n && { p, m, n }; }).filter(Boolean) })); // found before any is moved
-  for (const { b, l } of all) {
-    if (!l.length) continue;
-    const at = l.every(x => x.m === l[0].m) ? l[0].m : root, kids = new Map();
-    for (const { p, m, n } of l) { m.delete(leafOf(p)); n.inBloc = b.n; kids.set(kids.has(leafOf(p)) ? p : leafOf(p), n); }
-    at.set(b.n + BLOC, { path: BLOC + b.n, bloc: b.n, kids });
-  }
+  for (const n of blocNames()) nodes.set(n, { node: { path: BLOC + n, bloc: n, kids: new Map() }, l: [] });
+  for (const b of autoMem().blocs) for (const p of b.l) { const m = mapOf(parentOf(p)), n = m && m.get(leafOf(p)); if (n) nodes.get(b.n).l.push({ p, m, n }); } // all found before any is moved
+  const at = new Map(); // block at the first level → where it is drawn: beside its keywords when they are all under one parent
+  for (const n of nodes.keys()) if (!n.includes('/')) { const l = [...nodes].filter(([x]) => under(x, n)).flatMap(x => x[1].l); at.set(n, l.length && l.every(x => x.m === l[0].m) ? l[0].m : root); }
+  for (const [name, { node, l }] of nodes) for (const { p, m, n } of l) { m.delete(leafOf(p)); n.inBloc = name; node.kids.set(node.kids.has(leafOf(p)) ? p : leafOf(p), n); }
+  for (const [name, { node }] of [...nodes].sort((a, b) => b[0].split('/').length - a[0].split('/').length)) // deepest first
+    if (empty || node.kids.size) (name.includes('/') ? nodes.get(parentOf(name)).node.kids : at.get(name)).set(leafOf(name) + BLOC, node);
   return root;
 }
-// Opens the levels of a keyword, and the block it is shown in
-const openTag = (set, t, own) => { addLevels(set, t, own); for (const p of levels(t)) { const b = blocOf(p); if (b) set.add(BLOC + b.n); } };
-const blocLabel = (n, ...more) => h('span', { class: 'lbl bloc', title: 'Bloc : jamais écrit dans les photos' }, icon('group'), h('span', { class: 'nm' }, n.bloc), ...more);
+// Opens the levels of a keyword, and the blocks it is shown in
+const openTag = (set, t, own) => { addLevels(set, t, own); for (const p of levels(t)) { const b = blocOf(p); if (b) openBloc(set, b.n); } };
+const openBloc = (set, n) => { for (const p of levels(n)) set.add(BLOC + p); };
+const blocLabel = (n, ...more) => h('span', { class: 'lbl bloc', title: 'Bloc : jamais écrit dans les photos' }, icon('group'), h('span', { class: 'nm' }, leafOf(n.bloc)), ...more);
 const hasKids = (n, matches) => { for (const k of n.kids.values()) if (matches(k)) return true; return false; }; // sub-nodes shown
 // Paths of the nodes that have sub-nodes (for « Tout déplier »)
 function treeBranches(root, matches = () => true) { const out = []; const walk = (m) => { for (const n of m.values()) if (matches(n) && hasKids(n, matches)) { out.push(n.path); walk(n.kids); } }; walk(root); return out; }
@@ -3284,8 +3302,8 @@ function groupTagSection(at, redraw) {
     const tree = () => treeList(root, { matches, view: treeView(open, q), redraw: () => { saveOpen(); render(); },
       row: (n) => {
         if (n.bloc) { // its keywords, all at once
-          const l = [...n.kids.values()].map(k => k.path), on = l.every(p => R.includes(p) || covered(p));
-          return [h('label', { class: 'lbl', title: n.bloc }, h('input', { type: 'checkbox', checked: on || null, onchange: () => { const rest = R.filter(r => !l.some(p => under(r, p))); setFacet({ [ui.set]: on ? rest : [...rest, ...l.filter(p => !covered(p))] }); redraw(); } }), h('span', { class: 'nm' }, icon('group'), ' ', n.bloc))];
+          const l = blocTags(n.bloc).filter(p => count.has(p)), on = l.length > 0 && l.every(p => R.includes(p) || covered(p));
+          return [h('label', { class: 'lbl', title: n.bloc }, h('input', { type: 'checkbox', checked: on || null, onchange: () => { const rest = R.filter(r => !l.some(p => under(r, p))); setFacet({ [ui.set]: on ? rest : [...rest, ...l.filter(p => !covered(p))] }); redraw(); } }), h('span', { class: 'nm' }, icon('group'), ' ', leafOf(n.bloc)))];
         }
         const cov = covered(n.path);
         return [h('label', { class: 'lbl', title: n.path }, h('input', { type: 'checkbox', checked: R.includes(n.path) || cov || null, disabled: cov || null, onchange: () => toggle(n.path) }),
@@ -13738,9 +13756,8 @@ async function askMoveTags(froms) {
 }
 // Block for these keywords: one that exists, or a new name
 async function askBloc(paths) {
-  const names = autoMem().blocs.map(b => b.n).sort(byFr), a = await askText('Mettre dans un bloc', { sub: 'Affichage seulement : jamais écrit dans les photos', hint: 'Nom du bloc', label: 'Regrouper', options: names, quick: names }), n = a && contSeg(a.v.trim()); if (!n) return;
-  const b = autoMem().blocs.find(x => fold(x.n) === fold(n)); putBloc(b ? b.n : n, [...(b ? b.l : []), ...paths]);
-  libUi.open.add(BLOC + (b ? b.n : n)); libUi.pick = null; renderLibrary();
+  const names = blocNames(), a = await askText('Mettre dans un bloc', { sub: 'Affichage seulement : jamais écrit dans les photos · « / » : sous-bloc', hint: 'Nom du bloc', label: 'Regrouper', options: names, quick: names }), n = a && cleanBloc(a.v); if (!n) return;
+  putBloc(n, [...blocList(n), ...paths]); openBloc(libUi.open, n); libUi.pick = null; renderLibrary();
 }
 // Keywords checked: what to do with them, over the bar (as for the faces in Personnes)
 function libPickBar() {
@@ -13760,7 +13777,7 @@ function libTags(body) {
   for (const it of state.items) for (const t of cur(it, 'tags') || []) exact.add(t);
   const scope = state.items.length ? libUi.scope : 'all';
   const source = [...exact].filter(t => scope === 'all' || usage.has(t));
-  const root = tagTree(source);
+  const root = tagTree(source, scope === 'all');
   const sideA = { k: 'a', open: libUi.open, q: () => libUi.filter }, sideB = { k: 'b', open: libUi.open2, q: () => libUi.q2 };
   const viewOf = (side) => treeView(side.open, side.q(), side === sideA && scope === 'used');
   // Pinned keywords, first (not while searching): path → node of the tree
@@ -13779,12 +13796,13 @@ function libTags(body) {
   const nUsed = (path) => (usage.get(path) || new Set()).size;
 
   const dropOn = (el, target, bloc) => { // bloc: dropped in a block, the keyword itself does not change
-    el.addEventListener('dragover', (e) => { if (libUi.drag && (bloc || !under(target, libUi.drag))) { e.preventDefault(); el.classList.add('over'); } });
+    el.addEventListener('dragover', (e) => { if (libUi.drag && (isBloc(libUi.drag) ? (bloc ? !under(BLOC + bloc, libUi.drag) : target === '') : bloc || !under(target, libUi.drag))) { e.preventDefault(); el.classList.add('over'); } });
     el.addEventListener('dragleave', () => el.classList.remove('over'));
     el.addEventListener('drop', (e) => {
       e.preventDefault(); e.stopPropagation(); el.classList.remove('over');
       const from = libUi.drag; libUi.drag = null;
-      if (from && bloc) { const l = libUi.pick && libUi.pick.has(from) ? pickedTags() : [from]; libUi.pick = null; putBloc(bloc, [...autoMem().blocs.find(b => b.n === bloc).l, ...l]); renderLibrary(); }
+      if (from && isBloc(from)) { const f = from.slice(BLOC.length); if (bloc || target === '') moveBloc(f, [bloc, leafOf(f)].filter(Boolean).join('/')); renderLibrary(); }
+      else if (from && bloc) { const l = libUi.pick && libUi.pick.has(from) ? pickedTags() : [from]; libUi.pick = null; putBloc(bloc, [...blocList(bloc), ...l]); renderLibrary(); }
       else if (from && libUi.pick && libUi.pick.has(from)) { if (relocateTags(pickedTags(), target)) libUi.pick = null; renderLibrary(); }
       else if (from && !under(target, from)) relocateTag(from, (target ? target + '/' : '') + leafOf(from));
     });
@@ -13804,16 +13822,21 @@ function libTags(body) {
   const toBloc = async (n) => {
     if (!await askSheet(`Transformer « ${leafOf(n.path)} » en bloc ?`, 'Le nom reste dans l\'affichage mais ne sera plus écrit dans les photos : ses sous-mots-clés remontent d\'un niveau.', { icon: 'group', label: 'Transformer' })) return;
     const par = parentOf(n.path), up = (t) => (par ? par + '/' : '') + t.slice(n.path.length + 1), old = blocOf(n.path);
-    const kids = [...new Set([...n.kids.values()].flatMap(k => k.bloc ? [...k.kids.values()] : [k]).map(k => up(k.path)))];
-    if (old) saveBloc(old.n, old.l.filter(t => t !== n.path));
-    libUi.open.add(BLOC + leafOf(n.path));
+    const kids = [...n.kids.values()], name = (old ? old.n + '/' : '') + leafOf(n.path);
+    openBloc(libUi.open, name); if (old) saveBloc(old.n, old.l.filter(t => t !== n.path));
     const run = rewriteTags(t => t === n.path ? null : under(t, n.path) ? up(t) : t, `Transformer « ${n.path} » en bloc`, { path: n.path, to: null, kids: par });
-    putBloc(leafOf(n.path), [...((autoMem().blocs.find(b => b.n === leafOf(n.path)) || {}).l || []), ...kids]); renderLibrary(); await run;
+    libBatch(() => { for (const k of kids) if (k.bloc) moveBloc(k.bloc, `${name}/${leafOf(k.bloc)}`); putBloc(name, [...blocList(name), ...kids.filter(k => !k.bloc).map(k => up(k.path))]); }); renderLibrary(); await run;
   };
-  const blocMenu = (n) => { const b = autoMem().blocs.find(x => x.n === n.bloc), l = state.items.filter(it => (cur(it, 'tags') || []).some(t => b.l.some(p => under(t, p)))); actionSheet(n.bloc, 'Bloc : jamais écrit dans les photos', [
-    { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => showPhotos(l, `Bloc « ${n.bloc} »`) },
-    { icon: 'rename', label: 'Renommer', run: async () => { const a = await askText('Renommer le bloc', { value: n.bloc, hint: 'Nom' }), v = a && contSeg(a.v); if (!v || v === n.bloc) return; const o = autoMem().blocs.find(x => x.n === v); libUi.open.add(BLOC + v); libBatch(() => { saveBloc(n.bloc, []); putBloc(v, [...(o ? o.l : []), ...b.l]); }); renderLibrary(); } },
-    { icon: 'ungroup', label: 'Supprimer le bloc', note: 'les mots-clés restent', run: () => { saveBloc(n.bloc, []); renderLibrary(); } }]); };
+  const askInto = async (n) => { // block → in another one
+    const l = blocNames().filter(x => !under(x, n) && x !== parentOf(n)), a = await askText(`Déplacer « ${leafOf(n)} » dans…`, { sub: 'Vide : premier niveau', hint: 'Bloc', label: 'Déplacer', options: l, quick: l, empty: true }); if (!a) return;
+    const to = [cleanBloc(a.v), leafOf(n)].filter(Boolean).join('/'); openBloc(libUi.open, to); moveBloc(n, to); renderLibrary();
+  };
+  const blocMenu = (n) => { const tags = blocTags(n.bloc), l = state.items.filter(it => (cur(it, 'tags') || []).some(t => tags.some(p => under(t, p)))), up = parentOf(n.bloc); actionSheet(leafOf(n.bloc), up ? `Bloc dans ${up.split('/').join(' › ')} · jamais écrit dans les photos` : 'Bloc : jamais écrit dans les photos', [
+    { icon: 'eye', label: 'Voir les photos', note: String(l.length), disabled: !l.length, run: () => showPhotos(l, `Bloc « ${leafOf(n.bloc)} »`) },
+    { icon: 'plus', label: 'Ajouter un sous-bloc', run: async () => { const a = await askText(`Sous-bloc de « ${leafOf(n.bloc)} »`, { hint: 'Nom du bloc', label: 'Ajouter' }); if (!a) return; const v = cleanBloc(`${n.bloc}/${a.v}`); if (!blocNames().includes(v)) saveBloc(v, []); openBloc(libUi.open, v); renderLibrary(); } },
+    { icon: 'rename', label: 'Renommer', run: async () => { const a = await askText('Renommer le bloc', { value: leafOf(n.bloc), hint: 'Nom' }), v = a && contSeg(a.v.trim()); if (!v) return; const to = (up ? up + '/' : '') + v; openBloc(libUi.open, to); moveBloc(n.bloc, to); renderLibrary(); } },
+    { icon: 'move', label: 'Déplacer dans un bloc…', run: () => askInto(n.bloc) },
+    { icon: 'ungroup', label: 'Supprimer le bloc', note: 'son contenu reste', run: () => { dropBloc(n.bloc); renderLibrary(); } }]); };
   const startPick = (path) => { libUi.pick = new Set(path ? [path] : []); libUi.edit = null; renderLibrary(); };
   const togglePick = (path, on) => { if (on) libUi.pick.add(path); else libUi.pick.delete(path); renderLibrary(); };
   const menu = (n, side) => {
@@ -13826,7 +13849,7 @@ function libTags(body) {
       { icon: 'plus', label: 'Ajouter un sous-mot-clé', run: () => startEdit('tags', n.path, 'add', side.k) },
       { icon: 'pin', label: autoMem().pins.has(n.path) ? 'Désépingler' : 'Épingler en haut', run: () => pinTags([n.path], !autoMem().pins.has(n.path)) },
       { icon: 'tag', label: upTags().has(n.path) ? 'Ne plus ajouter avec ses sous-mots-clés' : 'Ajouter avec ses sous-mots-clés', run: () => toggleUpTag(n.path) },
-      blocOf(n.path) ? { icon: 'group', label: `Retirer du bloc « ${blocOf(n.path).n} »`, run: () => { const b = blocOf(n.path); saveBloc(b.n, b.l.filter(t => t !== n.path)); renderLibrary(); } } : { icon: 'group', label: 'Mettre dans un bloc…', note: 'affichage seulement', run: () => askBloc([n.path]) },
+      blocOf(n.path) ? { icon: 'group', label: `Retirer du bloc « ${leafOf(blocOf(n.path).n)} »`, run: () => { const b = blocOf(n.path); saveBloc(b.n, b.l.filter(t => t !== n.path)); renderLibrary(); } } : { icon: 'group', label: 'Mettre dans un bloc…', note: 'affichage seulement', run: () => askBloc([n.path]) },
       kids ? { icon: 'group', label: 'Transformer en bloc', note: 'n\'est plus écrit dans les photos', run: () => toBloc(n) } : null,
       { icon: 'selectall', label: 'Sélectionner plusieurs', run: () => startPick(n.path) },
       kids ? { icon: 'ungroup', label: 'Dégrouper', note: 'les sous-mots-clés remontent', run: () => ungroup(n) } : null,
@@ -13837,7 +13860,10 @@ function libTags(body) {
   const editingAt = (n, side) => isEditing('tags', n.path) && libUi.edit.side === side.k;
   const draw = (m, side) => treeList(m, { matches: shownIn(side), view: viewOf(side), redraw: renderLibrary,
     node: (n, hasKids) => {
-      if (n.bloc) return { cls: ' isbloc', attrs: { 'data-bloc': n.bloc, onclick: (e) => { if (e.target.closest('.lbl')) { const v = viewOf(side); v.set(n.path, !v.has(n.path)); renderLibrary(); } } }, after: (row) => dropOn(row, null, n.bloc) };
+      if (n.bloc) return { cls: ' isbloc', attrs: { 'data-bloc': n.bloc, draggable: isMobile() || libUi.pick ? null : 'true', onclick: (e) => { if (e.target.closest('.lbl')) { const v = viewOf(side); v.set(n.path, !v.has(n.path)); renderLibrary(); } } }, after: (row) => {
+        row.addEventListener('dragstart', (e) => { libUi.drag = n.path; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', leafOf(n.bloc)); }); row.addEventListener('dragend', () => { libUi.drag = null; });
+        dropOn(row, null, n.bloc);
+      } };
       const pick = libUi.pick, covered = pick && [...pick].some(p => p !== n.path && under(n.path, p)), editing = editingAt(n, side);
       return { cls: pick && (pick.has(n.path) || covered) ? ' on' : '',
         attrs: { 'data-path': n.path, draggable: isMobile() || editing || (pick && !pick.has(n.path)) ? null : 'true',
@@ -13873,7 +13899,7 @@ function libTags(body) {
   const zone = () => { const z = h('div', { class: 'rootzone' }, 'Déposer ici un mot-clé pour le mettre au premier niveau'); dropOn(z, ''); return z; };
   let main = body;
   if (libSplit()) {
-    const all = tagTree(exact), box = h('div', { class: 'card2' }), search = h('input', { type: 'search', value: libUi.q2, placeholder: 'Rechercher', 'aria-label': 'Rechercher dans la liste de droite', 'data-k': 'right' });
+    const all = tagTree(exact, true), box = h('div', { class: 'card2' }), search = h('input', { type: 'search', value: libUi.q2, placeholder: 'Rechercher', 'aria-label': 'Rechercher dans la liste de droite', 'data-k': 'right' });
     const foldAll = treeFoldBtn(() => treeBranches(all, treeMatcher(libUi.q2)), () => viewOf(sideB), renderLibrary);
     const right = () => { foldAll.refresh(); box.replaceChildren(draw(all, sideB)); }; right();
     search.addEventListener('input', () => { libUi.q2 = search.value; right(); });
@@ -17173,4 +17199,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { putLandStart, landMoves, putBloc, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { putLandStart, landMoves, putBloc, moveBloc, dropBloc, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

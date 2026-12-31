@@ -86,6 +86,20 @@ async def main():
             await pg.click('#libdlg .node[data-bloc="Régions"] .lbl'); await pg.wait_for_selector('#libdlg li:has(> .node.isbloc) > ul > li > .node[data-path="Région italienne"]')
             assert await pg.locator('#libdlg .node[data-path="Région italienne"]').count() == 1; await shot('bloc')
             assert await run("return ![...m.state.knownTags].some(t => /Régions/.test(t)) && m.state.items.every(i => !(m.cur(i, 'tags') || []).some(t => /Régions|\\u0002/.test(t)));")
+            # Blocks in a block: made from the menu, moved, renamed, taken off
+            bloc = lambda n: f'#libdlg .node[data-bloc="{n}"]'
+            async def menu(n, label):
+                await pg.click(bloc(n) + ' .more'); await pg.wait_for_timeout(300); await pg.click(f'dialog[open] button:has-text("{label}")'); await pg.wait_for_selector('dialog.asktext[open]')
+            async def say(v): await pg.fill('dialog.asktext textarea', v); await pg.click('dialog.asktext [data-k=ok]'); await pg.wait_for_timeout(300)
+            await menu('Régions', 'Déplacer dans un bloc'); await say('Lieux'); await pg.wait_for_selector(f'#libdlg li:has(> .node[data-bloc="Lieux"]) {bloc("Lieux/Régions").replace("#libdlg ", "")}')
+            await menu('Lieux', 'Ajouter un sous-bloc'); await say('Villes'); assert await pg.locator(bloc('Lieux/Villes')).count() == 1 # empty: shown here
+            await run("m.putBloc('Lieux/Villes', ['Ville italienne', 'Ville ghanéenne']); m.openLibraryTags();"); await pg.wait_for_timeout(300); await shot('nested')
+            assert await run("return m.blocNames();") == ['Lieux', 'Lieux/Régions', 'Lieux/Villes']
+            await menu('Lieux', 'Renommer'); await say('Endroits'); assert await run("return m.blocNames();") == ['Endroits', 'Endroits/Régions', 'Endroits/Villes']
+            await run("m.moveBloc('Endroits', 'Endroits/Villes/X');"); assert await run("return m.blocNames();") == ['Endroits', 'Endroits/Régions', 'Endroits/Villes'] # never in itself
+            await pg.click(bloc('Endroits') + ' .more'); await pg.wait_for_timeout(300); await pg.click('dialog[open] button:has-text("Supprimer le bloc")'); await pg.wait_for_timeout(300)
+            assert await run("return m.blocNames();") == ['Régions', 'Villes']; assert sorted(await run("return L['bloc|Régions'].l;")) == ['Région ghanéenne', 'Région italienne']
+            await run("m.dropBloc('Villes');")
             # Start renamed: the block and the association follow
             await pg.click('#libdlg .node[data-bloc="Régions"] .more'); await pg.wait_for_timeout(400); await shot('blocmenu'); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
             # A country associated later joins the block of the regions
@@ -101,7 +115,7 @@ async def main():
             await is_tags('d', ['Chat', 'Chien/Rex']); assert sorted(await run("return L['bloc|Animaux'].l;")) == ['Chat', 'Chien']
             await pg.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
             # Picker of a photo and choice of a parent: the block is a title
-            await run("m.state.selected.clear(); m.state.selected.add(by('d').id); m.renderPanel();")
+            await run("m.state.selected.clear(); m.state.selected.add(by('d').id); m.renderPanel(); m.moveBloc('Animaux', 'Régions/Animaux');")
             if phone: await run("m.setMobileTab(true);")
             await pg.keyboard.press('l'); 
             if not phone:
