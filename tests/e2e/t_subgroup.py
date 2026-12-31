@@ -24,9 +24,22 @@ async def main():
             assert await pg.evaluate("[...document.querySelectorAll('.ghead')].map(h => h.querySelector('.gsel').classList.contains('on')).indexOf(true)") == 4; await pg.evaluate("document.querySelector('.gsel.on').click()"); await pg.evaluate(f"{M}.state.selected.clear()")
             # Keywords inside: a photo in two sub-groups counts once in its group
             await pg.reload(); await ready(); assert await grid() == g, 'kept'
-            await pg.click('#btn-group'); await pick('facet-sub', 'tag'); assert await pg.is_visible('#facet-grouptags'); await pg.click('#groupdlg [data-k=close]'); x = await grid(); print(x); i = x.index('# Ghana 3'); assert x[i + 1] == '- A 2' and '- B 1' in x[i:] and '- Sans mot-clé 1' in x[i:]
-            # The category inside chosen as the group: nothing inside any more; ungrouped: none
-            await pg.click('#btn-group'); await pick('facet-group', 'tag'); assert await pg.evaluate("document.querySelector('#facet-sub .fchip.on').innerText.trim()") == 'Aucun'; await pick('facet-sub', 'month'); await pg.click('#groupdlg [data-k=ungroup]'); assert await pg.locator('#facet-sub').count() == 0; await pg.click('#groupdlg [data-k=close]'); assert not any(l[0] in '#-' for l in await grid())
+            await pg.click('#btn-group'); await pick('facet-sub', 'tag'); assert await pg.is_visible('#facet-subtags'); await pg.click('#groupdlg [data-k=close]'); x = await grid(); print(x); i = x.index('# Ghana 3'); assert x[i + 1] == '- A 2' and '- B 1' in x[i:] and '- Sans mot-clé 1' in x[i:]
+            # Keywords in both levels, each with its own branches: « Pays », then « Ville »; kept, saved filter, summary; other categories never twice
+            await pg.evaluate("""() => { const M = __photoMeta, t = [['Pays/Ghana', 'Ville/Accra'], ['Pays/France', 'Ville/Paris'], ['Pays/Ghana', 'Ville/Kumasi'], ['Pays/France', 'Ville/Lyon'], ['Ville/Paris'], ['Pays/Ghana']];
+                M.state.items.forEach(it => M.setEdit(it, 'tags', t[+it.name[1] - 1])); M.afterEdit(M.state.items); }""")
+            await pg.click('#btn-group'); await pick('facet-group', 'tag'); assert await pg.evaluate("document.querySelector('#facet-sub .fchip.on').dataset.k") == 'tag'
+            await pg.click('#facet-grouptags label.lbl[title="Pays"] input'); await pg.click('#facet-subtags label.lbl[title="Ville"] input'); await pg.fill('#facet-subtags input[type=search]', 'par'); assert await pg.input_value('#facet-grouptags input[type=search]') == ''; await shot('tagtag_sheet')
+            assert await pg.evaluate("document.querySelector('#groupdlg').scrollWidth <= document.querySelector('#groupdlg').clientWidth"); await pg.click('#groupdlg [data-k=close]')
+            want = ['# France 2', '- Lyon 1', 'P4', '- Paris 1', 'P2', '# Ghana 3', '- Accra 1', 'P1', '- Kumasi 1', 'P3', '- Sans mot-clé dans Ville 1', 'P6', '# Sans mot-clé dans Pays 1', '- Paris 1', 'P5']; x = await grid(); assert x == want, x; await shot('tagtag')
+            assert 'par mot-clé (Pays), puis mot-clé (Ville)' in await pg.get_attribute('#btn-group', 'title')
+            await pg.evaluate(f"{M}.saveFilter('PV')"); await pg.evaluate(f"{M}.setFacet({{ group: 'year', sub: 'year', tagRoots: [], subRoots: [] }})"); assert await pg.evaluate(f"{M}.facet.sub") == ''
+            await pg.evaluate(f"{M}.applySavedFilter('PV')"); assert await grid() == want
+            await pg.reload(); await ready(); assert await pg.evaluate(f"[{M}.facet.group, {M}.facet.sub, ...{M}.facet.tagRoots, ...{M}.facet.subRoots].join()") == 'tag,tag,Pays,Ville'
+            # Kept before the levels had their own branches: those of the only keyword level
+            await pg.evaluate("localStorage.setItem('pm.group', 'country'); localStorage.setItem('pm.groupTags', '[\"A\"]'); localStorage.removeItem('pm.groupSubTags')"); await pg.reload(); await ready(); assert await pg.evaluate(f"{M}.facet.subRoots.join()") == 'A'
+            # Ungrouped: nothing inside any more
+            await pg.click('#btn-group'); await pick('facet-sub', 'month'); await pg.click('#groupdlg [data-k=ungroup]'); assert await pg.locator('#facet-sub').count() == 0; await pg.click('#groupdlg [data-k=close]'); assert not any(l[0] in '#-' for l in await grid())
             assert not errs, errs; await ctx.close()
         await b.close(); print('OK')
 asyncio.run(main())
