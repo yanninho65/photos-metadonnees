@@ -76,7 +76,7 @@ async def main():
         h4 = await heads(pg); print('Lieux+Ville:', h4)
         assert h4 == ['Lieux › France › Paris=1', 'Lieux › Royaume-Uni › Londres=1', 'Ville › Londres=1', 'Ville › Paris=1', 'Sans mot-clé dans Lieux, Ville=2'], h4
         # search in the tree
-        await pg.fill('#facet-grouptags input[type=search]', 'londres')
+        await pg.fill('#facet-grouptags input[type=search]', 'londres'); await pg.wait_for_timeout(400) # drawn once laid out
         t = await pg.inner_text('#facet-grouptags .grouptree')
         assert 'Londres' in t and 'France' not in t, t
         await pg.click('#groupdlg .frow button:has-text("Fermer")')
