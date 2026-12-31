@@ -3303,7 +3303,7 @@ function groupTagSection(at, redraw) {
       row: (n) => {
         if (n.bloc) { // its keywords, all at once
           const l = blocTags(n.bloc).filter(p => count.has(p)), on = l.length > 0 && l.every(p => R.includes(p) || covered(p));
-          return [h('label', { class: 'lbl', title: n.bloc }, h('input', { type: 'checkbox', checked: on || null, onchange: () => { const rest = R.filter(r => !l.some(p => under(r, p))); setFacet({ [ui.set]: on ? rest : [...rest, ...l.filter(p => !covered(p))] }); redraw(); } }), h('span', { class: 'nm' }, icon('group'), ' ', leafOf(n.bloc)))];
+          return [h('label', { class: 'lbl bloc', title: n.bloc }, h('input', { type: 'checkbox', checked: on || null, onchange: () => { const rest = R.filter(r => !l.some(p => under(r, p))); setFacet({ [ui.set]: on ? rest : [...rest, ...l.filter(p => !covered(p))] }); redraw(); } }), h('span', { class: 'nm' }, icon('group'), ' ', leafOf(n.bloc)))];
         }
         const cov = covered(n.path);
         return [h('label', { class: 'lbl', title: n.path }, h('input', { type: 'checkbox', checked: R.includes(n.path) || cov || null, disabled: cov || null, onchange: () => toggle(n.path) }),

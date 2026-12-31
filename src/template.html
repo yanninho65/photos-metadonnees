@@ -30,6 +30,7 @@
   --danger: light-dark(#d32f2f, #ff6b6b);
   --danger-tonal: light-dark(#fde8e8, #3b1d1f);
   --ok: light-dark(#1f8f45, #51c97a);
+  --bloc: light-dark(#00796b, #4dd0b8); /* block of keywords (never written) */
   --uptag: light-dark(#8e35b8, #d194f5); /* keyword added with its sub-keywords */
   --thumb: light-dark(#e6e6ea, #222225);
   --warn-bg: light-dark(#fff3e0, #3a2a12); --warn-ink: light-dark(#8a4b00, #ffc680);
@@ -617,7 +618,7 @@ ul.tree .node.over, .rootzone.over { background: var(--sel); outline: 2px dashed
 .tw.none::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
 ul.tree .lbl { flex: 1; color: var(--ink); font-size: 16px; cursor: default; min-width: 0; overflow-wrap: anywhere; }
 ul.tree .lbl.group { color: var(--muted); }
-ul.tree .lbl.bloc { display: flex; align-items: center; gap: 6px; font-weight: 600; } ul.tree .lbl.bloc .ic { color: var(--accent); flex: none; }
+ul.tree .lbl.bloc { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--bloc); } ul.tree .lbl.bloc .ic { flex: none; }
 ul.tree .lbl.uptag { color: var(--uptag); font-weight: 600; }
 .lbl .cnt, .libbody .cnt { color: var(--muted); font-size: 12.5px; font-weight: normal; }
 .use.lead { display: inline-flex; align-items: center; gap: 4px; } .use.lead .ic { width: 15px; height: 15px; }
