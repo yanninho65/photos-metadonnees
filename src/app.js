@@ -15504,27 +15504,28 @@ const saveRow = (d, dirty, ...more) => h('div', { class: 'frow' }, d.again && la
 // --- Souvenirs (Vue): photos of earlier periods counted from today. Library autotags.souvenirs = { on: [kinds], own: [{ n, u }] periods
 // added by the user (« il y a n … »), tell: message once a day, all: received and captured pictures too }
 const dayKey = (d) => msToDt(d.getTime()).slice(0, 10), dayPlus = (d, n) => new Date(d.getTime() + n * 864e5);
-const monthAgo = (d, n) => { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - n, 1)), last = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate(); x.setUTCDate(Math.min(d.getUTCDate(), last)); return x; };
+// The same day n months ago; null when that month has no such day (31 November)
+const monthAgo = (d, n) => { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - n, d.getUTCDate())); return x.getUTCDate() === d.getUTCDate() ? x : null; };
 const monday = (d) => dayPlus(d, -((d.getUTCDay() + 6) % 7)), monthOf = (d) => [new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))];
-const around = (d, n = 3) => [dayPlus(d, -n), dayPlus(d, n)]; // a period some months ago: the days around
-// Kind → { label, span(today) → [first, last] } or { label, years(today) → « MM:DD » of the days, in the other years }
+const thatDay = (d) => d && [d, d]; // « Il y a … »: that day alone
+// Kind → { label, span(today) → [first, last], or null = no such day, not proposed } or { label, years(today) → « MM:DD » of the days, in the other years }
 const MEMS = {
   today: { label: 'Ce jour-là', years: (d) => [dayKey(d).slice(5)] },
   weeks: { label: 'Cette semaine, les autres années', years: (d) => Array.from({ length: 7 }, (_, i) => dayKey(dayPlus(monday(d), i)).slice(5)) },
   months: { label: 'Ce mois-ci, les autres années', years: (d) => { const [a, b] = monthOf(d); return Array.from({ length: b.getUTCDate() }, (_, i) => dayKey(dayPlus(a, i)).slice(5)); } },
   week: { label: 'Semaine en cours', span: (d) => [monday(d), d] }, lastweek: { label: 'Semaine dernière', span: (d) => [dayPlus(monday(d), -7), dayPlus(monday(d), -1)] },
-  month: { label: 'Mois en cours', span: (d) => [monthOf(d)[0], d] }, lastmonth: { label: 'Mois dernier', span: (d) => monthOf(monthAgo(d, 1)) },
-  m1: { label: 'Il y a un mois', span: (d) => around(monthAgo(d, 1)) }, m6: { label: 'Il y a six mois', span: (d) => around(monthAgo(d, 6)) }, y1: { label: 'Il y a un an', span: (d) => around(monthAgo(d, 12)) },
+  month: { label: 'Mois en cours', span: (d) => [monthOf(d)[0], d] }, lastmonth: { label: 'Mois dernier', span: (d) => monthOf(dayPlus(monthOf(d)[0], -1)) },
+  m1: { label: 'Il y a un mois', span: (d) => thatDay(monthAgo(d, 1)) }, m6: { label: 'Il y a six mois', span: (d) => thatDay(monthAgo(d, 6)) }, y1: { label: 'Il y a un an', span: (d) => thatDay(monthAgo(d, 12)) },
 };
 const MEM_ON = ['today', 'week', 'lastmonth', 'm1', 'y1'], MEM_U = { j: ['jour', 'jours'], s: ['semaine', 'semaines'], m: ['mois', 'mois'], a: ['an', 'ans'] };
-const memOwn = ({ n, u }) => ({ label: `Il y a ${n} ${MEM_U[u][n > 1 ? 1 : 0]}`, span: (d) => u === 'j' ? around(dayPlus(d, -n), 0) : around(u === 's' ? dayPlus(d, -7 * n) : monthAgo(d, u === 'a' ? 12 * n : n)) });
+const memOwn = ({ n, u }) => ({ label: `Il y a ${n} ${MEM_U[u][n > 1 ? 1 : 0]}`, span: (d) => thatDay(u === 'j' ? dayPlus(d, -n) : u === 's' ? dayPlus(d, -7 * n) : monthAgo(d, u === 'a' ? 12 * n : n)) });
 const memCfg = () => { const e = lib().autotags.souvenirs, on = e && !e.del ? e : {}; return { on: on.on || MEM_ON, own: on.own || [], tell: !!on.tell, all: !!on.all }; };
 function putMems(o) { const c = { ...memCfg(), ...o }; libPut('autotags', 'souvenirs', { on: c.on, own: c.own, tell: c.tell ? 1 : 0, all: c.all ? 1 : 0, s: 'Souvenirs', p: [...c.on.filter(k => MEMS[k]).map(k => MEMS[k].label), ...c.own.map(x => memOwn(x).label)].join(' ; ') }); }
 // → [{ k, label, sub: the days, items (oldest first) }], the empty ones too
 function memories(only = null) {
   const c = memCfg(), now = localDt(Date.now()).slice(0, 10).split(':').map(Number), d = new Date(Date.UTC(now[0], now[1] - 1, now[2])), year = String(now[0]);
   const l = only ? [[only, MEMS[only]]] : [...Object.keys(MEMS).filter(k => c.on.includes(k)).map(k => [k, MEMS[k]]), ...c.own.map(x => [`own:${x.n}${x.u}`, memOwn(x)])];
-  const kinds = l.map(([k, m]) => { const days = m.years && new Set(m.years(d)), s = m.span && m.span(d); return { k, label: m.label, days, a: s && dayKey(s[0]), b: s && dayKey(s[1]), sub: s ? dayRange(s[0].getTime(), s[1].getTime()) : '', items: [] }; });
+  const kinds = l.flatMap(([k, m]) => { const days = m.years && new Set(m.years(d)), s = m.span && m.span(d); return !days && !s ? [] : { k, label: m.label, days, a: s && dayKey(s[0]), b: s && dayKey(s[1]), sub: s ? dayRange(s[0].getTime(), s[1].getTime()) : '', items: [] }; });
   for (const it of state.items) {
     const t = it.meta && cur(it, 'date'); if (!t || !(c.all || takenHere(it))) continue;
     const day = t.slice(0, 10);

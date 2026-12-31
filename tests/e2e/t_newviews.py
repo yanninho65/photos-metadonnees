@@ -11,7 +11,7 @@ def add(name, d, tags=(), sub='', gps=None, rating=0):
     if gps: m.update({'GPS:GPSLatitude': gps[0], 'GPS:GPSLatitudeRef': 'N', 'GPS:GPSLongitude': gps[1], 'GPS:GPSLongitudeRef': 'W'})
     i = len(rows) + 1; rows.append([i, 'mock:DCIM/' + name, 'DCIM/', name, 'image/jpeg', 5631, 1766000000 + i, 0, 64, 48, 0, i, m])
 add('A1.jpg', '2024:12:31 10:00:00'); add('A2.jpg', '2020:12:31 23:00:00'); add('W1.jpg', '2026:12:29 09:00:00'); add('M1.jpg', '2026:11:30 09:00:00'); add('M2.jpg', '2026:11:12 09:00:00')
-for k in range(12): add(f'L{k}.jpg', f'2026:06:{12 + k // 4} 10:{k:02d}:00', ['Voyages/Lisbonne 2026'], 'Alfama', (38.71, 9.13), 5 if k == 3 else 0)
+for k in range(12): add(f'L{k}.jpg', f'2026:06:{11 + k // 4} 10:{k:02d}:00', ['Voyages/Lisbonne 2026'], 'Alfama', (38.71, 9.13), 5 if k == 3 else 0)
 add('P1.jpg', '2025:03:01 10:00:00', ['Voyages/Porto/Ribeira']); add('P2.jpg', '2025:03:02 10:00:00', ['Voyages/Porto/Ribeira', 'Voyages/Porto'])
 for k in range(22): add(f'E{k}.jpg', f'2026:07:20 15:{k:02d}:00')
 rows.append([90, 'mock:DCIM/IMG_20261230_101010.jpg', 'DCIM/', 'IMG_20261230_101010.jpg', 'image/jpeg', 5631, 1798600000, 0, 64, 48, 0, 90, {}])
@@ -42,10 +42,12 @@ async def main():
         # Souvenirs
         await pg.click('#btn-view'); await pg.click('#place-chips [data-k=mems]'); D = '#memsdlg '; await pg.wait_for_selector(D + '.strip'); await shot('mems')
         K = "Object.fromEntries([...document.querySelectorAll('#memsdlg .fsec[data-k]')].map(s => [s.dataset.k, s.querySelector('.use').textContent]))"
-        g = await pg.evaluate(K); print(g); assert g == {'today': '2 photos', 'week': '1 photo', 'lastmonth': '2 photos', 'm1': '1 photo'}, g
+        g = await pg.evaluate(K); print(g); assert g == {'today': '2 photos', 'week': '1 photo', 'lastmonth': '2 photos'}, g # no 31 November
+        await pg.clock.set_fixed_time('2026-12-30T15:00:00Z'); await pg.click(D + '#mem-kinds [data-k=m6]'); g = await pg.evaluate(K); assert g['m1'] == '1 photo' and g['lastmonth'] == '2 photos', g; assert '30 novembre 2026' in await pg.inner_text(D + '[data-k=m1]')
+        await pg.clock.set_fixed_time('2026-12-31T15:00:00Z'); await pg.click(D + '#mem-kinds [data-k=m6]'); assert 'm1' not in await pg.evaluate(K)
         await pg.click(D + '#mem-kinds [data-k=week]'); assert 'week' not in await pg.evaluate(K)
         await pg.fill(D + 'input[type=number]', '7'); await pg.select_option(D + 'select', 'm'); await pg.click(D + '[data-k=add]'); assert 'own:7m' not in await pg.evaluate(K)
-        await pg.fill(D + 'input[type=number]', '29'); await pg.select_option(D + 'select', 's'); await pg.click(D + '[data-k=add]'); assert (await pg.evaluate(K)).get('own:29s') == '12 photos', await pg.evaluate(K)
+        await pg.fill(D + 'input[type=number]', '29'); await pg.select_option(D + 'select', 's'); await pg.click(D + '[data-k=add]'); assert (await pg.evaluate(K)).get('own:29s') == '4 photos', await pg.evaluate(K)
         assert await pg.evaluate(f"(e => [e.on.includes('week'), e.own.length])({M}.lib().autotags.souvenirs)") == [False, 2]; await shot('mems2')
         await pg.click(D + '[data-k=today] .use'); assert await pg.evaluate(f"{M}.visibleItems().map(i => i.name).sort().join()") == 'A1.jpg,A2.jpg'; await back(); await pg.wait_for_selector(D + '.strip')
         await pg.click(D + '[data-k=lastmonth] .strip button >> nth=1'); assert await pg.evaluate(f"{M}.state.view") == 'big'; await back(); await back(); await pg.wait_for_selector(D); await back()
