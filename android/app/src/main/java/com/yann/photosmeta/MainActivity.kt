@@ -349,7 +349,8 @@ class MainActivity : Activity() {
             "moveMedia" -> writer.move(uriList(j), j.getString("rel"))
             "renameDir" -> renameDir(j.getString("rel"), j.getString("name"))
             "moveDir" -> moveDir(j.getString("rel"), j.getString("to"))
-            "mergeDir" -> mergeDir(j.getString("rel"), j.getString("to"))
+            "mergeDir" -> mergeDir(j.getString("rel"), j.getString("to"), j.optJSONArray("skip"))
+            "mergePlan" -> mergePlan(j.getString("rel"), j.getString("to"))
             "backupMedia" -> writer.backup(uri!!, j.optString("dir", "_originaux"))
             // Phone index (PhotoIndex): state, changes since a sequence number, folders, exclusions, settings
             "askPerm" -> { main.post { askPermissions() }; true }
@@ -657,8 +658,8 @@ class MainActivity : Activity() {
         return relocateDir(rel, (parent + "/" + rel.substringAfterLast('/')).trim('/'))
     }
 
-    /** All that a folder holds goes into another one that exists (DirMerge). Result: { moved, errors: [text] }. */
-    private fun mergeDir(from: String, into: String): JSONObject {
+    /** The two folders of a merge, checked; to = the second one as it is written on the disk (case). */
+    private fun mergePair(from: String, into: String): Pair<File, File> {
         needAllFiles()
         val rel = cleanRel(from)
         val to = cleanRel(into)
@@ -668,11 +669,35 @@ class MainActivity : Activity() {
         val src = File(root, rel)
         val dst = File(root, to)
         for (d in listOf(src, dst)) if (!d.isDirectory) throw FsError("Dossier introuvable : ${d.name}", "NotFoundError")
-        val r = DirMerge.merge(src, dst)
+        val real = dst.parentFile?.list()?.let { l -> l.find { it == dst.name } ?: l.find { it.equals(dst.name, ignoreCase = true) } } ?: dst.name
+        return src to File(dst.parentFile, real)
+    }
+
+    private fun relOf(f: File): String {
+        @Suppress("DEPRECATION")
+        return f.path.substring(Environment.getExternalStorageDirectory().path.length + 1)
+    }
+
+    /** What mergeDir() would do: { to, files, taken, hidden, same: [[path, files, hidden]] }; null when « to » does not exist. */
+    private fun mergePlan(from: String, into: String): Any {
+        needAllFiles()
+        @Suppress("DEPRECATION")
+        if (!File(Environment.getExternalStorageDirectory(), cleanRel(into)).exists()) return JSONObject.NULL
+        val (src, dst) = mergePair(from, into)
+        val p = DirMerge.plan(src, dst)
+        return JSONObject().put("to", relOf(dst)).put("files", p.files).put("taken", p.taken).put("hidden", p.hidden)
+            .put("same", JSONArray(p.same.map { JSONArray().put(it.path).put(it.files).put(it.hidden) }))
+    }
+
+    /** All that a folder holds goes into another one that exists (DirMerge), but the sub-folders of skip. Result: { moved, errors: [text], dirs: [[from, to]] }. */
+    private fun mergeDir(from: String, into: String, skip: JSONArray?): JSONObject {
+        val (src, dst) = mergePair(from, into)
+        val r = DirMerge.merge(src, dst, (0 until (skip?.length() ?: 0)).map { skip!!.getString(it) }.toSet())
         MediaScannerConnection.scanFile(this, arrayOf(src.path, dst.path), null, null)
-        if (r.errors.isEmpty()) index.folderRenamed(rel, to) // else the sync tells which ones moved
+        val dirs = r.dirs.map { (a, b) -> relOf(a) to relOf(b) }
+        for ((a, b) in dirs) index.folderRenamed(a, b) // the rest: told by the sync
         index.requestSync()
-        return JSONObject().put("moved", r.moved).put("errors", JSONArray(r.errors))
+        return JSONObject().put("moved", r.moved).put("errors", JSONArray(r.errors)).put("dirs", JSONArray(dirs.map { (a, b) -> JSONArray().put(a).put(b) }))
     }
 
     private fun relocateDir(rel: String, to: String): String {

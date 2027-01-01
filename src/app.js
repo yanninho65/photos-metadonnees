@@ -12758,7 +12758,9 @@ function openMoveFolder(rel) {
   const up = rel.split('/').slice(0, -1).join('/');
   return pickFolder({ title: `Déplacer « ${folderLabel(rel)} » vers`, sub: rel, from: [rel], off: (p) => p === up || under(p, rel), go: async (to) => {
     if (dirtyIn(rel)) return;
-    let now;
+    let now, plan; const there = [to, folderLabel(rel)].filter(Boolean).join('/');
+    try { plan = await window.PhotosMetaApk.mergePlan(rel, there); } catch (e) { toast('Déplacement impossible : ' + e.message, 'error'); return; }
+    if (plan) return mergeFolders([rel], plan.to, plan); // a folder of that name is there already
     try { now = await window.PhotosMetaApk.moveDir(rel, to); } catch (e) { toast('Déplacement impossible : ' + e.message, 'error'); return; }
     await folderIsNow(rel, now); toast(`Dossier déplacé dans « ${folderLabel(to)} »`, 'ok');
   } });
@@ -12803,23 +12805,47 @@ async function renameFolder(rel) {
   await folderIsNow(rel, to); toast(`Dossier renommé : ${name}`, 'ok');
 }
 // All that some folders hold goes into another one (names already taken: « nom_1 », done by the app)
-async function mergeFolders(from, to) {
+async function mergeFolders(from, to, plan = null) { // plan: of a single folder (apk.mergePlan), asked here when not known
   const list = [...from].sort((a, b) => b.split('/').length - a.split('/').length); // a sub-folder before the folder it is in
   if (list.some(dirtyIn)) return;
   const shut = phone.excluded.find(e => list.some(p => under(e, p)));
   if (shut) { toast(`« ${shut} » est exclu de l'index : incluez-le avant de fusionner.`, 'error'); return; }
-  const n = state.items.filter(it => list.some(p => under(it.rel, p))).length, q = (p) => `« ${p} »`;
-  if (!await askSheet(`Fusionner dans ${q(to)} ?`, `${list.map(q).join(', ')} → ${q(to)} · ${plural(n, 'photo')} et tout le reste du contenu. Les sous-dossiers de même nom sont fusionnés aussi. Rien n'est remplacé : un nom déjà pris devient « nom_1 ». Ne s'annule pas.`, { icon: 'move', label: 'Fusionner' })) return;
-  try { if (!await allFilesAccess()) return; } catch (e) { toast(e.message, 'error'); return; }
+  const q = (p) => `« ${p} »`; let n = state.items.filter(it => list.some(p => under(it.rel, p))).length, skip = [];
+  try { if (!await allFilesAccess()) return; if (!plan && list.length === 1) plan = await window.PhotosMetaApk.mergePlan(list[0], to); } catch (e) { toast(e.message, 'error'); return; }
+  const shutTo = (p) => phone.excluded.some(e => under(p, e)), hides = (p, hidden) => hidden ? 'masqué (.nomedia)' : shutTo(p) ? 'exclu de l\'index' : '';
+  const veil = hides(to, plan && plan.hidden), sub = `${list.map(q).join(', ')} → ${q(to)} · ${plural(n, 'photo')} et tout le reste du contenu.${veil ? ` Attention, ${q(to)} est ${veil} : les photos n'y seront plus visibles ici.` : ''} Rien n'est remplacé ni supprimé : un nom déjà pris devient « nom_1 »${plan && plan.taken ? ` (${plural(plan.taken, 'fichier')})` : ''}. Ne s'annule pas.`;
+  if (plan && plan.same.length) { skip = await askMerges(to, sub, plan.same.map(([p, k, hidden]) => ({ p, k, note: hides(`${to}/${p}`, hidden) }))); if (!skip) return; }
+  else if (!await askSheet(`Fusionner dans ${q(to)} ?`, sub + (list.length > 1 ? ' Les sous-dossiers de même nom sont fusionnés aussi.' : ''), { icon: 'move', label: 'Fusionner' })) return;
+  if (list.some(dirtyIn)) return;
+  if (saveRun || job.runs.has('move')) { toast('Un enregistrement ou un déplacement est en cours : réessayez ensuite.', 'error'); return; }
   setStatus('Fusion…');
   const errors = [], moves = [];
   for (const p of list) {
-    try { const r = await window.PhotosMetaApk.mergeDir(p, to); if (r.errors.length) errors.push(...r.errors); else moves.push([p, to]); } catch (e) { errors.push(`${folderLabel(p)} : ${e.message}`); }
+    try { const r = await window.PhotosMetaApk.mergeDir(p, to, skip); errors.push(...r.errors); moves.push(...r.dirs); } catch (e) { errors.push(`${folderLabel(p)} : ${e.message}`); }
   }
-  await foldersAreNow(moves); showCount();
+  origDrop(); await foldersAreNow(moves); showCount();
+  if (skip.length) { const left = skip.map(s => `${list[0]}/${s}`); n -= state.items.filter(it => left.some(p => under(it.rel, p))).length; }
   if (errors.length) toast(`Fusion incomplète, ${plural(errors.length, 'erreur')}. ${errors.slice(0, 3).join(' | ')}`, 'error');
-  else toast(`${plural(n, 'photo')} dans ${q(to)}`, 'ok');
+  else toast(`${plural(n, 'photo')} dans ${q(to)}${skip.length ? ` · ${plural(skip.length, 'sous-dossier')} laissé${skip.length > 1 ? 's' : ''} en place` : ''}`, 'ok');
 }
+// Sub-folders that both hold: all merged in one tap, or some left where they are. same: [{ p, k: files, note: why left out at first }] → paths left (the highest ones), null: cancelled
+const askMerges = (to, sub, same) => new Promise(res => {
+  const off = new Set(same.filter(x => x.note).map(x => x.p)), d = openSheet({ calm: true, cls: 'wide', id: 'mergedlg' }), list = h('div', {}); let out = null;
+  const above = (p) => levels(p, false).some(x => off.has(x));
+  const okBtn = h('button', { 'data-k': 'ok', onclick: () => { out = [...off].filter(p => !above(p)); d.close(); } });
+  const all = h('button', { class: 'text small', 'data-k': 'all', onclick: () => { if (off.size) off.clear(); else for (const x of same) off.add(x.p); draw(); } });
+  const draw = () => {
+    const top = d.scrollTop, on = same.filter(x => !off.has(x.p) && !above(x.p)).length;
+    list.replaceChildren(...same.map(({ p, k, note }) => h('div', { class: 'moverow', 'data-p': p }, h('label', { class: 'dirpick nm' },
+      h('input', { type: 'checkbox', checked: (!off.has(p) && !above(p)) || null, disabled: above(p) || null, onchange: () => { flipIn(off, p); draw(); } }), h('span', {}, p, note ? h('small', { class: 'muted' }, ` · ${note}`) : null)), h('span', { class: 'cnt' }, plural(k, 'fichier')))));
+    all.textContent = off.size ? 'Tout cocher' : 'Tout décocher';
+    okBtn.textContent = on === same.length ? 'Tout fusionner' : `Fusionner (${on} / ${same.length})`; d.scrollTop = top;
+  };
+  d.append(sheetHead(`Fusionner dans « ${to} » ?`, sub), sheetSec(`Sous-dossiers de même nom (${same.length}) : décochés, ils restent où ils sont`, all, list),
+    h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'), okBtn));
+  d.addEventListener('close', () => res(out));
+  draw(); d.showModal();
+});
 function dirtyIn(rel) {
   const on = state.items.some(it => under(it.rel, rel) && isDirty(it));
   if (on) toast('Enregistrez d\'abord les modifications des photos de ce dossier.', 'error');

@@ -65,10 +65,9 @@ async def main():
         await pg.evaluate('__photoMeta.back()'); await pg.wait_for_selector(D + '[open]')
         # merge: cancelled, then done
         M = r('same|seul noel', 'D/seul_noel') + ' [data-k="merge"]'
-        assert '(1)' in await pg.inner_text(M); await pg.click(M); await pg.wait_for_selector('dialog.ask[open]'); await pg.screenshot(path='tests/output/diraudit_ask.png')
+        assert '(1)' in await pg.inner_text(M); await pg.click(M); await pg.click('dialog[open] .sheetbtn:has-text("Ouvrir le réglage")'); await pg.wait_for_selector('dialog.ask[open] .sheetbtn:has-text("Fusionner")'); await pg.screenshot(path='tests/output/diraudit_ask.png')
         await pg.click('dialog.ask .sheetbtn.cancel'); await pg.wait_for_timeout(200); assert await pg.evaluate('!window.__mockMerged')
         await pg.click(M); await pg.click('dialog.ask .sheetbtn:has-text("Fusionner")')
-        await pg.click('dialog[open] .sheetbtn:has-text("Ouvrir le réglage")')
         await pg.wait_for_function("window.__mockMerged && !__photoMeta.state.items.some(i => i.rel === 'C/Seul Noël')")
         assert await pg.evaluate('__mockMerged') == [['C/Seul Noël', 'D/seul_noel']]
         await pg.wait_for_function(f"!document.querySelector('{g('same|seul noel')}')"); assert await pg.locator(D + '[open]').count() == 1

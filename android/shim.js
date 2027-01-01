@@ -125,7 +125,8 @@
   apk.askAllFiles = () => call('askAllFiles');                 // settings screen; its state when the user comes back
   apk.moveMedia = (uris, rel) => call('moveMedia', { uris, rel });   // → { moved: [uri], errors: [text] }
   apk.moveDir = (rel, to) => call('moveDir', { rel, to });           // into the folder « to » → new path
-  apk.mergeDir = (rel, to) => call('mergeDir', { rel, to });         // all of a folder into « to » (exists) → { moved, errors: [text] }
+  apk.mergePlan = (rel, to) => call('mergePlan', { rel, to });       // what it would do → { to, files, taken, hidden, same: [[path, files, hidden]] }, null: « to » does not exist
+  apk.mergeDir = (rel, to, skip = []) => call('mergeDir', { rel, to, skip }); // all of a folder into « to » (exists), but the sub-folders of skip → { moved, errors: [text], dirs: [[from, to]] }
   apk.renameDir = (rel, name) => call('renameDir', { rel, name });   // → new path
   apk.backupMedia = (uri, dir) => call('backupMedia', { uri, dir });
   // New video beside another one, written by pieces: put(bytes) one after the other, end(name, head) puts the first bytes and
