@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Signing key: a keystore given by the GitHub secrets APK_KEYSTORE_B64 etc. (see README), the same key for
+// Signing key: a keystore given by the GitHub secrets APK_KEYSTORE_B64 etc. (see docs/android.md), the same key for
 // every build. Without it (local builds), the debug key; the CI workflow refuses to publish without the secrets, since an
 // APK signed with another key does not install over the previous one.
 val keystore = System.getenv("APK_KEYSTORE")?.takeIf { it.isNotBlank() && file(it).exists() }
