@@ -5363,8 +5363,10 @@ function sectionPlace(items) {
   for (const k of ['country', 'state', 'city', 'countryCode']) for (const e of ['input', 'change']) fields[k].addEventListener(e, tellCont); tellCont();
   const gpsNames = h('div', { class: 'row hidden', id: 'gpsnames' }); // names found by « Noms du GPS »
   const reverse = async () => {
-    const gg = readGps(); if (!gg) return toast('Indiquez d\'abord des coordonnées.', 'error');
+    const gg = readGps();
     try {
+      if (!gg && !lat.dataset.d && !lon.dataset.d && items.some(it => cur(it, 'gps'))) return await reverseEach();
+      if (!gg) return toast('Indiquez d\'abord des coordonnées.', 'error');
       const [z] = await etGeo({ type: 'geoZones', points: [[gg.lat, gg.lon]] });
       if (!z || !z.city) return toast('Aucune ville trouvée près de ces coordonnées.', 'error');
       const show = () => {
@@ -5376,6 +5378,47 @@ function sectionPlace(items) {
       show();
       toast(`Ville la plus proche : ${geoName(z.cc, z.city)} (${String(z.km).replace('.', ',')} km). Vérifiez puis cliquez sur « Appliquer ».`);
     } catch (e) { toast(e.message, 'error'); }
+  };
+  // Several positions: one place for all the photos → the fields, as for one position; else the user says which photos take which names
+  const reverseEach = async () => {
+    await loadGpsZones(items);
+    const withQrt = cityRule() && !qrt.value.trim() && !items.some(quarterOn), by = new Map(), none = [], nowhere = [];
+    for (const it of items) {
+      const z = gpsZoneOf(it), n = namesOf(z); if (!n) { (cur(it, 'gps') ? nowhere : none).push(it); continue; }
+      const q = withQrt && n.city ? quarterName(z) : '', k = JSON.stringify([n.city, n.state, n.country, q].map(x => fold(x || '')));
+      const g = by.get(k); if (g) { g.items.push(it); g.zs.set(geoFixId(z), z); } else by.set(k, { n, q, items: [it], zs: new Map([[geoFixId(z), z]]) });
+    }
+    const places = [...by.values()].sort((a, b) => b.items.length - a.items.length); if (!places.length) return toast('Aucune ville trouvée près de ces positions.', 'error');
+    if (places.length > 1 || none.length || nowhere.length) return askPlaces(places, none, nowhere);
+    const [g] = places, zs = [...g.zs.values()], show = () => {
+      const n = namesOf(zs[0]); fillPlace(n); if (g.q) putQrt(g.q);
+      gpsNames.replaceChildren(h('span', { class: 'small grow' }, placeText(n) || 'Aucun nom'), h('button', { class: 'ghost', 'data-k': 'geofix', title: 'Corriger ces noms, pour toutes les prochaines fois', onclick: () => askGeoFix(zs, n, show, !placeBase(zs[0]).city) }, icon('edit'), 'Corriger'));
+      gpsNames.classList.remove('hidden');
+    };
+    show(); toast(`Même lieu pour les ${items.length} photos : ${placeText(g.n)}. Vérifiez puis cliquez sur « Appliquer ».`);
+  };
+  const askPlaces = (places, none, nowhere) => {
+    const d = openSheet({ calm: true, cls: 'wide', id: 'gpsplacesdlg' }), N = items.length, located = places.reduce((a, g) => a + g.items.length, 0);
+    const go = (l) => { d.close(); putPlaces(l).catch(e => toast(e.message, 'error')); };
+    const card = (label, l, ...btns) => h('div', { class: 'todogrp' }, h('div', { class: 'tagdupname' }, h('span', { class: 'grow' }, label), see ? useChip(l.length, () => { d.close(); see(l, label); }) : h('span', { class: 'cnt' }, plural(l.length, 'photo'))),
+      photoStrip(l, null, (it) => { if (see) { d.close(); see([it], it.name); } }), btns.length ? h('div', { class: 'row one' }, ...btns) : null);
+    const list = h('div'), say = [places.length > 1 ? `${places.length} lieux différents` : '', none.length ? `${plural(none.length, 'photo')} sans position` : '', nowhere.length ? `${plural(nowhere.length, 'photo')} sans lieu trouvé` : ''].filter(Boolean).join(' · ');
+    d.append(sheetHead('Quelles photos remplir ?', say), list, h('div', { class: 'frow' }, h('button', { class: 'ghost', onclick: () => d.close() }, 'Annuler'),
+      places.length > 1 ? h('button', { 'data-k': 'each', title: 'Chaque photo prend les noms de sa propre position', onclick: () => go(places) }, icon('check'), `Chacune son lieu (${located})`) : null));
+    drawMore(d, list, [none.length ? () => card('Sans position', none) : null, nowhere.length ? () => card('Aucun lieu trouvé', nowhere) : null,
+      ...places.map(g => () => card([g.q, placeText(g.n)].filter(Boolean).join(', '), g.items,
+        h('button', { class: 'ghost', 'data-k': 'only', title: 'Seulement les photos prises à cet endroit', onclick: () => go([g]) }, `Ces photos (${g.items.length})`),
+        h('button', { class: 'ghost', 'data-k': 'all', title: 'Toutes les photos sélectionnées ; leur position ne change pas', onclick: () => go([{ ...g, items }]) }, `Toutes (${N})`)))].filter(Boolean), 20);
+    d.showModal();
+  };
+  // Names given at once to the photos of each group; what was typed in the other fields stays there
+  const putPlaces = async (groups) => {
+    const all = groups.flatMap(g => g.items);
+    for (const g of groups) { const n = Object.fromEntries(Object.entries(g.n).filter(([k, v]) => k in EMPTY_PLACE && v != null)); for (const it of g.items) setEdit(it, 'place', { ...EMPTY_PLACE, ...cur(it, 'place'), ...n }); }
+    splitDistricts(all); for (const g of groups) if (g.q) for (const it of g.items) putQuarter(it, g.q);
+    const fresh = newPlaces(all); learnPlaces(all, true); learnQuarters(all); afterEdit(all); told();
+    toast(`Lieu rempli sur ${plural(all.length, 'photo')}. Reste à enregistrer.`, 'ok');
+    await askPlaceLinks(all, fresh); told();
   };
   const fillPlace = (o) => { for (const [k, v] of Object.entries(o)) if (fields[k] && v != null) { fields[k].value = v; fields[k].dataset.d = '1'; } tellCont(); };
 
