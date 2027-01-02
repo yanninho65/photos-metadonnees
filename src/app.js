@@ -1296,6 +1296,7 @@ async function takeSharedFiles() {
   return files;
 }
 
+let sharedRead = null; // reading of the shared photos under way
 function loadShared(files) {
   resetItems(null, true);
   const used = new Set();
@@ -1316,7 +1317,7 @@ function loadShared(files) {
   // The panel is drawn before the metadata are read (a single photo is selected): a drawing error must not stop the reading.
   try { renderGrid(); renderPanel(); updateSaveButton(); } catch (e) { console.error(e); }
   if (!state.items.length) { setStatus('Aucune photo prise en charge parmi les fichiers partagés.'); return; }
-  readAllMeta(state.items).then(nqLoad);
+  sharedRead = readAllMeta(state.items); sharedRead.then(nqLoad);
 }
 
 async function receiveShare() {
@@ -5870,7 +5871,7 @@ function sectionRename(items) {
     h('div', { class: 'small muted' }, 'Votre texte et les éléments à insérer ; l\'extension est conservée.'),
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: items.length > 1 ? 'Renommer la sélection' : 'Renommer cette photo' }, 'Renommer'),
       pending ? h('button', { class: 'ghost', onclick: () => { items.forEach(i => { i.rename = null; i.renameN = null; }); afterEdit(items); } }, 'Ne pas renommer') : null),
-    state.phone && items.every(inPlaceOf) ? comboList(items) : null,
+    canArrange(items) ? comboList(items) : null,
     pending ? h('div', { class: 'small' }, `${pending} photo(s) seront renommées à l'enregistrement (aperçu sous chaque vignette).`) : null);
 }
 
@@ -12483,8 +12484,8 @@ async function askWrite(media) {
   return window.PhotosMetaApk.writeAccess(media);
 }
 async function renameFile(it) {
-  if (state.phone) await refreshFolders();
-  const r = await askText('Renommer le fichier', { sub: it.name, value: baseName(it.name), also: state.phone ? (d) => comboList([it], d) : null }), base = r && sanitizeName(r.v);
+  if (apkIndex()) await refreshFolders();
+  const r = await askText('Renommer le fichier', { sub: it.name, value: baseName(it.name), also: canArrange([it]) ? (d) => comboList([it], d) : null }), base = r && sanitizeName(r.v);
   if (!base || base === baseName(it.name)) return;
   const ext = extOf(it.name);
   const apk = window.PhotosMetaApk, run = () => apk.renameMedia(it.src.media, base + (ext ? '.' + ext : ''));
@@ -12597,9 +12598,28 @@ const startDirBtn = (input, upd) => h('button', { class: 'ghost io', 'data-k': '
 } }, icon('folder'));
 const DATE_PART = { YYYY: 'AAAA', YY: 'AA', DD: 'JJ' };
 const samePattern = (a, b) => { const f = (s) => folderPattern(s).replace(/\[(YYYY|YY|DD)\]/g, (_, k) => `[${DATE_PART[k]}]`); return f(a) === f(b); };
+// Files of the phone that can be renamed and put in a folder: photos of the index, or shared to the app
+const canArrange = (items) => apkIndex() && items.every(inPlaceOf);
+// Shared photos: once read and, for one of the night, with the dates of the phone's other photos (the evening it goes on with)
+const arrangeWaits = (items) => !state.phone && (items.some(it => !it.meta) || (nightEve() && !(phone.dates && phone.dates.gen === loadGen) && items.some(isNightPhoto)));
+const isNightPhoto = (it) => { const p = dtParts(cur(it, 'date')); return !!p && p[3] < DIR_NIGHT; };
+async function arrangeReady(items) {
+  if (!arrangeWaits(items)) return;
+  if (items.some(it => !it.meta)) await sharedRead;
+  if (!arrangeWaits(items) || !items.some(isNightPhoto)) return;
+  const gen = loadGen, l = [];
+  try {
+    for (let after = 0, more = true; more;) {
+      const r = await idx('idxRows', { after, limit: 2000 }); if (gen !== loadGen) return;
+      for (const row of r.rows) l.push(parseMeta(row[12] || {}).date);
+      after = Math.max(after, r.seq); more = r.more;
+    }
+  } catch (e) { console.warn('dates', e); }
+  phone.dates = { gen, l };
+}
 // Days of the photos of the night that go on with the evening (same rule as dirWhen()): Map date → day before
 function nightDays() {
-  const l = [...new Set(state.items.map(it => cur(it, 'date')).filter(Boolean))].map(d => [dtMs(d), d]).filter(x => x[0] != null).sort((a, b) => a[0] - b[0]), out = new Map();
+  const l = [...new Set([...state.items.map(it => cur(it, 'date')), ...(!state.phone && phone.dates && phone.dates.gen === loadGen ? phone.dates.l : [])].filter(Boolean))].map(d => [dtMs(d), d]).filter(x => x[0] != null).sort((a, b) => a[0] - b[0]), out = new Map();
   let last = null, day = null; // photo before, and the day it counts for
   for (const [t, d] of l) {
     const own = Math.floor(t / 864e5), on = t - own * 864e5 < DIR_NIGHT * 36e5 && last != null && t - last <= DIR_BREAK * 36e5 && day === own - 1;
@@ -12642,15 +12662,18 @@ function comboList(items, d = null) {
       h('button', { class: 'icon', title: `Modifier ou supprimer « ${c.n} »`, 'aria-label': `Modifier ou supprimer « ${c.n} »`, 'data-k': 'edit-' + c.n, onclick: () => openCombo(c, items, draw) }, icon('edit')))),
       h('button', { class: 'text', 'data-k': 'combo-new', onclick: () => openCombo(null, items, draw) }, icon('plus'), 'Modèle : renommer et ranger')].filter(Boolean));
   };
-  draw(); return el;
+  draw(); if (arrangeWaits(items)) arrangeReady(items).then(draw);
+  return el;
 }
 // The copy opens, kept once saved
 const comboCopy = (c, items, done) => openCombo(null, items, done, { ...c, n: copyName(c.n, x => combos().some(y => y.n === x)) });
 async function comboRun(items, c) {
   try { if (!await allFilesAccess()) return; } catch (e) { return toast(e.message, 'error'); }
   if (job.runs.has('move')) return toast('Un déplacement est déjà en cours.', 'error');
+  await arrangeReady(items);
   const asked = await askLacks(c.r, items, c.f); if (!asked) return;
   if (asked.filled.length) afterEdit(asked.filled);
+  await arrangeReady(asked.filled); // a date of the night just typed
   await refreshFolders(true);
   const plan = moveByDatePlan(items, c.f, moveNights()); if (plan.bad) return toast(`Dossier impossible : ${plan.bad}`, 'error');
   // The names first; a photo still without date takes its name but stays in its folder
@@ -12696,7 +12719,7 @@ function filePattern(a, sample, once = false) {
   };
   inp.setAttribute('aria-label', move ? 'Dossier' : 'Nom'); inp.addEventListener('input', tell); inp.addEventListener('change', () => { if (move) set(folderPattern(inp.value)); });
   const fine = (v) => !once || !NO_AUTO_NAME.test(v), models = move ? ranks().map(r => [r.n, r.f]) : libKeys(lib(), 'renames').map(n => [n, lib().renames[n].p || '']).filter(x => fine(x[1])); tell();
-  return [h('div', { class: 'row' }, inp, move && state.phone ? startDirBtn(inp, tell) : null), renameTokens(inp, tell, move ? FOLDER_TOKENS : RENAME_TOKENS.filter(([t]) => fine(t))),
+  return [h('div', { class: 'row' }, inp, move && apkIndex() ? startDirBtn(inp, tell) : null), renameTokens(inp, tell, move ? FOLDER_TOKENS : RENAME_TOKENS.filter(([t]) => fine(t))),
     models.length ? h('div', { class: 'fchips' }, models.map(([n, v]) => fchip(false, n, () => set(v), { k: n, title: v }))) : null, ex].filter(Boolean);
 }
 // Paramètres ▸ « Nuit avec la veille » (pm.nightEve): moves by date, and dates of the folder names (dirWhen())
@@ -12707,7 +12730,7 @@ const RANK = 'rang|', MOVE_ROWS = 100;
 const ranks = () => Object.entries(lib().autotags).filter(([k, e]) => k.startsWith(RANK) && !e.del).map(([k, e]) => ({ k, n: k.slice(RANK.length), f: [e.b, e.f].filter(Boolean).join('/') })).sort((a, b) => byFr(a.n, b.n));
 async function openMoveByDate(items) {
   if (!await allFilesAccess().catch(e => { toast(e.message, 'error'); return false; })) return;
-  await refreshFolders(true);
+  await refreshFolders(true); await arrangeReady(items);
   const o = moveBy(); let plan = null; const nights = moveNights();
   const d = openSheet({ calm: true, id: 'movedatedlg' });
   const input = patternInput(o.p);
