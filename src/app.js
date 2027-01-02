@@ -5470,16 +5470,7 @@ function sectionPlace(items) {
   };
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
-  // Place templates (library): choosing one applies it at once to the selection.
-  const places = libKeys(lib(), 'places');
-  const myPlaces = h('select', { class: 'my-places grow' }, h('option', { value: '' }, places.length ? 'Mes lieux…' : 'Mes lieux (aucun)'),
-    places.map(n => h('option', { value: n }, n)));
-  myPlaces.onchange = () => {
-    const name = myPlaces.value; myPlaces.value = '';
-    const e = lib().places[name]; if (!e || e.del) return;
-    applyPlaceTemplate(items, e); askPlaceLinks(items);
-    toast(`« ${name} » appliqué à ${items.length} photo(s)${e.gps ? ' (avec les coordonnées GPS)' : ''}.`, 'ok');
-  };
+  // Place template (library ▸ Lieux, where it is applied from too)
   const savePlace = async () => {
     const pl = Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value.trim()]));
     if (!Object.values(pl).some(Boolean)) return toast('Remplissez d\'abord au moins un nom de lieu (ville, pays…).', 'error');
@@ -5493,7 +5484,7 @@ function sectionPlace(items) {
     libPut('places', name, data);
     if (gg) actionSheet('Reconnaître ce lieu automatiquement ?', 'Les photos prises dans ce rayon seront proposées dans « À traiter ».',
       RADII.map(r => ({ icon: 'target', label: radiusText(r), run: () => libPut('places', name, { ...data, r }) })), { cancel: 'Non' });
-    toast(`Lieu « ${name} » enregistré : il suffira de le choisir dans « Mes lieux ».`, 'ok');
+    toast(`Lieu « ${name} » enregistré dans Bibliothèque ▸ Lieux.`, 'ok');
     renderPanel();
   };
 
@@ -5504,13 +5495,11 @@ function sectionPlace(items) {
       + (osHidesPosition() ? 'Android retire la position des photos transmises au navigateur (la Galerie peut encore l\'afficher) ; enregistrer ici remplacerait l\'original sans sa position. Modifiez ces photos sur l\'ordinateur, ou saisissez la position avant d\'enregistrer.'
         : 'Saisissez la position si vous la connaissez.')) : null,
     gpsNeighborBlock(items),
-    h('div', { class: 'row' }, myPlaces),
     h('div', { class: 'row' }, q, h('button', { onclick: search }, 'Chercher')), results,
     mapBox,
-    h('div', { class: 'small muted' }, !window.L ? 'Carte indisponible (pas d\'accès à Internet) : saisissez ou collez les coordonnées.'
-      : 'Cliquez sur la carte pour placer un repère, ou collez « latitude, longitude » (depuis Google Maps) dans le champ Latitude.'),
-    h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)),
-    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)])), contLine, placeLinkRows(items),
+    window.L ? null : h('div', { class: 'small muted' }, 'Carte indisponible'),
+    h('div', { class: 'grid2' }, Object.entries(fields).flatMap(([k, el]) => k === 'state' ? [named('dept', dep), named(k, el)] : k === 'city' ? [named('quarter', qrt), named(k, el)] : [named(k, el)])), contLine,
+    h('div', { class: 'grid3' }, named('lat', lat), named('lon', lon), named('alt', alt)), placeLinkRows(items),
     h('div', { class: 'row one' }, h('button', { onclick: apply, title: 'Appliquer la localisation' }, 'Appliquer'),
       h('button', { class: 'ghost', title: 'Remplir les noms de lieu d\'après la position', onclick: reverse }, 'Noms du GPS'),
       h('button', { class: 'ghost', onclick: savePlace, title: 'Garder ces noms de lieu (et les coordonnées GPS si elles sont remplies) pour les réappliquer en un clic' }, icon('plus'), 'Modèle'),
@@ -16707,8 +16696,7 @@ function libPlaces(body) {
           if (v.quarter) d.quarter = v.quarter; const r = num(v.r), tag = cleanPath(v.tag); if (r > 0) d.r = r; if (tag) { d.tag = tag; addKnownTag(tag); }
           return d;
         });
-  body.append(h('p', { class: 'intro' }, 'Lieux enregistrés depuis le panneau « Localisation » (« Enregistrer comme modèle »). Il suffit ensuite de les choisir dans « Mes lieux ».'),
-    isEditing('places', '') ? h('div', { class: 'card2 newform' }, form('', {}, {})) : '',
+  body.append(isEditing('places', '') ? h('div', { class: 'card2 newform' }, form('', {}, {})) : '',
     names.length ? h('div', { class: 'card2' }, h('ul', { class: 'flat' }, names.map(n => {
       const e = lib().places[n], g = e.gps || {};
       if (isEditing('places', n)) return h('li', {}, form(n, e, g));

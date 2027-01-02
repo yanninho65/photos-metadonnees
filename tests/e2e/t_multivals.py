@@ -31,7 +31,7 @@ async def main():
         if await pg.locator(L + '.closed').count(): await pg.click(L + ' h3')
         lab = lambda n: f'{L} label.fl:has-text("{n}") :is(input, textarea)'
         sugg = lambda s=L: pg.eval_on_selector_all(s + ' .suggitem', 'es => es.map(e => [...e.children].map(c => c.textContent).join("|"))')
-        assert await pg.eval_on_selector_all(L + ' label.fl', 'es => es.map(e => e.firstChild.textContent)') == ['Latitude', 'Longitude', 'Altitude (m)', 'Lieu précis', 'Quartier', 'Ville', 'Département', 'Région / État', 'Pays', 'Code pays']
+        assert await pg.eval_on_selector_all(L + ' label.fl', 'es => es.map(e => e.firstChild.textContent)') == ['Lieu précis', 'Quartier', 'Ville', 'Département', 'Région / État', 'Pays', 'Code pays', 'Latitude', 'Longitude', 'Altitude (m)']
         # a common value is shown, only what differs is « n valeurs »
         assert await pg.input_value(lab('Pays')) == 'Italie' and await pg.get_attribute(lab('Ville'), 'placeholder') == '2 valeurs'
         assert await pg.evaluate("[...document.querySelectorAll('#panel .grid3 input')].every(i => { const c = document.createElement('canvas').getContext('2d'); c.font = '14px Roboto, sans-serif'; return c.measureText(i.placeholder.replace(/^\\d+/, '12')).width <= i.clientWidth - 11; })")

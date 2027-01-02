@@ -157,7 +157,8 @@ async def main():
             assert 'Lieux/France/Paris' in lib['tags'] and 'Yann Blanché' in lib['authors'], lib
             await open_folder(bp, 'libB')
             await bp.keyboard.press('Control+a')
-            await bp.select_option(f'{sec("Localisation")} select.my-places', 'Tour Eiffel')
+            await lib_go(bp, 'Lieux'); await bp.click('#libdlg li:has(b:text-is("Tour Eiffel")) button[title="Actions"]')
+            await bp.click('dialog.sheet[open] .sheetbtn:has-text("Appliquer à la sélection")')
             # A place that has a keyword of its name: the answer and the known places go to the backup
             for _ in range(8): # the widest first; new names: no keyword wanted
                 await bp.wait_for_timeout(300)

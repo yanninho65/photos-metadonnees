@@ -104,8 +104,8 @@ async def main():
         await pg.click(f'{loc} .results .res >> nth=0')
         vals = await pg.eval_on_selector_all(f'{loc} .grid3 input, {loc} .grid2 textarea', 'els => els.map(e => e.value)')
         print('fields:', vals)
-        assert vals[0] == '48.8606' and vals[1] == '2.3376'
-        assert vals[3:] == ['Musée du Louvre, 99 Rue de Rivoli', '', 'Paris', 'Paris', 'Île-de-France', 'France', 'FR'], vals
+        assert vals[7:9] == ['48.8606', '2.3376'], vals
+        assert vals[:7] == ['Musée du Louvre, 99 Rue de Rivoli', '', 'Paris', 'Paris', 'Île-de-France', 'France', 'FR'], vals
         await pg.click(f'{loc} button[title="Appliquer la localisation"]')
         ed = await pg.evaluate("__photoMeta.state.items.find(i => i.name === 'IMG_0001.heic').edits")
         print('edits:', ed.get('gps'), ed.get('place'))
