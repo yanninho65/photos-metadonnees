@@ -75,6 +75,14 @@ async def main():
         await pg.keyboard.press('ArrowLeft'); await at(pg, A, 'keyboard on a phone')
         await pg.tap('#panel .pactions button'); await pg.wait_for_timeout(800)
         await touch(pg, '#viewer .stage', -150); await at(pg, B, 'large view, finger')
+        # Messages: dragged away left or right, from the button too; kept when the drag is short; a tap still runs the button
+        await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
+        TELL = "() => { document.querySelectorAll('.toast').forEach(t => t.remove()); window.__ran = 0; __photoMeta.toast('Un message assez long pour être glissé', 'ok', { label: 'Annuler', run: () => { window.__ran++; } }); }"
+        for sel, dx, left, ran in [('.toast > span', 150, 0, 0), ('.toast > span', -150, 0, 0), ('.toast .tact', -150, 0, 0), ('.toast > span', 25, 1, 0)]:
+            await pg.evaluate(TELL); await touch(pg, sel, dx)
+            got = await pg.evaluate("[document.querySelectorAll('.toast').length, __ran]"); assert got == [left, ran], (sel, dx, got)
+        assert await pg.evaluate("document.querySelector('.toast').style.transform") == '', 'message not put back'
+        await pg.tap('.toast .tact'); assert await pg.evaluate("[document.querySelectorAll('.toast').length, __ran]") == [0, 1], 'button'
         print('phone', errs); assert not errs
         print('OK swipe')
         await b.close()

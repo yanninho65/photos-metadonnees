@@ -1169,6 +1169,10 @@ function toast(msg, kind = '', act = null) {
   const s = steps.now; if (!act && s && kind !== 'error' && !steps.quiet && !document.querySelector('dialog:modal') && stepLeft(s).length) act = { label: 'Annuler', run: () => undoStep(s) };
   const t = h('div', { class: 'toast ' + kind }, h('span', {}, msg), act ? h('button', { class: 'tact', onclick: () => { t.remove(); act.run(); } }, act.label) : null);
   if (act && s) s.told = t;
+  onSwipe(t, (d, dx) => { // dragged sideways: gone
+    const at = (x) => `translateX(${x}px)`;
+    t.animate([{ transform: at(dx), opacity: 1 }, { transform: at(dx - d * 160), opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' }).onfinish = () => t.remove();
+  }, () => true, '');
   const box = $('#toasts'); box.append(t);
   if (box.showPopover) { try { box.hidePopover(); } catch { /* not shown */ } box.showPopover(); } // over the open window
   const ms = kind === 'error' ? 9000 : act ? 8000 : 4000;
@@ -2202,16 +2206,17 @@ function onLongPress(host, run, sel = '.card') {
   host.addEventListener('click', (e) => { if (done) { done = false; e.stopPropagation(); e.preventDefault(); } }, true);
 }
 // Drag a picture sideways (finger or mouse): step(1) to the left, step(-1) to the right. The picture (what) follows;
-// has(d) = there is a photo on that side.
+// has(d) = there is a photo on that side. what = '': the host itself moves, from its buttons too; step(d, dx) = where it was left.
 function onSwipe(host, step, has, what = '.fwrap') {
   let id = null, x = 0, y = 0, moved = false;
-  const pic = () => $(what, host);
+  const pic = () => what ? $(what, host) : host;
   const stop = () => { id = null; const p = pic(); if (p) p.style.transform = ''; };
   host.addEventListener('dragstart', (e) => e.preventDefault());
   host.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary) return stop(); // pinch
     moved = false;
-    if (e.button !== 0 || faceUi.draw || host.classList.contains('zoomed') || $('.zoomed', host) || e.target.closest('button, input')) return; // zoomed: zoomPic() moves it
+    if (e.button !== 0) return;
+    if (what && (faceUi.draw || host.classList.contains('zoomed') || $('.zoomed', host) || e.target.closest('button, input'))) return; // zoomed: zoomPic() moves it
     const v = e.target.closest('video'); // its own controls
     if (v && (e.pointerType === 'mouse' || e.clientY > v.getBoundingClientRect().bottom - 70)) return;
     id = e.pointerId; x = e.clientX; y = e.clientY;
@@ -2231,7 +2236,7 @@ function onSwipe(host, step, has, what = '.fwrap') {
     if (e.pointerId !== id) return;
     const dx = e.clientX - x, d = dx < 0 ? 1 : -1;
     stop();
-    if (moved && Math.abs(dx) > 50 && has(d)) step(d);
+    if (moved && Math.abs(dx) > 50 && has(d)) step(d, dx);
   });
   host.addEventListener('pointercancel', stop);
   host.addEventListener('click', (e) => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
@@ -17286,4 +17291,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { putLandStart, landMoves, putBloc, moveBloc, dropBloc, pinTags, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { toast, putLandStart, landMoves, putBloc, moveBloc, dropBloc, pinTags, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

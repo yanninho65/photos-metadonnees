@@ -471,7 +471,7 @@ a.mapcenter .ic { width: 20px; height: 20px; }
 .tok { background: var(--tonal); color: var(--accent); padding: 4px 12px; font-size: 13px; min-height: 30px; }
 .hidden { display: none !important; }
 #toasts { margin: 0; padding: 0; border: 0; background: none; overflow: visible; top: auto; right: auto; height: auto; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h) + 20px); display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 9999; width: min(520px, 92vw); pointer-events: none; }
-.toast { background: light-dark(#2b2b2e, #e9e9ec); color: light-dark(#fff, #111); padding: 11px 18px; border-radius: 22px; box-shadow: 0 6px 20px rgba(0,0,0,.2); transition: opacity .5s; font-size: 14px; text-align: center; pointer-events: auto; }
+.toast { background: light-dark(#2b2b2e, #e9e9ec); color: light-dark(#fff, #111); padding: 11px 18px; border-radius: 22px; box-shadow: 0 6px 20px rgba(0,0,0,.2); transition: opacity .5s; font-size: 14px; text-align: center; pointer-events: auto; touch-action: pan-y; user-select: none; }
 .toast.error { background: var(--danger); color: #fff; }
 .toast.ok { background: var(--ok); color: #fff; }
 .toast.out { opacity: 0; }
