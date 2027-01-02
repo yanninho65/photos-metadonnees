@@ -8,7 +8,7 @@ import { READ_TAGS } from './readtags.js';
 import { motionVideo } from './motion.js';
 import { MTS_EXTS, HEAD_BYTES, mtsToMp4, pieces, emptyMp4, metaBoxes, crc } from './mts.js';
 import { REPAIRS, REPAIR_EXTS, HEAD_FIX, VIDEO_FIX, ZONE_FIX, headUnknown, splitVersion, withoutUsual, versionArgs } from './check.js';
-import { FP_SIDE, fingerprint, likeness, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
+import { FP_SIDE, fingerprint, alikePairs, groupPairs, jpegPicture, mdatRange } from './dups.js';
 import { makePatch, applyPatch, patchBytes } from './patch.js';
 import { loadNets, useWasm, facesOf, faceThumb } from './facecore.js';
 
@@ -8444,18 +8444,14 @@ function faceSec(faces, done, show) {
 // Photos that look like these ones, among those whose fingerprint is known (Doublons, night)
 async function dupsOf(its) {
   const d = checkDlg; await dupLoad(); if (!d || checkDlg !== d) return;
-  const min = DUP_LEVELS[dupLevel()][1], len = (x) => (x.meta && x.meta.duration) || 0, seen = new Set(), out = []; let t = Date.now();
   const mine = its.filter(it => it.meta && dupKnown(it)); if (!mine.length) return;
-  const all = state.items.filter(o => o.meta && dupKnown(o));
-  for (const it of mine) {
-    const vid = isVideo(it), l = []; seen.add(it); // two selected photos: told once
-    for (let i = 0; i < all.length; i++) {
-      if (i % 500 === 0 && Date.now() - t > 40) { await breathe(); if (checkDlg !== d) return; t = Date.now(); }
-      const o = all[i]; if (seen.has(o) || !it.fp || !o.fp || isVideo(o) !== vid || (vid && Math.abs(len(o) - len(it)) > Math.max(1, 0.03 * len(it)))) continue;
-      const s = it.fp.x && it.fp.x === o.fp.x ? DUP_SAME : likeness(it.fp.d, o.fp.d); if (s >= min && !dupIsOff(it, o)) l.push({ a: it, o, s });
-    }
-    out.push(...l.sort((a, b) => b.s - a.s).slice(0, 30));
+  const own = new Set(mine), all = [...state.items.filter(o => o.meta && !own.has(o) && dupKnown(o)), ...mine], of = new Map(mine.map(it => [it, []]));
+  const pairs = await dupAlike(all, DUP_LEVELS[dupLevel()][1], () => checkDlg === d, () => {}, mine.length); if (!pairs) return;
+  for (const [i, j, s] of pairs) { // two selected photos: told once
+    const a = all[j], o = all[i], x = a.fp.x && a.fp.x === o.fp.x ? DUP_SAME : s;
+    if (x >= DUP_LEVELS[dupLevel()][1] && !dupIsOff(a, o)) of.get(a).push({ a, o, s: x });
   }
+  const out = [...of.values()].flatMap(l => l.sort((a, b) => b.s - a.s).slice(0, 30));
   ck.dups = out; if (out.length) whenIdleIn(d, renderCheck);
 }
 function dupSecOf(many) {
@@ -8743,7 +8739,7 @@ async function checkFiles(from = checkScope()) {
 // ---------------------------------------------------------------------------
 // Levels: lowest likeness; identical = same picture data (metadata aside). A change of level only groups the pairs again.
 const DUP_LEVELS = { same: ['Identiques', 1.01, 'La même image, au fichier près (seules les métadonnées peuvent différer)'], near: ['Très proches', 0.94, 'Copies réduites ou recompressées (WhatsApp…), rafales presque fixes'],
-  close: ['Proches', 0.85, 'Rafales, photos recadrées ou retouchées'], wide: ['Larges', 0.7, 'Même scène, cadrage différent : à vérifier de près'] };
+  close: ['Proches', 0.85, 'Rafales, photos recadrées ou retouchées'], wide: ['Larges', 0.7, 'Même scène : cadrage différent, personnes qui ont bougé'] };
 const DUP_SAME = 1.01, DUP_MIN = 0.7;
 // by: 'date' | 'folder'; items: photos of the search, pairs: [i, j, likeness], groups: [{ key, label, items, of: Map item → likeness with the first }]
 const dup = { dlg: null, view: null, by: '', from: '', to: '', folders: null, items: [], pairs: null, groups: [], failed: 0, sel: new Set(), anchor: { id: null, pos: null }, folded: new Set(), run: null, kept: false, list: null, pos: 0 }; // kept: found while the window was closed
@@ -8757,7 +8753,7 @@ function dupScope() {
 }
 
 // Fingerprints kept on this device (IndexedDB 'photos-meta-dups', key faceBase()): { s: stamp, t, d: fingerprint, x: dupExact() }
-const DUP_V = '1';
+const DUP_V = '2';
 let dupSt = null; // pairs put aside: ignPut('d', …), key dupKey()
 const dupDb = deviceDb('photos-meta-dups', 1, 'fp');
 const dupStore = async (mode) => (await dupDb(mode)).objectStore('fp');
@@ -8810,7 +8806,10 @@ async function dupLoad() {
   try { dupSt = await idbAll(await dupStore('readonly')); await dropGone(dupSt, dupStore); }
   catch (e) { console.warn('dup store', e); dupSt = dupSt || new Map(); }
 }
-const dupKnown = (it) => { const v = dupSt.get(faceBase(it)); it.fp = v && v.s === dupStamp(it) ? { d: v.d, x: v.x } : it.fp && it.fp.s === dupStamp(it) ? it.fp : null; return !!it.fp; };
+const dupKnown = (it) => {
+  const v = dupSt.get(faceBase(it)); const s = dupStamp(it); it.fpx = v && s && v.x && v.s.replace(/^\d+/, '') === s.replace(/^\d+/, '') ? v.x : undefined; // the check of the copy outlives a new kind of fingerprint
+  it.fp = v && v.s === s ? { d: v.d, x: v.x } : it.fp && it.fp.s === dupStamp(it) ? it.fp : null; return !!it.fp;
+};
 // Fingerprints those photos lack (it.fp), made and kept. on() = go on; told(done, total) → { made, failed }
 async function dupPrints(items, on, told) {
   await dupLoad();
@@ -8820,24 +8819,55 @@ async function dupPrints(items, on, told) {
   await eachOf(todo, 4, async (it) => {
     if (job.gate) await job.gate;
     if (!on()) return;
-    try { it.fp = { s: dupStamp(it), d: await dupPrint(it) }; put.push(it); made++; } catch (e) { failed++; console.warn('dup', it.name, e); }
+    try { it.fp = { s: dupStamp(it), d: await dupPrint(it), x: it.fpx }; put.push(it); made++; } catch (e) { failed++; console.warn('dup', it.name, e); }
     told(++done, todo.length);
     if (put.length >= 200) { const l = put; put = []; await dupKeep(l); }
   });
   await dupKeep(put);
   return { made, failed };
 }
-// Pairs that look alike [i, j, likeness]; null when stopped
-async function dupAlike(items, min, on, told) {
-  const len = (it) => (it.meta && it.meta.duration) || 0, vid = items.map(isVideo);
-  const pairs = await alikePairs(items.map(it => it.fp && it.fp.d), { min, pause: async () => { if (job.gate) await job.gate; await breathe(); return on(); }, told,
-    same: (i, j) => vid[i] === vid[j] && (!vid[i] || Math.abs(len(items[i]) - len(items[j])) <= Math.max(1, 0.03 * len(items[i]))) });
-  return on() ? pairs : null;
+// Pairs that look alike [i, j, score, likeness as they are]; null when stopped. last: pairs of
+// the last items only. Many photos: shared between workers.
+async function dupAlike(items, min, on, told, last = Infinity) {
+  const time = (it) => { const d = dateKey(it), t = d && !/00:00:00/.test(d) ? dtMs(d) : null; return t == null ? NaN : t / 1000; }, ws = [];
+  const engines = async (set) => {
+    try {
+      for (let n = Math.max(1, Math.min(apkIndex() ? 3 : 4, Math.floor((navigator.hardwareConcurrency || 2) / 2) + 1)); n > 0; n--) ws.push(new WorkerClient(makeWorker('worker-dups')));
+      await Promise.all(ws.map(w => w.call({ type: 'set', set })));
+      return ws.map(w => (task) => w.call({ type: 'run', task }));
+    } catch (e) { console.warn('dup workers', e); for (const w of ws.splice(0)) w.w.terminate(); return []; }
+  };
+  try {
+    const pairs = await alikePairs(items.map(it => it.fp && it.fp.d), { min, look: DUP_LOOK, last, told, engines: items.length * Math.min(last, items.length) > 2e6 ? engines : null,
+      pause: async () => { if (job.gate) await job.gate; await breathe(); return on(); }, ratio: items.map(it => isVideo(it) ? 0 : shownRatio(it)), time: items.map(time),
+      dur: items.map(it => isVideo(it) ? (it.meta && it.meta.duration) || 0 : null) });
+    return on() ? pairs : null;
+  } finally { for (const w of ws) w.w.terminate(); }
+}
+// The same for a search, on the phone: pairs already found among all its photos are kept (one record: { v, of: Map faceBase() → stamp,
+// pairs }), only the new photos being compared with the others. Kept again when the search is on all the photos.
+const dupPairDb = deviceDb('photos-meta-dup-pairs', 1, 'pairs');
+const dupPairStore = async (mode) => (await dupPairDb(mode)).objectStore('pairs');
+let dupSeen = null;
+async function dupAll(items, on, told) {
+  if (!state.phone) return dupAlike(items, DUP_MIN, on, told);
+  try { dupSeen = dupSeen || (await idbAll(await dupPairStore('readonly'))).get('all'); } catch (e) { console.warn('dup pairs', e); }
+  const was = dupSeen && dupSeen.v === DUP_V ? dupSeen : { of: new Map(), pairs: [] }, known = [], fresh = [], at = new Map();
+  for (const it of items) if (it.fp) (was.of.get(faceBase(it)) === dupStamp(it) ? known : fresh).push(it);
+  const L = [...known, ...fresh], pos = new Map(items.map((it, i) => [it, i])); known.forEach(it => at.set(faceBase(it), pos.get(it)));
+  const found = fresh.length ? await dupAlike(L, DUP_MIN, on, told, fresh.length) : []; if (!found || !on()) return null;
+  const pairs = found.map(([i, j, s, look]) => [pos.get(L[i]), pos.get(L[j]), s, look]);
+  for (const [a, b, s, look] of was.pairs) { const i = at.get(a), j = at.get(b); if (i != null && j != null) pairs.push([i, j, s, look]); }
+  if (fresh.length && L.length === state.items.filter(it => it.fp).length) {
+    dupSeen = { v: DUP_V, of: new Map(L.map(it => [faceBase(it), dupStamp(it)])), pairs: pairs.map(([i, j, s, look]) => [faceBase(items[i]), faceBase(items[j]), s, look]) };
+    try { (await dupPairStore('readwrite')).put(dupSeen, 'all'); } catch { /* compared again next time */ }
+  }
+  return pairs;
 }
 // The same picture (it.fp.x)? asked only of the pairs that look it and have the same size → these pairs; null when stopped
 const DUP_LOOK = 0.985;
 async function dupSure(items, pairs, on, told) {
-  const maybe = pairs.filter(([i, j, s]) => s >= DUP_LOOK && (!dupPixels(items[i]) || !dupPixels(items[j]) || dupPixels(items[i]) === dupPixels(items[j])));
+  const maybe = pairs.filter(([i, j, , look]) => look >= DUP_LOOK && (!dupPixels(items[i]) || !dupPixels(items[j]) || dupPixels(items[i]) === dupPixels(items[j])));
   const ask = [...new Set(maybe.flatMap(p => [items[p[0]], items[p[1]]]))].filter(it => it.fp.x === undefined); let n = 0, put = [];
   for (const it of ask) {
     if (job.gate) await job.gate;
@@ -8849,7 +8879,7 @@ async function dupSure(items, pairs, on, told) {
   await dupKeep(put);
   return on() ? maybe : null;
 }
-// Night (after the faces and the file check): all of it but the groups, so that the search has only the comparison left to do.
+// Night (after the faces and the file check): all of it but the groups, so that the search has nothing left to compare.
 // pm.dupReady: '1' once the copies of all the fingerprints have been checked. → { d: photos prepared, left }
 const dupAutoOn = () => lsGet('pm.dupAuto', navigator.webdriver ? '0' : '1') === '1';
 // asked: the user's search (pm.dup.scope), its page closed meanwhile
@@ -8865,7 +8895,7 @@ async function dupNight(until, asked = false) {
     if (d) lsSet('pm.dupReady', '0');
     ready = lsGet('pm.dupReady', '0') === '1';
     if (on() && !ready) {
-      const pairs = await dupAlike(items, DUP_LOOK, on, (p) => { said('Comparaison')(Math.round(p * items.length), items.length); told(Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); });
+      const pairs = await dupAll(items, on, (p) => { said('Comparaison')(Math.round(p * items.length), items.length); told(Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); });
       ready = !!(pairs && await dupSure(items, pairs, on, (n, all) => told(n, all, 'run', { step: 'Contrôle des copies' })));
       if (ready && whole) lsSet('pm.dupReady', '1');
     }
@@ -8892,10 +8922,10 @@ async function dupSearch() {
     await ignTake();
     dup.failed = (await dupPrints(items, on, (n, all) => { tell(`Analyse ${n} / ${all}…`, 0.8 * n / all); work(n, all); })).failed;
     if (!on()) return;
-    const pairs = await dupAlike(items, DUP_MIN, on, (p) => { tell('Comparaison…', 0.8 + 0.1 * p); jobTell('dups', Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); }); if (!pairs) return;
+    const pairs = await dupAll(items, on, (p) => { tell('Comparaison…', 0.8 + 0.1 * p); jobTell('dups', Math.round(p * items.length), items.length, 'run', { step: 'Comparaison' }); }); if (!pairs) return;
     const maybe = await dupSure(items, pairs, on, (n, all) => { tell(`Contrôle des copies ${n} / ${all}…`, 0.9 + 0.1 * n / all); work(n, all, 'Contrôle des copies'); }); if (!maybe) return;
     for (const p of maybe) if (items[p[0]].fp.x && items[p[0]].fp.x === items[p[1]].fp.x) p[2] = DUP_SAME;
-    dup.items = items; dup.pairs = pairs;
+    dup.items = items; dup.pairs = pairs.filter(p => p[2] >= DUP_MIN);
   } catch (e) { toast('Recherche impossible : ' + e.message, 'error'); }
   finally {
     dup.run = null; dupGroups();
@@ -17332,4 +17362,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { toast, openFromPhone, putLandStart, landMoves, putBloc, moveBloc, dropBloc, pinTags, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { toast, fingerprint, openFromPhone, putLandStart, landMoves, putBloc, moveBloc, dropBloc, pinTags, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

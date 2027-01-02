@@ -16,10 +16,11 @@ const common = {
   external: ['node:*'], logLevel: 'warning', target: 'es2022',
 };
 
-const [et, heif, face, app] = await Promise.all([
+const [et, heif, face, dups, app] = await Promise.all([
   build({ ...common, entryPoints: ['src/worker-et.js'], plugins: [zeroperlPatch] }),
   build({ ...common, entryPoints: ['src/worker-heif.js'], define: { 'process.env.NODE_ENV': '"production"' } }),
   build({ ...common, entryPoints: ['src/worker-face.js'] }),
+  build({ ...common, entryPoints: ['src/worker-dups.js'] }),
   build({ ...common, entryPoints: ['src/app.js'] }),
 ]);
 
@@ -46,6 +47,7 @@ const parts = {
   '/*WORKER_ET*/': esc(et.outputFiles[0].text),
   '/*WORKER_HEIF*/': esc(heif.outputFiles[0].text),
   '/*WORKER_FACE*/': esc(face.outputFiles[0].text),
+  '/*WORKER_DUPS*/': esc(dups.outputFiles[0].text),
   // Same TensorFlow.js version as the one inside face-api
   '/*WASM_TF*/': gz64(readFileSync(nm('@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-simd.wasm'))),
   '/*FACE_API*/': esc(readFileSync(nm('@vladmandic/face-api/dist/face-api.js'), 'utf8')),

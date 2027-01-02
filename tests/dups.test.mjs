@@ -1,6 +1,6 @@
 // Doublons: fingerprints, likeness, pairs, groups, picture bytes (src/dups.js)
 import assert from 'node:assert/strict';
-import { FP_SIDE, FP_LEN, fingerprint, likeness, hashDist, alikePairs, groupPairs, jpegPicture, mdatRange } from '../src/dups.js';
+import { FP_SIDE, FP_LEN, fingerprint, likeness, score, hashDist, matcher, alikePairs, groupPairs, jpegPicture, mdatRange } from '../src/dups.js';
 
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 // A picture made of soft spots; o: { shift, noise, light }
@@ -20,13 +20,32 @@ assert.equal(likeness(a, picture(1)), 1); assert.equal(hashDist(a, picture(1)), 
 assert.ok(likeness(a, picture(1, { noise: 12 })) > 0.94, 'recompressed');
 assert.ok(likeness(a, picture(1, { shift: 2 })) > 0.7, 'burst');
 assert.ok(likeness(a, picture(2)) < 0.7, 'another photo');
+// Framing: a shift, a crop or a dark picture stay alike, other photos do not, dark ones neither
+const detail = (id, o = {}) => { // many small spots, seen through a window of the scene: o.x, o.y, o.z (size), o.dark
+  seed = id * 104729 + 3; const spots = Array.from({ length: 60 }, () => [rnd() * 64, rnd() * 64, 2 + rnd() * 7, rnd() * 255]), z = o.z || 1, d = new Uint8ClampedArray(FP_SIDE * FP_SIDE * 4);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    let c = 110; const X = (o.x || 0) + x * z, Y = (o.y || 0) + y * z; for (const [sx, sy, r, v] of spots) c += (v - c) * Math.exp(-((X - sx) ** 2 + (Y - sy) ** 2) / (r * r));
+    d.fill(Math.round(c * (o.dark || 1)), (y * 64 + x) * 4, (y * 64 + x) * 4 + 3); d[(y * 64 + x) * 4 + 3] = 255;
+  }
+  return fingerprint(d);
+};
+for (let id = 1; id < 12; id++) {
+  const p = detail(id), q = detail(id + 20), d = detail(id, { dark: 0.15 }), e = detail(id + 20, { dark: 0.15 });
+  assert.ok(score(p, detail(id, { x: 3 })) >= 0.85, 'shift'); assert.ok(score(p, detail(id, { x: 6, y: 6, z: 0.8 })) >= 0.75, 'crop'); assert.ok(score(p, detail(id, { x: 6, y: 6, z: 0.8 })) < 0.94, 'a crop is not a copy');
+  assert.ok(score(d, detail(id, { x: 3, dark: 0.15 })) >= 0.85, 'dark, shift'); assert.ok(score(p, q) < 0.6, 'others'); assert.equal(score(p, detail(id, { x: 3 })), score(detail(id, { x: 3 }), p), 'both ways'); assert.ok(score(d, e) < 0.6, 'dark, others'); assert.ok(score(p, q, { gap: 1 }) < 0.7, 'others, same moment');
+}
 const flat = fingerprint(new Uint8ClampedArray(64 * 64 * 4).fill(255)), dark = fingerprint(new Uint8ClampedArray(64 * 64 * 4));
 assert.ok(likeness(flat, dark) < 0.7, 'white is not black');
 
 const fps = [a, picture(2), null, picture(1, { noise: 12 }), picture(3), picture(2, { noise: 8 }), a];
 const pairs = await alikePairs(fps, { min: 0.9 });
 assert.deepEqual(pairs.map(p => p.slice(0, 2).join('-')).sort(), ['0-3', '0-6', '1-5', '3-6']);
-assert.deepEqual((await alikePairs(fps, { min: 0.9, same: (i, j) => i !== 0 && j !== 0 })).length, 2);
+assert.deepEqual((await alikePairs(fps, { min: 0.9, dur: [5, , , 9, , , 9] })).length, 2, 'videos of the same length only, apart from the photos');
+// The same by pieces in engines, only the last ones, those that look the same whatever the lowest score
+const split = await alikePairs(fps, { min: 0.9, engines: async (set) => [matcher(structuredClone(set)), matcher(structuredClone(set))] }); assert.deepEqual(split, pairs);
+assert.deepEqual((await alikePairs(fps, { min: 0.9, last: 1 })).map(p => p.slice(0, 2).join('-')), ['0-6', '3-6']);
+assert.deepEqual((await alikePairs(fps, { min: 1.1, look: 0.985 })).filter(p => p[3] === 1).map(p => p.slice(0, 2).join('-')), ['0-6']);
+assert.equal(await alikePairs(fps, { pause: async () => false, engines: async (set) => [matcher(set)] }), null, 'stopped');
 const groups = groupPairs(pairs, [3, 0, 6, 5, 1], () => true).map(g => [g[0], ...g.slice(1).map(x => x[0]).sort()]);
 assert.deepEqual(groups, [[3, 0, 6], [5, 1]]);
 assert.deepEqual(groupPairs(pairs, [3, 0, 6, 5, 1], (i, j) => !(i === 0 && j === 3)).map(g => g[0]), [3, 0 , 5].filter(x => x !== 0), 'a pair put aside');
