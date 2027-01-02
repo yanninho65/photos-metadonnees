@@ -190,6 +190,8 @@
     const list = await call('shared');
     if (!list || !list.length) return;
     while (!window.__photoMeta) await new Promise(r => setTimeout(r, 50));
+    await apk.ready;
+    if (await window.__photoMeta.openFromPhone(list)) return; // photos of the index: opened as from the app itself
     const files = [];
     for (const e of list) {
       // Read through the MediaStore address when there is one: the original bytes, GPS included.

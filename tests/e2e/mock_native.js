@@ -24,6 +24,7 @@
           case 'hello': res = { original: true, arrayBuffer: true, version: 'mock', inPlace: true, index: !!window.__mockIndex, job: !!window.__mockIndex, nightSave: !!window.__mockNightSave, native: window.__mockNative || {} }; break;
           // Phone index (window.__mockIndex = { rows: [[id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta]], gone: [[id, seq]], excl: [], seq })
           case 'idxStatus': { const I = window.__mockIndex; res = { count: I.rows.length, running: false, done: 0, total: 0, perm: true, media: I.media || 'v1', bg: I.bg !== false, level: I.level ?? 50, last: Date.now(), seq: I.seq, battery: I.battery !== false, notif: true, facesAt: I.facesAt || 0, checksAt: 0 }; break; }
+          case 'idxRowsOf': res = { rows: window.__mockIndex.rows.filter(r => j.uris.includes(r[1])) }; break;
           case 'idxRows': {
             const I = window.__mockIndex;
             const all = I.rows.filter(r => r[11] > j.after).sort((a, b) => a[11] - b[11]), rows = all.slice(0, j.limit), more = all.length > rows.length;
@@ -89,7 +90,7 @@
             let n = 1, k = (dir ? dir + '/' : '') + j.name;
             while (fs.has(k) && k !== p) k = (dir ? dir + '/' : '') + `${base}_${n++}${ext}`;
             fs.set(k, fs.get(p)); if (k !== p) fs.delete(p);
-            { const r = window.__mockIndex && window.__mockIndex.rows.find(r => r[1] === j.uri); if (r) r[3] = name(k); }
+            { const r = window.__mockIndex && window.__mockIndex.rows.concat(window.__mockIndex.hidden || []).find(r => r[1] === j.uri); if (r) r[3] = name(k); }
             res = { ...ent(k), uri: j.uri }; window.__mockRenamed = k; break;
           }
           // Files: share menu, other app, trash (system confirmation), all-files access, move, folder name
@@ -111,7 +112,7 @@
           case 'askAllFiles': window.__mockAsked = (window.__mockAsked || 0) + 1; res = window.__mockAll = true; break;
           case 'moveMedia': {
             const I = window.__mockIndex; if (!window.__mockAll) throw { errName: 'NeedAllFilesError', error: 'x' };
-            for (const u of j.uris) { const r = I.rows.find(r => r[1] === u); r[2] = j.rel + '/'; r[11] = ++I.seq; }
+            for (const u of j.uris) { const r = I.rows.concat(I.hidden || []).find(r => r[1] === u); r[2] = j.rel + '/'; r[11] = ++I.seq; }
             res = { moved: j.uris, errors: [] }; break;
           }
           case 'renameDir': case 'moveDir': {

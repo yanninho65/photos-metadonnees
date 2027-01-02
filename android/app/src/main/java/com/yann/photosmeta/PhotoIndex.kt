@@ -356,11 +356,7 @@ class PhotoIndex private constructor(ctx: Context) {
             arrayOf(after.toString(), limit.toString())).use { c ->
             while (c.moveToNext()) {
                 if (n++ > 0) b.append(',')
-                b.append('[').append(c.getLong(0)).append(',').append(JSONObject.quote(c.getString(1))).append(',')
-                    .append(JSONObject.quote(c.getString(2))).append(',').append(JSONObject.quote(c.getString(3))).append(',')
-                    .append(JSONObject.quote(c.getString(4))).append(',').append(c.getLong(5)).append(',').append(c.getLong(6)).append(',')
-                    .append(c.getLong(7)).append(',').append(c.getInt(8)).append(',').append(c.getInt(9)).append(',')
-                    .append(c.getLong(10)).append(',').append(c.getLong(11)).append(',').append(c.getString(12) ?: "{}").append(']')
+                appendRow(b, c)
                 last = maxOf(last, c.getLong(11))
             }
         }
@@ -375,6 +371,26 @@ class PhotoIndex private constructor(ctx: Context) {
         if (!more) last = maxOf(last, goneMax)
         b.append("],\"seq\":").append(last).append(",\"more\":").append(more).append('}')
         return b.toString()
+    }
+
+    private fun appendRow(b: StringBuilder, c: android.database.Cursor) {
+        b.append('[').append(c.getLong(0)).append(',').append(JSONObject.quote(c.getString(1))).append(',')
+            .append(JSONObject.quote(c.getString(2))).append(',').append(JSONObject.quote(c.getString(3))).append(',')
+            .append(JSONObject.quote(c.getString(4))).append(',').append(c.getLong(5)).append(',').append(c.getLong(6)).append(',')
+            .append(c.getLong(7)).append(',').append(c.getInt(8)).append(',').append(c.getInt(9)).append(',')
+            .append(c.getLong(10)).append(',').append(c.getLong(11)).append(',').append(c.getString(12) ?: "{}").append(']')
+    }
+
+    /** Rows of some photos at once (shared to the app), those of the index only → as rows(), without « gone ». */
+    fun rowsOf(uris: List<Uri>): String {
+        val b = StringBuilder("{\"rows\":[")
+        var n = 0
+        for (ids in uris.mapNotNull { it.lastPathSegment?.toLongOrNull() }.distinct().chunked(500)) {
+            db.rawQuery("SELECT id, uri, rel, name, mime, size, mtime, taken, w, h, dur, seq, meta FROM media WHERE id IN (${ids.joinToString(",")})", null).use { c ->
+                while (c.moveToNext()) { if (n++ > 0) b.append(','); appendRow(b, c) }
+            }
+        }
+        return b.append("]}").toString()
     }
 
     /** Files as MediaStore has them now, trash left out: { ids: [id] } or { paths: [[folder, name]] } → rows as rows(), without metadata. */

@@ -11853,7 +11853,7 @@ function onShortcut(e) {
 const apkIndex = () => !!(window.PhotosMetaApk && window.PhotosMetaApk.index);
 const idx = (op, args) => window.PhotosMetaApk.idx(op, args);
 const phone = {
-  seq: 0, byMid: new Map(), pulling: false, again: false, lastPull: 0, status: null,
+  seq: 0, byMid: new Map(), early: new Map(), pulling: false, again: false, lastPull: 0, status: null,
   view: lsGet('pm.phone.view', 'gallery'), album: lsJson('pm.phone.album', null), path: lsGet('pm.phone.path', ''),
   checked: new Set(lsJson('pm.phone.checked', [])), folders: null, excluded: [], foldersAt: 0,
 };
@@ -11894,18 +11894,19 @@ function phoneRemove(mids) {
 }
 
 // Phone mode: the photos of the whole phone (index), in the last view used.
-async function phoneOpen(view) {
+async function phoneOpen(view, first = null) { // first(): once in the phone mode, before the index is read
   if (!apkIndex()) return;
   if (!state.phone) {
     if (dirtyCount() && !await askLose('Continuer')) return;
     resetItems(null, false);
     state.phone = true; document.body.classList.add('phone');
-    phone.seq = 0; phone.byMid.clear();
+    phone.seq = 0; phone.byMid.clear(); phone.early.clear();
     $('#folder-name').textContent = '';
     if (lsGet('pm.sort', '') === '') { state.sort = 'recent'; lsSet('pm.sort', 'recent'); }
     if (lsGet('pm.group', null) == null) { facet.group = 'month'; lsSet('pm.group', 'month'); }
   }
   if (view) phoneSetView(view);
+  if (first) first();
   renderGrid(); renderPanel(); updateSaveButton();
   setStatus('Lecture de l\'index…');
   phone.status = await idx('idxStatus').catch(() => null);
@@ -11914,6 +11915,32 @@ async function phoneOpen(view) {
   if (phone.status && phone.status.perm) idx('idxSync').catch(() => {});
   takeStored(); resumeJobs();
 }
+// Photos shared to the app (« Partager », « Ouvrir avec »; list: [{ media }]): those of the index are opened in the phone mode itself, shown
+// apart (state.pick), before the whole index is read: same functions everywhere. → false: one is not in the index (excluded or hidden
+// folder, file of another app): loadShared() for all of them.
+async function openFromPhone(list) {
+  const uris = [...new Map(list.map(e => [e.media && nqIdOf(e.media), e.media])).values()]; let rows = [];
+  if (apkIndex() && uris.every(Boolean)) {
+    try {
+      const read = async () => { rows = (await idx('idxRowsOf', { uris })).rows; };
+      await read(); if (rows.length < uris.length) { await idx('idxReindex', { uris }); await read(); } // just arrived on the phone
+    } catch (e) { console.warn('shared', e); rows = []; }
+  }
+  if (rows.length < uris.length) return !!dirtyCount() && !await askLose('Ouvrir les photos partagées');
+  const show = () => {
+    for (const x of $$('dialog[open]').reverse()) x.close();
+    if (state.pick) leavePick(false);
+    if (state.filter) setSearchOpen(false); if (facetFiltering()) clearFilters(); facet.folded.clear();
+    const at = new Map(uris.map((u, i) => [nqIdOf(u), i])), items = rows.sort((a, b) => at.get(nqIdOf(a[1])) - at.get(nqIdOf(b[1]))).map(r => {
+      const it = phone.byMid.get(r[0]); if (it) return it;
+      phone.early.set(r[0], r[11]); return phoneUpsert(r);
+    });
+    showPhotos(items, items.length > 1 ? 'Photos partagées' : 'Photo partagée', { look: items.length > 1, back: { label: 'Toutes les photos', run: () => showCount() } });
+  };
+  if (state.phone) show(); else await phoneOpen(null, show);
+  return true;
+}
+const nqIdOf = (uri) => uri.slice(uri.lastIndexOf('/') + 1);
 function phoneSetView(v) {
   phone.view = v; lsSet('pm.phone.view', v);
   if (v !== 'albums') { phone.album = null; lsSet('pm.phone.album', 'null'); }
@@ -11947,7 +11974,7 @@ async function phonePull() {
         const r = await next;
         if (gen !== loadGen || !state.phone) return;
         if (r.more) next = page(Math.max(phone.seq, r.seq)); // prepared by the app while this one is taken in
-        for (const row of r.rows) fresh.push(phoneUpsert(row));
+        for (const row of r.rows) { const it = phone.early.get(row[0]) === row[11] && phone.byMid.get(row[0]); fresh.push(it || phoneUpsert(row)); } // early: taken in already
         removed += phoneRemove(r.gone || []);
         phone.seq = Math.max(phone.seq, r.seq); more = r.more;
         if (more) setStatus(`Lecture de l'index… ${plural(state.items.length, 'photo')}`);
@@ -11955,6 +11982,7 @@ async function phonePull() {
       if (fresh.length || removed) phoneUpdated(fresh);
       if (nq.loose && fresh.length) nqLoad();
     } while (phone.again);
+    phone.early.clear();
   } catch (e) { toast('Index du téléphone illisible : ' + e.message, 'error'); }
   finally { phone.pulling = false; }
 }
@@ -12600,11 +12628,13 @@ const DATE_PART = { YYYY: 'AAAA', YY: 'AA', DD: 'JJ' };
 const samePattern = (a, b) => { const f = (s) => folderPattern(s).replace(/\[(YYYY|YY|DD)\]/g, (_, k) => `[${DATE_PART[k]}]`); return f(a) === f(b); };
 // Files of the phone that can be renamed and put in a folder: photos of the index, or shared to the app
 const canArrange = (items) => apkIndex() && items.every(inPlaceOf);
-// Shared photos: once read and, for one of the night, with the dates of the phone's other photos (the evening it goes on with)
-const arrangeWaits = (items) => !state.phone && (items.some(it => !it.meta) || (nightEve() && !(phone.dates && phone.dates.gen === loadGen) && items.some(isNightPhoto)));
+// Phone: once the index is read. Shared photos: once read and, for one of the night, with the dates of the phone's other photos (the evening it goes on with)
+const arrangeWaits = (items) => state.phone ? phone.pulling : (items.some(it => !it.meta) || (nightEve() && !(phone.dates && phone.dates.gen === loadGen) && items.some(isNightPhoto)));
 const isNightPhoto = (it) => { const p = dtParts(cur(it, 'date')); return !!p && p[3] < DIR_NIGHT; };
 async function arrangeReady(items) {
   if (!arrangeWaits(items)) return;
+  while (state.phone && phone.pulling) await sleep(100);
+  if (state.phone) return;
   if (items.some(it => !it.meta)) await sharedRead;
   if (!arrangeWaits(items) || !items.some(isNightPhoto)) return;
   const gen = loadGen, l = [];
@@ -17302,4 +17332,4 @@ function setupInstall() {
 window.addEventListener('DOMContentLoaded', boot);
 
 // Exposed for automated tests
-window.__photoMeta = { toast, putLandStart, landMoves, putBloc, moveBloc, dropBloc, pinTags, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };
+window.__photoMeta = { toast, openFromPhone, putLandStart, landMoves, putBloc, moveBloc, dropBloc, pinTags, blocNames, findAutoTags, openLibraryTags: () => openLibrary('tags'), refreshFacet, addTags, libBump: () => { libRev++; }, framesTurn, learnFaces, filteredItems, fillTokens, geoName, quarterOn, quartersOn, putQuarter, quarterName, knownQuarters, districtOffer, etGeo, groupsOf, deptRegions, unusedPlaces, openPlaceClean, cityAbove, askPlaceLinks, deptOf, deptOn, deptTags, contOf, contTags, putContCfg, doValue, putRule, askedRules, touch, askGeoFix, findBadPlaces, loadPlaces, renamePlace, undoOld, idb, faceUi, putLink, setInc, incLacks, openIncomplete, putIncomplete, askLink, linkOf, linkTags, goPlace, convertRun, orig, origLoad, origDiff, askWrite, nq, nqAll, nqLoad, isDirty, openPending, saveRun: () => saveRun, dupTest: (it) => dupPrints([it], () => true, () => {}), cut, undoText, checkFiles, ignGet, ignHas, ignAdd, ignTake, settingsNow, settingsUp, fileBackup, setName, cur, viewFacePhotos, libForSync, checkRunAll: () => checkRun(checkPending(state.items), { stop: false, failed: 0 }), undoChange, pendingOf, openAutoTags, openTagAudit, tagAudit, openTodo, openLinks, linkScan, linkFind, todoTell, todoAll, openEvents, eventScan, openAutoRules, autoMem, learnPlaces, loadGpsZones, namesOf, openNameLangs, setNameLangs, geocodeOnline, bothNames, gpsZoneOf, frequentPlaces, faceReview, faceMatcher, rejectFaces, undo, undoLast, proposedTags, openTrash, openDups, openFolderAudit, folderAudit, openCams, camScan, openMoveFolder, dup, dupPairs, dupPrint, openCheck, findProblems, checkLoad, checkPending, openPeople, namedFaces, renameFaces, unnameFaces, restartEt, rotateFaces, saveFilter, applySavedFilter, openRaw, openSimple, openRowEdit, openOrder, userOrder, ruleTest, facetSnapshot, dateFromName, gpsNeighbors, facesModel, nearSave, likeFull, like: () => like, nameFaces, unknownFaces, ignoreFaces, faceScanRun, facePending, faceLoad, faceRun, openUnknownFaces, copyMeta, pasteMeta, exportCsv, setRating, refreshFolderMap, fmap: () => fmap, matchesHas, facet, setFacet, openFilters, fmtSize, visibleItems, lib: () => lib(), libStored: () => idbGet('lib'), libPut, libDel, syncNow, openLibrary, loadShared, setView, setMobileTab, setFaces, detectFacesFor, learnFromFolder, faceLib, ensureFaceApi, engines: () => startEngines(), et: () => et, heif: () => heifs[0], state, loadFolder, saveAll, phone, phoneOpen, phoneGo, trashItems, openMove, renameFile, renameFolder, hydrate, buildArgs, parseMeta, plannedNames, setEdit, afterEdit, zoneOffsetForLocal, renderPanel, map: () => map, back: appBack };

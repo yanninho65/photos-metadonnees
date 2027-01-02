@@ -368,6 +368,7 @@ class MainActivity : Activity() {
             "askBattery" -> { main.post { open(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }; true }
             "askNotif" -> { main.post { open(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) }; true }
             "idxSync" -> { index.requestSync(); true }
+            "idxRowsOf" -> RawJson(index.rowsOf(uriList(j)))
             "idxRows" -> RawJson(index.rows(j.optLong("after"), j.optInt("limit", 1000).coerceIn(1, 5000)))
             "idxFolders" -> index.folders()
             "idxExclude" -> { index.setExcluded(j.getString("rel"), j.optBoolean("on", true)); true }
