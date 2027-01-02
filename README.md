@@ -58,9 +58,10 @@ Words: « **night** » in the code and the docs = while the phone charges with e
 | `src/worker-et.js` | ExifTool worker: read batches, write, `readRaw`, `geoSearch`, `geoParts`, `geoZones`, `placesAround` |
 | `src/etcore.mjs` | zeroperl runner (shared with Node tests): argfile `-@` (`#[CSTR]` for newlines), `PERL_DESTRUCT_LEVEL=2`, `recycleIfLarge()` (768 MB, 384 MB phone), trap recovery (`isTrap()`, `trapRecoveries`, `breakForTest()`), `memoryBytes()` |
 | `src/worker-heif.js` | HEIC previews (libheif → JPEG); EXIF thumbnail used first |
+| `src/worker-dups.js` | `matcher()` of `dups.js` in a worker |
 | `src/motion.js` | `jpegScan()` (picture data of a JPEG, same rules as `JpegScan.kt`), `stripMotionJpeg` (Samsung SEF trailer rebuild / Pixel appended video / orphan block; null = nothing to cut; refuses `QDIOBS`), `stripMotionHeicSef`, `movedVideo()` / `repointVideo()` (address of the video) |
 | `src/check.js` | file checks: `isCut()`, `warningsOf()`, `REPAIRS` (one block rewritten, the rest kept, motion video included), `lostTags()`, `mendExif()`, `writeError()`, `checkFiles()` |
-| `src/dups.js` | `fingerprint()`, `likeness()`, `alikePairs()`, `groupPairs()`, `jpegPicture()`, `mdatRange()` |
+| `src/dups.js` | `fingerprint()`, `score()`, `matcher()`, `alikePairs()`, `groupPairs()`, `jpegPicture()`, `mdatRange()` |
 | `src/mts.js` | AVCHD: `mtsMeta()` (same as `MtsReader.kt`), `mtsToMp4(src, write, end)`, `metaBoxes()`; no DOM |
 | `src/patch.js` | `makePatch()` / `applyPatch()`: a file before a save told from the one after (test `tests/patch.test.mjs`) |
 | `src/library.js` | library model + `libMerge()` (shared with Apps Script) |
