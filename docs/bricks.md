@@ -17,7 +17,7 @@ Read before adding or changing any window, list, button, field or tree. All in `
 | Stored on the device | `deviceDb(name, version, ...stores)` (every IndexedDB), `idbAll(store)` → Map, `idbReq()`; settings `lsJson(key, default)` |
 | Search field, picker line, empty list, last row « Fermer », caption chips | `searchBox(input)`, `pickTools(search, foldBtn)` (sections of a sheet only), `emptyBox(icon, text, …)`, `closeRow(d)`, `capChips()`; keywords offered in a field `tagList(id)`; round « Ignorer » `ignoreBtn(run)` |
 | Counts of the place in the header; date and time in a sentence | `showCount()` / `placeCount()`; `fmtStamp(ms)` |
-| Message with a button | `toast(msg, kind, { label, run })` (shown over an open window, but its button is inert there) |
+| Message with a button | `toast(msg, kind, { label, run })` (dragged sideways = gone, `onSwipe()` with `what = ''`; shown over an open window, but its button and the drag are inert there) |
 | Write a file in the open folder / state after a write on the phone | `putInFolder(it, target, data)` / `writtenHere(it, name, data)` (save and undo) |
 | Group header (fold, count, icon-only select) | `groupHead`, `setGroupHeadSel` |
 | Groups inside the groups (Regrouper ▸ Puis par) | `facet.sub` (`pm.groupSub`, saved filters `sub`), same `GROUPS`, never the category of the group except keywords (`canSub()`: « Pays » then « Ville »); `computeGroups()` gives `g.subs` (`up` = name of the group around, `upKey`), whose order `g.items` follows; `withSubs()` = headers in order, `gridFold(g)` = fold key, `groupedBy(k)` = either level. Test `t_subgroup` |
